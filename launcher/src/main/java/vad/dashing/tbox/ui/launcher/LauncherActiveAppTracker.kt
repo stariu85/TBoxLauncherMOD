@@ -121,7 +121,11 @@ internal object LauncherActiveAppTracker {
             recordKnownTaskId(packageName, taskId)
         }
         YandexNavWindowTracker.onAppLaunched(packageName)
-        Log.w(TAG, "onAppLaunched pkg=$packageName taskId=$taskId topClass=$topActivityClass fullscreen=$isFullscreen mode=$resolvedMode")
+        logWarn("onAppLaunched pkg=$packageName taskId=$taskId topClass=$topActivityClass fullscreen=$isFullscreen mode=$resolvedMode")
+    }
+
+    private fun logWarn(message: String) {
+        runCatching { Log.w(TAG, message) }
     }
 
     fun recordAppLaunchedAndResolveTaskId(
@@ -153,7 +157,7 @@ internal object LauncherActiveAppTracker {
                         }
                     }
                     if (applied) {
-                        Log.w(TAG, "Resolved taskId=$taskId post-launch for pkg=$packageName")
+                        logWarn("Resolved taskId=$taskId post-launch for pkg=$packageName")
                     }
                 }
             }
@@ -182,8 +186,51 @@ internal object LauncherActiveAppTracker {
             LauncherWindowState.hiddenForExternalApp = false
         }
         YandexNavWindowTracker.onHomePressed()
-        Log.w(TAG, "onHomePressed activePkg=$activePkg previousPkg=$prevPkgAfter")
+        logWarn("onHomePressed activePkg=$activePkg previousPkg=$prevPkgAfter")
         context?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+    }
+
+    /**
+     * Clears stale fullscreen state when the user exits a fullscreen external app via Back,
+     * an in-app exit action, or process termination (without pressing Home).
+     * Does not disturb non-fullscreen embedded or full-width apps.
+     */
+    fun clearFullscreenAppIfActive(
+        context: Context? = null,
+        reason: String = "launcher_returned",
+    ): Boolean {
+        val clearedPkg: String?
+        synchronized(stateLock) {
+            val prev = state
+            val wasFullscreen = prev.currentIsFullscreen ||
+                _isFullscreenFlow.value ||
+                LauncherWindowState.hiddenForExternalApp
+            if (!wasFullscreen) return false
+            resolveTaskIdJob?.cancel()
+            resolveTaskIdJob = null
+            if (prev.currentIsFullscreen) {
+                clearedPkg = prev.currentAppPackage
+                if (!clearedPkg.isNullOrBlank()) {
+                    prev.currentTaskId?.let { recordKnownTaskId(clearedPkg, it) }
+                }
+                state = TrackerState(
+                    previousAppPackage = if (!clearedPkg.isNullOrBlank()) clearedPkg else prev.previousAppPackage,
+                    previousTaskId = if (!clearedPkg.isNullOrBlank()) prev.currentTaskId else prev.previousTaskId,
+                    previousTopClass = if (!clearedPkg.isNullOrBlank()) prev.currentTopClass else prev.previousTopClass,
+                )
+                _activeAppPackageFlow.value = null
+            } else {
+                clearedPkg = null
+            }
+            _isFullscreenFlow.value = false
+            LauncherWindowState.hiddenForExternalApp = false
+        }
+        if (!clearedPkg.isNullOrBlank()) {
+            YandexNavWindowTracker.onHomePressed()
+        }
+        logWarn("clearFullscreenAppIfActive reason=$reason clearedPkg=$clearedPkg")
+        context?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+        return true
     }
 
     fun hasActiveApp(): Boolean {
@@ -240,7 +287,7 @@ internal object LauncherActiveAppTracker {
             _isFullscreenFlow.value = false
             LauncherWindowState.hiddenForExternalApp = false
         }
-        Log.w(TAG, "clearActiveApp wasPkg=$wasPkg")
+        logWarn("clearActiveApp wasPkg=$wasPkg")
         if (!wasPkg.isNullOrBlank()) {
             removeKnownTaskId(wasPkg)
         }
@@ -262,4 +309,40 @@ internal object LauncherActiveAppTracker {
         clearAllKnownTaskIds()
         YandexNavWindowTracker.onAppClosed(wasPkg)
     }
+}
+
+internal fun shouldClearFullscreenOnHomeResume(
+    isTrackedFullscreen: Boolean,
+    hiddenForExternalApp: Boolean,
+    topTaskPackage: String?,
+    ownPackage: String,
+    overlayHoldActive: Boolean,
+): Boolean {
+    if (!isTrackedFullscreen && !hiddenForExternalApp) return false
+    if (overlayHoldActive) return false
+    return topTaskPackage == ownPackage
+}
+
+internal fun shouldClearFullscreenOnWindowFocus(
+    hasFocus: Boolean,
+    isTrackedFullscreen: Boolean,
+    hiddenForExternalApp: Boolean,
+    overlayHoldActive: Boolean,
+): Boolean {
+    if (!hasFocus || overlayHoldActive) return false
+    return isTrackedFullscreen || hiddenForExternalApp
+}
+
+internal fun shouldClearFullscreenOnAccessibilityWindow(
+    windowPackage: String,
+    windowClassName: String?,
+    ownPackage: String,
+    homeActivityClassName: String,
+    isTrackedFullscreen: Boolean,
+    hiddenForExternalApp: Boolean,
+    overlayHoldActive: Boolean,
+): Boolean {
+    if (!isTrackedFullscreen && !hiddenForExternalApp) return false
+    if (overlayHoldActive) return false
+    return windowPackage == ownPackage && windowClassName == homeActivityClassName
 }

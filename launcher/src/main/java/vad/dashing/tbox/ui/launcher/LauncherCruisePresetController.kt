@@ -72,6 +72,38 @@ internal fun evaluateConventionalCatchUp(
     return CcsCatchUpDecision.CatchUp(actualKmh = actualKmh, errorKmh = error)
 }
 
+internal enum class CcsStandbyEngageAction {
+    ResPlusCaptureCurrent,
+    ResPlusResumeRemembered,
+    SetMinusCaptureCurrent,
+}
+
+internal fun decideConventionalSingleTapStandby(
+    rememberedSetpointKmh: Int?,
+): CcsStandbyEngageAction = if (rememberedSetpointKmh != null && rememberedSetpointKmh > 0) {
+    CcsStandbyEngageAction.ResPlusResumeRemembered
+} else {
+    CcsStandbyEngageAction.ResPlusCaptureCurrent
+}
+
+internal fun decideConventionalPresetStandby(
+    targetKmh: Int,
+    rememberedSetpointKmh: Int?,
+    liveSpeedKmh: Int,
+): CcsStandbyEngageAction {
+    if (rememberedSetpointKmh == null || rememberedSetpointKmh <= 0) {
+        return CcsStandbyEngageAction.ResPlusCaptureCurrent
+    }
+    val clampedLive = liveSpeedKmh.coerceIn(30, 160)
+    val distFromRemembered = abs(targetKmh - rememberedSetpointKmh)
+    val distFromLive = abs(targetKmh - clampedLive)
+    return if (distFromRemembered < distFromLive) {
+        CcsStandbyEngageAction.ResPlusResumeRemembered
+    } else {
+        CcsStandbyEngageAction.SetMinusCaptureCurrent
+    }
+}
+
 /**
  * Steering wheel MFS preset controller for Cruise / ACC speed stepping.
  */
@@ -84,6 +116,7 @@ internal object LauncherCruisePresetController {
     private const val SMART_ACC_DEACTIVATE_DELAY_MS = 3000L
     private const val CCS_ENGAGE_TIMEOUT_MS = 4000L
     private const val CCS_STATE_POLL_MS = 50L
+    private const val CCS_POST_ENABLE_DELAY_MS = 200L
     private const val CCS_POST_ENGAGE_DELAY_MS = 200L
     private const val CCS_VERIFY_POLL_MS = 250L
     private const val CCS_VERIFY_STABLE_BAND_KMH = 1.0f
@@ -160,6 +193,41 @@ internal object LauncherCruisePresetController {
             delay(CCS_STATE_POLL_MS)
         }
         return predicate()
+    }
+
+    private suspend fun engageConventionalFromStandby(
+        action: CcsStandbyEngageAction,
+        captureReason: String,
+    ): Boolean {
+        val propertyId = when (action) {
+            CcsStandbyEngageAction.ResPlusCaptureCurrent,
+            CcsStandbyEngageAction.ResPlusResumeRemembered -> MbCanKnownVehiclePropertyId.MFS_RES_PLUS
+            CcsStandbyEngageAction.SetMinusCaptureCurrent -> MbCanKnownVehiclePropertyId.MFS_SET_MINUS
+        }
+        logDiag("CCS Standby -> action=$action pulse prop=$propertyId")
+        CcsRememberedSetpoint.markOurPulse(CCS_PULSE_WINDOW_EXTENSION_MS)
+        pulse(propertyId)
+        val becameActive = waitPredicate(CCS_ENGAGE_TIMEOUT_MS) {
+            val s = currentAccCruiseState()
+            s == AccCruiseState.Active || s == AccCruiseState.Override
+        }
+        if (becameActive) {
+            when (action) {
+                CcsStandbyEngageAction.ResPlusCaptureCurrent,
+                CcsStandbyEngageAction.SetMinusCaptureCurrent -> {
+                    CcsRememberedSetpoint.captureFromVehicleSpeed(captureReason)
+                }
+                CcsStandbyEngageAction.ResPlusResumeRemembered -> {
+                    // ECU resumed previously remembered speed; keep CcsRememberedSetpoint as-is.
+                }
+            }
+            conventionalCruiseStandby = false
+        }
+        logDiag(
+            "CCS Standby engage finished action=$action becameActive=$becameActive " +
+                "remembered=${CcsRememberedSetpoint.kmh.value} live=${vehicleSpeedKmh()}",
+        )
+        return becameActive
     }
 
     private fun isBrakeActive(): Boolean {
@@ -392,9 +460,12 @@ internal object LauncherCruisePresetController {
         val ngpOn = UniversalCanRepository.tjaIcaState.value is MbCanBinaryState.On
         val ngpConfig = LauncherAppConfigStore.ngpEnabled(context)
         val ngp = ngpOn || ngpConfig
-        updateRememberedSetpoint(context, target)
+        if (!isConventionalCruise()) {
+            updateRememberedSetpoint(context, target)
+        }
 
         if (LauncherDevVehicleState.simulateEnabled) {
+            updateRememberedSetpoint(context, target)
             CanDataRepository.updateCruiseSetSpeed(target.toUInt())
             LauncherDevVehicleState.adasCruiseActive = true
             if (ngp) {
@@ -435,15 +506,21 @@ internal object LauncherCruisePresetController {
                             return@launchExclusive
                         }
                         DiagFileLog.i(TAG, "Already active at target $target km/h -> pulse MFS_CANCEL")
+                        if (conventional) {
+                            CcsRememberedSetpoint.markOurPulse()
+                        }
                         pulse(MbCanKnownVehiclePropertyId.MFS_CANCEL)
                         return@launchExclusive
                     }
                 }
 
                 // Enable: Off -> Standby
+                var cameFromOff = false
                 if (state == AccCruiseState.Off) {
+                    cameFromOff = true
                     logDiag("Cruise Off -> pulse MFS_CRUISE_CONTROL")
                     if (conventional) {
+                        CcsRememberedSetpoint.clear("ccs_preset_from_off")
                         CcsRememberedSetpoint.markOurPulse(CCS_PULSE_WINDOW_EXTENSION_MS)
                     }
                     pulse(MbCanKnownVehiclePropertyId.MFS_CRUISE_CONTROL)
@@ -453,7 +530,20 @@ internal object LauncherCruisePresetController {
                         while (SystemClock.uptimeMillis() - waitStart < CCS_ENGAGE_TIMEOUT_MS) {
                             delay(CCS_STATE_POLL_MS)
                             state = currentAccCruiseState()
-                            if (state == AccCruiseState.Standby || state == AccCruiseState.Active) break
+                            if (state == AccCruiseState.Standby ||
+                                state == AccCruiseState.Active ||
+                                state == AccCruiseState.Override
+                            ) {
+                                break
+                            }
+                        }
+                        if (state == AccCruiseState.Standby) {
+                            delay(CCS_POST_ENABLE_DELAY_MS)
+                        } else if (state == AccCruiseState.Active || state == AccCruiseState.Override) {
+                            if (!CcsRememberedSetpoint.hasSetpoint()) {
+                                CcsRememberedSetpoint.captureFromVehicleSpeed("ccs_preset_immediate_active")
+                            }
+                            delay(CCS_POST_ENGAGE_DELAY_MS)
                         }
                     } else {
                         val waitStart = SystemClock.uptimeMillis()
@@ -467,30 +557,47 @@ internal object LauncherCruisePresetController {
 
                 // Activate: Standby -> Active
                 if (state == AccCruiseState.Standby) {
-                    logDiag("Cruise Standby -> pulse MFS_SET_MINUS")
                     if (conventional) {
-                        CcsRememberedSetpoint.markOurPulse(CCS_PULSE_WINDOW_EXTENSION_MS)
-                    }
-                    pulse(MbCanKnownVehiclePropertyId.MFS_SET_MINUS)
-                    if (conventional) {
-                        val becameActive = waitPredicate(CCS_ENGAGE_TIMEOUT_MS) {
-                            val s = currentAccCruiseState()
-                            s == AccCruiseState.Active || s == AccCruiseState.Override
+                        val remembered = if (cameFromOff) {
+                            null
+                        } else {
+                            CcsRememberedSetpoint.kmh.value?.takeIf { it > 0 }
                         }
+                        val action = decideConventionalPresetStandby(
+                            targetKmh = target,
+                            rememberedSetpointKmh = remembered,
+                            liveSpeedKmh = vehicleSpeedKmh(),
+                        )
+                        val becameActive = engageConventionalFromStandby(
+                            action = action,
+                            captureReason = when (action) {
+                                CcsStandbyEngageAction.ResPlusCaptureCurrent -> "ccs_preset_res_plus_engage"
+                                CcsStandbyEngageAction.SetMinusCaptureCurrent -> "ccs_preset_set_minus_engage"
+                                CcsStandbyEngageAction.ResPlusResumeRemembered -> "ccs_preset_res_plus_resume"
+                            },
+                        )
                         if (becameActive) {
-                            // MFS_SET_MINUS in Standby always locks ECU to current live speed,
-                            // overriding any stale remembered setpoint kept across Standby.
-                            CcsRememberedSetpoint.captureFromVehicleSpeed("ccs_set_minus_engage")
                             delay(CCS_POST_ENGAGE_DELAY_MS)
                         }
                     } else {
+                        logDiag("Cruise Standby -> pulse MFS_SET_MINUS")
+                        pulse(MbCanKnownVehiclePropertyId.MFS_SET_MINUS)
                         delay(250L)
                     }
                     state = currentAccCruiseState()
                 }
 
-                // Enable NGP if configured
-                if (ngpConfig && !ngpOn) {
+                if (conventional && state != AccCruiseState.Active && state != AccCruiseState.Override) {
+                    logDiag("CCS did not enter Active (state=$state), aborting preset target=$target")
+                    return@launchExclusive
+                }
+
+                if (conventional) {
+                    updateRememberedSetpoint(context, target)
+                }
+
+                // Enable NGP if configured (ACC only)
+                if (!conventional && ngpConfig && !ngpOn) {
                     UniversalCanRepository.execute(
                         MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.TJA_ICA, 2)
                     )
@@ -770,35 +877,37 @@ internal object LauncherCruisePresetController {
                 }
                 AccCruiseState.Off -> {
                     if (isConventionalCruise()) {
-                        DiagFileLog.i(TAG, "Single tap in Off (CCS) -> pulse MFS_CRUISE_CONTROL (210), wait Standby/Active, then pulse MFS_SET_MINUS (214)")
-                        CcsRememberedSetpoint.markOurPulse()
+                        logDiag("Single tap in Off (CCS) -> pulse MFS_CRUISE_CONTROL (210), wait Standby/Active, then pulse MFS_RES_PLUS (213)")
+                        CcsRememberedSetpoint.clear("ccs_single_tap_off")
+                        CcsRememberedSetpoint.markOurPulse(CCS_PULSE_WINDOW_EXTENSION_MS)
                         pulse(MbCanKnownVehiclePropertyId.MFS_CRUISE_CONTROL)
                         val enteredReady = waitPredicate(CCS_ENGAGE_TIMEOUT_MS) {
                             val s = currentAccCruiseState()
-                            s == AccCruiseState.Standby || s == AccCruiseState.Active
+                            s == AccCruiseState.Standby || s == AccCruiseState.Active || s == AccCruiseState.Override
                         }
                         if (!enteredReady) {
                             DiagFileLog.w(TAG, "CCS enable timeout waiting for Standby/Active")
                             return@launchExclusive
                         }
-                        if (currentAccCruiseState() == AccCruiseState.Active) {
-                            DiagFileLog.i(TAG, "CCS became Active immediately")
-                            val speed = vehicleSpeedKmh().coerceAtLeast(30)
+                        val readyState = currentAccCruiseState()
+                        if (readyState == AccCruiseState.Active || readyState == AccCruiseState.Override) {
+                            logDiag("CCS became $readyState immediately")
+                            CcsRememberedSetpoint.captureFromVehicleSpeed("ccs_single_tap_off_immediate")
+                            val speed = (CcsRememberedSetpoint.kmh.value ?: vehicleSpeedKmh()).coerceAtLeast(30)
                             updateRememberedSetpoint(context, speed)
                             conventionalCruiseStandby = false
                             return@launchExclusive
                         }
-                        if (currentAccCruiseState() == AccCruiseState.Standby) {
-                            delay(50L)
-                            CcsRememberedSetpoint.markOurPulse()
-                            pulse(MbCanKnownVehiclePropertyId.MFS_SET_MINUS)
-                            val becameActive = waitPredicate(CCS_ENGAGE_TIMEOUT_MS) {
-                                currentAccCruiseState() == AccCruiseState.Active
+                        if (readyState == AccCruiseState.Standby) {
+                            delay(CCS_POST_ENABLE_DELAY_MS)
+                            val becameActive = engageConventionalFromStandby(
+                                action = CcsStandbyEngageAction.ResPlusCaptureCurrent,
+                                captureReason = "ccs_single_tap_off_res_plus",
+                            )
+                            if (becameActive) {
+                                val speed = (CcsRememberedSetpoint.kmh.value ?: vehicleSpeedKmh()).coerceAtLeast(30)
+                                updateRememberedSetpoint(context, speed)
                             }
-                            DiagFileLog.i(TAG, "CCS SET- finished becameActive=$becameActive")
-                            val speed = vehicleSpeedKmh().coerceAtLeast(30)
-                            updateRememberedSetpoint(context, speed)
-                            conventionalCruiseStandby = false
                         }
                     } else {
                         DiagFileLog.i(TAG, "Single tap in Off -> pulse MFS_CRUISE_CONTROL (210) then delay 500ms -> pulse MFS_SET_MINUS (214)")
@@ -811,18 +920,16 @@ internal object LauncherCruisePresetController {
                 }
                 AccCruiseState.Standby -> {
                     if (isConventionalCruise()) {
-                        logDiag("Single tap in Standby (CCS) -> pulse MFS_SET_MINUS (214)")
-                        CcsRememberedSetpoint.markOurPulse()
-                        pulse(MbCanKnownVehiclePropertyId.MFS_SET_MINUS)
-                        val becameActive = waitPredicate(CCS_ENGAGE_TIMEOUT_MS) {
-                            currentAccCruiseState() == AccCruiseState.Active
-                        }
+                        val remembered = CcsRememberedSetpoint.kmh.value?.takeIf { it > 0 }
+                        val action = decideConventionalSingleTapStandby(remembered)
+                        val becameActive = engageConventionalFromStandby(
+                            action = action,
+                            captureReason = "ccs_single_tap_standby_res_plus",
+                        )
                         if (becameActive) {
-                            CcsRememberedSetpoint.captureFromVehicleSpeed("ccs_single_tap_standby")
+                            val speed = (CcsRememberedSetpoint.kmh.value ?: vehicleSpeedKmh()).coerceAtLeast(30)
+                            updateRememberedSetpoint(context, speed)
                         }
-                        val speed = vehicleSpeedKmh().coerceAtLeast(30)
-                        updateRememberedSetpoint(context, speed)
-                        conventionalCruiseStandby = false
                     } else {
                         DiagFileLog.i(TAG, "Single tap in Standby -> pulse MFS_SET_MINUS (214)")
                         pulse(MbCanKnownVehiclePropertyId.MFS_SET_MINUS)
@@ -931,17 +1038,21 @@ internal object LauncherCruisePresetController {
 
             when (state) {
                 AccCruiseState.Standby -> {
-                    logDiag("SwipeDown in Standby -> pulse MFS_SET_MINUS (214)")
                     if (isConventionalCruise()) {
-                        CcsRememberedSetpoint.markOurPulse()
+                        val becameActive = engageConventionalFromStandby(
+                            action = CcsStandbyEngageAction.SetMinusCaptureCurrent,
+                            captureReason = "swipe_down_standby",
+                        )
+                        if (becameActive) {
+                            val speed = (CcsRememberedSetpoint.kmh.value ?: vehicleSpeedKmh()).coerceAtLeast(30)
+                            updateRememberedSetpoint(context, speed)
+                        }
+                    } else {
+                        logDiag("SwipeDown in Standby -> pulse MFS_SET_MINUS (214)")
+                        pulse(MbCanKnownVehiclePropertyId.MFS_SET_MINUS)
+                        val speed = vehicleSpeedKmh().coerceAtLeast(30)
+                        updateRememberedSetpoint(context, speed)
                     }
-                    pulse(MbCanKnownVehiclePropertyId.MFS_SET_MINUS)
-                    if (isConventionalCruise()) {
-                        CcsRememberedSetpoint.captureFromVehicleSpeed("swipe_down_standby")
-                        conventionalCruiseStandby = false
-                    }
-                    val speed = vehicleSpeedKmh().coerceAtLeast(30)
-                    updateRememberedSetpoint(context, speed)
                 }
                 AccCruiseState.Active, AccCruiseState.Override -> {
                     logDiag("SwipeDown in Active/Override -> pulse MFS_SET_MINUS (214) (-1 km/h)")

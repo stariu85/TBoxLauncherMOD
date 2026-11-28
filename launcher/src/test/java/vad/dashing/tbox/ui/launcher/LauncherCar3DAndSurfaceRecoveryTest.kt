@@ -198,4 +198,165 @@ class LauncherCar3DAndSurfaceRecoveryTest {
         assertNull(LauncherCarSurfaceRecovery.coveredByFlow.value)
         assertEquals(1, LauncherCarSurfaceRecovery.epoch.value)
     }
+
+    @Test
+    fun clearFullscreenAppIfActive_clearsFullscreenAndHiddenFlagsAndPreservesPreviousApp() {
+        LauncherActiveAppTracker.clearAll()
+        try {
+            LauncherActiveAppTracker.onAppLaunched(
+                packageName = "com.example.fullscreen",
+                taskId = 42,
+                topActivityClass = "com.example.fullscreen.MainActivity",
+                isFullscreen = true,
+                launchMode = LauncherAppLaunchMode.FULLSCREEN,
+            )
+            assertTrue(LauncherActiveAppTracker.isFullscreen())
+            assertTrue(LauncherActiveAppTracker.isFullscreenFlow.value)
+            assertTrue(vad.dashing.tbox.LauncherWindowState.hiddenForExternalApp)
+
+            val cleared = LauncherActiveAppTracker.clearFullscreenAppIfActive(reason = "test_back_exit")
+            assertTrue(cleared)
+            assertFalse(LauncherActiveAppTracker.isFullscreen())
+            assertFalse(LauncherActiveAppTracker.isFullscreenFlow.value)
+            assertFalse(vad.dashing.tbox.LauncherWindowState.hiddenForExternalApp)
+            assertNull(LauncherActiveAppTracker.activeAppPackage())
+            assertEquals("com.example.fullscreen", LauncherActiveAppTracker.previousAppPackage())
+            assertFalse(
+                shouldPauseCar3dScene(
+                    topShadeOpen = false,
+                    isActiveAppFullscreen = LauncherActiveAppTracker.isFullscreenFlow.value,
+                    hiddenForExternalApp = vad.dashing.tbox.LauncherWindowState.hiddenForExternalApp,
+                    surfaceCovered = false,
+                    isAvmActive = false,
+                    carHidden = false,
+                    isPaintChangeRecent = false,
+                    isParkEngageRecent = false,
+                ),
+            )
+        } finally {
+            LauncherActiveAppTracker.clearAll()
+        }
+    }
+
+    @Test
+    fun clearFullscreenAppIfActive_ignoresEmbeddedAndFullWidthApps() {
+        LauncherActiveAppTracker.clearAll()
+        try {
+            LauncherActiveAppTracker.onAppLaunched(
+                packageName = "ru.yandex.yandexnavi",
+                taskId = 77,
+                isFullscreen = false,
+                launchMode = LauncherAppLaunchMode.EMBEDDED,
+            )
+            val cleared = LauncherActiveAppTracker.clearFullscreenAppIfActive(reason = "test_embedded")
+            assertFalse(cleared)
+            assertEquals("ru.yandex.yandexnavi", LauncherActiveAppTracker.activeAppPackage())
+            assertFalse(LauncherActiveAppTracker.isFullscreenFlow.value)
+            assertFalse(vad.dashing.tbox.LauncherWindowState.hiddenForExternalApp)
+        } finally {
+            LauncherActiveAppTracker.clearAll()
+        }
+    }
+
+    @Test
+    fun fullscreenReturnGuards_matchOnlyRealHomeReturnAndRespectOverlayHold() {
+        val ownPkg = "vad.dashing.tbox"
+        val homeCls = "vad.dashing.tbox.LauncherHomeActivity"
+
+        assertTrue(
+            shouldClearFullscreenOnHomeResume(
+                isTrackedFullscreen = true,
+                hiddenForExternalApp = true,
+                topTaskPackage = ownPkg,
+                ownPackage = ownPkg,
+                overlayHoldActive = false,
+            ),
+        )
+        assertFalse(
+            shouldClearFullscreenOnHomeResume(
+                isTrackedFullscreen = true,
+                hiddenForExternalApp = true,
+                topTaskPackage = "com.example.fullscreen",
+                ownPackage = ownPkg,
+                overlayHoldActive = false,
+            ),
+        )
+        assertFalse(
+            shouldClearFullscreenOnHomeResume(
+                isTrackedFullscreen = true,
+                hiddenForExternalApp = true,
+                topTaskPackage = ownPkg,
+                ownPackage = ownPkg,
+                overlayHoldActive = true,
+            ),
+        )
+
+        assertTrue(
+            shouldClearFullscreenOnWindowFocus(
+                hasFocus = true,
+                isTrackedFullscreen = true,
+                hiddenForExternalApp = false,
+                overlayHoldActive = false,
+            ),
+        )
+        assertFalse(
+            shouldClearFullscreenOnWindowFocus(
+                hasFocus = true,
+                isTrackedFullscreen = true,
+                hiddenForExternalApp = true,
+                overlayHoldActive = true,
+            ),
+        )
+        assertFalse(
+            shouldClearFullscreenOnWindowFocus(
+                hasFocus = false,
+                isTrackedFullscreen = true,
+                hiddenForExternalApp = true,
+                overlayHoldActive = false,
+            ),
+        )
+
+        assertTrue(
+            shouldClearFullscreenOnAccessibilityWindow(
+                windowPackage = ownPkg,
+                windowClassName = homeCls,
+                ownPackage = ownPkg,
+                homeActivityClassName = homeCls,
+                isTrackedFullscreen = true,
+                hiddenForExternalApp = true,
+                overlayHoldActive = false,
+            ),
+        )
+        assertFalse(
+            shouldClearFullscreenOnAccessibilityWindow(
+                windowPackage = ownPkg,
+                windowClassName = "android.widget.FrameLayout",
+                ownPackage = ownPkg,
+                homeActivityClassName = homeCls,
+                isTrackedFullscreen = true,
+                hiddenForExternalApp = true,
+                overlayHoldActive = false,
+            ),
+        )
+        assertFalse(
+            shouldClearFullscreenOnAccessibilityWindow(
+                windowPackage = ownPkg,
+                windowClassName = homeCls,
+                ownPackage = ownPkg,
+                homeActivityClassName = homeCls,
+                isTrackedFullscreen = true,
+                hiddenForExternalApp = true,
+                overlayHoldActive = true,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveCar3dNeverStartedStallTimeoutMs_usesFasterTimeoutAfterModelReady() {
+        val initialTimeoutMs = resolveCar3dNeverStartedStallTimeoutMs(modelReady = false)
+        val resumeTimeoutMs = resolveCar3dNeverStartedStallTimeoutMs(modelReady = true)
+        assertEquals(CAR_3D_INITIAL_START_STALL_TIMEOUT_MS, initialTimeoutMs)
+        assertEquals(CAR_3D_RESUME_STALL_TIMEOUT_MS, resumeTimeoutMs)
+        assertTrue(resumeTimeoutMs < initialTimeoutMs)
+    }
 }

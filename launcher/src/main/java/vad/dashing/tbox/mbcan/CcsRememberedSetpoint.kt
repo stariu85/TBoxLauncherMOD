@@ -146,7 +146,7 @@ object CcsRememberedSetpoint {
         }
     }
 
-    fun normalizeTargetKmh(value: Int): Int = value.coerceIn(30, 150)
+    fun normalizeTargetKmh(value: Int): Int = value.coerceIn(30, 160)
 
     /** Mark that we just sent an MFS pulse so stalk inference yields to controller updates. */
     fun markOurPulse(windowMs: Long = OUR_PULSE_WINDOW_MS) {

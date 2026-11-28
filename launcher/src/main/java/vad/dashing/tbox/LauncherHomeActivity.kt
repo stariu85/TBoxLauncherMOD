@@ -217,6 +217,20 @@ class LauncherHomeActivity : ComponentActivity() {
         vad.dashing.tbox.DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onResume")
         if (firstDrawComplete) {
             LauncherAccessibilityHelper.ensureNavBackServiceEnabled(this)
+            if (vad.dashing.tbox.ui.launcher.shouldClearFullscreenOnHomeResume(
+                    isTrackedFullscreen = vad.dashing.tbox.ui.launcher.LauncherActiveAppTracker.isFullscreen(),
+                    hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
+                    topTaskPackage = getTopTaskPackage(this),
+                    ownPackage = packageName,
+                    overlayHoldActive = LauncherOverlayElevator.overlayHoldActive,
+                )
+            ) {
+                vad.dashing.tbox.ui.launcher.LauncherActiveAppTracker.clearFullscreenAppIfActive(
+                    context = this,
+                    reason = "home_on_resume",
+                )
+                LauncherForegroundHandoff.restoreLauncherWindow()
+            }
             val foreign = findForeignAppTask(this)
             val inAppView = foreign != null && !LauncherRightPanelOverlayWindow.isShowing()
             if (inAppView) {
@@ -273,9 +287,24 @@ class LauncherHomeActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         LauncherHomeActivityHolder.isWindowFocused = hasFocus
-        if (hasFocus && !wasWindowFocused && firstDrawComplete) {
-            vad.dashing.tbox.ui.launcher.LauncherCar3DModelTrigger.notifyWindowReturned()
-            vad.dashing.tbox.camd.CamdCameraRepository.refreshStatus(this, fetchPresets = true, forceLog = false)
+        if (hasFocus && firstDrawComplete) {
+            if (vad.dashing.tbox.ui.launcher.shouldClearFullscreenOnWindowFocus(
+                    hasFocus = true,
+                    isTrackedFullscreen = vad.dashing.tbox.ui.launcher.LauncherActiveAppTracker.isFullscreen(),
+                    hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
+                    overlayHoldActive = LauncherOverlayElevator.overlayHoldActive,
+                )
+            ) {
+                vad.dashing.tbox.ui.launcher.LauncherActiveAppTracker.clearFullscreenAppIfActive(
+                    context = this,
+                    reason = "home_window_focus",
+                )
+                LauncherForegroundHandoff.restoreLauncherWindow()
+            }
+            if (!wasWindowFocused) {
+                vad.dashing.tbox.ui.launcher.LauncherCar3DModelTrigger.notifyWindowReturned()
+                vad.dashing.tbox.camd.CamdCameraRepository.refreshStatus(this, fetchPresets = true, forceLog = false)
+            }
         }
         wasWindowFocused = hasFocus
         if (DclLogRecorder.isLoggingActive()) {
@@ -343,6 +372,14 @@ class LauncherHomeActivity : ComponentActivity() {
             LauncherHomeActivityHolder.instance = null
         }
         super.onDestroy()
+    }
+
+    private fun getTopTaskPackage(context: Context): String? {
+        return runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return null
+            @Suppress("DEPRECATION")
+            am.getRunningTasks(1)?.firstOrNull()?.topActivity?.packageName
+        }.getOrNull()
     }
 
     private fun getTopTasksInfo(context: Context): String {

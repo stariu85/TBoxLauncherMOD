@@ -100,4 +100,80 @@ class LauncherCruisePresetControllerTest {
         )
         assertEquals(CcsCatchUpDecision.CatchUp(actualKmh = 83, errorKmh = -3), round2Progress)
     }
+
+    @Test
+    fun decideConventionalSingleTapStandby_firstEngageCapturesCurrent_resumeKeepsRemembered() {
+        assertEquals(
+            CcsStandbyEngageAction.ResPlusCaptureCurrent,
+            decideConventionalSingleTapStandby(rememberedSetpointKmh = null),
+        )
+        assertEquals(
+            CcsStandbyEngageAction.ResPlusCaptureCurrent,
+            decideConventionalSingleTapStandby(rememberedSetpointKmh = 0),
+        )
+        assertEquals(
+            CcsStandbyEngageAction.ResPlusResumeRemembered,
+            decideConventionalSingleTapStandby(rememberedSetpointKmh = 100),
+        )
+    }
+
+    @Test
+    fun decideConventionalPresetStandby_firstEngageAlwaysUsesResPlus() {
+        assertEquals(
+            CcsStandbyEngageAction.ResPlusCaptureCurrent,
+            decideConventionalPresetStandby(
+                targetKmh = 110,
+                rememberedSetpointKmh = null,
+                liveSpeedKmh = 75,
+            ),
+        )
+        assertEquals(
+            CcsStandbyEngageAction.ResPlusCaptureCurrent,
+            decideConventionalPresetStandby(
+                targetKmh = 80,
+                rememberedSetpointKmh = null,
+                liveSpeedKmh = 120,
+            ),
+        )
+    }
+
+    @Test
+    fun decideConventionalPresetStandby_choosesCloserStartingPointAfterBrake() {
+        // Remembered 110 is closer to target 110 than live 70 -> resume via RES+
+        assertEquals(
+            CcsStandbyEngageAction.ResPlusResumeRemembered,
+            decideConventionalPresetStandby(
+                targetKmh = 110,
+                rememberedSetpointKmh = 110,
+                liveSpeedKmh = 70,
+            ),
+        )
+        // Remembered 100 is closer to target 110 (delta 10) than live 60 (delta 50) -> resume via RES+
+        assertEquals(
+            CcsStandbyEngageAction.ResPlusResumeRemembered,
+            decideConventionalPresetStandby(
+                targetKmh = 110,
+                rememberedSetpointKmh = 100,
+                liveSpeedKmh = 60,
+            ),
+        )
+        // Live 70 is closer to target 80 (delta 10) than remembered 110 (delta 30) -> set current via SET-
+        assertEquals(
+            CcsStandbyEngageAction.SetMinusCaptureCurrent,
+            decideConventionalPresetStandby(
+                targetKmh = 80,
+                rememberedSetpointKmh = 110,
+                liveSpeedKmh = 70,
+            ),
+        )
+        // Equal distance (delta 20 vs 20) -> prefer SET- to lock exact live speed
+        assertEquals(
+            CcsStandbyEngageAction.SetMinusCaptureCurrent,
+            decideConventionalPresetStandby(
+                targetKmh = 80,
+                rememberedSetpointKmh = 100,
+                liveSpeedKmh = 60,
+            ),
+        )
+    }
 }

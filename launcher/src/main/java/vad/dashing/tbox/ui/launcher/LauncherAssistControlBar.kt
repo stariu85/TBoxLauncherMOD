@@ -931,15 +931,21 @@ fun LauncherAccPresetsBar(
         }
         list
     }
+    val cruiseTypeRevision by LauncherAppConfigStore.cruiseTypeRevisionFlow
+        .collectAsStateWithLifecycle()
+    val isConventional = remember(context, cruiseTypeRevision) {
+        LauncherAppConfigStore.isConventionalCruise(context)
+    }
+    val ccsSetpoint by vad.dashing.tbox.mbcan.CcsRememberedSetpoint.kmh.collectAsStateWithLifecycle()
     val lastSpeed = remember(context, presetsRevision, tboxCruise) {
         LauncherAppConfigStore.lastCruiseSpeedKmh(context)
     }
     val adjustingTargetSpeed by LauncherCruisePresetController.adjustingTargetSpeed.collectAsStateWithLifecycle()
 
-    val activeSpeed = if (LauncherDevVehicleState.simulateEnabled) {
-        lastSpeed
-    } else {
-        adas.accSetSpeedKmh ?: tboxCruise?.toInt()?.takeIf { it > 0 } ?: lastSpeed
+    val activeSpeed = when {
+        LauncherDevVehicleState.simulateEnabled -> lastSpeed
+        isConventional -> ccsSetpoint?.takeIf { it > 0 } ?: tboxCruise?.toInt()?.takeIf { it > 0 }
+        else -> adas.accSetSpeedKmh ?: tboxCruise?.toInt()?.takeIf { it > 0 } ?: lastSpeed
     }
 
     var pendingTargetSpeed by remember { mutableStateOf<Int?>(null) }

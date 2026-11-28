@@ -85,6 +85,32 @@ class LauncherNavAccessibilityService : AccessibilityService() {
             val ownPackage = applicationContext.packageName
             val previousPkg = lastWindowPackage
             lastWindowPackage = pkg
+            val className = event.className?.toString()
+            if (shouldClearFullscreenOnAccessibilityWindow(
+                    windowPackage = pkg,
+                    windowClassName = className,
+                    ownPackage = ownPackage,
+                    homeActivityClassName = vad.dashing.tbox.LauncherHomeActivity::class.java.name,
+                    isTrackedFullscreen = LauncherActiveAppTracker.isFullscreen(),
+                    hiddenForExternalApp = vad.dashing.tbox.LauncherWindowState.hiddenForExternalApp,
+                    overlayHoldActive = LauncherOverlayElevator.overlayHoldActive,
+                )
+            ) {
+                runCatching {
+                    val cleared = LauncherActiveAppTracker.clearFullscreenAppIfActive(
+                        context = applicationContext,
+                        reason = "a11y_home_window",
+                    )
+                    if (cleared) {
+                        vad.dashing.tbox.LauncherForegroundHandoff.restoreLauncherWindow()
+                        vad.dashing.tbox.LauncherHomeActivityHolder.instance?.let { home ->
+                            if (!home.isFinishing && !home.isDestroyed) {
+                                home.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                            }
+                        }
+                    }
+                }
+            }
             if (pkg == ownPackage && previousPkg != null && previousPkg != ownPackage) {
                 runCatching { LauncherCar3DModelTrigger.notifyWindowReturned() }
             }

@@ -197,7 +197,12 @@ internal const val CAR_3D_TRANSITION_TICK_DIVISOR = 1 // 30 FPS (2 VSYNC ticks a
 internal const val CAR_3D_WAKEUP_TICK_DIVISOR = 2 // 15 FPS (4 VSYNC ticks at 60 Hz, synced with PDC)
 internal const val CAR_3D_STATIC_TICK_DIVISOR = 30 // ~1 FPS steady-state idle rendering when visible
 internal const val CAR_3D_FRAME_STALL_TIMEOUT_NS = 5_000_000_000L // 5s stall guard (5 missed 1-FPS ticks)
+internal const val CAR_3D_INITIAL_START_STALL_TIMEOUT_MS = 10_000L // cold start allowance before first frame
+internal const val CAR_3D_RESUME_STALL_TIMEOUT_MS = 3_000L // fast recovery after returning from fullscreen/pause
 private const val DYNAMIC_GRACE_PERIOD_NS = 2_000_000_000L // 2 seconds grace period
+
+internal fun resolveCar3dNeverStartedStallTimeoutMs(modelReady: Boolean): Long =
+    if (modelReady) CAR_3D_RESUME_STALL_TIMEOUT_MS else CAR_3D_INITIAL_START_STALL_TIMEOUT_MS
 
 internal fun resolveCar3dTickDivisor(
     isCameraSwitching: Boolean,
@@ -804,7 +809,8 @@ private fun LauncherCarFilamentContent(
                 if (LauncherCarSurfaceRecovery.isCovered()) continue
                 val last = frameState.lastFrameNs
                 if (last == 0L) {
-                    if (SystemClock.elapsedRealtime() - frameState.lastResumedElapsedMs > 10_000L) {
+                    val neverStartedTimeoutMs = resolveCar3dNeverStartedStallTimeoutMs(modelReady)
+                    if (SystemClock.elapsedRealtime() - frameState.lastResumedElapsedMs > neverStartedTimeoutMs) {
                         LauncherCarSurfaceRecovery.onFramesStalled(neverStarted = true)
                     }
                 } else if (System.nanoTime() - last > CAR_3D_FRAME_STALL_TIMEOUT_NS) {
