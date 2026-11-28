@@ -9,11 +9,42 @@ import org.junit.Test
 class Api28RenderNodeCompatTest {
 
     @Test
-    fun shouldApplyRenderNodeExemption_onlyMatchesApi28() {
-        assertFalse(Api28RenderNodeCompat.shouldApplyRenderNodeExemption(Build.VERSION_CODES.O_MR1))
-        assertTrue(Api28RenderNodeCompat.shouldApplyRenderNodeExemption(Build.VERSION_CODES.P))
-        assertFalse(Api28RenderNodeCompat.shouldApplyRenderNodeExemption(Build.VERSION_CODES.Q))
-        assertFalse(Api28RenderNodeCompat.shouldApplyRenderNodeExemption(34))
+    fun shouldApplyRenderNodeExemption_onlyMatchesApi28WhenEnabled() {
+        assertFalse(
+            Api28RenderNodeCompat.shouldApplyRenderNodeExemption(
+                sdkInt = Build.VERSION_CODES.O_MR1,
+                enabledByUser = true,
+            ),
+        )
+        assertTrue(
+            Api28RenderNodeCompat.shouldApplyRenderNodeExemption(
+                sdkInt = Build.VERSION_CODES.P,
+                enabledByUser = true,
+            ),
+        )
+        assertFalse(
+            Api28RenderNodeCompat.shouldApplyRenderNodeExemption(
+                sdkInt = Build.VERSION_CODES.Q,
+                enabledByUser = true,
+            ),
+        )
+        assertFalse(
+            Api28RenderNodeCompat.shouldApplyRenderNodeExemption(
+                sdkInt = 34,
+                enabledByUser = true,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldApplyRenderNodeExemption_disabledByDefault() {
+        assertFalse(Api28RenderNodeCompat.shouldApplyRenderNodeExemption(Build.VERSION_CODES.P))
+        assertFalse(
+            Api28RenderNodeCompat.shouldApplyRenderNodeExemption(
+                sdkInt = Build.VERSION_CODES.P,
+                enabledByUser = false,
+            ),
+        )
     }
 
     @Test

@@ -40,8 +40,14 @@ internal object Api28RenderNodeCompat {
 
     private val installed = AtomicBoolean(false)
 
-    internal fun shouldApplyRenderNodeExemption(sdkInt: Int): Boolean =
-        sdkInt == Build.VERSION_CODES.P
+    internal fun shouldApplyRenderNodeExemption(
+        sdkInt: Int,
+        enabledByUser: Boolean = false,
+    ): Boolean = enabledByUser && sdkInt == Build.VERSION_CODES.P
+
+    private fun isEnabledByConfig(context: Context): Boolean = runCatching {
+        LauncherAppConfigStore.experimentalEnableApi28RenderNodeCompat(context)
+    }.getOrDefault(false)
 
     internal fun mergeExemptionPrefixes(
         existingRaw: String?,
@@ -62,8 +68,16 @@ internal object Api28RenderNodeCompat {
         return merged.toTypedArray()
     }
 
-    fun installIfNeeded(context: Context, sdkInt: Int = Build.VERSION.SDK_INT): Boolean {
-        if (!shouldApplyRenderNodeExemption(sdkInt)) return false
+    fun installIfNeeded(
+        context: Context,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        enabledByUser: Boolean = isEnabledByConfig(context),
+    ): Boolean {
+        if (sdkInt == Build.VERSION_CODES.P && !enabledByUser) {
+            Log.i(TAG, "Skipped API 28 RenderNode hidden-API exemption (disabled in settings)")
+            return false
+        }
+        if (!shouldApplyRenderNodeExemption(sdkInt, enabledByUser)) return false
         if (!installed.compareAndSet(false, true)) return true
 
         val existingRaw = runCatching {

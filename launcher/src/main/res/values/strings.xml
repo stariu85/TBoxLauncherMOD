@@ -757,6 +757,8 @@
     <string name="launcher_vs_exp_pin_service_bg_threads_desc">Переносить служебные потоки лаунчера (логи, T-Box пакеты, VHAL, shell/screencap, освобождение обоев) на малые ядра 0–5</string>
     <string name="launcher_vs_exp_pin_light_pollers_title">Лёгкие фоновые поллеры на CPU 0–5</string>
     <string name="launcher_vs_exp_pin_light_pollers_desc">Переносить лёгкие фоновые опросы (тема по солнцу, авто-погода, громкость, Wi-Fi AP, история, трекеры окон, CAMD/TBM, палитра обложек) на малые ядра 0–5</string>
+    <string name="launcher_vs_exp_enable_api28_render_node_compat_title">Включить Api28RenderNodeCompat</string>
+    <string name="launcher_vs_exp_enable_api28_render_node_compat_desc">Разблокировать нативный android.view.RenderNode (GraphicsLayerV23) для Jetpack Compose на Android 9 (API 28) вместо GraphicsViewLayer — снижает нагрузку на CPU/GPU и убирает лишние кадры. Изменение вступает в силу после перезапуска лаунчера</string>
     <string name="launcher_vs_exp_welcome_lamp">Подсветка встречи / прощания</string>
     <string name="launcher_vs_exp_breathing_unlock">Дыхание при отпирании</string>
     <string name="launcher_vs_exp_breathing_lock">Дыхание при запирании</string>

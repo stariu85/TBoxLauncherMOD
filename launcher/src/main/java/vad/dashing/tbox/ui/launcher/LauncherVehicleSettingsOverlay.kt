@@ -1011,6 +1011,8 @@ internal fun LauncherVehicleSettingsContent(
             Spacer(modifier = Modifier.height(8.dp))
             LauncherExpCpuAffinitySettings()
             Spacer(modifier = Modifier.height(8.dp))
+            LauncherExpRenderNodeCompatSettings()
+            Spacer(modifier = Modifier.height(8.dp))
             ExperimentalAdasSliders()
             Spacer(modifier = Modifier.height(8.dp))
             LauncherSettingsToggleRow(

@@ -692,6 +692,7 @@ object LauncherBackupManager {
                 "disable_media_card_cover_color", "exp_pin_3d_render_cpu45", "exp_pin_can_bus_cpu45",
                 "exp_pin_render_thread_always_cpu05", "exp_pin_render_thread_smart_cpu05",
                 "exp_pin_service_bg_threads_cpu05", "exp_pin_light_pollers_cpu05",
+                "exp_enable_api28_render_node_compat",
                 "exp_cpu_affinity_reset_from_084_v1",
                 "nav_bg_minimap_hide_on_acc",
                 "floating_home_visible", "camera_animation_enabled", "trunk_long_press_enabled",

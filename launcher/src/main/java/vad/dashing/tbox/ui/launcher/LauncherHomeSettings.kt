@@ -448,6 +448,32 @@ internal fun LauncherExpCpuAffinitySettings() {
 }
 
 @Composable
+internal fun LauncherExpRenderNodeCompatSettings() {
+    val context = LocalContext.current
+    val enableRevision by LauncherAppConfigStore.experimentalEnableApi28RenderNodeCompatRevisionFlow
+        .collectAsStateWithLifecycle()
+    val enableApi28RenderNodeCompat = remember(context, enableRevision) {
+        LauncherAppConfigStore.experimentalEnableApi28RenderNodeCompat(context)
+    }
+
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_vs_exp_enable_api28_render_node_compat_title),
+        active = enableApi28RenderNodeCompat,
+        onClick = {
+            LauncherAppConfigStore.setExperimentalEnableApi28RenderNodeCompat(
+                context,
+                !enableApi28RenderNodeCompat,
+            )
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_enable_api28_render_node_compat_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+}
+
+@Composable
 internal fun LauncherHomeSettingsContent() {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()

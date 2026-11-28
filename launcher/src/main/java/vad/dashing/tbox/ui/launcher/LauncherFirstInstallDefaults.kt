@@ -203,6 +203,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("exp_pin_render_thread_smart_cpu05", false)
         putIfMissing("exp_pin_service_bg_threads_cpu05", false)
         putIfMissing("exp_pin_light_pollers_cpu05", false)
+        putIfMissing("exp_enable_api28_render_node_compat", false)
         putIfMissing("dock_icon_scale", 1.0f)
         putIfMissing("top_bar_cellular_network_type_visible", true)
         putIfMissing("top_bar_time_signal_border_enabled", true)

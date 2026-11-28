@@ -36,6 +36,7 @@ private const val KEY_EXPERIMENTAL_PIN_RENDER_THREAD_ALWAYS_CPU05 = "exp_pin_ren
 private const val KEY_EXPERIMENTAL_PIN_RENDER_THREAD_SMART_CPU05 = "exp_pin_render_thread_smart_cpu05"
 private const val KEY_EXPERIMENTAL_PIN_SERVICE_BG_THREADS_CPU05 = "exp_pin_service_bg_threads_cpu05"
 private const val KEY_EXPERIMENTAL_PIN_LIGHT_POLLERS_CPU05 = "exp_pin_light_pollers_cpu05"
+private const val KEY_EXPERIMENTAL_ENABLE_API28_RENDER_NODE_COMPAT = "exp_enable_api28_render_node_compat"
 private const val KEY_USE_NEW_SETTINGS_VIEW = "use_new_settings_view"
 private const val KEY_BOOT_LOG_ENABLED = "boot_log_enabled"
 private const val KEY_SEAT_MIRROR_LAUNCH_MODE = "seat_mirror_launch_mode"
@@ -620,6 +621,9 @@ internal object LauncherAppConfigStore {
     internal val experimentalPinServiceBgThreadsCpu05RevisionFlow: StateFlow<Int> = experimentalPinServiceBgThreadsCpu05Revision
     private val experimentalPinLightPollersCpu05Revision = registeredRevisionFlow()
     internal val experimentalPinLightPollersCpu05RevisionFlow: StateFlow<Int> = experimentalPinLightPollersCpu05Revision
+    private val experimentalEnableApi28RenderNodeCompatRevision = registeredRevisionFlow()
+    internal val experimentalEnableApi28RenderNodeCompatRevisionFlow: StateFlow<Int> =
+        experimentalEnableApi28RenderNodeCompatRevision
     private val useNewSettingsViewRevision = registeredRevisionFlow()
     internal val useNewSettingsViewRevisionFlow: StateFlow<Int> = useNewSettingsViewRevision
     private val bootLogRevision = registeredRevisionFlow()
@@ -1198,6 +1202,14 @@ internal object LauncherAppConfigStore {
     fun setExperimentalPinLightPollersCpu05(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_PIN_LIGHT_POLLERS_CPU05, enabled).apply()
         experimentalPinLightPollersCpu05Revision.value++
+    }
+
+    fun experimentalEnableApi28RenderNodeCompat(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_ENABLE_API28_RENDER_NODE_COMPAT, false)
+
+    fun setExperimentalEnableApi28RenderNodeCompat(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_ENABLE_API28_RENDER_NODE_COMPAT, enabled).apply()
+        experimentalEnableApi28RenderNodeCompatRevision.value++
     }
 
     fun experimentalPlayerLaunchMode(context: Context): ExperimentalPlayerLaunchMode =
