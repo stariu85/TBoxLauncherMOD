@@ -117,7 +117,7 @@ internal object LauncherCruisePresetController {
     private const val CCS_ENGAGE_TIMEOUT_MS = 4000L
     private const val CCS_STATE_POLL_MS = 50L
     private const val CCS_POST_ENABLE_DELAY_MS = 200L
-    private const val CCS_POST_ENGAGE_DELAY_MS = 200L
+    private const val CCS_POST_ENGAGE_DELAY_MS = 1_000L
     private const val CCS_VERIFY_POLL_MS = 250L
     private const val CCS_VERIFY_STABLE_BAND_KMH = 1.0f
     private const val CCS_VERIFY_STABLE_DURATION_MS = 3_000L
@@ -543,7 +543,10 @@ internal object LauncherCruisePresetController {
                             if (!CcsRememberedSetpoint.hasSetpoint()) {
                                 CcsRememberedSetpoint.captureFromVehicleSpeed("ccs_preset_immediate_active")
                             }
-                            delay(CCS_POST_ENGAGE_DELAY_MS)
+                            if ((currentSetSpeedKmh() ?: vehicleSpeedKmh().coerceAtLeast(30)) != target) {
+                                CcsRememberedSetpoint.markOurPulse(CCS_PULSE_WINDOW_EXTENSION_MS)
+                                delay(CCS_POST_ENGAGE_DELAY_MS)
+                            }
                         }
                     } else {
                         val waitStart = SystemClock.uptimeMillis()
@@ -576,7 +579,8 @@ internal object LauncherCruisePresetController {
                                 CcsStandbyEngageAction.ResPlusResumeRemembered -> "ccs_preset_res_plus_resume"
                             },
                         )
-                        if (becameActive) {
+                        if (becameActive && (currentSetSpeedKmh() ?: vehicleSpeedKmh().coerceAtLeast(30)) != target) {
+                            CcsRememberedSetpoint.markOurPulse(CCS_PULSE_WINDOW_EXTENSION_MS)
                             delay(CCS_POST_ENGAGE_DELAY_MS)
                         }
                     } else {
