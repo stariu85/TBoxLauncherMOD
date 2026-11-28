@@ -129,7 +129,6 @@ import vad.dashing.tbox.ui.sendToggleHdc
 import vad.dashing.tbox.ui.sendToggleMirrorFold
 import vad.dashing.tbox.ui.sendToggleParkingRadar
 import vad.dashing.tbox.ui.sendToggleRearFogLight
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -2384,14 +2383,17 @@ private fun readBluetoothConnected(context: Context): Boolean {
 @Composable
 private fun rememberCpuUsagePercentage(): Int {
     var cpuUsage by remember { mutableIntStateOf(0) }
-    val tracker = remember { CpuUsageTracker() }
-    LaunchedEffect(Unit) {
+    val sampler = remember { LauncherCpuUsageSampler() }
+    LaunchedEffect(sampler) {
+        var primed = false
         while (isActive) {
             val usage = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                tracker.readCpuUsage()
+                sampler.sample()
             }
-            cpuUsage = usage
-            delay(2500L)
+            if (usage != null) cpuUsage = usage
+            // First call only stores a baseline: take the first real reading quickly.
+            delay(if (usage == null && !primed) 500L else 2500L)
+            primed = true
         }
     }
     return cpuUsage
@@ -2411,63 +2413,6 @@ private fun rememberRamUsagePercentage(): Int {
         }
     }
     return ramUsage
-}
-
-private class CpuUsageTracker {
-    private var lastTotalTime = 0L
-    private var lastIdleTime = 0L
-
-    fun readCpuUsage(): Int {
-        return runCatching {
-            val statFile = File("/proc/stat")
-            if (statFile.canRead()) {
-                val line = statFile.useLines { lines ->
-                    lines.firstOrNull { it.startsWith("cpu ") }
-                }
-                if (line != null) {
-                    val toks = line.trim().split("\\s+".toRegex())
-                    if (toks.size >= 5) {
-                        val user = toks[1].toLongOrNull() ?: 0L
-                        val nice = toks[2].toLongOrNull() ?: 0L
-                        val system = toks[3].toLongOrNull() ?: 0L
-                        val idle = toks[4].toLongOrNull() ?: 0L
-                        val iowait = toks.getOrNull(5)?.toLongOrNull() ?: 0L
-                        val irq = toks.getOrNull(6)?.toLongOrNull() ?: 0L
-                        val softirq = toks.getOrNull(7)?.toLongOrNull() ?: 0L
-                        val steal = toks.getOrNull(8)?.toLongOrNull() ?: 0L
-
-                        val total = user + nice + system + idle + iowait + irq + softirq + steal
-                        val idleTime = idle + iowait
-
-                        val totalDiff = total - lastTotalTime
-                        val idleDiff = idleTime - lastIdleTime
-
-                        lastTotalTime = total
-                        lastIdleTime = idleTime
-
-                        if (totalDiff > 0) {
-                            val usage = ((totalDiff - idleDiff).toDouble() / totalDiff.toDouble() * 100.0).toInt()
-                            return usage.coerceIn(0, 100)
-                        }
-                    }
-                }
-            }
-            readLoadAvgCpuUsage()
-        }.getOrDefault(0)
-    }
-
-    private fun readLoadAvgCpuUsage(): Int {
-        return runCatching {
-            val loadFile = File("/proc/loadavg")
-            if (loadFile.canRead()) {
-                val text = loadFile.readText().trim()
-                val toks = text.split("\\s+".toRegex())
-                val load = toks.firstOrNull()?.toFloatOrNull() ?: return 0
-                val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-                ((load / cores) * 100f).toInt().coerceIn(0, 100)
-            } else 0
-        }.getOrDefault(0)
-    }
 }
 
 private fun readRamUsagePercentage(context: Context): Int {

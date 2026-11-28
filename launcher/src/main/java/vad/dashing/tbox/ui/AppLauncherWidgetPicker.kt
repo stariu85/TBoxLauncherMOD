@@ -11,9 +11,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import vad.dashing.tbox.LauncherAppIconPaths
-import vad.dashing.tbox.LauncherHomeActivity
-import vad.dashing.tbox.MainActivity
-import vad.dashing.tbox.R
 import vad.dashing.tbox.SettingsViewModel
 import vad.dashing.tbox.ui.launcher.LauncherAppListVersion
 import kotlinx.coroutines.CoroutineScope
@@ -123,44 +120,8 @@ private fun loadLaunchableAppEntries(
             },
         )
     }
-    return ensureOwnMonitorEntry(appContext, iconSizePx, lookup, base)
-}
-
-private fun ensureOwnMonitorEntry(
-    appContext: Context,
-    iconSizePx: Int,
-    lookup: LauncherAppIconPaths.Lookup,
-    entries: List<LaunchableAppEntry>,
-): List<LaunchableAppEntry> {
-    val pkg = appContext.packageName
-    val monitorClass = MainActivity::class.java.name
-    val homeClass = LauncherHomeActivity::class.java.name
-    val monitorLabel = appContext.getString(R.string.launcher_standalone_about_title)
-    val withoutHome = entries.filterNot {
-        it.packageName == pkg && it.activityName == homeClass
-    }
-    val existing = withoutHome.firstOrNull {
-        it.packageName == pkg && (it.activityName == null || it.activityName == monitorClass)
-    }
-    if (existing != null) {
-        return withoutHome.map { entry ->
-            if (entry.packageName == pkg &&
-                (entry.activityName == null || entry.activityName == monitorClass)
-            ) {
-                entry.copy(label = monitorLabel, activityName = monitorClass)
-            } else {
-                entry
-            }
-        }.sortedBy { it.label.lowercase() }
-    }
-    val icon = decodeLauncherAppCustomIconIfPresent(appContext, pkg, iconSizePx, lookup)
-        ?: LauncherAppIconLoader.fromPackage(appContext, pkg, iconSizePx)
-    return (withoutHome + LaunchableAppEntry(
-        packageName = pkg,
-        label = monitorLabel,
-        icon = icon,
-        activityName = monitorClass,
-    )).sortedBy { it.label.lowercase() }
+    val ownPkg = appContext.packageName
+    return base.filterNot { it.packageName == ownPkg }
 }
 
 private fun dedupePrimaryActivities(

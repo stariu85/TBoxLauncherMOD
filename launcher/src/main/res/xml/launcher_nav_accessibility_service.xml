@@ -3,5 +3,4 @@
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:canPerformGestures="true"
-    android:description="@string/launcher_nav_accessibility_desc"
-    android:settingsActivity="vad.dashing.tbox.MainActivity" />
+    android:description="@string/launcher_nav_accessibility_desc" />

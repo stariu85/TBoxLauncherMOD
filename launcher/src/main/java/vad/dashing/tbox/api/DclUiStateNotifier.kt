@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import vad.dashing.tbox.MainActivity
 import vad.dashing.tbox.ui.launcher.LauncherActiveAppTracker
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.LauncherAppLaunchMode
@@ -100,34 +99,32 @@ object DclUiStateNotifier {
         val isVehicleSettingsOpen = LauncherVehicleSettingsUiState.open || LauncherVehicleSettingsOverlayWindow.isShowing()
         val isTopShadeOpen = LauncherTopShadeWindow.isShowing()
         val isRightPanelOpen = LauncherRightPanelOverlayWindow.isShowing()
-        val isMainActivityOpen = MainActivity.isOpen()
-        val isOverlayOpen = isVehicleSettingsOpen || isTopShadeOpen || isRightPanelOpen || isMainActivityOpen
+        val isOverlayOpen = isVehicleSettingsOpen || isTopShadeOpen || isRightPanelOpen
 
         val screenMode = when {
             isFullscreenApp -> "fullscreen"
             isFullWidthApp -> "full_width"
-            isVehicleSettingsOpen || isMainActivityOpen -> if (hasActiveApp) "single" else "home"
+            isVehicleSettingsOpen -> if (hasActiveApp) "single" else "home"
             !hasActiveApp -> "home"
             else -> "single"
         }
 
         val isAdasVisibleOnScreen = when {
             isFullscreenApp || isFullWidthApp -> false
-            isVehicleSettingsOpen || isMainActivityOpen -> false
+            isVehicleSettingsOpen -> false
             appCtx != null -> LauncherAppConfigStore.adasPanelVisible(appCtx)
             else -> true
         }
 
         val isTopBarVisibleOnScreen = when {
             isFullscreenApp -> false
-            isVehicleSettingsOpen || isMainActivityOpen -> false
+            isVehicleSettingsOpen -> false
             else -> true
         }
 
         val isBottomBarVisibleOnScreen = when {
             isFullscreenApp -> false
             isVehicleSettingsOpen -> true // Bottom bar is rendered in vehicle settings overlay
-            isMainActivityOpen -> false
             else -> true
         }
 

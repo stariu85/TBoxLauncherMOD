@@ -6,7 +6,6 @@ import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.DiagFileLog
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherVehicleSettingsActivity
-import vad.dashing.tbox.MainActivity
 
 /**
  * Unified logger for navigation actions (Home, Back, Prev App, Close Apps) and
@@ -109,16 +108,12 @@ object LauncherNavLogger {
             val vehicleSettings = LauncherVehicleSettingsUiState.open ||
                 LauncherVehicleSettingsOverlayWindow.isShowing() ||
                 LauncherVehicleSettingsActivity.isOpen()
-            val mainActivity = MainActivity.isOpen()
-            val about = LauncherAboutOverlayWindow.isShowing()
             val drawer = LauncherAppDrawerWindow.isShowing()
             val picker = LauncherAppPickerOverlayWindow.isShowing()
             val rightPanel = LauncherRightPanelOverlayWindow.isShowing()
 
             val openOverlays = mutableListOf<String>()
             if (vehicleSettings) openOverlays += "VehicleSettings"
-            if (mainActivity) openOverlays += "MainActivity"
-            if (about) openOverlays += "AboutOverlay"
             if (drawer) openOverlays += "AppDrawer"
             if (picker) openOverlays += "AppPicker"
             if (rightPanel) openOverlays += "RightPanelOverlay"

@@ -946,7 +946,10 @@ internal fun LauncherNavBgMinimapOverlay(
     val isYandexOpen by YandexNavWindowTracker.isWindowOpen.collectAsStateWithLifecycle()
     val isFullscreen by LauncherActiveAppTracker.isFullscreenFlow.collectAsStateWithLifecycle()
     val isHiddenForExternalApp by LauncherWindowState.hiddenForExternalAppFlow.collectAsStateWithLifecycle()
-    val isCovered = isFullscreen || isHiddenForExternalApp || LauncherCarSurfaceRecovery.isCovered()
+    val surfaceCoveredBy by LauncherCarSurfaceRecovery.coveredByFlow.collectAsStateWithLifecycle(
+        minActiveState = androidx.lifecycle.Lifecycle.State.CREATED,
+    )
+    val isCovered = isFullscreen || isHiddenForExternalApp || surfaceCoveredBy != null
     if (!isYandexOpen || isCovered) return
 
     val currentSpeedProvider by rememberUpdatedState(speedProvider)

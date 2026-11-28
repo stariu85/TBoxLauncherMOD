@@ -3,6 +3,7 @@ package vad.dashing.tbox.ui.launcher
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import vad.dashing.tbox.mbcan.decodeMbCanParkingBrake
 
 class LauncherDriveViewConditionTest {
 
@@ -48,5 +49,168 @@ class LauncherDriveViewConditionTest {
     @Test
     fun driveViewWhenRacingActiveNotInPark() {
         assertTrue(isDriveViewActive(speedKmh = 0f, pasObstacle = true, isParkGear = false, isDriveGear = false, accActive = false, racing = true))
+    }
+
+    @Test
+    fun manualMotionModeFullLifecycle() {
+        // 1. After startup, stationary -> top view
+        var latched = nextManualMotionDriveViewState(
+            currentActive = false,
+            speedKmh = 0f,
+            hasBodyOpen = false,
+            isParkingBrakeOn = false,
+            isStartupGracePeriod = false,
+        )
+        assertFalse(latched)
+        assertFalse(
+            isDriveViewActive(
+                speedKmh = 0f,
+                cameraSwitchMode = CAMERA_SWITCH_MODE_DRIVE_AND_PARK,
+                isManualGearbox = true,
+                isParkingBrakeOn = false,
+                currentManualMotionDriveView = latched,
+            ),
+        )
+
+        // 2. Start moving -> switches to rear/drive view
+        latched = nextManualMotionDriveViewState(
+            currentActive = latched,
+            speedKmh = 2f,
+            hasBodyOpen = false,
+            isParkingBrakeOn = false,
+        )
+        assertTrue(latched)
+        assertTrue(
+            isDriveViewActive(
+                speedKmh = 2f,
+                cameraSwitchMode = CAMERA_SWITCH_MODE_DRIVE_AND_PARK,
+                isManualGearbox = true,
+                isParkingBrakeOn = false,
+                currentManualMotionDriveView = latched,
+            ),
+        )
+
+        // 3. Stop at traffic light (speed = 0, no door open, no parking brake) -> stays in rear/drive view
+        latched = nextManualMotionDriveViewState(
+            currentActive = latched,
+            speedKmh = 0f,
+            hasBodyOpen = false,
+            isParkingBrakeOn = false,
+        )
+        assertTrue(latched)
+        assertTrue(
+            isDriveViewActive(
+                speedKmh = 0f,
+                cameraSwitchMode = CAMERA_SWITCH_MODE_DRIVE_AND_PARK,
+                isManualGearbox = true,
+                isParkingBrakeOn = false,
+                currentManualMotionDriveView = latched,
+            ),
+        )
+
+        // 4. Open door/trunk -> switches back to top view and clears latch
+        latched = nextManualMotionDriveViewState(
+            currentActive = latched,
+            speedKmh = 0f,
+            hasBodyOpen = true,
+            isParkingBrakeOn = false,
+        )
+        assertFalse(latched)
+        assertFalse(
+            isDriveViewActive(
+                speedKmh = 0f,
+                hasBodyOpen = true,
+                cameraSwitchMode = CAMERA_SWITCH_MODE_DRIVE_AND_PARK,
+                isManualGearbox = true,
+                isParkingBrakeOn = false,
+                currentManualMotionDriveView = latched,
+            ),
+        )
+
+        // 5. Close door/trunk while stationary -> stays in top view until moving again
+        latched = nextManualMotionDriveViewState(
+            currentActive = latched,
+            speedKmh = 0f,
+            hasBodyOpen = false,
+            isParkingBrakeOn = false,
+        )
+        assertFalse(latched)
+
+        // 6. Start moving again -> back to rear/drive view
+        latched = nextManualMotionDriveViewState(
+            currentActive = latched,
+            speedKmh = 3f,
+            hasBodyOpen = false,
+            isParkingBrakeOn = false,
+        )
+        assertTrue(latched)
+
+        // 7. Engage parking brake -> immediately back to top view and clears latch
+        assertFalse(
+            isDriveViewActive(
+                speedKmh = 0f,
+                cameraSwitchMode = CAMERA_SWITCH_MODE_DRIVE_AND_PARK,
+                isManualGearbox = true,
+                isParkingBrakeOn = true,
+                currentManualMotionDriveView = latched,
+            ),
+        )
+        latched = nextManualMotionDriveViewState(
+            currentActive = latched,
+            speedKmh = 0f,
+            hasBodyOpen = false,
+            isParkingBrakeOn = true,
+        )
+        assertFalse(latched)
+
+        // 8. Release parking brake while still stopped -> stays in top view
+        latched = nextManualMotionDriveViewState(
+            currentActive = latched,
+            speedKmh = 0f,
+            hasBodyOpen = false,
+            isParkingBrakeOn = false,
+        )
+        assertFalse(latched)
+
+        // 9. Gain speed again -> switches back to rear/drive view
+        latched = nextManualMotionDriveViewState(
+            currentActive = latched,
+            speedKmh = 1.5f,
+            hasBodyOpen = false,
+            isParkingBrakeOn = false,
+        )
+        assertTrue(latched)
+        assertTrue(
+            isDriveViewActive(
+                speedKmh = 1.5f,
+                cameraSwitchMode = CAMERA_SWITCH_MODE_DRIVE_AND_PARK,
+                isManualGearbox = true,
+                isParkingBrakeOn = false,
+                currentManualMotionDriveView = latched,
+            ),
+        )
+    }
+
+    @Test
+    fun manualMotionModeRespectsStartupGracePeriod() {
+        val latched = nextManualMotionDriveViewState(
+            currentActive = false,
+            speedKmh = 10f,
+            hasBodyOpen = false,
+            isParkingBrakeOn = false,
+            isStartupGracePeriod = true,
+        )
+        assertFalse(latched)
+    }
+
+    @Test
+    fun decodeMbCanParkingBrakeHandlesBcmLampAndEpbActuator() {
+        assertTrue(decodeMbCanParkingBrake(epbActuatorSts = 2, epbParkLampSts = null, previousOn = false))
+        assertTrue(decodeMbCanParkingBrake(epbActuatorSts = null, epbParkLampSts = 2, previousOn = false))
+        assertFalse(decodeMbCanParkingBrake(epbActuatorSts = 0, epbParkLampSts = 1, previousOn = true))
+        assertFalse(decodeMbCanParkingBrake(epbActuatorSts = null, epbParkLampSts = 1, previousOn = true))
+        assertFalse(decodeMbCanParkingBrake(epbActuatorSts = 3, epbParkLampSts = 0, previousOn = true))
+        assertTrue(decodeMbCanParkingBrake(epbActuatorSts = null, epbParkLampSts = 0, previousOn = true))
+        assertFalse(decodeMbCanParkingBrake(epbActuatorSts = null, epbParkLampSts = null, previousOn = false))
     }
 }

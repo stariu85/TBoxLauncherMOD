@@ -1080,6 +1080,11 @@ private fun CameraSwitchModeSelector() {
     val mode = remember(context, revision) {
         LauncherAppConfigStore.cameraSwitchMode(context)
     }
+    val gearboxRevision by LauncherAppConfigStore.gearboxTypeRevisionFlow
+        .collectAsStateWithLifecycle()
+    val isManualGearbox = remember(context, gearboxRevision) {
+        LauncherAppConfigStore.isManualGearbox(context)
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = stringResource(R.string.launcher_camera_switch_mode_title),
@@ -1107,7 +1112,13 @@ private fun CameraSwitchModeSelector() {
                 modifier = Modifier.weight(1f),
             )
             LauncherSettingsOptionButton(
-                text = stringResource(R.string.launcher_camera_switch_mode_drive),
+                text = stringResource(
+                    if (isManualGearbox) {
+                        R.string.launcher_camera_switch_mode_motion
+                    } else {
+                        R.string.launcher_camera_switch_mode_drive
+                    },
+                ),
                 selected = mode == CAMERA_SWITCH_MODE_DRIVE_AND_PARK,
                 onClick = {
                     LauncherAppConfigStore.setCameraSwitchMode(

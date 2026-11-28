@@ -294,7 +294,6 @@ fun TeslaLauncherScreen(
                                     canViewModel = canViewModel,
                                     settingsViewModel = settingsViewModel,
                                     tboxViewModel = tboxViewModel,
-                                    onOpenConsole = { launchTBoxSettings(context) },
                                     onOpenApps = {
                                         val activity = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity)
                                         if (activity != null) {
@@ -437,6 +436,7 @@ fun TeslaLauncherScreen(
             settingsManager = settingsManager,
             currentVersionCode = currentVersionCode,
         )
+        LauncherInitialVehicleSetupDialog(onCompleted = onConfigChanged)
     }
 }
 }
@@ -470,8 +470,6 @@ private fun LauncherRenderThreadAffinityEffect() {
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isVehicleSettingsActivityOpen by LauncherVehicleSettingsActivity.isOpenFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
-    val isAboutOverlayShowing by LauncherAboutOverlayWindow.isShowingFlow
-        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isQuickSettingsOpen by LauncherAdasQuickSettingsWindow.isShowingFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
 
@@ -479,7 +477,6 @@ private fun LauncherRenderThreadAffinityEffect() {
         isVehicleSettingsOpen ||
         isVehicleSettingsOverlayShowing ||
         isVehicleSettingsActivityOpen ||
-        isAboutOverlayShowing ||
         isQuickSettingsOpen
 
     val isExternalAppOpen = LauncherCpuAffinity.isExternalAppForegroundForRenderThread(

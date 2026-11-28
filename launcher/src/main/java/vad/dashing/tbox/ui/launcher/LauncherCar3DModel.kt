@@ -195,7 +195,8 @@ internal const val CAR_3D_VIEW_TRANSITION_DURATION_MS = 1000
 internal const val CAR_3D_VIEW_TRANSITION_DURATION_SEC = CAR_3D_VIEW_TRANSITION_DURATION_MS / 1000f
 internal const val CAR_3D_TRANSITION_TICK_DIVISOR = 1 // 30 FPS (2 VSYNC ticks at 60 Hz, synced with road)
 internal const val CAR_3D_WAKEUP_TICK_DIVISOR = 2 // 15 FPS (4 VSYNC ticks at 60 Hz, synced with PDC)
-internal const val CAR_3D_STATIC_TICK_DIVISOR = 30 // ~1 FPS (when pause is blocked, e.g. door left open >2s)
+internal const val CAR_3D_STATIC_TICK_DIVISOR = 30 // ~1 FPS steady-state idle rendering when visible
+internal const val CAR_3D_FRAME_STALL_TIMEOUT_NS = 5_000_000_000L // 5s stall guard (5 missed 1-FPS ticks)
 private const val DYNAMIC_GRACE_PERIOD_NS = 2_000_000_000L // 2 seconds grace period
 
 internal fun resolveCar3dTickDivisor(
@@ -206,6 +207,22 @@ internal fun resolveCar3dTickDivisor(
     isCameraSwitching || isInitializing -> CAR_3D_TRANSITION_TICK_DIVISOR
     isDynamic -> CAR_3D_WAKEUP_TICK_DIVISOR
     else -> CAR_3D_STATIC_TICK_DIVISOR
+}
+
+internal fun shouldPauseCar3dScene(
+    topShadeOpen: Boolean,
+    isActiveAppFullscreen: Boolean,
+    hiddenForExternalApp: Boolean,
+    surfaceCovered: Boolean,
+    isAvmActive: Boolean,
+    carHidden: Boolean,
+    isPaintChangeRecent: Boolean,
+    isParkEngageRecent: Boolean,
+): Boolean {
+    val isHiddenByExternalApp = isActiveAppFullscreen || hiddenForExternalApp || surfaceCovered
+    return topShadeOpen ||
+        isHiddenByExternalApp ||
+        ((isAvmActive || carHidden) && !isPaintChangeRecent && !isParkEngageRecent)
 }
 // Settings uses the full SceneView bounds; visual size is controlled only here/camera.
 private const val SETTINGS_MODEL_SCALE = 0.48f
@@ -588,22 +605,17 @@ private fun LauncherCarFilamentContent(
     var isCameraSwitchingState by remember(modelInstance) { mutableStateOf(false) }
     val inDriveGearRef = rememberUpdatedState(inDriveGear || steerPreview)
     val topShadeOpen by LauncherCar3DModelTrigger.topShadeOpen.collectAsStateWithLifecycle()
-    val topShadeClosedEvent by LauncherCar3DModelTrigger.topShadeClosedEvent.collectAsStateWithLifecycle()
-    val homePressedEvent by LauncherCar3DModelTrigger.homePressedEvent.collectAsStateWithLifecycle()
-    val backPressedEvent by LauncherCar3DModelTrigger.backPressedEvent.collectAsStateWithLifecycle()
-    val previousAppPressedEvent by LauncherCar3DModelTrigger.previousAppPressedEvent.collectAsStateWithLifecycle()
-    val quickSettingsClosedEvent by LauncherCar3DModelTrigger.quickSettingsClosedEvent.collectAsStateWithLifecycle()
-    val reverseCamerasClosedEvent by LauncherCar3DModelTrigger.reverseCamerasClosedEvent.collectAsStateWithLifecycle()
     val paintChangedEvent by LauncherCar3DModelTrigger.paintChangedEvent.collectAsStateWithLifecycle()
     val settingsOrbitEvent by LauncherCar3DModelTrigger.settingsOrbitEvent.collectAsStateWithLifecycle()
     val parkEngagedEvent by LauncherCar3DModelTrigger.parkEngagedEvent.collectAsStateWithLifecycle(
         minActiveState = Lifecycle.State.CREATED,
     )
-    val windowReturnedEvent by LauncherCar3DModelTrigger.windowReturnedEvent.collectAsStateWithLifecycle(
-        minActiveState = Lifecycle.State.CREATED,
-    )
     val isActiveAppFullscreen by LauncherActiveAppTracker.isFullscreenFlow.collectAsStateWithLifecycle()
     val hiddenForExternalApp by LauncherWindowState.hiddenForExternalAppFlow.collectAsStateWithLifecycle()
+    val surfaceCoveredBy by LauncherCarSurfaceRecovery.coveredByFlow.collectAsStateWithLifecycle(
+        minActiveState = Lifecycle.State.CREATED,
+    )
+    val surfaceCovered = surfaceCoveredBy != null
     val cameraAnimRevision by LauncherAppConfigStore.cameraAnimationRevisionFlow.collectAsStateWithLifecycle()
     val cameraAnimEnabled = remember(context, cameraAnimRevision) {
         LauncherAppConfigStore.cameraAnimationEnabled(context)
@@ -612,6 +624,9 @@ private fun LauncherCarFilamentContent(
     val startupTopViewDone by LauncherCar3DModelTrigger.startupTopViewDone.collectAsStateWithLifecycle()
     val isStartupTopViewActive = cameraAnimEnabled && !startupTopViewDone
     val lifecycleOwner = LocalLifecycleOwner.current
+    var hostResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
 
     val customSceneLifecycleOwner = remember(modelInstance, lifecycleOwner) {
         AdasSceneLifecycleOwner(lifecycleOwner.lifecycle)
@@ -620,6 +635,7 @@ private fun LauncherCarFilamentContent(
         val sceneResumeObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 frameState.lastFrameNs = 0L
+                frameState.lastDynamicNs = 0L
                 frameState.lastResumedElapsedMs = SystemClock.elapsedRealtime()
             }
         }
@@ -664,15 +680,7 @@ private fun LauncherCarFilamentContent(
         modelInstance?.let(LauncherCarAnimationController::bind)
     }
 
-    // Trigger 1: Body state (doors, tailgate, sunroof)
-    val bodyActive = rigState.doorFlOpen ||
-        rigState.doorFrOpen ||
-        rigState.doorRlOpen ||
-        rigState.doorRrOpen ||
-        rigState.tailgateOpen ||
-        rigState.sunroofOpen
-
-    // Trigger 2: Camera switching or drive gear blend transition
+    // Camera switching or drive gear blend transition
     val rawTransition = settingsProgress.coerceIn(0f, 1f)
     val transition = if (rawTransition < 0.001f) 0f else rawTransition
     val targetDriveBlend = if (transition > 0.02f || isStartupTopViewActive) {
@@ -692,15 +700,12 @@ private fun LauncherCarFilamentContent(
         isTransitionChanging
 
     val startupUptimeMs = remember { SystemClock.uptimeMillis() }
-    var initialStartupDone by remember { mutableStateOf(false) }
 
     // Trigger 3: User orbit interaction
     val orbitInteracting = settingsOrbit?.interacting == true
 
     // Trigger 4: Initializing / loading
     val isInitializing = !modelReady
-
-    val isTriggerActive = bodyActive || cameraSwitching || orbitInteracting || isInitializing || isStartupTopViewActive
 
     LaunchedEffect(cameraAnimEnabled) {
         if (!cameraAnimEnabled && !LauncherCar3DModelTrigger.startupTopViewDone.value) {
@@ -709,39 +714,38 @@ private fun LauncherCarFilamentContent(
     }
 
     LaunchedEffect(
-        isTriggerActive,
-        targetDriveBlend,
+        hostResumed,
         isAvmActive,
         carHidden,
         isActiveAppFullscreen,
         hiddenForExternalApp,
+        surfaceCovered,
         topShadeOpen,
-        homePressedEvent,
-        backPressedEvent,
-        previousAppPressedEvent,
-        quickSettingsClosedEvent,
-        reverseCamerasClosedEvent,
-        topShadeClosedEvent,
         paintChangedEvent,
-        settingsOrbitEvent,
         parkEngagedEvent,
-        startupTopViewDone,
-        windowReturnedEvent,
     ) {
+        if (!hostResumed) {
+            customSceneLifecycleOwner.pauseScene()
+            return@LaunchedEffect
+        }
         val nowMs = SystemClock.uptimeMillis()
         val isPaintChangeRecent = paintChangedEvent > 0L && (nowMs - paintChangedEvent) < 2_000L
-        val isOrbitRecentNow = settingsOrbitEvent > 0L && (nowMs - settingsOrbitEvent) < 2_000L
         val isParkEngageRecent = parkEngagedEvent > 0L && (nowMs - parkEngagedEvent) < 2_000L
 
-        val isHiddenByExternalApp = isActiveAppFullscreen || hiddenForExternalApp || LauncherCarSurfaceRecovery.isCovered()
-        val shouldPause = topShadeOpen || isHiddenByExternalApp ||
-            ((isAvmActive || carHidden) && !isPaintChangeRecent && !isParkEngageRecent)
+        val shouldPause = shouldPauseCar3dScene(
+            topShadeOpen = topShadeOpen,
+            isActiveAppFullscreen = isActiveAppFullscreen,
+            hiddenForExternalApp = hiddenForExternalApp,
+            surfaceCovered = surfaceCovered,
+            isAvmActive = isAvmActive,
+            carHidden = carHidden,
+            isPaintChangeRecent = isPaintChangeRecent,
+            isParkEngageRecent = isParkEngageRecent,
+        )
 
         if (shouldPause) {
             customSceneLifecycleOwner.pauseScene()
         } else {
-            // Resume scene immediately when exiting camera/settings, when triggers fire,
-            // or when Home/Back/PreviousApp/QuickSettingsClosed/TopShadeClosed/PaintChanged/Orbit/Park/WindowReturned is triggered
             customSceneLifecycleOwner.resumeScene()
             if ((isParkEngageRecent || isPaintChangeRecent) && (isAvmActive || carHidden)) {
                 // Keep rendering active for the remaining 2s window when shifted to P or paint changed, then pause
@@ -750,48 +754,37 @@ private fun LauncherCarFilamentContent(
                 val remaining = maxOf(parkRem, paintRem)
                 if (remaining > 0L) delay(remaining)
                 customSceneLifecycleOwner.pauseScene()
-            } else if (!isTriggerActive) {
-                // At system startup, keep rendering active for 5 seconds before freezing.
-                // For subsequent events (e.g. camera/settings exit, paint/orbit change, Home/Back press), keep active for 2 seconds.
-                val baseWaitMs = if (!initialStartupDone) {
-                    val elapsed = nowMs - startupUptimeMs
-                    (5_000L - elapsed).coerceAtLeast(0L)
-                } else {
-                    2_000L
-                }
-                val paintRem = if (isPaintChangeRecent) (2_000L - (nowMs - paintChangedEvent)).coerceAtLeast(0L) else 0L
-                val orbitRem = if (isOrbitRecentNow) (2_000L - (nowMs - settingsOrbitEvent)).coerceAtLeast(0L) else 0L
-                val waitMs = maxOf(baseWaitMs, paintRem, orbitRem)
-                if (waitMs > 0L) {
-                    delay(waitMs)
-                }
-                initialStartupDone = true
-                customSceneLifecycleOwner.pauseScene()
             }
+            // Otherwise stay resumed: onFrame automatically drops to CAR_3D_STATIC_TICK_DIVISOR (~1 FPS)
+            // after DYNAMIC_GRACE_PERIOD_NS without freezing the visible 3D scene.
         }
     }
 
     DisposableEffect(lifecycleOwner, lowPowerPreview) {
-        if (lowPowerPreview) {
-            return@DisposableEffect onDispose { overlayPublishHandler.removeCallbacksAndMessages(null) }
-        }
         var wasHostPaused = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> {
-                    wasHostPaused = true
-                    LauncherCarSurfaceRecovery.onHomePaused()
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    hostResumed = false
+                    if (!lowPowerPreview && event == Lifecycle.Event.ON_PAUSE) {
+                        wasHostPaused = true
+                        LauncherCarSurfaceRecovery.onHomePaused()
+                    }
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    LauncherCarSurfaceRecovery.onHomeResumed()
-                    if (wasHostPaused) {
-                        wasHostPaused = false
-                        LauncherCar3DModelTrigger.notifyWindowReturned()
+                    hostResumed = true
+                    if (!lowPowerPreview) {
+                        LauncherCarSurfaceRecovery.onHomeResumed()
+                        if (wasHostPaused) {
+                            wasHostPaused = false
+                            LauncherCar3DModelTrigger.notifyWindowReturned()
+                        }
                     }
                 }
                 else -> Unit
             }
         }
+        hostResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -814,7 +807,7 @@ private fun LauncherCarFilamentContent(
                     if (SystemClock.elapsedRealtime() - frameState.lastResumedElapsedMs > 10_000L) {
                         LauncherCarSurfaceRecovery.onFramesStalled(neverStarted = true)
                     }
-                } else if (System.nanoTime() - last > 3_000_000_000L) {
+                } else if (System.nanoTime() - last > CAR_3D_FRAME_STALL_TIMEOUT_NS) {
                     LauncherCarSurfaceRecovery.onFramesStalled()
                 }
             }
@@ -858,20 +851,17 @@ private fun LauncherCarFilamentContent(
     )
     LaunchedEffect(
         rigState,
+        targetDriveBlend,
         cameraSwitching,
         orbitInteracting,
         isInitializing,
-        homePressedEvent,
-        backPressedEvent,
-        previousAppPressedEvent,
-        quickSettingsClosedEvent,
-        reverseCamerasClosedEvent,
-        topShadeClosedEvent,
+        paintId,
+        customModelScale,
+        customModelDriveScale,
         paintChangedEvent,
         settingsOrbitEvent,
         parkEngagedEvent,
         startupTopViewDone,
-        windowReturnedEvent,
     ) {
         wakeupNonce++
     }
@@ -946,9 +936,6 @@ private fun LauncherCarFilamentContent(
                         val paintChangedEventMs = LauncherCar3DModelTrigger.paintChangedEvent.value
                         val isPaintChangeRecent = (nowMs - paintChangedEventMs) < 2000L
 
-                        val topShadeClosedEventMs = LauncherCar3DModelTrigger.topShadeClosedEvent.value
-                        val isTopShadeClosedRecent = (nowMs - topShadeClosedEventMs) < 2000L
-
                         if (frameState.lastDynamicNs == 0L) {
                             frameState.lastDynamicNs = frameNs
                         }
@@ -1002,27 +989,13 @@ private fun LauncherCarFilamentContent(
                         // Trigger 3: Initial frames before model is ready
                         val isInitializing = !modelReady
 
-                        val homeEventMs = LauncherCar3DModelTrigger.homePressedEvent.value
-                        val backEventMs = LauncherCar3DModelTrigger.backPressedEvent.value
-                        val prevAppEventMs = LauncherCar3DModelTrigger.previousAppPressedEvent.value
-                        val quickSettingsClosedEventMs = LauncherCar3DModelTrigger.quickSettingsClosedEvent.value
-                        val reverseCamerasClosedEventMs = LauncherCar3DModelTrigger.reverseCamerasClosedEvent.value
                         val settingsOrbitEventMs = LauncherCar3DModelTrigger.settingsOrbitEvent.value
                         val isOrbitRecentFrame = (nowMs - settingsOrbitEventMs) < 2000L
                         val parkEngagedEventMs = LauncherCar3DModelTrigger.parkEngagedEvent.value
                         val isParkEngageRecentFrame = (nowMs - parkEngagedEventMs) < 2000L
-                        val windowReturnedEventMs = LauncherCar3DModelTrigger.windowReturnedEvent.value
-                        val isWindowReturnedRecentFrame = (nowMs - windowReturnedEventMs) < 2000L
-                        val isActionRecent = (nowMs - homeEventMs) < 2000L ||
-                            (nowMs - backEventMs) < 2000L ||
-                            (nowMs - prevAppEventMs) < 2000L ||
-                            (nowMs - quickSettingsClosedEventMs) < 2000L ||
-                            (nowMs - reverseCamerasClosedEventMs) < 2000L ||
-                            isTopShadeClosedRecent ||
-                            isPaintChangeRecent ||
+                        val isActionRecent = isPaintChangeRecent ||
                             isOrbitRecentFrame ||
-                            isParkEngageRecentFrame ||
-                            isWindowReturnedRecentFrame
+                            isParkEngageRecentFrame
 
                         val isStartupRecent = (nowMs - startupUptimeMs) < 5000L
 
@@ -1295,10 +1268,11 @@ private fun LauncherCarFilamentContent(
                             }
                         }
 
+                        val isScaleAnimating = abs(targetScale - frameState.renderedScale) >= 0.0015f
                         nextTickDivisor = resolveCar3dTickDivisor(
                             isCameraSwitching = isStillSwitching,
                             isInitializing = !modelReady,
-                            isDynamic = isDynamic,
+                            isDynamic = isDynamic || isScaleAnimating,
                         )
 
                         val publishNs = 1_000_000_000L // 1 second interval
@@ -1404,9 +1378,9 @@ private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
  * SceneView's hardcoded 60 Hz `withFrameNanos` loop.
  *
  * This genuinely throttles Filament `Renderer.beginFrame`/`render`/`endFrame` and GPU
- * submission to 30 FPS during view transitions/warmup, 15 FPS during 2-second wakeups,
- * ~1 FPS in static open-door holds, and 0 FPS when paused, while staying phase-locked
- * to the virtual road (30 FPS) and PDC overlay (15 FPS).
+ * submission to 30 FPS during view transitions/warmup, 15 FPS during animations/wakeups,
+ * ~1 FPS in steady-state idle when visible, and 0 FPS when paused (cameras/fullscreen/ON_PAUSE),
+ * while staying phase-locked to the virtual road (30 FPS) and PDC overlay (15 FPS).
  */
 @Composable
 private fun ThrottledCarSceneView(

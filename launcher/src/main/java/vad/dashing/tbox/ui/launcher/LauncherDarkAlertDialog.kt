@@ -29,8 +29,7 @@ import androidx.compose.ui.window.DialogProperties
  * Standard Android Dialog windows (Layer 1000) drawn by Activity are rendered underneath Layer 2038.
  */
 private fun isOverlayMode(): Boolean {
-    return LauncherAboutOverlayWindow.isShowing() ||
-            LauncherVehicleSettingsOverlayWindow.isShowing() ||
+    return LauncherVehicleSettingsOverlayWindow.isShowing() ||
             LauncherVehicleStatusOverlayWindow.isShowing() ||
             LauncherAppPickerOverlayWindow.isShowing() ||
             LauncherDockSlotPickerOverlayWindow.isShowing() ||

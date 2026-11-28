@@ -17,24 +17,33 @@ import vad.dashing.tbox.LauncherWindowState
 internal object LauncherCarSurfaceRecovery {
     private const val TAG = "LauncherCar3D"
     private const val MIN_RECOVER_INTERVAL_MS = 2_500L
-    private const val COLD_START_GRACE_MS = 12_000L
 
     private val coveringPackages = setOf(
         "com.mengbo.avm",
         "com.mengbo.avmconfig",
     )
 
-    private val processStartedAtMs = SystemClock.elapsedRealtime()
+    private val transientSystemPackages = setOf(
+        "com.android.systemui",
+        "android",
+    )
+
+    internal var elapsedRealtimeProvider: () -> Long = { SystemClock.elapsedRealtime() }
 
     private val _epoch = MutableStateFlow(0)
     val epoch: StateFlow<Int> = _epoch.asStateFlow()
 
-    @Volatile
-    private var coveredBy: String? = null
+    private val _coveredBy = MutableStateFlow<String?>(null)
+    val coveredByFlow: StateFlow<String?> = _coveredBy.asStateFlow()
+
     @Volatile
     private var awaitFirstFrame = false
     @Volatile
     private var lastRecoverAtMs = 0L
+
+    private fun logWarn(message: String) {
+        runCatching { Log.w(TAG, message) }
+    }
 
     fun isCoveringPackage(packageName: String): Boolean {
         val pkg = packageName.lowercase()
@@ -44,21 +53,42 @@ internal object LauncherCarSurfaceRecovery {
     }
 
     fun isCovered(): Boolean =
-        coveredBy != null || LauncherWindowState.hiddenForExternalApp
+        _coveredBy.value != null || LauncherWindowState.hiddenForExternalApp
 
-    fun onWindowPackage(packageName: String) {
+    fun onWindowPackage(
+        packageName: String,
+        isAvmActive: Boolean = LauncherAvmRepository.isAvmActive.value,
+        ownPackage: String = BuildConfig.APPLICATION_ID,
+        hiddenForExternalApp: Boolean = LauncherWindowState.hiddenForExternalApp,
+    ) {
         if (packageName.isBlank()) return
         if (isCoveringPackage(packageName)) {
-            if (coveredBy != packageName) {
-                coveredBy = packageName
-                Log.w(TAG, "3D surface covered by $packageName")
+            if (_coveredBy.value != packageName) {
+                _coveredBy.value = packageName
+                logWarn("3D surface covered by $packageName")
             }
             return
         }
-        if (coveredBy != null && packageName == BuildConfig.APPLICATION_ID) {
-            val previous = coveredBy
-            coveredBy = null
-            recover("launcher window after $previous")
+        val previous = _coveredBy.value ?: return
+        val isOwnPackage = packageName == ownPackage
+        val isTransientSystem = packageName.lowercase() in transientSystemPackages
+        if (isOwnPackage || (!isTransientSystem && !isAvmActive)) {
+            _coveredBy.value = null
+            if (!hiddenForExternalApp) {
+                recover("window $packageName after $previous")
+            } else {
+                logWarn("3D surface cover cleared by $packageName (was=$previous, hiddenForExternalApp=true)")
+            }
+        }
+    }
+
+    fun onAvmClosed(hiddenForExternalApp: Boolean = LauncherWindowState.hiddenForExternalApp) {
+        val previous = _coveredBy.value ?: return
+        _coveredBy.value = null
+        if (!hiddenForExternalApp) {
+            recover("avm closed after $previous")
+        } else {
+            logWarn("3D surface cover cleared on avm close (was=$previous, hiddenForExternalApp=true)")
         }
     }
 
@@ -66,11 +96,11 @@ internal object LauncherCarSurfaceRecovery {
         awaitFirstFrame = true
     }
 
-    fun onHomeResumed() {
+    fun onHomeResumed(hiddenForExternalApp: Boolean = LauncherWindowState.hiddenForExternalApp) {
         awaitFirstFrame = true
-        if (LauncherWindowState.hiddenForExternalApp) return
-        val cover = coveredBy ?: return
-        coveredBy = null
+        if (hiddenForExternalApp) return
+        val cover = _coveredBy.value ?: return
+        _coveredBy.value = null
         recover("resume after $cover")
     }
 
@@ -78,37 +108,51 @@ internal object LauncherCarSurfaceRecovery {
         awaitFirstFrame = false
     }
 
-    fun requestRecovery(reason: String = "manual request") {
-        if (isCovered()) return
+    fun requestRecovery(
+        reason: String = "manual request",
+        hiddenForExternalApp: Boolean = LauncherWindowState.hiddenForExternalApp,
+    ) {
+        if (_coveredBy.value != null || hiddenForExternalApp) return
         awaitFirstFrame = false
-        coveredBy = null
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastRecoverAtMs < MIN_RECOVER_INTERVAL_MS) return
+        _coveredBy.value = null
+        val now = elapsedRealtimeProvider()
+        if (lastRecoverAtMs != 0L && now - lastRecoverAtMs < MIN_RECOVER_INTERVAL_MS) return
         lastRecoverAtMs = now
         val next = _epoch.value + 1
         _epoch.value = next
-        Log.w(TAG, "requestRecovery SceneView epoch=$next reason=$reason")
+        logWarn("requestRecovery SceneView epoch=$next reason=$reason")
     }
 
-    fun onFramesStalled(neverStarted: Boolean = false) {
-        if (isCovered()) return
+    fun onFramesStalled(
+        neverStarted: Boolean = false,
+        hiddenForExternalApp: Boolean = LauncherWindowState.hiddenForExternalApp,
+    ) {
+        if (_coveredBy.value != null || hiddenForExternalApp) return
         awaitFirstFrame = false
         recover(if (neverStarted) "frames never started" else "frames stalled")
     }
 
     private fun recover(reason: String) {
-        if (isCovered()) {
-            Log.w(TAG, "recover skipped (covered) reason=$reason")
+        if (_coveredBy.value != null) {
+            logWarn("recover skipped (covered) reason=$reason")
             return
         }
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastRecoverAtMs < MIN_RECOVER_INTERVAL_MS) {
-            Log.w(TAG, "recover skipped (throttle) reason=$reason")
+        val now = elapsedRealtimeProvider()
+        if (lastRecoverAtMs != 0L && now - lastRecoverAtMs < MIN_RECOVER_INTERVAL_MS) {
+            logWarn("recover skipped (throttle) reason=$reason")
             return
         }
         lastRecoverAtMs = now
         val next = _epoch.value + 1
         _epoch.value = next
-        Log.w(TAG, "recover SceneView epoch=$next reason=$reason")
+        logWarn("recover SceneView epoch=$next reason=$reason")
+    }
+
+    internal fun resetForTesting(clock: () -> Long = { SystemClock.elapsedRealtime() }) {
+        elapsedRealtimeProvider = clock
+        _coveredBy.value = null
+        _epoch.value = 0
+        awaitFirstFrame = false
+        lastRecoverAtMs = 0L
     }
 }

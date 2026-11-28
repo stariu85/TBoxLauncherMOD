@@ -184,14 +184,6 @@
         </activity>
 
         <activity
-            android:name="vad.dashing.tbox.MainActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:label="@string/launcher_standalone_about_title"
-            android:screenOrientation="landscape"
-            android:theme="@style/Theme.TBox.Launcher" />
-
-        <activity
             android:name="vad.dashing.tbox.LauncherAppProxyActivity"
             android:exported="false"
             android:excludeFromRecents="true"

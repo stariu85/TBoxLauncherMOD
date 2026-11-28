@@ -1,9 +1,11 @@
 package vad.dashing.tbox.camd
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.roundToInt
+import vad.dashing.tbox.ui.launcher.clampAutoAvmSpeedRange
 
 class CamdAutoAvmSpeedHysteresisTest {
 
@@ -25,21 +27,15 @@ class CamdAutoAvmSpeedHysteresisTest {
         rawStart: Float,
         rawEnd: Float,
         currentOn: Int,
-        currentOff: Int,
+        @Suppress("UNUSED_PARAMETER") currentOff: Int,
+        minOnSpeed: Int = 0,
     ): Pair<Int, Int> {
-        var newOn = rawStart.roundToInt().coerceIn(0, 29)
-        var newOff = rawEnd.roundToInt().coerceIn(1, 30)
-        if (newOff - newOn < 1) {
-            if (newOn != currentOn) {
-                newOn = (newOff - 1).coerceAtLeast(0)
-            } else {
-                newOff = (newOn + 1).coerceAtMost(30)
-            }
-        }
-        if (newOff <= newOn) {
-            if (newOn < 30) newOff = newOn + 1 else newOn = newOff - 1
-        }
-        return newOn to newOff
+        return clampAutoAvmSpeedRange(
+            rawStart = rawStart,
+            rawEnd = rawEnd,
+            currentOn = currentOn,
+            minOnSpeed = minOnSpeed,
+        )
     }
 
     @Test
@@ -256,5 +252,90 @@ class CamdAutoAvmSpeedHysteresisTest {
         assertEquals(false, state.targetRecording)
         assertEquals(false, state.shouldDisableStockAvm)
         assertEquals(true, state.scheduleAvmVerification)
+    }
+
+    @Test
+    fun sliderRange_manualGearboxDisallowsReverseZero() {
+        val (on1, off1) = clampAndAdjustSliderRange(0f, 15f, currentOn = 2, currentOff = 15, minOnSpeed = 1)
+        assertEquals(1, on1)
+        assertEquals(15, off1)
+
+        val (on2, off2) = clampAndAdjustSliderRange(0f, 1f, currentOn = 1, currentOff = 2, minOnSpeed = 1)
+        assertEquals(1, on2)
+        assertEquals(2, off2)
+
+        // Dragging right thumb down onto left thumb at 1 keeps [1, 2]
+        val (on3, off3) = clampAndAdjustSliderRange(1f, 1f, currentOn = 1, currentOff = 5, minOnSpeed = 1)
+        assertEquals(1, on3)
+        assertEquals(2, off3)
+    }
+
+    @Test
+    fun isDvrInTargetState_distinguishesStandbyFromActive() {
+        // Want recording ON: only recActive satisfies it; STANDBY (recEnabled=true, recActive=false) must NOT skip REC ON
+        assertTrue(CamdCameraRepository.isDvrInTargetState(targetRecording = true, recEnabled = true, recActive = true))
+        assertTrue(CamdCameraRepository.isDvrInTargetState(targetRecording = true, recEnabled = false, recActive = true))
+        assertFalse(CamdCameraRepository.isDvrInTargetState(targetRecording = true, recEnabled = true, recActive = false))
+        assertFalse(CamdCameraRepository.isDvrInTargetState(targetRecording = true, recEnabled = false, recActive = false))
+
+        // Want recording OFF: both recEnabled and recActive must be false
+        assertTrue(CamdCameraRepository.isDvrInTargetState(targetRecording = false, recEnabled = false, recActive = false))
+        assertFalse(CamdCameraRepository.isDvrInTargetState(targetRecording = false, recEnabled = true, recActive = false))
+        assertFalse(CamdCameraRepository.isDvrInTargetState(targetRecording = false, recEnabled = true, recActive = true))
+        assertFalse(CamdCameraRepository.isDvrInTargetState(targetRecording = false, recEnabled = false, recActive = true))
+    }
+
+    @Test
+    fun shouldSkipDvrCommandByDedup_handlesSuccessFailureAndDirectionChange() {
+        // Direction change (REC OFF -> REC ON) is never skipped
+        assertFalse(
+            CamdCameraRepository.shouldSkipDvrCommandByDedup(
+                targetRecording = true,
+                lastRequestedRecording = false,
+                lastRequestedAtMs = 10_000L,
+                lastRequestSucceeded = true,
+                nowMs = 10_100L,
+            )
+        )
+
+        // Same direction after successful command: skipped within 5000ms, allowed after 5000ms
+        assertTrue(
+            CamdCameraRepository.shouldSkipDvrCommandByDedup(
+                targetRecording = true,
+                lastRequestedRecording = true,
+                lastRequestedAtMs = 10_000L,
+                lastRequestSucceeded = true,
+                nowMs = 14_999L,
+            )
+        )
+        assertFalse(
+            CamdCameraRepository.shouldSkipDvrCommandByDedup(
+                targetRecording = true,
+                lastRequestedRecording = true,
+                lastRequestedAtMs = 10_000L,
+                lastRequestSucceeded = true,
+                nowMs = 15_000L,
+            )
+        )
+
+        // Same direction after camd error response: short 1500ms retry backoff instead of 5000ms
+        assertTrue(
+            CamdCameraRepository.shouldSkipDvrCommandByDedup(
+                targetRecording = true,
+                lastRequestedRecording = true,
+                lastRequestedAtMs = 10_000L,
+                lastRequestSucceeded = false,
+                nowMs = 11_499L,
+            )
+        )
+        assertFalse(
+            CamdCameraRepository.shouldSkipDvrCommandByDedup(
+                targetRecording = true,
+                lastRequestedRecording = true,
+                lastRequestedAtMs = 10_000L,
+                lastRequestSucceeded = false,
+                nowMs = 11_500L,
+            )
+        )
     }
 }

@@ -113,7 +113,6 @@ class BlankWallpaperService : WallpaperService() {
          */
         fun openSystemWallpaperSettings(context: Context) {
             closeVehicleSettingsOverlay()
-            LauncherAboutOverlayWindow.hide()
 
             val wallpaperComponent = ComponentName(context, BlankWallpaperService::class.java)
 

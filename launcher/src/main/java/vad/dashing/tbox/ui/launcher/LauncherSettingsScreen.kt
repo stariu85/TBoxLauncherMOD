@@ -66,49 +66,8 @@ import vad.dashing.tbox.update.formatDownloadEta
 import vad.dashing.tbox.update.formatDownloadSpeed
 
 /**
- * About + System Settings screen.
+ * About + System Settings content embedded in vehicle/launcher settings.
  */
-@Composable
-fun LauncherSettingsScreen(
-    updateViewModel: UpdateViewModel,
-    settingsManager: SettingsManager,
-    onOpenInstallPermissionSettings: () -> Unit,
-    onClose: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(LauncherColors.SettingsBackground)
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.launcher_vs_section_system),
-                style = MaterialTheme.typography.tboxHeadline,
-                color = LauncherColors.TextPrimary,
-            )
-            OutlinedButton(onClick = rememberWrappedOnClick(onClose)) {
-                Text(
-                    text = stringResource(R.string.action_close),
-                    style = MaterialTheme.typography.tboxButton,
-                )
-            }
-        }
-
-        LauncherSystemAndAboutSettingsContent(
-            updateViewModel = updateViewModel,
-            settingsManager = settingsManager,
-            onOpenInstallPermissionSettings = onOpenInstallPermissionSettings,
-        )
-    }
-}
-
 @Composable
 fun LauncherSystemAndAboutSettingsContent(
     modifier: Modifier = Modifier,

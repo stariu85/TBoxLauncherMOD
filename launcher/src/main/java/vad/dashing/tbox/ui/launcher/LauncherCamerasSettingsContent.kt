@@ -59,6 +59,10 @@ fun LauncherCamerasSettingsContent(
     var isChecking by remember { mutableStateOf(false) }
 
     val camdConfigRevision by LauncherAppConfigStore.camdConfigRevisionFlow.collectAsStateWithLifecycle()
+    val gearboxTypeRevision by LauncherAppConfigStore.gearboxTypeRevisionFlow.collectAsStateWithLifecycle()
+    val isManualGearbox = remember(context, gearboxTypeRevision) {
+        LauncherAppConfigStore.isManualGearbox(context)
+    }
     val disableStockAvm = remember(context, camdConfigRevision) {
         LauncherAppConfigStore.camdDisableStockAvm(context)
     }
@@ -92,10 +96,10 @@ fun LauncherCamerasSettingsContent(
     val autoDisableStockAvm = remember(context, camdConfigRevision) {
         LauncherAppConfigStore.camdAutoDisableStockAvm(context)
     }
-    val autoAvmOnSpeed = remember(context, camdConfigRevision) {
+    val autoAvmOnSpeed = remember(context, camdConfigRevision, gearboxTypeRevision) {
         LauncherAppConfigStore.camdAutoAvmOnSpeed(context)
     }
-    val autoAvmOffSpeed = remember(context, camdConfigRevision) {
+    val autoAvmOffSpeed = remember(context, camdConfigRevision, gearboxTypeRevision) {
         LauncherAppConfigStore.camdAutoAvmOffSpeed(context)
     }
     val lowSpeedSideCameras = remember(context, camdConfigRevision) {
@@ -500,8 +504,16 @@ fun LauncherCamerasSettingsContent(
 
         // Dual-thumb scale for auto AVM speed thresholds (activation & deactivation)
         val isAutoAvmActive = isInstalled && autoDisableStockAvm
-        var autoAvmSpeedRange by remember(autoAvmOnSpeed, autoAvmOffSpeed) {
-            mutableStateOf(autoAvmOnSpeed to autoAvmOffSpeed)
+        val minAutoAvmOnSpeed = if (isManualGearbox) 1 else 0
+        var autoAvmSpeedRange by remember(autoAvmOnSpeed, autoAvmOffSpeed, minAutoAvmOnSpeed) {
+            mutableStateOf(
+                clampAutoAvmSpeedRange(
+                    rawStart = autoAvmOnSpeed.toFloat(),
+                    rawEnd = autoAvmOffSpeed.toFloat(),
+                    currentOn = autoAvmOnSpeed,
+                    minOnSpeed = minAutoAvmOnSpeed,
+                )
+            )
         }
         Spacer(modifier = Modifier.height(2.dp))
 
@@ -516,7 +528,7 @@ fun LauncherCamerasSettingsContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val onSpeedLabel = if (autoAvmSpeedRange.first == 0) {
+                val onSpeedLabel = if (!isManualGearbox && autoAvmSpeedRange.first == 0) {
                     stringResource(R.string.camd_auto_avm_on_speed_reverse_label)
                 } else {
                     stringResource(R.string.camd_auto_avm_on_speed_label, autoAvmSpeedRange.first)
@@ -535,32 +547,31 @@ fun LauncherCamerasSettingsContent(
                 )
             }
             Text(
-                text = stringResource(R.string.camd_auto_avm_speeds_desc),
+                text = stringResource(
+                    if (isManualGearbox) {
+                        R.string.camd_auto_avm_speeds_desc_manual
+                    } else {
+                        R.string.camd_auto_avm_speeds_desc
+                    }
+                ),
                 color = if (isAutoAvmActive) LauncherColors.TextSecondary else LauncherColors.TextMuted,
                 fontSize = 12.sp,
             )
             RangeSlider(
                 value = autoAvmSpeedRange.first.toFloat()..autoAvmSpeedRange.second.toFloat(),
                 onValueChange = { range ->
-                    var newOn = range.start.roundToInt().coerceIn(0, 29)
-                    var newOff = range.endInclusive.roundToInt().coerceIn(1, 30)
-                    if (newOff - newOn < 1) {
-                        if (newOn != autoAvmSpeedRange.first) {
-                            newOn = (newOff - 1).coerceAtLeast(0)
-                        } else {
-                            newOff = (newOn + 1).coerceAtMost(30)
-                        }
-                    }
-                    if (newOff <= newOn) {
-                        if (newOn < 30) newOff = newOn + 1 else newOn = newOff - 1
-                    }
-                    autoAvmSpeedRange = newOn to newOff
+                    autoAvmSpeedRange = clampAutoAvmSpeedRange(
+                        rawStart = range.start,
+                        rawEnd = range.endInclusive,
+                        currentOn = autoAvmSpeedRange.first,
+                        minOnSpeed = minAutoAvmOnSpeed,
+                    )
                 },
                 onValueChangeFinished = {
                     LauncherAppConfigStore.setCamdAutoAvmSpeeds(context, autoAvmSpeedRange.first, autoAvmSpeedRange.second)
                 },
-                valueRange = 0f..30f,
-                steps = 29,
+                valueRange = minAutoAvmOnSpeed.toFloat()..30f,
+                steps = if (isManualGearbox) 28 else 29,
                 enabled = isAutoAvmActive,
                 colors = SliderDefaults.colors(
                     thumbColor = LauncherColors.AccentCyan,
@@ -1232,4 +1243,27 @@ private fun CamdPresetSelectorRow(
             }
         }
     }
+}
+
+internal fun clampAutoAvmSpeedRange(
+    rawStart: Float,
+    rawEnd: Float,
+    currentOn: Int,
+    minOnSpeed: Int = 0,
+): Pair<Int, Int> {
+    val safeMinOn = minOnSpeed.coerceIn(0, 29)
+    val safeMinOff = (safeMinOn + 1).coerceAtMost(30)
+    var newOn = rawStart.roundToInt().coerceIn(safeMinOn, 29)
+    var newOff = rawEnd.roundToInt().coerceIn(safeMinOff, 30)
+    if (newOff - newOn < 1) {
+        if (newOn != currentOn) {
+            newOn = (newOff - 1).coerceAtLeast(safeMinOn)
+        } else {
+            newOff = (newOn + 1).coerceAtMost(30)
+        }
+    }
+    if (newOff <= newOn) {
+        if (newOn < 30) newOff = newOn + 1 else newOn = (newOff - 1).coerceAtLeast(safeMinOn)
+    }
+    return newOn to newOff
 }

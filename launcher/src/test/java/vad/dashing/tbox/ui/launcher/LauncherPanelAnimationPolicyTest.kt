@@ -17,7 +17,6 @@ class LauncherPanelAnimationPolicyTest {
         vehSettings: Boolean = false,
         vehOverlay: Boolean = false,
         vehActivity: Boolean = false,
-        about: Boolean = false,
         quick: Boolean = false,
         avm: Boolean = false,
         camd: Boolean = false,
@@ -32,7 +31,6 @@ class LauncherPanelAnimationPolicyTest {
         isVehicleSettingsOpen = vehSettings,
         isVehicleSettingsOverlayShowing = vehOverlay,
         isVehicleSettingsActivityOpen = vehActivity,
-        isAboutOverlayShowing = about,
         isQuickSettingsOpen = quick,
         isAvmActive = avm,
         isCamdCameraActive = camd,
@@ -59,7 +57,6 @@ class LauncherPanelAnimationPolicyTest {
         assertFalse(eval(vehSettings = true))
         assertFalse(eval(vehOverlay = true))
         assertFalse(eval(vehActivity = true))
-        assertFalse(eval(about = true))
         assertFalse(eval(quick = true))
         assertFalse(eval(avm = true))
         assertFalse(eval(camd = true))
@@ -76,7 +73,6 @@ class LauncherPanelAnimationPolicyTest {
         vehSettings: Boolean = false,
         vehOverlay: Boolean = false,
         vehActivity: Boolean = false,
-        about: Boolean = false,
         quick: Boolean = false,
         avm: Boolean = false,
         camd: Boolean = false,
@@ -91,7 +87,6 @@ class LauncherPanelAnimationPolicyTest {
         isVehicleSettingsOpen = vehSettings,
         isVehicleSettingsOverlayShowing = vehOverlay,
         isVehicleSettingsActivityOpen = vehActivity,
-        isAboutOverlayShowing = about,
         isQuickSettingsOpen = quick,
         isAvmActive = avm,
         isCamdCameraActive = camd,
@@ -118,7 +113,6 @@ class LauncherPanelAnimationPolicyTest {
         assertFalse(evalLeft(vehSettings = true))
         assertFalse(evalLeft(vehOverlay = true))
         assertFalse(evalLeft(vehActivity = true))
-        assertFalse(evalLeft(about = true))
         assertFalse(evalLeft(quick = true))
         assertFalse(evalLeft(avm = true))
         assertFalse(evalLeft(camd = true))

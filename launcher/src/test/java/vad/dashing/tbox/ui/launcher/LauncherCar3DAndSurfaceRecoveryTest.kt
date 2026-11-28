@@ -1,0 +1,201 @@
+package vad.dashing.tbox.ui.launcher
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class LauncherCar3DAndSurfaceRecoveryTest {
+
+    private var fakeClockMs = 10_000L
+
+    @Before
+    fun setUp() {
+        fakeClockMs = 10_000L
+        LauncherCarSurfaceRecovery.resetForTesting(clock = { fakeClockMs })
+    }
+
+    @After
+    fun tearDown() {
+        LauncherCarSurfaceRecovery.resetForTesting()
+    }
+
+    @Test
+    fun shouldPauseCar3dScene_staysActiveWhenVisibleIdle() {
+        assertFalse(
+            shouldPauseCar3dScene(
+                topShadeOpen = false,
+                isActiveAppFullscreen = false,
+                hiddenForExternalApp = false,
+                surfaceCovered = false,
+                isAvmActive = false,
+                carHidden = false,
+                isPaintChangeRecent = false,
+                isParkEngageRecent = false,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldPauseCar3dScene_pausesOnCamerasFullscreenShadeOrCover() {
+        assertTrue(
+            shouldPauseCar3dScene(
+                topShadeOpen = false,
+                isActiveAppFullscreen = false,
+                hiddenForExternalApp = false,
+                surfaceCovered = false,
+                isAvmActive = true,
+                carHidden = false,
+                isPaintChangeRecent = false,
+                isParkEngageRecent = false,
+            ),
+        )
+        assertTrue(
+            shouldPauseCar3dScene(
+                topShadeOpen = false,
+                isActiveAppFullscreen = false,
+                hiddenForExternalApp = false,
+                surfaceCovered = false,
+                isAvmActive = false,
+                carHidden = true,
+                isPaintChangeRecent = false,
+                isParkEngageRecent = false,
+            ),
+        )
+        assertTrue(
+            shouldPauseCar3dScene(
+                topShadeOpen = true,
+                isActiveAppFullscreen = false,
+                hiddenForExternalApp = false,
+                surfaceCovered = false,
+                isAvmActive = false,
+                carHidden = false,
+                isPaintChangeRecent = true,
+                isParkEngageRecent = true,
+            ),
+        )
+        assertTrue(
+            shouldPauseCar3dScene(
+                topShadeOpen = false,
+                isActiveAppFullscreen = true,
+                hiddenForExternalApp = false,
+                surfaceCovered = false,
+                isAvmActive = false,
+                carHidden = false,
+                isPaintChangeRecent = true,
+                isParkEngageRecent = true,
+            ),
+        )
+        assertTrue(
+            shouldPauseCar3dScene(
+                topShadeOpen = false,
+                isActiveAppFullscreen = false,
+                hiddenForExternalApp = false,
+                surfaceCovered = true,
+                isAvmActive = false,
+                carHidden = false,
+                isPaintChangeRecent = true,
+                isParkEngageRecent = true,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldPauseCar3dScene_allowsBriefParkOrPaintOverrideWhenNotExternallyCovered() {
+        assertFalse(
+            shouldPauseCar3dScene(
+                topShadeOpen = false,
+                isActiveAppFullscreen = false,
+                hiddenForExternalApp = false,
+                surfaceCovered = false,
+                isAvmActive = false,
+                carHidden = true,
+                isPaintChangeRecent = true,
+                isParkEngageRecent = false,
+            ),
+        )
+        assertFalse(
+            shouldPauseCar3dScene(
+                topShadeOpen = false,
+                isActiveAppFullscreen = false,
+                hiddenForExternalApp = false,
+                surfaceCovered = false,
+                isAvmActive = true,
+                carHidden = true,
+                isPaintChangeRecent = false,
+                isParkEngageRecent = true,
+            ),
+        )
+    }
+
+    @Test
+    fun surfaceRecovery_manualAvmCloseClearsCoverAndRecoversEpoch() {
+        LauncherCarSurfaceRecovery.onWindowPackage(
+            packageName = "com.mengbo.avm",
+            isAvmActive = true,
+            ownPackage = "ras.dashing.tbox.launcher",
+            hiddenForExternalApp = false,
+        )
+        assertEquals("com.mengbo.avm", LauncherCarSurfaceRecovery.coveredByFlow.value)
+        assertEquals(0, LauncherCarSurfaceRecovery.epoch.value)
+
+        // Manual 360 AVM closes via Settings.Global.avm_state -> OFF without launcher gaining focus
+        LauncherCarSurfaceRecovery.onAvmClosed(hiddenForExternalApp = false)
+
+        assertNull(LauncherCarSurfaceRecovery.coveredByFlow.value)
+        assertEquals(1, LauncherCarSurfaceRecovery.epoch.value)
+    }
+
+    @Test
+    fun surfaceRecovery_exitingManualAvmToFreeformAppClearsCoverWhenAvmInactive() {
+        LauncherCarSurfaceRecovery.onWindowPackage(
+            packageName = "com.mengbo.avm",
+            isAvmActive = true,
+            ownPackage = "ras.dashing.tbox.launcher",
+            hiddenForExternalApp = false,
+        )
+        assertEquals("com.mengbo.avm", LauncherCarSurfaceRecovery.coveredByFlow.value)
+
+        // SystemUI transient window while AVM is still active must NOT clear cover
+        LauncherCarSurfaceRecovery.onWindowPackage(
+            packageName = "com.android.systemui",
+            isAvmActive = true,
+            ownPackage = "ras.dashing.tbox.launcher",
+            hiddenForExternalApp = false,
+        )
+        assertEquals("com.mengbo.avm", LauncherCarSurfaceRecovery.coveredByFlow.value)
+
+        // Focus returns to embedded freeform Yandex Navi after AVM turns off
+        LauncherCarSurfaceRecovery.onWindowPackage(
+            packageName = "ru.yandex.yandexnavi",
+            isAvmActive = false,
+            ownPackage = "ras.dashing.tbox.launcher",
+            hiddenForExternalApp = false,
+        )
+        assertNull(LauncherCarSurfaceRecovery.coveredByFlow.value)
+        assertEquals(1, LauncherCarSurfaceRecovery.epoch.value)
+    }
+
+    @Test
+    fun surfaceRecovery_returningToLauncherAlwaysClearsCover() {
+        LauncherCarSurfaceRecovery.onWindowPackage(
+            packageName = "com.mengbo.avmconfig",
+            isAvmActive = false,
+            ownPackage = "ras.dashing.tbox.launcher",
+            hiddenForExternalApp = false,
+        )
+        assertEquals("com.mengbo.avmconfig", LauncherCarSurfaceRecovery.coveredByFlow.value)
+
+        LauncherCarSurfaceRecovery.onWindowPackage(
+            packageName = "ras.dashing.tbox.launcher",
+            isAvmActive = true,
+            ownPackage = "ras.dashing.tbox.launcher",
+            hiddenForExternalApp = false,
+        )
+        assertNull(LauncherCarSurfaceRecovery.coveredByFlow.value)
+        assertEquals(1, LauncherCarSurfaceRecovery.epoch.value)
+    }
+}

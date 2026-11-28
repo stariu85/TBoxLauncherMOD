@@ -149,6 +149,7 @@ object LauncherAvmRepository {
                         LauncherAvmBlankActivity.hide()
                     }
                     LauncherHomeSnapshotHolder.onAvmClosed()
+                    LauncherCarSurfaceRecovery.onAvmClosed()
                     val cameraAction = LauncherAppConfigStore.avmCameraAction(appCtx)
                     val restoreTarget = targetBeforeAvm
                     targetBeforeAvm = null

@@ -278,4 +278,41 @@ class LauncherCpuAffinityTest {
             ),
         )
     }
+
+    @Test
+    fun expCpuAffinityReset084Migration_turnsOffFourTogglesOnceAndPreservesLaterManualChoices() {
+        val prefs = mutableMapOf(
+            "exp_pin_3d_render_cpu45" to true,
+            "exp_pin_render_thread_always_cpu05" to true,
+            "exp_pin_can_bus_cpu45" to true,
+            "exp_pin_render_thread_smart_cpu05" to true,
+            "exp_pin_service_bg_threads_cpu05" to true,
+            "exp_pin_light_pollers_cpu05" to true,
+        )
+
+        val firstRunChanged = LauncherFirstInstallDefaults.applyExpCpuAffinityReset084Migration(
+            getBoolean = { key, defaultValue -> prefs[key] ?: defaultValue },
+            putBoolean = { key, value -> prefs[key] = value },
+        )
+
+        assertTrue(firstRunChanged)
+        assertFalse(prefs["exp_pin_can_bus_cpu45"]!!)
+        assertFalse(prefs["exp_pin_render_thread_smart_cpu05"]!!)
+        assertFalse(prefs["exp_pin_service_bg_threads_cpu05"]!!)
+        assertFalse(prefs["exp_pin_light_pollers_cpu05"]!!)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_MIGRATION_RESET_EXP_CPU_AFFINITY_084]!!)
+        // Other affinity switches are not affected by the 0.8.4 reset
+        assertTrue(prefs["exp_pin_3d_render_cpu45"]!!)
+        assertTrue(prefs["exp_pin_render_thread_always_cpu05"]!!)
+
+        // User manually re-enables one of the 4 toggles after the update
+        prefs["exp_pin_can_bus_cpu45"] = true
+        val secondRunChanged = LauncherFirstInstallDefaults.applyExpCpuAffinityReset084Migration(
+            getBoolean = { key, defaultValue -> prefs[key] ?: defaultValue },
+            putBoolean = { key, value -> prefs[key] = value },
+        )
+
+        assertFalse(secondRunChanged)
+        assertTrue(prefs["exp_pin_can_bus_cpu45"]!!)
+    }
 }

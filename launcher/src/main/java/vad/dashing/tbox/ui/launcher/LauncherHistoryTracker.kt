@@ -12,7 +12,6 @@ import org.json.JSONObject
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherStateStore
 import vad.dashing.tbox.LauncherVehicleSettingsActivity
-import vad.dashing.tbox.MainActivity
 import vad.dashing.tbox.ui.LaunchableAppEntry
 
 private const val TAG = "LauncherHistory"
@@ -297,9 +296,7 @@ internal fun performUndoLaunch(context: Context, source: String = "unknown") {
     LauncherRightPanelOverlayWindow.hide()
     val settingsWereOpen = LauncherVehicleSettingsUiState.open ||
         LauncherVehicleSettingsOverlayWindow.isShowing() ||
-        LauncherVehicleSettingsActivity.isOpen() ||
-        MainActivity.isOpen() ||
-        LauncherAboutOverlayWindow.isShowing()
+        LauncherVehicleSettingsActivity.isOpen()
 
     val closedList = mutableListOf<String>()
     if (LauncherTopShadeWindow.isShowing()) {
@@ -309,10 +306,6 @@ internal fun performUndoLaunch(context: Context, source: String = "unknown") {
     if (settingsWereOpen) {
         closeVehicleSettingsOverlay()
         closedList += "VehicleSettings"
-        MainActivity.finishIfOpen()
-        closedList += "MainActivity"
-        LauncherAboutOverlayWindow.hide()
-        closedList += "AboutOverlay"
     }
 
     val history = LauncherHistoryTracker.getHistory(context)

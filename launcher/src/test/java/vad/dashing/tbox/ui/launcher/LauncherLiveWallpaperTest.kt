@@ -62,7 +62,6 @@ class LauncherLiveWallpaperTest {
             isVehicleSettingsOpen = false,
             isVehicleSettingsOverlayShowing = false,
             isVehicleSettingsActivityOpen = false,
-            isAboutOverlayShowing = false,
             isQuickSettingsOpen = false,
             isAvmActive = false,
             isCamdCameraActive = false,
@@ -85,7 +84,6 @@ class LauncherLiveWallpaperTest {
             isVehicleSettingsOpen = false,
             isVehicleSettingsOverlayShowing = false,
             isVehicleSettingsActivityOpen = false,
-            isAboutOverlayShowing = false,
             isQuickSettingsOpen = false,
             isAvmActive = false,
             isCamdCameraActive = false,
@@ -106,7 +104,6 @@ class LauncherLiveWallpaperTest {
             vehSettings: Boolean = false,
             vehOverlay: Boolean = false,
             vehActivity: Boolean = false,
-            about: Boolean = false,
             quick: Boolean = false,
             avm: Boolean = false,
             camd: Boolean = false,
@@ -121,7 +118,6 @@ class LauncherLiveWallpaperTest {
             isVehicleSettingsOpen = vehSettings,
             isVehicleSettingsOverlayShowing = vehOverlay,
             isVehicleSettingsActivityOpen = vehActivity,
-            isAboutOverlayShowing = about,
             isQuickSettingsOpen = quick,
             isAvmActive = avm,
             isCamdCameraActive = camd,
@@ -136,7 +132,6 @@ class LauncherLiveWallpaperTest {
         assertTrue("vehicle settings open", call(vehSettings = true))
         assertTrue("vehicle settings overlay", call(vehOverlay = true))
         assertTrue("vehicle settings activity", call(vehActivity = true))
-        assertTrue("about overlay", call(about = true))
         assertTrue("quick settings", call(quick = true))
         assertTrue("AVM 360 active", call(avm = true))
         assertTrue("Camd camera active", call(camd = true))
@@ -155,7 +150,6 @@ class LauncherLiveWallpaperTest {
             isVehicleSettingsOpen = false,
             isVehicleSettingsOverlayShowing = false,
             isVehicleSettingsActivityOpen = false,
-            isAboutOverlayShowing = false,
             isQuickSettingsOpen = false,
             isAvmActive = false,
             isCamdCameraActive = false,

@@ -44,6 +44,7 @@ private class CarPropertyBridge(private val context: Context) {
     private var propertyManager: Any? = null
     private var getIntPropertyMethod: Method? = null
     private var getFloatPropertyMethod: Method? = null
+    private var getBooleanPropertyMethod: Method? = null
     private var setIntPropertyMethod: Method? = null
     private var registerListenerMethod: Method? = null
     private var unregisterListenerMethod: Method? = null
@@ -95,6 +96,9 @@ private class CarPropertyBridge(private val context: Context) {
             }.getOrNull()
             getFloatPropertyMethod = runCatching {
                 mgrClass.getMethod("getFloatProperty", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            }.getOrNull()
+            getBooleanPropertyMethod = runCatching {
+                mgrClass.getMethod("getBooleanProperty", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
             }.getOrNull()
             setIntPropertyMethod = runCatching {
                 mgrClass.getMethod(
@@ -171,6 +175,7 @@ private class CarPropertyBridge(private val context: Context) {
         propertyManager = null
         getIntPropertyMethod = null
         getFloatPropertyMethod = null
+        getBooleanPropertyMethod = null
         setIntPropertyMethod = null
         registerListenerMethod = null
         unregisterListenerMethod = null
@@ -197,6 +202,14 @@ private class CarPropertyBridge(private val context: Context) {
             method.invoke(manager, propertyId, areaId) as Float
         }.onFailure {
             Android10VhalRepository.logReadFailure(propertyId, areaId, it)
+        }.getOrNull()
+    }
+
+    fun getBooleanPropertyQuiet(propertyId: Int, areaId: Int = 0): Boolean? {
+        val manager = propertyManager ?: return null
+        val method = getBooleanPropertyMethod ?: return null
+        return runCatching {
+            method.invoke(manager, propertyId, areaId) as Boolean
         }.getOrNull()
     }
 
@@ -377,6 +390,7 @@ object Android10VhalRepository {
     private const val VHAL_REAR_LEFT_DOOR_STS = 289412340
     private const val VHAL_HOOD_STS = 289412338
     private const val VHAL_TAILGATE_STS = 289412273
+    private const val VHAL_PARKING_BRAKE_ON = 287310850 // VehiclePropertyIds.PARKING_BRAKE_ON (0x11200402)
     private const val VHAL_ENGINE_RPM_SCALE = 4f
     private const val VHAL_ENGINE_TEMPERATURE_SCALE = 0.75f
     private const val VHAL_ENGINE_TEMPERATURE_OFFSET = -48f
@@ -1426,6 +1440,7 @@ object Android10VhalRepository {
             doorRrOpen = decodeVhalDoorOpen(b.getIntProperty(VHAL_REAR_RIGHT_DOOR_STS), previous.doorRrOpen),
             tailgateOpen = decodeVhalDoorOpen(b.getIntProperty(VHAL_TAILGATE_STS), previous.tailgateOpen),
             hoodOpen = decodeVhalDoorOpen(b.getIntProperty(VHAL_HOOD_STS), previous.hoodOpen),
+            parkingBrakeOn = b.getBooleanPropertyQuiet(VHAL_PARKING_BRAKE_ON) ?: previous.parkingBrakeOn,
         )
     }
 

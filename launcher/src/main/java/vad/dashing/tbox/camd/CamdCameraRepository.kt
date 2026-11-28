@@ -214,6 +214,7 @@ object CamdCameraRepository {
     private const val STATUS_POLL_INTERVAL_MS = 2500L
     private const val STATUS_POLL_NOT_INSTALLED_INTERVAL_MS = 10_000L
     private const val DVR_REQUEST_DEDUP_MS = 5_000L
+    private const val DVR_FAILURE_RETRY_MS = 1_500L
 
     @Volatile private var autoAvmJob: Job? = null
     @Volatile private var sideCamerasMonitorJob: Job? = null
@@ -236,9 +237,13 @@ object CamdCameraRepository {
     @Volatile
     private var avmVerificationJob: Job? = null
     @Volatile
+    private var dvrRetryJob: Job? = null
+    @Volatile
     private var lastRequestedRecording: Boolean? = null
     @Volatile
     private var lastRequestedRecordingAtMs: Long = 0L
+    @Volatile
+    private var lastRequestedRecordingSucceeded: Boolean = false
     @Volatile
     private var lastLogged360State: String? = null
     @Volatile
@@ -362,11 +367,20 @@ object CamdCameraRepository {
         UniversalCanRepository.setSourceSignals("camd_side_cameras", signals)
     }
 
-    private data class AutoAvmInputs(
+    private data class VehicleAvmInputs(
         val speed: Float?,
         val activeGear: Char?,
         val hasPdcObstacle: Boolean,
         val isAvmActive: Boolean,
+    )
+
+    private data class AutoAvmInputs(
+        val configRevision: Int,
+        val speed: Float?,
+        val activeGear: Char?,
+        val hasPdcObstacle: Boolean,
+        val isAvmActive: Boolean,
+        val dvrStatusKey: Int,
     )
 
     fun startAutoAvmMonitor(context: Context) {
@@ -390,29 +404,64 @@ object CamdCameraRepository {
             }
             .distinctUntilChanged()
 
+        val vehicleStateFlow = combine(
+            UniversalCanRepository.carSpeedState,
+            activeGearFlow,
+            pdcObstacleFlow,
+            LauncherAvmRepository.isAvmActive,
+        ) { speed, activeGear, hasPdcObstacle, isAvmActive ->
+            VehicleAvmInputs(speed, activeGear, hasPdcObstacle, isAvmActive)
+        }.distinctUntilChanged()
+
+        val dvrStatusFlow = _status
+            .map { status ->
+                val connected = status as? CamdConnectionStatus.Connected
+                if (connected == null) {
+                    -1
+                } else {
+                    (if (connected.recEnabled) 1 else 0) or (if (connected.recActive) 2 else 0)
+                }
+            }
+            .distinctUntilChanged()
+
         autoAvmJob = scope.launch {
             var lastAutoAvmGear: Char? = null
+            var lastNonDvrInputs: Pair<Int, VehicleAvmInputs>? = null
             combine(
                 LauncherAppConfigStore.camdConfigRevisionFlow,
-                UniversalCanRepository.carSpeedState,
-                activeGearFlow,
-                pdcObstacleFlow,
-                LauncherAvmRepository.isAvmActive,
-            ) { _, speed, activeGear, hasPdcObstacle, isAvmActive ->
-                AutoAvmInputs(speed, activeGear, hasPdcObstacle, isAvmActive)
+                vehicleStateFlow,
+                dvrStatusFlow,
+            ) { configRevision, vehicle, dvrStatusKey ->
+                AutoAvmInputs(
+                    configRevision = configRevision,
+                    speed = vehicle.speed,
+                    activeGear = vehicle.activeGear,
+                    hasPdcObstacle = vehicle.hasPdcObstacle,
+                    isAvmActive = vehicle.isAvmActive,
+                    dvrStatusKey = dvrStatusKey,
+                )
             }
             .distinctUntilChanged()
             .conflate()
             .collect { inputs ->
-                if (inputs.activeGear == 'P' && lastAutoAvmGear != null && lastAutoAvmGear != 'P') {
-                    LauncherCar3DModelTrigger.notifyParkEngaged()
+                val nonDvrKey = inputs.configRevision to VehicleAvmInputs(
+                    speed = inputs.speed,
+                    activeGear = inputs.activeGear,
+                    hasPdcObstacle = inputs.hasPdcObstacle,
+                    isAvmActive = inputs.isAvmActive,
+                )
+                if (nonDvrKey != lastNonDvrInputs) {
+                    lastNonDvrInputs = nonDvrKey
+                    if (inputs.activeGear == 'P' && lastAutoAvmGear != null && lastAutoAvmGear != 'P') {
+                        LauncherCar3DModelTrigger.notifyParkEngaged()
+                    }
+                    lastAutoAvmGear = inputs.activeGear
+                    checkAutoAvmSpeed(appCtx, inputs.speed, inputs.activeGear)
+                    check360CamerasWithObstacle(appCtx, inputs.speed, inputs.activeGear, inputs.hasPdcObstacle, inputs.isAvmActive)
+                    evaluateSideCameraState(appCtx)
+                    checkReverseAvmRetry(appCtx, inputs.activeGear, inputs.isAvmActive)
                 }
-                lastAutoAvmGear = inputs.activeGear
-                checkAutoAvmSpeed(appCtx, inputs.speed, inputs.activeGear)
-                check360CamerasWithObstacle(appCtx, inputs.speed, inputs.activeGear, inputs.hasPdcObstacle, inputs.isAvmActive)
-                evaluateSideCameraState(appCtx)
-                checkReverseAvmRetry(appCtx, inputs.activeGear, inputs.isAvmActive)
-                checkDvrAndAvmCoordination(appCtx, inputs.speed, inputs.isAvmActive)
+                checkDvrAndAvmCoordination(appCtx)
             }
         }
     }
@@ -499,78 +548,152 @@ object CamdCameraRepository {
         val scheduleAvmVerification: Boolean,
     )
 
-    private suspend fun checkDvrAndAvmCoordination(context: Context, speed: Float?, isAvmActive: Boolean) {
+    internal fun isDvrInTargetState(
+        targetRecording: Boolean,
+        recEnabled: Boolean,
+        recActive: Boolean,
+    ): Boolean {
+        return if (targetRecording) {
+            recActive
+        } else {
+            !recActive && !recEnabled
+        }
+    }
+
+    internal fun shouldSkipDvrCommandByDedup(
+        targetRecording: Boolean,
+        lastRequestedRecording: Boolean?,
+        lastRequestedAtMs: Long,
+        lastRequestSucceeded: Boolean,
+        nowMs: Long,
+        successDedupMs: Long = DVR_REQUEST_DEDUP_MS,
+        failureRetryMs: Long = DVR_FAILURE_RETRY_MS,
+    ): Boolean {
+        if (lastRequestedRecording != targetRecording) return false
+        val elapsed = nowMs - lastRequestedAtMs
+        if (elapsed < 0L) return false
+        val windowMs = if (lastRequestSucceeded) successDedupMs else failureRetryMs
+        return elapsed < windowMs
+    }
+
+    private fun isCamdCommandSuccessful(result: Result<String>): Boolean {
+        val response = result.getOrNull() ?: return false
+        return result.isSuccess && CamdSocketClient.isSuccessResponse(response)
+    }
+
+    private fun scheduleDvrRetry(context: Context) {
+        if (dvrRetryJob?.isActive == true) return
+        dvrRetryJob = scope.launch {
+            delay(DVR_FAILURE_RETRY_MS)
+            dvrRetryJob = null
+            if (!isActive) return@launch
+            checkDvrAndAvmCoordination(context)
+        }
+    }
+
+    private suspend fun checkDvrAndAvmCoordination(context: Context) {
         val recorderEnabled = LauncherAppConfigStore.camdRecorderEnabled(context)
         if (!recorderEnabled) {
             avmVerificationJob?.cancel()
             avmVerificationJob = null
+            dvrRetryJob?.cancel()
+            dvrRetryJob = null
             lastRequestedRecording = null
+            lastRequestedRecordingSucceeded = false
             return
         }
 
         if (!CamdSocketClient.isInstalled(context)) return
 
-        val autoDvr = LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context)
-        val disableStockAvm = LauncherAppConfigStore.camdDisableStockAvm(context)
-        val autoAvmEnabled = LauncherAppConfigStore.camdAutoDisableStockAvm(context)
-        val onSpeed = LauncherAppConfigStore.camdAutoAvmOnSpeed(context)
-        val offSpeed = LauncherAppConfigStore.camdAutoAvmOffSpeed(context)
-        val activeGear = getCurrentActiveGear()
-
-        val s = _status.value as? CamdConnectionStatus.Connected
-        val isCurrentlyRecording = s?.recActive == true || s?.recEnabled == true
-
-        val target = resolveDvrTargetState(
-            isDvrEnabled = recorderEnabled,
-            isAutoDvr = autoDvr,
-            isAvmActive = isAvmActive,
-            speed = speed,
-            activeGear = activeGear,
-            autoAvmEnabled = autoAvmEnabled,
-            onSpeed = onSpeed,
-            offSpeed = offSpeed,
-            disableStockAvm = disableStockAvm,
-            isCurrentlyRecording = isCurrentlyRecording,
-        )
-
-        if (target.shouldDisableStockAvm) {
-            vad.dashing.tbox.DclLogRecorder.log(
-                "CamdCameraRepository",
-                "DVR is enabled without auto-DVR -> turning OFF stock AVM (setHoldStockAvm=true)"
-            )
-            LauncherAppConfigStore.setCamdDisableStockAvm(context, true)
-            setHoldStockAvm(context, true)
-        }
-
-        if (target.scheduleAvmVerification) {
-            scheduleAvmVerification(context)
-        } else if (target.targetRecording) {
-            avmVerificationJob?.cancel()
-            avmVerificationJob = null
-        }
-
-        if (target.targetRecording == isCurrentlyRecording) {
-            if (lastRequestedRecording == isCurrentlyRecording) {
+        dvrCommandMutex.withLock {
+            val currentRecorderEnabled = LauncherAppConfigStore.camdRecorderEnabled(context)
+            if (!currentRecorderEnabled) {
+                avmVerificationJob?.cancel()
+                avmVerificationJob = null
+                dvrRetryJob?.cancel()
+                dvrRetryJob = null
                 lastRequestedRecording = null
+                lastRequestedRecordingSucceeded = false
+                return@withLock
             }
-            return
-        }
 
-        val now = SystemClock.elapsedRealtime()
-        if (lastRequestedRecording == target.targetRecording && (now - lastRequestedRecordingAtMs) < DVR_REQUEST_DEDUP_MS) {
-            return
-        }
-        if (!dvrCommandMutex.tryLock()) return
-        try {
-            lastRequestedRecording = target.targetRecording
-            lastRequestedRecordingAtMs = SystemClock.elapsedRealtime()
+            val liveSpeed = UniversalCanRepository.carSpeedState.value
+            val liveAvmActive = LauncherAvmRepository.isAvmActive.value
+            val autoDvr = LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context)
+            val disableStockAvm = LauncherAppConfigStore.camdDisableStockAvm(context)
+            val autoAvmEnabled = LauncherAppConfigStore.camdAutoDisableStockAvm(context)
+            val onSpeed = LauncherAppConfigStore.camdAutoAvmOnSpeed(context)
+            val offSpeed = LauncherAppConfigStore.camdAutoAvmOffSpeed(context)
+            val activeGear = getCurrentActiveGear()
+
+            val s = _status.value as? CamdConnectionStatus.Connected
+            val recEnabled = s?.recEnabled == true
+            val recActive = s?.recActive == true
+            val isCurrentlyRecording = recActive || recEnabled
+
+            val target = resolveDvrTargetState(
+                isDvrEnabled = currentRecorderEnabled,
+                isAutoDvr = autoDvr,
+                isAvmActive = liveAvmActive,
+                speed = liveSpeed,
+                activeGear = activeGear,
+                autoAvmEnabled = autoAvmEnabled,
+                onSpeed = onSpeed,
+                offSpeed = offSpeed,
+                disableStockAvm = disableStockAvm,
+                isCurrentlyRecording = isCurrentlyRecording,
+            )
+
+            if (target.shouldDisableStockAvm) {
+                vad.dashing.tbox.DclLogRecorder.log(
+                    "CamdCameraRepository",
+                    "DVR is enabled without auto-DVR -> turning OFF stock AVM (setHoldStockAvm=true)"
+                )
+                LauncherAppConfigStore.setCamdDisableStockAvm(context, true)
+                setHoldStockAvm(context, true)
+            }
+
+            if (target.scheduleAvmVerification) {
+                scheduleAvmVerification(context)
+            } else if (target.targetRecording) {
+                avmVerificationJob?.cancel()
+                avmVerificationJob = null
+            }
+
+            if (isDvrInTargetState(target.targetRecording, recEnabled = recEnabled, recActive = recActive)) {
+                dvrRetryJob?.cancel()
+                dvrRetryJob = null
+                if (lastRequestedRecording == target.targetRecording) {
+                    lastRequestedRecording = null
+                    lastRequestedRecordingSucceeded = false
+                }
+                return@withLock
+            }
+
+            val now = SystemClock.elapsedRealtime()
+            if (shouldSkipDvrCommandByDedup(
+                    targetRecording = target.targetRecording,
+                    lastRequestedRecording = lastRequestedRecording,
+                    lastRequestedAtMs = lastRequestedRecordingAtMs,
+                    lastRequestSucceeded = lastRequestedRecordingSucceeded,
+                    nowMs = now,
+                )
+            ) {
+                return@withLock
+            }
+
             vad.dashing.tbox.DclLogRecorder.log(
                 "CamdCameraRepository",
-                "checkDvrAndAvmCoordination: targetRecording=${target.targetRecording} (was=$isCurrentlyRecording, isAvmActive=$isAvmActive, speed=$speed)"
+                "checkDvrAndAvmCoordination: targetRecording=${target.targetRecording} (recEnabled=$recEnabled, recActive=$recActive, isAvmActive=$liveAvmActive, speed=$liveSpeed)"
             )
-            setRecorderEnabled(context, target.targetRecording, updateUserPreference = false)
-        } finally {
-            dvrCommandMutex.unlock()
+            val res = setRecorderEnabledLocked(context, target.targetRecording, updateUserPreference = false)
+            if (isCamdCommandSuccessful(res)) {
+                dvrRetryJob?.cancel()
+                dvrRetryJob = null
+            } else if (res.isSuccess) {
+                // Camd responded with an error (e.g. camera still releasing after AVM): retry shortly.
+                scheduleDvrRetry(context)
+            }
         }
     }
 
@@ -697,6 +820,9 @@ object CamdCameraRepository {
                     fetchPresets = _status.value !is CamdConnectionStatus.Connected,
                     forceLog = false,
                 )
+                if (LauncherAppConfigStore.camdRecorderEnabled(appCtx)) {
+                    checkDvrAndAvmCoordination(appCtx)
+                }
                 delay(STATUS_POLL_INTERVAL_MS)
             }
         }
@@ -776,10 +902,22 @@ object CamdCameraRepository {
         context: Context,
         enabled: Boolean,
         updateUserPreference: Boolean = true,
+    ): Result<String> = dvrCommandMutex.withLock {
+        setRecorderEnabledLocked(context, enabled, updateUserPreference)
+    }
+
+    private suspend fun setRecorderEnabledLocked(
+        context: Context,
+        enabled: Boolean,
+        updateUserPreference: Boolean,
     ): Result<String> {
+        val res = CamdSocketClient.setRecorder(context, enabled)
+        val succeeded = isCamdCommandSuccessful(res)
         lastRequestedRecording = enabled
         lastRequestedRecordingAtMs = SystemClock.elapsedRealtime()
-        val res = CamdSocketClient.setRecorder(context, enabled)
+        // On socket connect failure, keep the longer dedup window to avoid wakeup spam;
+        // on camd error response (e.g. camera busy), use the shorter retry backoff.
+        lastRequestedRecordingSucceeded = succeeded || res.isFailure
         if (updateUserPreference) {
             LauncherAppConfigStore.setCamdRecorderEnabled(context, enabled)
         }

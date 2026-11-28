@@ -16,7 +16,6 @@ import vad.dashing.tbox.LauncherForegroundHandoff
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherVehicleSettingsActivity
 import vad.dashing.tbox.LauncherWindowState
-import vad.dashing.tbox.MainActivity
 import vad.dashing.tbox.camd.CamdCameraRepository
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
@@ -64,8 +63,6 @@ internal fun goLauncherHome(
     val settingsWereOpen = LauncherVehicleSettingsUiState.open ||
         LauncherVehicleSettingsOverlayWindow.isShowing() ||
         LauncherVehicleSettingsActivity.isOpen() ||
-        MainActivity.isOpen() ||
-        LauncherAboutOverlayWindow.isShowing() ||
         LauncherAppDrawerWindow.isShowing() ||
         LauncherAppPickerOverlayWindow.isShowing() ||
         CamdCameraRepository.hasActiveCameras()
@@ -78,12 +75,6 @@ internal fun goLauncherHome(
     runCatching {
         closeVehicleSettingsOverlay()
         closedList += "VehicleSettings"
-    }
-    runCatching {
-        if (LauncherAboutOverlayWindow.isShowing()) {
-            LauncherAboutOverlayWindow.hide()
-            closedList += "AboutOverlay"
-        }
     }
     runCatching {
         if (LauncherVehicleStatusOverlayWindow.isShowing()) {
@@ -113,12 +104,6 @@ internal fun goLauncherHome(
         if (LauncherAdasQuickSettingsWindow.isShowing()) {
             LauncherAdasQuickSettingsWindow.hide()
             closedList += "AdasQuickSettings"
-        }
-    }
-    runCatching {
-        if (MainActivity.isOpen()) {
-            MainActivity.finishIfOpen()
-            closedList += "MainActivity"
         }
     }
     runCatching {
@@ -244,16 +229,6 @@ internal fun goLauncherBack(
             LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Closed VehicleSettingsOverlay")
             return
         }
-        MainActivity.isOpen() -> {
-            MainActivity.finishIfOpen()
-            LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Closed MainActivity")
-            return
-        }
-        LauncherAboutOverlayWindow.isShowing() -> {
-            LauncherAboutOverlayWindow.hide()
-            LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Closed AboutOverlay")
-            return
-        }
         LauncherAppPickerOverlayWindow.isShowing() -> {
             LauncherAppPickerOverlayWindow.hide()
             LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Closed AppPickerOverlay")
@@ -311,8 +286,6 @@ internal fun dispatchPhysicalBack(source: String = "unknown") {
     if (home != null && LauncherHomeActivityHolder.isResumed && findForeignAppTask(home) == null) {
         val hasOverlays = LauncherVehicleSettingsOverlayWindow.isShowing() ||
             LauncherVehicleSettingsActivity.isOpen() ||
-            MainActivity.isOpen() ||
-            LauncherAboutOverlayWindow.isShowing() ||
             LauncherAppDrawerWindow.isShowing() ||
             LauncherAppPickerOverlayWindow.isShowing() ||
             LauncherVehicleStatusOverlayWindow.isShowing()

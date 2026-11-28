@@ -19,10 +19,11 @@ import vad.dashing.tbox.mbcan.MbCanEngineFacade
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.mbcan.VehicleBodyState
 import vad.dashing.tbox.mbcan.decodeMbCanDoorByte
+import vad.dashing.tbox.mbcan.decodeMbCanParkingBrake
 import vad.dashing.tbox.mbcan.decodeMbCanTrunkByte
 
 /**
- * Polls / listens for vehicle body state (doors, tailgate, hood) from mbCAN / VHAL.
+ * Polls / listens for vehicle body state (doors, tailgate, hood, parking brake) from mbCAN / VHAL.
  */
 object LauncherVehicleBodyRepository {
     private const val ENGINE_CLASS = "com.mengbo.mbCan.MBCanEngine"
@@ -32,6 +33,7 @@ object LauncherVehicleBodyRepository {
     private var subscribed = false
     private var doorListenerProxy: Any? = null
     private var lastRawDoorLog: String? = null
+    private var lastRawEpbLog: String? = null
 
     private val _state = MutableStateFlow(VehicleBodyState())
     val state: StateFlow<VehicleBodyState> = _state.asStateFlow()
@@ -73,7 +75,7 @@ object LauncherVehicleBodyRepository {
             vad.dashing.tbox.DiagFileLog.i(
                 "Body",
                 "doors fl=${body.doorFlOpen} fr=${body.doorFrOpen} rl=${body.doorRlOpen} rr=${body.doorRrOpen} " +
-                    "trunk=${body.tailgateOpen} hood=${body.hoodOpen}",
+                    "trunk=${body.tailgateOpen} hood=${body.hoodOpen} epb=${body.parkingBrakeOn}",
             )
             LauncherVehicleAlertsRepository.refresh()
         }
@@ -86,6 +88,7 @@ object LauncherVehicleBodyRepository {
             setOf(
                 "eMBCAN_VEHICLE_BCM_STATUS",
                 "eMBCAN_VEHICLE_DOOR",
+                "eMBCAN_VEHICLE_EPB_STATUS",
             ),
         )
         registerDoorListener()
@@ -102,7 +105,7 @@ object LauncherVehicleBodyRepository {
         val handler = InvocationHandler { _, method, args ->
             if (method.name == "onVehicleDoorChange" && args?.isNotEmpty() == true) {
                 val door = args[0] ?: return@InvocationHandler null
-                parseDoorObject(door)?.let { publish(it.toBodyState()) }
+                parseDoorObject(door)?.let { publish(it.toBodyState(_state.value.parkingBrakeOn)) }
             }
             null
         }
@@ -118,16 +121,52 @@ object LauncherVehicleBodyRepository {
     private fun readFromMbCan(): VehicleBodyState? {
         // Prefer dedicated door cache (type 5): BCM nested door (type 21) can keep a stale
         // trunk=open after the latch closes, which left the 3D lid stuck open.
-        return MbCanEngineFacade.readVehicleDoor()?.toBodyState() ?: readDoorFromBcm()
+        val parkingBrakeOn = readParkingBrakeFromMbCan()
+        val doors = MbCanEngineFacade.readVehicleDoor()?.toBodyState(parkingBrakeOn)
+            ?: readDoorFromBcm(parkingBrakeOn)
+        return when {
+            doors != null -> doors
+            parkingBrakeOn != _state.value.parkingBrakeOn -> _state.value.copy(parkingBrakeOn = parkingBrakeOn)
+            else -> null
+        }
     }
 
-    private fun readDoorFromBcm(): VehicleBodyState? {
+    private fun readParkingBrakeFromMbCan(): Boolean {
+        if (MbCanEngineFacade.ensureInitialized() !is MbCanAvailability.Available) {
+            return _state.value.parkingBrakeOn
+        }
+        val epbActuatorSts = runCatching {
+            val epbCls = Class.forName("com.mengbo.mbCan.entity.MBCanEpsStatus")
+            val epb = MbCanEngineFacade.getMbCanData(52, epbCls) ?: return@runCatching null
+            epbCls.getMethod("getnEPB_ActuatorSts").invoke(epb) as? Byte
+        }.getOrNull()
+        val epbParkLampSts = runCatching {
+            val bcmCls = Class.forName("com.mengbo.mbCan.entity.MBCanVehicleBcmStatus")
+            val bcm = MbCanEngineFacade.getMbCanData(21, bcmCls) ?: return@runCatching null
+            bcmCls.getMethod("getEPBParkLampSts").invoke(bcm) as? Byte
+        }.getOrNull()
+        val decoded = decodeMbCanParkingBrake(
+            epbActuatorSts = epbActuatorSts,
+            epbParkLampSts = epbParkLampSts,
+            previousOn = _state.value.parkingBrakeOn,
+        )
+        val raw =
+            "epbAct=${epbActuatorSts?.let { it.toInt() and 0xFF }} " +
+                "epbLamp=${epbParkLampSts?.let { it.toInt() and 0xFF }} on=$decoded"
+        if (raw != lastRawEpbLog) {
+            lastRawEpbLog = raw
+            vad.dashing.tbox.DiagFileLog.i("BodyRaw", raw)
+        }
+        return decoded
+    }
+
+    private fun readDoorFromBcm(parkingBrakeOn: Boolean): VehicleBodyState? {
         if (MbCanEngineFacade.ensureInitialized() !is MbCanAvailability.Available) return null
         return runCatching {
             val bcmCls = Class.forName("com.mengbo.mbCan.entity.MBCanVehicleBcmStatus")
             val bcm = MbCanEngineFacade.getMbCanData(21, bcmCls) ?: return null
             val door = bcmCls.getMethod("getDoorStatus").invoke(bcm) ?: return null
-            parseDoorObject(door)?.toBodyState()
+            parseDoorObject(door)?.toBodyState(parkingBrakeOn)
         }.getOrNull()
     }
 
@@ -143,7 +182,7 @@ object LauncherVehicleBodyRepository {
         )
     }.getOrNull()
 
-    private fun LauncherVehicleDoorSnapshot.toBodyState(): VehicleBodyState {
+    private fun LauncherVehicleDoorSnapshot.toBodyState(parkingBrakeOn: Boolean): VehicleBodyState {
         val raw =
             "fl=${driverDoor.toInt() and 0xFF} fr=${passengerDoor.toInt() and 0xFF} " +
                 "rl=${rearLeftDoor.toInt() and 0xFF} rr=${rearRightDoor.toInt() and 0xFF} " +
@@ -160,6 +199,7 @@ object LauncherVehicleBodyRepository {
             doorRrOpen = decodeMbCanDoorByte(rearRightDoor, previous.doorRrOpen),
             tailgateOpen = decodeMbCanTrunkByte(trunk, previous.tailgateOpen),
             hoodOpen = decodeMbCanTrunkByte(hood, previous.hoodOpen),
+            parkingBrakeOn = parkingBrakeOn,
         )
     }
 

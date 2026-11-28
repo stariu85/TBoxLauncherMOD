@@ -111,7 +111,6 @@ fun LauncherRightPanel(
     canViewModel: CanDataViewModel,
     settingsViewModel: SettingsViewModel,
     tboxViewModel: TboxViewModel,
-    @Suppress("UNUSED_PARAMETER") onOpenConsole: () -> Unit = {},
     @Suppress("UNUSED_PARAMETER") onOpenApps: () -> Unit = {},
     configRevision: Int = 0,
     onConfigChanged: () -> Unit = {},

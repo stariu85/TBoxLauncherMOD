@@ -84,11 +84,18 @@ object DclLogRecorder {
         SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
     }
 
-    // I/O-thread-only writer state (accessed strictly on `executor`).
+    // I/O-thread-only writer & metrics state (accessed strictly on `executor`).
     private var activeWriter: BufferedWriter? = null
     private var activeWriterFile: File? = null
     private var linesSinceFlush: Int = 0
     private var lastFlushElapsedMs: Long = 0L
+    private val ioDebugMemoryInfo: Debug.MemoryInfo by lazy { Debug.MemoryInfo() }
+    private val ioActivityMemoryInfo: ActivityManager.MemoryInfo by lazy { ActivityManager.MemoryInfo() }
+    private val maxOpenFilesSoftLimit: Int by lazy {
+        runCatching {
+            parseMaxOpenFilesSoftLimit(File("/proc/self/limits").readText())
+        }.getOrDefault(-1)
+    }
 
     @Volatile
     private var activeFile: File? = null
@@ -823,14 +830,60 @@ object DclLogRecorder {
         }
     }
 
+    internal data class SysMetricsSample(
+        val cpuPercentAllCores: Float,
+        val cpuPercentPerCore: Float,
+        val cores: Int,
+        val javaUsedMb: Long,
+        val javaMaxMb: Long,
+        val nativeAllocMb: Long,
+        val graphicsKb: Long = -1L,
+        val totalPssKb: Long = -1L,
+        val otherPssKb: Long = -1L,
+        val sysAvailMb: Long = -1L,
+        val sysTotalMb: Long = -1L,
+        val activeThreads: Int,
+        val openFds: Int = -1,
+        val fdSoftLimit: Int = -1,
+        val binderRxDelta: Long,
+        val binderTxDelta: Long,
+        val fps: Float,
+        val janks: Int,
+        val maxFrameMs: Float,
+        val canRxRate: Float,
+        val canTxRate: Float,
+    )
+
+    private data class FastMetricsSnapshot(
+        val timestamp: String,
+        val cpuPercentAllCores: Float,
+        val cpuPercentPerCore: Float,
+        val cores: Int,
+        val javaUsedMb: Long,
+        val javaMaxMb: Long,
+        val nativeAllocMb: Long,
+        val activeThreads: Int,
+        val binderRxDelta: Long,
+        val binderTxDelta: Long,
+        val fps: Float,
+        val janks: Int,
+        val maxFrameMs: Float,
+        val canRxRate: Float,
+        val canTxRate: Float,
+    )
+
     private fun scheduleMetricsSampling(context: Context) {
+        val appCtx = context.applicationContext
         metricsRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = object : Runnable {
             override fun run() {
-                synchronized(stateLock) {
+                val fastSnapshot = synchronized(stateLock) {
                     if (!isSessionActive) return
-                    sampleAndLogMetrics(context)
                     mainHandler.postDelayed(this, SAMPLE_INTERVAL_MS)
+                    captureFastMetricsLocked()
+                }
+                executor.execute {
+                    sampleSlowAndWriteMetricsOnIo(appCtx, fastSnapshot)
                 }
             }
         }
@@ -838,10 +891,8 @@ object DclLogRecorder {
         mainHandler.postDelayed(r, SAMPLE_INTERVAL_MS)
     }
 
-    private fun sampleAndLogMetrics(context: Context) {
-        if (activeFile == null && isBootSession) {
-            tryFlushMemoryBuffer(context)
-        }
+    private fun captureFastMetricsLocked(): FastMetricsSnapshot {
+        val timestamp = logDateFormat.get()?.format(Date()) ?: System.currentTimeMillis().toString()
         val nowRealtime = SystemClock.elapsedRealtime()
         val intervalMs = (nowRealtime - lastSampleRealtimeMs).coerceAtLeast(1L)
         val intervalSec = intervalMs / 1000f
@@ -859,18 +910,6 @@ object DclLogRecorder {
         val javaUsedMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)
         val javaMaxMb = runtime.maxMemory() / (1024 * 1024)
         val nativeAllocMb = Debug.getNativeHeapAllocatedSize() / (1024 * 1024)
-
-        var sysAvailMb = -1L
-        var sysTotalMb = -1L
-        runCatching {
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            if (am != null) {
-                val memInfo = ActivityManager.MemoryInfo()
-                am.getMemoryInfo(memInfo)
-                sysAvailMb = memInfo.availMem / (1024 * 1024)
-                sysTotalMb = memInfo.totalMem / (1024 * 1024)
-            }
-        }
 
         val activeThreads = Thread.activeCount()
 
@@ -892,23 +931,143 @@ object DclLogRecorder {
         val maxFrameMsVal = maxFrameDurationNs / 1_000_000f
         val fps = frames / intervalSec
 
-        val msg = buildString {
-            append("SYS_METRICS ")
-            append("cpu=").append(String.format(Locale.US, "%.1f%%", cpuPercentAllCores))
-            append(" (perCore=").append(String.format(Locale.US, "%.1f%%", cpuPercentPerCore))
-            append(", cores=").append(cores).append(")")
-            append(" javaHeap=").append(javaUsedMb).append("/").append(javaMaxMb).append("MB")
-            append(" nativeAlloc=").append(nativeAllocMb).append("MB")
-            if (sysAvailMb >= 0) append(" sysMemAvail=").append(sysAvailMb).append("/").append(sysTotalMb).append("MB")
-            append(" threads=").append(activeThreads)
-            append(" binderRx=").append(binderRxDelta).append(" binderTx=").append(binderTxDelta)
-            append(" fps=").append(String.format(Locale.US, "%.1f", fps))
-            append(" jank=").append(janks)
-            append(" maxFrameMs=").append(String.format(Locale.US, "%.1f", maxFrameMsVal))
-            append(" canRx=").append(String.format(Locale.US, "%.1f/s", canRxRate))
-            append(" canTx=").append(String.format(Locale.US, "%.1f/s", canTxRate))
+        return FastMetricsSnapshot(
+            timestamp = timestamp,
+            cpuPercentAllCores = cpuPercentAllCores,
+            cpuPercentPerCore = cpuPercentPerCore,
+            cores = cores,
+            javaUsedMb = javaUsedMb,
+            javaMaxMb = javaMaxMb,
+            nativeAllocMb = nativeAllocMb,
+            activeThreads = activeThreads,
+            binderRxDelta = binderRxDelta,
+            binderTxDelta = binderTxDelta,
+            fps = fps,
+            janks = janks,
+            maxFrameMs = maxFrameMsVal,
+            canRxRate = canRxRate,
+            canTxRate = canTxRate,
+        )
+    }
+
+    private fun sampleSlowAndWriteMetricsOnIo(context: Context, fast: FastMetricsSnapshot) {
+        if (!isSessionActive) return
+        if (SystemClock.elapsedRealtime() >= sessionDeadlineMs) {
+            stopSession("Timeout")
+            return
         }
-        log("SysMetrics", msg)
+        if (activeWriter == null && isBootSession) {
+            tryFlushMemoryBufferOnIo(context)
+        }
+
+        var sysAvailMb = -1L
+        var sysTotalMb = -1L
+        runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            if (am != null) {
+                val memInfo = ioActivityMemoryInfo
+                am.getMemoryInfo(memInfo)
+                sysAvailMb = memInfo.availMem / (1024 * 1024)
+                sysTotalMb = memInfo.totalMem / (1024 * 1024)
+            }
+        }
+
+        var graphicsKb = -1L
+        var totalPssKb = -1L
+        var otherPssKb = -1L
+        runCatching {
+            val debugMemInfo = ioDebugMemoryInfo
+            Debug.getMemoryInfo(debugMemInfo)
+            graphicsKb = parseMemoryStatKb(debugMemInfo.getMemoryStat("summary.graphics"))
+            totalPssKb = debugMemInfo.totalPss.toLong().takeIf { it >= 0L } ?: -1L
+            otherPssKb = debugMemInfo.otherPss.toLong().takeIf { it >= 0L } ?: -1L
+        }
+
+        val openFds = readOpenFdCount()
+        val fdSoftLimit = maxOpenFilesSoftLimit
+
+        val msg = formatSysMetricsLine(
+            SysMetricsSample(
+                cpuPercentAllCores = fast.cpuPercentAllCores,
+                cpuPercentPerCore = fast.cpuPercentPerCore,
+                cores = fast.cores,
+                javaUsedMb = fast.javaUsedMb,
+                javaMaxMb = fast.javaMaxMb,
+                nativeAllocMb = fast.nativeAllocMb,
+                graphicsKb = graphicsKb,
+                totalPssKb = totalPssKb,
+                otherPssKb = otherPssKb,
+                sysAvailMb = sysAvailMb,
+                sysTotalMb = sysTotalMb,
+                activeThreads = fast.activeThreads,
+                openFds = openFds,
+                fdSoftLimit = fdSoftLimit,
+                binderRxDelta = fast.binderRxDelta,
+                binderTxDelta = fast.binderTxDelta,
+                fps = fast.fps,
+                janks = fast.janks,
+                maxFrameMs = fast.maxFrameMs,
+                canRxRate = fast.canRxRate,
+                canTxRate = fast.canTxRate,
+            ),
+        )
+        val line = "${fast.timestamp} [SysMetrics] $msg"
+        if (activeWriter != null) {
+            appendOnIo(line + "\n")
+        } else if (isBootSession) {
+            offerMemoryBuffer(line)
+        }
+    }
+
+    internal fun parseMemoryStatKb(statValue: String?): Long {
+        val parsed = statValue?.trim()?.toLongOrNull() ?: return -1L
+        return if (parsed >= 0L) parsed else -1L
+    }
+
+    internal fun readOpenFdCount(fdDir: File = File("/proc/self/fd")): Int =
+        runCatching { fdDir.list()?.size ?: -1 }.getOrDefault(-1)
+
+    internal fun parseMaxOpenFilesSoftLimit(limitsContent: String?): Int {
+        if (limitsContent.isNullOrBlank()) return -1
+        val line = limitsContent.lineSequence().firstOrNull { it.startsWith("Max open files") }
+            ?: return -1
+        val remainder = line.removePrefix("Max open files").trim()
+        val softLimitToken = remainder.split(Regex("\\s+")).firstOrNull() ?: return -1
+        return softLimitToken.toIntOrNull()?.takeIf { it > 0 } ?: -1
+    }
+
+    internal fun formatSysMetricsLine(sample: SysMetricsSample): String = buildString(256) {
+        append("SYS_METRICS ")
+        append("cpu=").append(String.format(Locale.US, "%.1f%%", sample.cpuPercentAllCores))
+        append(" (perCore=").append(String.format(Locale.US, "%.1f%%", sample.cpuPercentPerCore))
+        append(", cores=").append(sample.cores).append(")")
+        append(" javaHeap=").append(sample.javaUsedMb).append("/").append(sample.javaMaxMb).append("MB")
+        append(" nativeAlloc=").append(sample.nativeAllocMb).append("MB")
+        if (sample.graphicsKb >= 0L) {
+            append(" gfx=").append(String.format(Locale.US, "%.1fMB", sample.graphicsKb / 1024f))
+        }
+        if (sample.totalPssKb >= 0L) {
+            append(" pss=").append(sample.totalPssKb / 1024L).append("MB")
+            if (sample.otherPssKb >= 0L) {
+                append("(other=").append(sample.otherPssKb / 1024L).append("MB)")
+            }
+        }
+        if (sample.sysAvailMb >= 0L) {
+            append(" sysMemAvail=").append(sample.sysAvailMb).append("/").append(sample.sysTotalMb).append("MB")
+        }
+        append(" threads=").append(sample.activeThreads)
+        if (sample.openFds >= 0) {
+            append(" fds=").append(sample.openFds)
+            if (sample.fdSoftLimit > 0) {
+                append("/").append(sample.fdSoftLimit)
+            }
+        }
+        append(" binderRx=").append(sample.binderRxDelta).append(" binderTx=").append(sample.binderTxDelta)
+        append(" fps=").append(String.format(Locale.US, "%.1f", sample.fps))
+        append(" jank=").append(sample.janks)
+        append(" maxFrameMs=").append(String.format(Locale.US, "%.1f", sample.maxFrameMs))
+        append(" canRx=").append(String.format(Locale.US, "%.1f/s", sample.canRxRate))
+        append(" canTx=").append(String.format(Locale.US, "%.1f/s", sample.canTxRate))
     }
 
     private fun resolveLogsDir(context: Context): File {

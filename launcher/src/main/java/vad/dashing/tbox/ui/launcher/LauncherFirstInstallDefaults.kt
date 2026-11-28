@@ -12,6 +12,27 @@ import android.util.Log
  */
 object LauncherFirstInstallDefaults {
     private const val TAG = "FirstInstallDefaults"
+    internal const val KEY_MIGRATION_RESET_EXP_CPU_AFFINITY_084 = "exp_cpu_affinity_reset_from_084_v1"
+    internal val EXP_CPU_AFFINITY_KEYS_RESET_FROM_084 = listOf(
+        "exp_pin_can_bus_cpu45",
+        "exp_pin_render_thread_smart_cpu05",
+        "exp_pin_service_bg_threads_cpu05",
+        "exp_pin_light_pollers_cpu05",
+    )
+
+    internal fun applyExpCpuAffinityReset084Migration(
+        getBoolean: (key: String, defaultValue: Boolean) -> Boolean,
+        putBoolean: (key: String, value: Boolean) -> Unit,
+    ): Boolean {
+        if (getBoolean(KEY_MIGRATION_RESET_EXP_CPU_AFFINITY_084, false)) {
+            return false
+        }
+        for (key in EXP_CPU_AFFINITY_KEYS_RESET_FROM_084) {
+            putBoolean(key, false)
+        }
+        putBoolean(KEY_MIGRATION_RESET_EXP_CPU_AFFINITY_084, true)
+        return true
+    }
 
     fun applyIfNeeded(context: Context) {
         try {
@@ -177,11 +198,11 @@ object LauncherFirstInstallDefaults {
         putIfMissing("exp_home_move_task_to_back", false)
         putIfMissing("exp_home_windowing_mode", false)
         putIfMissing("exp_pin_3d_render_cpu45", false)
-        putIfMissing("exp_pin_can_bus_cpu45", true)
+        putIfMissing("exp_pin_can_bus_cpu45", false)
         putIfMissing("exp_pin_render_thread_always_cpu05", false)
-        putIfMissing("exp_pin_render_thread_smart_cpu05", true)
-        putIfMissing("exp_pin_service_bg_threads_cpu05", true)
-        putIfMissing("exp_pin_light_pollers_cpu05", true)
+        putIfMissing("exp_pin_render_thread_smart_cpu05", false)
+        putIfMissing("exp_pin_service_bg_threads_cpu05", false)
+        putIfMissing("exp_pin_light_pollers_cpu05", false)
         putIfMissing("dock_icon_scale", 1.0f)
         putIfMissing("top_bar_cellular_network_type_visible", true)
         putIfMissing("top_bar_time_signal_border_enabled", true)
@@ -245,6 +266,17 @@ object LauncherFirstInstallDefaults {
             appConfig.getBoolean("nav_speed_visible", false)
         ) {
             appEditor.putBoolean("classic_speed_limit_visible", false)
+            appChanged = true
+        }
+
+        // One-time migration for users upgrading from 0.8.4 where these 4 experimental
+        // CPU affinity toggles were enabled by default: force them back off once while
+        // still allowing users to manually re-enable them later.
+        if (applyExpCpuAffinityReset084Migration(
+                getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },
+                putBoolean = { key, value -> appEditor.putBoolean(key, value) },
+            )
+        ) {
             appChanged = true
         }
 

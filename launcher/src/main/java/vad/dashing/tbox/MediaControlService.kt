@@ -182,7 +182,6 @@ object SharedMediaControlService {
 
     private val coldStartRetryJobs = mutableMapOf<String, Job>()
     private val lateSessionRetryJobs = mutableMapOf<String, Job>()
-    private val deferredReturnJobs = mutableMapOf<String, Job>()
 
     private val _playerStates = MutableStateFlow<Map<String, MediaPlayerState>>(emptyMap())
     val playerStates: StateFlow<Map<String, MediaPlayerState>> = _playerStates.asStateFlow()
@@ -511,47 +510,6 @@ object SharedMediaControlService {
                     }
                 } catch (e: Exception) {
                     TboxRepository.addLog("ERROR", "MediaControl", "Late play retry failed: ${e.message}")
-                }
-            }
-        }
-    }
-
-    internal fun scheduleDeferredMainReturnOnPlaybackStartIfNeeded(
-        appContext: Context,
-        targetPackage: String,
-        maxWaitMs: Long = DeferredMainActivityRequest.AFTER_MUSIC_WIDGET_PLAYER_LAUNCH_MS
-    ) {
-        synchronized(deferredReturnJobs) {
-            deferredReturnJobs.remove(targetPackage)?.cancel()
-            deferredReturnJobs[targetPackage] = launchPlayerVerifyScope.launch {
-                try {
-                    val deadline = SystemClock.elapsedRealtime() + maxWaitMs.coerceAtLeast(0L)
-                    while (SystemClock.elapsedRealtime() < deadline) {
-                        val isPlaying = synchronized(this@SharedMediaControlService) {
-                            initializeLocked(appContext)
-                            syncControllersLocked()
-                            val controller = resolveControllerLocked(
-                                selectedPackages = setOf(targetPackage),
-                                preferredPackage = targetPackage,
-                                strictPreferred = true
-                            )
-                            controller?.playbackState.isPlayingState()
-                        }
-                        if (isPlaying) {
-                            DeferredMainActivityRequest.scheduleReturnAfterExternalPlayerLaunchIfMainWasVisible(
-                                context = appContext,
-                                delayMs = 0L
-                            )
-                            return@launch
-                        }
-                        delay(PLAYER_LAUNCH_STATE_POLL_MS)
-                    }
-                    DeferredMainActivityRequest.scheduleReturnAfterExternalPlayerLaunchIfMainWasVisible(
-                        context = appContext,
-                        delayMs = 0L
-                    )
-                } catch (e: Exception) {
-                    TboxRepository.addLog("ERROR", "MediaControl", "Deferred main return failed: ${e.message}")
                 }
             }
         }

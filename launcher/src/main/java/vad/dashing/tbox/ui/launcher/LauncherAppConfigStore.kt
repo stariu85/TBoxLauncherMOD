@@ -181,6 +181,7 @@ private const val KEY_SPEED_LIMIT_Y_RATIO = "speed_limit_y_ratio"
 private const val KEY_GEARBOX_TYPE_IS_6DCT = "gearbox_type_is_6dct"
 private const val KEY_GEARBOX_TYPE = "launcher_gearbox_type"
 private const val KEY_CRUISE_TYPE = "cruise_control_type"
+private const val KEY_INITIAL_VEHICLE_SETUP_COMPLETED = "initial_vehicle_setup_completed"
 internal const val CRUISE_TYPE_ADAPTIVE = 0
 internal const val CRUISE_TYPE_CONVENTIONAL = 1
 private const val KEY_CRUISE_ENGAGE_ACTION = "cruise_engage_action"
@@ -1149,7 +1150,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun experimentalPinCanBusCpu45(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_EXPERIMENTAL_PIN_CAN_BUS_CPU45, true)
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_PIN_CAN_BUS_CPU45, false)
 
     fun setExperimentalPinCanBusCpu45(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_PIN_CAN_BUS_CPU45, enabled).apply()
@@ -1171,7 +1172,7 @@ internal object LauncherAppConfigStore {
 
     fun experimentalPinRenderThreadSmartCpu05(context: Context): Boolean =
         !experimentalPinRenderThreadAlwaysCpu05(context) &&
-            prefs(context).getBoolean(KEY_EXPERIMENTAL_PIN_RENDER_THREAD_SMART_CPU05, true)
+            prefs(context).getBoolean(KEY_EXPERIMENTAL_PIN_RENDER_THREAD_SMART_CPU05, false)
 
     fun setExperimentalPinRenderThreadSmartCpu05(context: Context, enabled: Boolean) {
         prefs(context).edit().apply {
@@ -1184,7 +1185,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun experimentalPinServiceBgThreadsCpu05(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_EXPERIMENTAL_PIN_SERVICE_BG_THREADS_CPU05, true)
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_PIN_SERVICE_BG_THREADS_CPU05, false)
 
     fun setExperimentalPinServiceBgThreadsCpu05(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_PIN_SERVICE_BG_THREADS_CPU05, enabled).apply()
@@ -1192,7 +1193,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun experimentalPinLightPollersCpu05(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_EXPERIMENTAL_PIN_LIGHT_POLLERS_CPU05, true)
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_PIN_LIGHT_POLLERS_CPU05, false)
 
     fun setExperimentalPinLightPollersCpu05(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_PIN_LIGHT_POLLERS_CPU05, enabled).apply()
@@ -2492,8 +2493,10 @@ internal object LauncherAppConfigStore {
         prefs(context).getBoolean(KEY_CAMD_USE_STOCK_AVM, true)
 
     fun setCamdUseStockAvm(context: Context, useStock: Boolean) {
-        prefs(context).edit().putBoolean(KEY_CAMD_USE_STOCK_AVM, useStock).apply()
-        camdConfigRevision.value++
+        if (camdUseStockAvm(context) != useStock) {
+            prefs(context).edit().putBoolean(KEY_CAMD_USE_STOCK_AVM, useStock).apply()
+            camdConfigRevision.value++
+        }
     }
 
     fun camdDisableStockAvm(context: Context): Boolean =
@@ -2525,8 +2528,9 @@ internal object LauncherAppConfigStore {
 
     fun camdAutoAvmOnSpeed(context: Context): Int {
         val sp = prefs(context)
+        val minOnSpeed = if (isManualGearbox(context)) 1 else 0
         val onSpd = sp.getInt(KEY_CAMD_AUTO_AVM_ON_SPEED, DEFAULT_CAMD_AUTO_AVM_ON_SPEED)
-        return onSpd.coerceIn(0, 29)
+        return onSpd.coerceIn(minOnSpeed, 29)
     }
 
     fun camdAutoAvmOffSpeed(context: Context): Int {
@@ -2537,8 +2541,9 @@ internal object LauncherAppConfigStore {
     }
 
     fun setCamdAutoAvmSpeeds(context: Context, onSpeed: Int, offSpeed: Int) {
-        val validOn = onSpeed.coerceIn(0, 29)
-        val validOff = offSpeed.coerceIn((validOn + 1).coerceAtLeast(1), 30)
+        val minOnSpeed = if (isManualGearbox(context)) 1 else 0
+        val validOn = onSpeed.coerceIn(minOnSpeed, 29)
+        val validOff = offSpeed.coerceIn((validOn + 1).coerceAtLeast(minOnSpeed + 1), 30)
         prefs(context).edit()
             .putInt(KEY_CAMD_AUTO_AVM_ON_SPEED, validOn)
             .putInt(KEY_CAMD_AUTO_AVM_OFF_SPEED, validOff)
@@ -3162,12 +3167,28 @@ internal object LauncherAppConfigStore {
     }
 
     fun setGearboxType(context: Context, type: GearboxType) {
-        prefs(context).edit()
+        val sp = prefs(context)
+        val editor = sp.edit()
             .putString(KEY_GEARBOX_TYPE, type.code)
             .putBoolean(KEY_GEARBOX_TYPE_IS_6DCT, type == GearboxType.DCT_6)
-            .apply()
+        var camdChanged = false
+        if (type == GearboxType.MANUAL) {
+            val currentOn = sp.getInt(KEY_CAMD_AUTO_AVM_ON_SPEED, DEFAULT_CAMD_AUTO_AVM_ON_SPEED)
+            if (currentOn < 1) {
+                val currentOff = sp.getInt(KEY_CAMD_AUTO_AVM_OFF_SPEED, DEFAULT_CAMD_AUTO_AVM_OFF_SPEED)
+                editor.putInt(KEY_CAMD_AUTO_AVM_ON_SPEED, 1)
+                if (currentOff < 2) {
+                    editor.putInt(KEY_CAMD_AUTO_AVM_OFF_SPEED, 2)
+                }
+                camdChanged = true
+            }
+        }
+        editor.apply()
         gearboxTypeRevision.value++
         cruiseTypeRevision.value++
+        if (camdChanged) {
+            camdConfigRevision.value++
+        }
         CanDataRepository.setGearboxType(type)
     }
 
@@ -3185,6 +3206,27 @@ internal object LauncherAppConfigStore {
     fun setCruiseType(context: Context, type: Int) {
         prefs(context).edit().putInt(KEY_CRUISE_TYPE, type).apply()
         cruiseTypeRevision.value++
+    }
+
+    fun initialVehicleSetupRequired(context: Context): Boolean {
+        val packageInfo = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }.getOrNull() ?: return false
+        return LauncherInitialVehicleSetupPolicy.shouldShow(
+            firstInstallTimeMs = packageInfo.firstInstallTime,
+            lastUpdateTimeMs = packageInfo.lastUpdateTime,
+            setupCompleted = prefs(context).getBoolean(KEY_INITIAL_VEHICLE_SETUP_COMPLETED, false),
+        )
+    }
+
+    fun completeInitialVehicleSetup(
+        context: Context,
+        gearboxType: GearboxType,
+        cruiseType: Int,
+    ) {
+        setGearboxType(context, gearboxType)
+        setCruiseType(context, cruiseType)
+        prefs(context).edit().putBoolean(KEY_INITIAL_VEHICLE_SETUP_COMPLETED, true).apply()
     }
 
     fun isConventionalCruise(context: Context): Boolean =

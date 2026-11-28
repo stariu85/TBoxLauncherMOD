@@ -24,8 +24,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * Mask `0x3f` always succeeds (CPU 0–3 remain unisolated), keeps workloads off big cores CPU 6–7,
  * and allows `core_ctl` to unisolate and schedule across CPU 4–5 under load.
  *
- * - Minimap JPEG decoding & light-theme conversion always run at [Process.THREAD_PRIORITY_BACKGROUND]
- *   and are pinned to CPU 0–5 (`0x3f`) when the 8-core heterogeneous topology is confirmed.
+ * - Minimap JPEG decoding & light-theme conversion (`dcl-minimap-decode`, `dcl-minimap-light`) run
+ *   without CPU affinity restrictions (all cores allowed) and without `THREAD_PRIORITY_BACKGROUND`
+ *   so Android keeps them out of the `background` cpuset (CPU 0–5).
  * - Optional experimental toggles can also pin:
  *   - Filament 3D rendering threads (`FEngine::loop`, `JobSystem::loop`, etc.);
  *   - CAN bus polling/request threads (`dcl-can-poll-*`, `mbcan-state-apply`, vendor `can-thread`);
@@ -45,13 +46,13 @@ internal object LauncherCpuAffinity {
     private var pin3dRenderToCpu45Enabled: Boolean = false
 
     @Volatile
-    private var pinCanBusToCpu45Enabled: Boolean = true
+    private var pinCanBusToCpu45Enabled: Boolean = false
 
     @Volatile
-    private var pinServiceBgThreadsToCpu05Enabled: Boolean = true
+    private var pinServiceBgThreadsToCpu05Enabled: Boolean = false
 
     @Volatile
-    private var pinLightPollersToCpu05Enabled: Boolean = true
+    private var pinLightPollersToCpu05Enabled: Boolean = false
 
     @Volatile
     private var lastAppliedRenderThreadPinned: Boolean? = null
@@ -99,14 +100,14 @@ internal object LauncherCpuAffinity {
         }
     }
 
-    /** Dedicated single-threaded background dispatcher for Yandex minimap JPEG decoding. */
+    /** Dedicated single-threaded dispatcher (all CPU cores allowed) for Yandex minimap JPEG decoding. */
     val minimapDecodeDispatcher: ExecutorCoroutineDispatcher by lazy {
-        createBackgroundSingleThreadDispatcher("dcl-minimap-decode")
+        createAllCoresSingleThreadDispatcher("dcl-minimap-decode")
     }
 
-    /** Dedicated single-threaded background dispatcher for minimap light-theme / bitmap processing. */
+    /** Dedicated single-threaded dispatcher (all CPU cores allowed) for minimap light-theme / bitmap processing. */
     val minimapLightConvertDispatcher: ExecutorCoroutineDispatcher by lazy {
-        createBackgroundSingleThreadDispatcher("dcl-minimap-light")
+        createAllCoresSingleThreadDispatcher("dcl-minimap-light")
     }
 
     /** Dedicated 2-thread dispatcher for CAN bus polling and CAN read/write requests. */
@@ -500,20 +501,6 @@ internal object LauncherCpuAffinity {
         }
     }
 
-    private fun applyBackgroundThreadPolicyOnWorkerThread(threadName: String) {
-        runCatching {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-        }.onFailure { e ->
-            Log.w(TAG, "Failed to set THREAD_PRIORITY_BACKGROUND for $threadName: ${e.message}")
-        }
-
-        if (!pinCpu45Supported) return
-        val tid = runCatching { Process.myTid() }.getOrDefault(-1)
-        if (applyTaskset(tid, LITTLE_CLUSTER_CPU_05_HEX_MASK, threadName)) {
-            Log.d(TAG, "Pinned background thread $threadName (tid=$tid) to CPU 0-5 (mask=0x$LITTLE_CLUSTER_CPU_05_HEX_MASK)")
-        }
-    }
-
     private fun applyOptionalCanAffinityOnWorkerThread(threadName: String) {
         if (!pinCanBusToCpu45Enabled || !pinCpu45Supported) return
         val tid = runCatching { Process.myTid() }.getOrDefault(-1)
@@ -535,18 +522,12 @@ internal object LauncherCpuAffinity {
         }
     }
 
-    internal fun createBackgroundSingleThreadDispatcher(threadName: String): ExecutorCoroutineDispatcher {
+    internal fun createAllCoresSingleThreadDispatcher(threadName: String): ExecutorCoroutineDispatcher {
         val counter = AtomicInteger(0)
         val factory = ThreadFactory { runnable ->
             val idx = counter.incrementAndGet()
             val fullName = if (idx == 1) threadName else "$threadName-$idx"
-            Thread(
-                {
-                    applyBackgroundThreadPolicyOnWorkerThread(fullName)
-                    runnable.run()
-                },
-                fullName,
-            ).apply {
+            Thread(runnable, fullName).apply {
                 isDaemon = true
             }
         }

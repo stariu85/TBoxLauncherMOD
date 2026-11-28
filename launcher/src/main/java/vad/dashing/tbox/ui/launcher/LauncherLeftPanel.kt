@@ -95,6 +95,20 @@ import vad.dashing.tbox.resolveDriveModeDisplayLabel
 import vad.dashing.tbox.ui.sendOpenCloseTrunk
 import kotlin.math.abs
 
+internal fun nextManualMotionDriveViewState(
+    currentActive: Boolean,
+    speedKmh: Float,
+    hasBodyOpen: Boolean,
+    isParkingBrakeOn: Boolean,
+    isStartupGracePeriod: Boolean = false,
+    racing: Boolean = false,
+    accActive: Boolean = false,
+): Boolean {
+    if (isStartupGracePeriod || hasBodyOpen || isParkingBrakeOn) return false
+    if (racing || accActive || speedKmh > 0.5f) return true
+    return currentActive
+}
+
 internal fun isDriveViewActive(
     speedKmh: Float,
     pasObstacle: Boolean = false,
@@ -105,8 +119,16 @@ internal fun isDriveViewActive(
     racing: Boolean = false,
     cameraSwitchMode: Int = CAMERA_SWITCH_MODE_DRIVE_AND_PARK,
     currentSmartDriveView: Boolean = false,
+    isManualGearbox: Boolean = false,
+    isParkingBrakeOn: Boolean = false,
+    currentManualMotionDriveView: Boolean = false,
 ): Boolean {
     if (isParkGear || hasBodyOpen) return false
+    if (isManualGearbox && cameraSwitchMode == CAMERA_SWITCH_MODE_DRIVE_AND_PARK) {
+        if (isParkingBrakeOn) return false
+        if (racing || accActive) return true
+        return currentManualMotionDriveView || speedKmh > 0.5f
+    }
     if (racing || accActive) return true
     return when (cameraSwitchMode) {
         CAMERA_SWITCH_MODE_DRIVE_AND_PARK -> isDriveGear
@@ -579,6 +601,11 @@ fun LauncherLeftPanel(
     val cameraSwitchMode = remember(context, cameraSwitchModeRevision) {
         LauncherAppConfigStore.cameraSwitchMode(context)
     }
+    val gearboxTypeRevision by LauncherAppConfigStore.gearboxTypeRevisionFlow
+        .collectAsStateWithLifecycle()
+    val isManualGearbox = remember(context, gearboxTypeRevision) {
+        LauncherAppConfigStore.isManualGearbox(context)
+    }
     val cameraAnimRevision by LauncherAppConfigStore.cameraAnimationRevisionFlow
         .collectAsStateWithLifecycle()
     val cameraAnimEnabled = remember(context, cameraAnimRevision) {
@@ -617,6 +644,8 @@ fun LauncherLeftPanel(
         showTrunkParkWarning = false
     }
     val hasBodyOpen = effectiveBody.anyDoorOpen()
+    val isParkingBrakeOn = effectiveBody.parkingBrakeOn
+    val isManualMotionMode = isManualGearbox && cameraSwitchMode == CAMERA_SWITCH_MODE_DRIVE_AND_PARK
 
     val startupTopViewDone by LauncherCar3DModelTrigger.startupTopViewDone.collectAsStateWithLifecycle()
     val isStartupGracePeriod = cameraAnimEnabled && carModelVisible && !startupTopViewDone
@@ -643,6 +672,38 @@ fun LauncherLeftPanel(
         }
     }
 
+    var manualMotionDriveViewActive by remember { mutableStateOf(false) }
+    LaunchedEffect(
+        isManualMotionMode,
+        effectiveSpeed,
+        hasBodyOpen,
+        isParkingBrakeOn,
+        isStartupGracePeriod,
+        racing,
+        accActive,
+    ) {
+        manualMotionDriveViewActive = if (!isManualMotionMode) {
+            false
+        } else {
+            nextManualMotionDriveViewState(
+                currentActive = manualMotionDriveViewActive,
+                speedKmh = effectiveSpeed,
+                hasBodyOpen = hasBodyOpen,
+                isParkingBrakeOn = isParkingBrakeOn,
+                isStartupGracePeriod = isStartupGracePeriod,
+                racing = racing,
+                accActive = accActive,
+            )
+        }
+    }
+    var lastTrackedParkingBrakeOn by remember { mutableStateOf(isParkingBrakeOn) }
+    LaunchedEffect(isManualMotionMode, isParkingBrakeOn) {
+        if (isManualMotionMode && isParkingBrakeOn && !lastTrackedParkingBrakeOn) {
+            LauncherCar3DModelTrigger.notifyParkEngaged()
+        }
+        lastTrackedParkingBrakeOn = isParkingBrakeOn
+    }
+
     val inDriveGear = racing || activeGear == 'D' || activeGear == 'M' || effectiveSpeed > 0.5f
     val rawDriveView = if (isStartupGracePeriod) {
         false
@@ -657,13 +718,16 @@ fun LauncherLeftPanel(
             racing = racing,
             cameraSwitchMode = cameraSwitchMode,
             currentSmartDriveView = smartDriveViewActive,
+            isManualGearbox = isManualGearbox,
+            isParkingBrakeOn = isParkingBrakeOn,
+            currentManualMotionDriveView = manualMotionDriveViewActive,
         )
     }
 
     // Hold drive view for up to 5000ms (5s) to prevent camera view jumping when stopping or CAN speed/gear drops
     var showDriveView by remember { mutableStateOf(false) }
-    LaunchedEffect(rawDriveView, activeGear, hasBodyOpen, isStartupGracePeriod) {
-        if (isStartupGracePeriod || activeGear == 'P' || hasBodyOpen) {
+    LaunchedEffect(rawDriveView, activeGear, hasBodyOpen, isStartupGracePeriod, isManualMotionMode, isParkingBrakeOn) {
+        if (isStartupGracePeriod || activeGear == 'P' || hasBodyOpen || (isManualMotionMode && isParkingBrakeOn)) {
             showDriveView = false
         } else if (rawDriveView) {
             showDriveView = true
@@ -1019,7 +1083,6 @@ fun LauncherLeftPanel(
             val isReverseCamerasOpen by CamdCameraRepository.isReverseCamerasOpen.collectAsStateWithLifecycle()
             val isVehicleSettingsOverlayShowing by LauncherVehicleSettingsOverlayWindow.isShowingFlow.collectAsStateWithLifecycle()
             val isVehicleSettingsActivityOpen by vad.dashing.tbox.LauncherVehicleSettingsActivity.isOpenFlow.collectAsStateWithLifecycle()
-            val isAboutSettingsOpen by LauncherAboutOverlayWindow.isShowingFlow.collectAsStateWithLifecycle()
             val settingsProgress = settingsTransitionProgress.coerceIn(0f, 1f)
             val isVehicleSettingsOpen = !useNewSettingsView && (
                 LauncherVehicleSettingsUiState.open ||
@@ -1029,8 +1092,11 @@ fun LauncherLeftPanel(
             )
             val isActiveAppFullscreen by LauncherActiveAppTracker.isFullscreenFlow.collectAsStateWithLifecycle()
             val hiddenForExternalApp by LauncherWindowState.hiddenForExternalAppFlow.collectAsStateWithLifecycle()
-            val isCovered = isActiveAppFullscreen || hiddenForExternalApp || LauncherCarSurfaceRecovery.isCovered()
-            val carHidden = isAvmActive || isReverseCamerasOpen || isVehicleSettingsOpen || isAboutSettingsOpen || isQuickSettingsOpen || !carModelVisible || isCovered
+            val surfaceCoveredBy by LauncherCarSurfaceRecovery.coveredByFlow.collectAsStateWithLifecycle(
+                minActiveState = Lifecycle.State.CREATED,
+            )
+            val isCovered = isActiveAppFullscreen || hiddenForExternalApp || surfaceCoveredBy != null
+            val carHidden = isAvmActive || isReverseCamerasOpen || isVehicleSettingsOpen || isQuickSettingsOpen || !carModelVisible || isCovered
             val parkEngagedEvent by LauncherCar3DModelTrigger.parkEngagedEvent.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
             var isParkEngageRecent by remember { mutableStateOf(false) }
             LaunchedEffect(parkEngagedEvent) {

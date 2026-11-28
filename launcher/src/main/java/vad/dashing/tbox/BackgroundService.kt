@@ -77,9 +77,6 @@ class BackgroundService : Service() {
             ACTION_STOP -> {
                 stopSelf()
             }
-            ACTION_OPEN_MAIN_ACTIVITY -> {
-                openMainActivity()
-            }
             ACTION_LAUNCH_APP -> {
                 val pkg = intent.getStringExtra(EXTRA_LAUNCH_PACKAGE).orEmpty()
                 val component = intent.getStringExtra(EXTRA_LAUNCH_COMPONENT)
@@ -183,15 +180,6 @@ class BackgroundService : Service() {
         } else {
             @Suppress("DEPRECATION")
             startForeground(NOTIFICATION_ID, notification)
-        }
-    }
-
-    private fun openMainActivity() {
-        try {
-            startActivity(MainActivityIntentHelper.createBringToFrontIntent(this))
-            LauncherForegroundHandoff.requestLauncherHandoff()
-        } catch (e: Exception) {
-            Log.e(TAG, "Open MainActivity failed", e)
         }
     }
 
@@ -304,8 +292,6 @@ class BackgroundService : Service() {
         const val ACTION_STOP = "vad.dashing.tbox.STOP"
         const val ACTION_TBOX_REBOOT = "vad.dashing.tbox.TBOX_REBOOT"
         const val ACTION_TRIP_FINISH_AND_START = "vad.dashing.tbox.TRIP_FINISH_AND_START"
-        const val ACTION_OPEN_MAIN_ACTIVITY = "vad.dashing.tbox.OPEN_MAIN_ACTIVITY"
-        const val EXTRA_OPEN_MAIN_DELAY_MS = "vad.dashing.tbox.EXTRA_OPEN_MAIN_DELAY_MS"
         const val ACTION_LAUNCH_APP = "vad.dashing.tbox.LAUNCH_APP"
         const val EXTRA_LAUNCH_PACKAGE = "vad.dashing.tbox.EXTRA_LAUNCH_PACKAGE"
         const val EXTRA_LAUNCH_COMPONENT = "vad.dashing.tbox.EXTRA_LAUNCH_COMPONENT"

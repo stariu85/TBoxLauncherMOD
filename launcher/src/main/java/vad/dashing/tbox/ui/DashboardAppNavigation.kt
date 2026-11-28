@@ -68,15 +68,6 @@ internal fun launchAppFromWidget(context: Context, packageName: String) {
     }
 }
 
-internal fun openMainActivityFromWidget(context: Context) {
-    try {
-        val intent = MainActivityIntentHelper.createBringToFrontIntent(context)
-        context.startActivity(intent)
-    } catch (e: Exception) {
-        e.printStackTrace()
-    }
-}
-
 internal fun sendToggleHideOtherFloatingPanels(
     context: Context,
     originPanelId: String,

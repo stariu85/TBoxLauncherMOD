@@ -22,7 +22,6 @@ internal data class RightPanelAnimationSnapshot(
     val isVehicleSettingsOpen: Boolean,
     val isVehicleSettingsOverlayShowing: Boolean,
     val isVehicleSettingsActivityOpen: Boolean,
-    val isAboutOverlayShowing: Boolean,
     val isQuickSettingsOpen: Boolean,
     val isAvmActive: Boolean,
     val isCamdCameraActive: Boolean,
@@ -39,7 +38,6 @@ internal data class RightPanelAnimationSnapshot(
             isVehicleSettingsOpen = isVehicleSettingsOpen,
             isVehicleSettingsOverlayShowing = isVehicleSettingsOverlayShowing,
             isVehicleSettingsActivityOpen = isVehicleSettingsActivityOpen,
-            isAboutOverlayShowing = isAboutOverlayShowing,
             isQuickSettingsOpen = isQuickSettingsOpen,
             isAvmActive = isAvmActive,
             isCamdCameraActive = isCamdCameraActive,
@@ -57,7 +55,6 @@ internal data class RightPanelAnimationSnapshot(
             isVehicleSettingsOpen = isVehicleSettingsOpen,
             isVehicleSettingsOverlayShowing = isVehicleSettingsOverlayShowing,
             isVehicleSettingsActivityOpen = isVehicleSettingsActivityOpen,
-            isAboutOverlayShowing = isAboutOverlayShowing,
             isQuickSettingsOpen = isQuickSettingsOpen,
             isAvmActive = isAvmActive,
             isCamdCameraActive = isCamdCameraActive,
@@ -87,7 +84,6 @@ internal fun shouldAnimateRightPanel(
     isVehicleSettingsOpen: Boolean,
     isVehicleSettingsOverlayShowing: Boolean,
     isVehicleSettingsActivityOpen: Boolean = false,
-    isAboutOverlayShowing: Boolean,
     isQuickSettingsOpen: Boolean,
     isAvmActive: Boolean,
     isCamdCameraActive: Boolean,
@@ -97,7 +93,7 @@ internal fun shouldAnimateRightPanel(
     if (hiddenForExternalApp) return false
     if (isTopShadeOpen) return false
     if (isVehicleSettingsOpen || isVehicleSettingsOverlayShowing || isVehicleSettingsActivityOpen) return false
-    if (isAboutOverlayShowing || isQuickSettingsOpen) return false
+    if (isQuickSettingsOpen) return false
     if (isAvmActive || isCamdCameraActive) return false
     if (!activeAppPackage.isNullOrBlank()) {
         val recoveredFromFullscreen = isActiveAppFullscreen && isWindowFocused
@@ -126,7 +122,6 @@ internal fun shouldAnimateLeftPanel(
     isVehicleSettingsOpen: Boolean,
     isVehicleSettingsOverlayShowing: Boolean,
     isVehicleSettingsActivityOpen: Boolean = false,
-    isAboutOverlayShowing: Boolean,
     isQuickSettingsOpen: Boolean,
     isAvmActive: Boolean,
     isCamdCameraActive: Boolean,
@@ -136,7 +131,7 @@ internal fun shouldAnimateLeftPanel(
     if (hiddenForExternalApp) return false
     if (isTopShadeOpen) return false
     if (isVehicleSettingsOpen || isVehicleSettingsOverlayShowing || isVehicleSettingsActivityOpen) return false
-    if (isAboutOverlayShowing || isQuickSettingsOpen) return false
+    if (isQuickSettingsOpen) return false
     if (isAvmActive || isCamdCameraActive) return false
     return activeAppPackage.isNullOrBlank() || !isActiveAppFullscreen || isWindowFocused
 }
@@ -166,8 +161,6 @@ internal fun rememberRightPanelAnimationSnapshot(): RightPanelAnimationSnapshot 
     val isVehicleSettingsOverlayShowing by LauncherVehicleSettingsOverlayWindow.isShowingFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isVehicleSettingsActivityOpen by LauncherVehicleSettingsActivity.isOpenFlow
-        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
-    val isAboutOverlayShowing by LauncherAboutOverlayWindow.isShowingFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isQuickSettingsOpen by LauncherAdasQuickSettingsWindow.isShowingFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
@@ -205,7 +198,6 @@ internal fun rememberRightPanelAnimationSnapshot(): RightPanelAnimationSnapshot 
         isVehicleSettingsOpen = isVehicleSettingsOpen,
         isVehicleSettingsOverlayShowing = isVehicleSettingsOverlayShowing,
         isVehicleSettingsActivityOpen = isVehicleSettingsActivityOpen,
-        isAboutOverlayShowing = isAboutOverlayShowing,
         isQuickSettingsOpen = isQuickSettingsOpen,
         isAvmActive = isAvmActive,
         isCamdCameraActive = isCamdCameraActive,

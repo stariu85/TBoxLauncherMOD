@@ -15,7 +15,6 @@ import android.widget.Toast
 import vad.dashing.tbox.BackgroundService
 import vad.dashing.tbox.LastAppTracker
 import vad.dashing.tbox.LauncherHomeActivity
-import vad.dashing.tbox.MainActivityIntentHelper
 import vad.dashing.tbox.orderedMediaPlayerPackages
 
 private const val TAG = "LauncherAppLaunch"
@@ -170,16 +169,6 @@ private fun launchWithTarget(
         ).show()
         return
     }
-    // Own classic UI lives in a separate taskAffinity — force a clean new task from HOME.
-    if (packageName == context.packageName &&
-        activityName == vad.dashing.tbox.MainActivity::class.java.name
-    ) {
-        intent.addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP,
-        )
-    }
     startResolved(
         context = context,
         packageName = packageName,
@@ -187,18 +176,6 @@ private fun launchWithTarget(
         preferEmbedded = embedded && !fullscreen,
         forceFullscreen = fullscreen,
     )
-}
-
-internal fun launchTBoxSettings(context: Context) {
-    // Small floating «О лаунчере» dialog above everything; fall back to the fullscreen
-    // MainActivity when the overlay window is unavailable (no SYSTEM_ALERT_WINDOW grant).
-    if (LauncherAboutOverlayWindow.show(context)) return
-    if (context.findLauncherActivity() is LauncherHomeActivity) {
-        dispatchLaunchViaService(context, openMainActivity = true)
-        return
-    }
-    val intent = MainActivityIntentHelper.createBringToFrontIntent(context)
-    startResolved(context, context.packageName, intent)
 }
 
 internal fun launchAndroidSettings(context: Context) {
@@ -648,22 +625,18 @@ private fun dispatchLaunchViaService(
     context: Context,
     packageName: String = "",
     component: ComponentName? = null,
-    openMainActivity: Boolean = false,
     preferEmbedded: Boolean = true,
     forceFullscreen: Boolean = false,
 ): Boolean =
     runCatching {
         val app = context.applicationContext
-        val serviceIntent = Intent(app, BackgroundService::class.java)
-        if (openMainActivity) {
-            serviceIntent.action = BackgroundService.ACTION_OPEN_MAIN_ACTIVITY
-        } else {
-            serviceIntent.action = BackgroundService.ACTION_LAUNCH_APP
-            serviceIntent.putExtra(BackgroundService.EXTRA_LAUNCH_PACKAGE, packageName)
-            serviceIntent.putExtra(BackgroundService.EXTRA_LAUNCH_EMBEDDED, preferEmbedded && !forceFullscreen)
-            serviceIntent.putExtra(BackgroundService.EXTRA_LAUNCH_FULLSCREEN, forceFullscreen)
+        val serviceIntent = Intent(app, BackgroundService::class.java).apply {
+            action = BackgroundService.ACTION_LAUNCH_APP
+            putExtra(BackgroundService.EXTRA_LAUNCH_PACKAGE, packageName)
+            putExtra(BackgroundService.EXTRA_LAUNCH_EMBEDDED, preferEmbedded && !forceFullscreen)
+            putExtra(BackgroundService.EXTRA_LAUNCH_FULLSCREEN, forceFullscreen)
             component?.let {
-                serviceIntent.putExtra(BackgroundService.EXTRA_LAUNCH_COMPONENT, it.flattenToString())
+                putExtra(BackgroundService.EXTRA_LAUNCH_COMPONENT, it.flattenToString())
             }
         }
         app.startService(serviceIntent)
