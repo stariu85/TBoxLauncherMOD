@@ -223,11 +223,35 @@ internal fun shouldPauseCar3dScene(
     carHidden: Boolean,
     isPaintChangeRecent: Boolean,
     isParkEngageRecent: Boolean,
+    pauseRender: Boolean = false,
+    neverFreezeRender: Boolean = false,
 ): Boolean {
+    if (neverFreezeRender) return false
     val isHiddenByExternalApp = isActiveAppFullscreen || hiddenForExternalApp || surfaceCovered
-    return topShadeOpen ||
+    return pauseRender ||
+        topShadeOpen ||
         isHiddenByExternalApp ||
         ((isAvmActive || carHidden) && !isPaintChangeRecent && !isParkEngageRecent)
+}
+
+internal fun shouldWatchdogResumeDesyncedScene(
+    hostStarted: Boolean,
+    sceneResumed: Boolean,
+    shouldPause: Boolean,
+    neverFreezeRender: Boolean = false,
+): Boolean = (hostStarted || neverFreezeRender) && !sceneResumed && !shouldPause
+
+internal fun shouldPauseAdasSceneOnHostEvent(
+    event: Lifecycle.Event,
+    neverPauseOnHostStop: Boolean,
+): Boolean = !neverPauseOnHostStop && event == Lifecycle.Event.ON_STOP
+
+internal fun canResumeAdasSceneForHostState(
+    hostState: Lifecycle.State,
+    neverPauseOnHostStop: Boolean,
+): Boolean {
+    if (hostState == Lifecycle.State.DESTROYED) return false
+    return neverPauseOnHostStop || hostState.isAtLeast(Lifecycle.State.STARTED)
 }
 // Settings uses the full SceneView bounds; visual size is controlled only here/camera.
 private const val SETTINGS_MODEL_SCALE = 0.48f
@@ -329,6 +353,8 @@ fun LauncherCar3DModel(
     textureSurface: Boolean = true,
     isAvmActive: Boolean = false,
     carHidden: Boolean = false,
+    pauseRender: Boolean = false,
+    neverFreezeRender: Boolean = false,
     syncedClock: LauncherSynced30FpsClock? = null,
 ) {
     val activeSyncedClock = rememberSynced30FpsClock(syncedClock)
@@ -391,6 +417,8 @@ fun LauncherCar3DModel(
                 textureSurface = textureSurface,
                 isAvmActive = isAvmActive,
                 carHidden = carHidden,
+                pauseRender = pauseRender,
+                neverFreezeRender = neverFreezeRender,
                 lowPowerPreview = settingsView || settingsProgress > 0.5f,
                 syncedClock = activeSyncedClock,
             )
@@ -432,6 +460,8 @@ private fun LauncherCarFilamentModel(
     textureSurface: Boolean = true,
     isAvmActive: Boolean = false,
     carHidden: Boolean = false,
+    pauseRender: Boolean = false,
+    neverFreezeRender: Boolean = false,
     lowPowerPreview: Boolean = false,
     syncedClock: LauncherSynced30FpsClock,
 ) {
@@ -471,6 +501,8 @@ private fun LauncherCarFilamentModel(
                 textureSurface = textureSurface,
                 isAvmActive = isAvmActive,
                 carHidden = carHidden,
+                pauseRender = pauseRender,
+                neverFreezeRender = neverFreezeRender,
                 lowPowerPreview = lowPowerPreview,
                 syncedClock = syncedClock,
             )
@@ -511,6 +543,8 @@ private fun LauncherCarFilamentContent(
     @Suppress("UNUSED_PARAMETER") textureSurface: Boolean = true,
     isAvmActive: Boolean = false,
     carHidden: Boolean = false,
+    pauseRender: Boolean = false,
+    neverFreezeRender: Boolean = false,
     lowPowerPreview: Boolean = false,
     syncedClock: LauncherSynced30FpsClock,
 ) {
@@ -629,13 +663,24 @@ private fun LauncherCarFilamentContent(
     val startupTopViewDone by LauncherCar3DModelTrigger.startupTopViewDone.collectAsStateWithLifecycle()
     val isStartupTopViewActive = cameraAnimEnabled && !startupTopViewDone
     val lifecycleOwner = LocalLifecycleOwner.current
-    var hostResumed by remember(lifecycleOwner) {
-        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    var hostStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    var hostStartNonce by remember(lifecycleOwner) {
+        mutableIntStateOf(0)
     }
 
     val customSceneLifecycleOwner = remember(modelInstance, lifecycleOwner) {
-        AdasSceneLifecycleOwner(lifecycleOwner.lifecycle)
+        AdasSceneLifecycleOwner(
+            hostLifecycle = lifecycleOwner.lifecycle,
+            initialNeverPauseOnHostStop = neverFreezeRender,
+        )
     }
+    SideEffect {
+        customSceneLifecycleOwner.neverPauseOnHostStop = neverFreezeRender
+    }
+    val customSceneLifecycleOwnerRef = rememberUpdatedState(customSceneLifecycleOwner)
+    val neverFreezeRenderRef = rememberUpdatedState(neverFreezeRender)
     DisposableEffect(customSceneLifecycleOwner, frameState) {
         val sceneResumeObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -718,10 +763,32 @@ private fun LauncherCarFilamentContent(
         }
     }
 
+    val shouldPauseSceneNow by rememberUpdatedState {
+        val nowMs = SystemClock.uptimeMillis()
+        val isPaintChangeRecent = paintChangedEvent > 0L && (nowMs - paintChangedEvent) < 2_000L
+        val isParkEngageRecent = parkEngagedEvent > 0L && (nowMs - parkEngagedEvent) < 2_000L
+        shouldPauseCar3dScene(
+            topShadeOpen = topShadeOpen,
+            isActiveAppFullscreen = isActiveAppFullscreen,
+            hiddenForExternalApp = hiddenForExternalApp,
+            surfaceCovered = surfaceCovered,
+            isAvmActive = isAvmActive,
+            carHidden = carHidden,
+            isPaintChangeRecent = isPaintChangeRecent,
+            isParkEngageRecent = isParkEngageRecent,
+            pauseRender = pauseRender,
+            neverFreezeRender = neverFreezeRender,
+        )
+    }
+
     LaunchedEffect(
-        hostResumed,
+        customSceneLifecycleOwner,
+        hostStarted,
+        hostStartNonce,
         isAvmActive,
         carHidden,
+        pauseRender,
+        neverFreezeRender,
         isActiveAppFullscreen,
         hiddenForExternalApp,
         surfaceCovered,
@@ -729,7 +796,7 @@ private fun LauncherCarFilamentContent(
         paintChangedEvent,
         parkEngagedEvent,
     ) {
-        if (!hostResumed) {
+        if (!neverFreezeRender && !hostStarted) {
             customSceneLifecycleOwner.pauseScene()
             return@LaunchedEffect
         }
@@ -746,13 +813,15 @@ private fun LauncherCarFilamentContent(
             carHidden = carHidden,
             isPaintChangeRecent = isPaintChangeRecent,
             isParkEngageRecent = isParkEngageRecent,
+            pauseRender = pauseRender,
+            neverFreezeRender = neverFreezeRender,
         )
 
         if (shouldPause) {
             customSceneLifecycleOwner.pauseScene()
         } else {
             customSceneLifecycleOwner.resumeScene()
-            if ((isParkEngageRecent || isPaintChangeRecent) && (isAvmActive || carHidden)) {
+            if (!neverFreezeRender && (isParkEngageRecent || isPaintChangeRecent) && (isAvmActive || carHidden)) {
                 // Keep rendering active for the remaining 2s window when shifted to P or paint changed, then pause
                 val parkRem = if (isParkEngageRecent) (2_000L - (nowMs - parkEngagedEvent)).coerceAtLeast(0L) else 0L
                 val paintRem = if (isPaintChangeRecent) (2_000L - (nowMs - paintChangedEvent)).coerceAtLeast(0L) else 0L
@@ -769,15 +838,28 @@ private fun LauncherCarFilamentContent(
         var wasHostPaused = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                    hostResumed = false
-                    if (!lowPowerPreview && event == Lifecycle.Event.ON_PAUSE) {
+                Lifecycle.Event.ON_STOP -> {
+                    hostStarted = false
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (!lowPowerPreview) {
                         wasHostPaused = true
                         LauncherCarSurfaceRecovery.onHomePaused()
                     }
                 }
+                Lifecycle.Event.ON_START -> {
+                    hostStarted = true
+                    hostStartNonce++
+                    if (!shouldPauseSceneNow()) {
+                        customSceneLifecycleOwnerRef.value.resumeScene()
+                    }
+                }
                 Lifecycle.Event.ON_RESUME -> {
-                    hostResumed = true
+                    hostStarted = true
+                    hostStartNonce++
+                    if (!shouldPauseSceneNow()) {
+                        customSceneLifecycleOwnerRef.value.resumeScene()
+                    }
                     if (!lowPowerPreview) {
                         LauncherCarSurfaceRecovery.onHomeResumed()
                         if (wasHostPaused) {
@@ -789,7 +871,7 @@ private fun LauncherCarFilamentContent(
                 else -> Unit
             }
         }
-        hostResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        hostStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -798,14 +880,32 @@ private fun LauncherCarFilamentContent(
     }
 
     if (!lowPowerPreview) {
-        LaunchedEffect(modelInstance != null) {
+        LaunchedEffect(modelInstance != null, customSceneLifecycleOwner) {
             if (modelInstance == null) return@LaunchedEffect
             frameState.lastFrameNs = 0L
             frameState.lastResumedElapsedMs = SystemClock.elapsedRealtime()
             while (isActive) {
                 delay(1_000L)
+                val hostIsStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                val neverFreeze = neverFreezeRenderRef.value
                 val resumed = customSceneLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                if (!resumed) continue
+                if (!resumed) {
+                    if (shouldWatchdogResumeDesyncedScene(
+                            hostStarted = hostIsStarted,
+                            sceneResumed = false,
+                            shouldPause = shouldPauseSceneNow(),
+                            neverFreezeRender = neverFreeze,
+                        )
+                    ) {
+                        DclLogRecorder.log(
+                            "ModelRender",
+                            "Watchdog: scene stuck in ${customSceneLifecycleOwner.lifecycle.currentState} while host is ${lifecycleOwner.lifecycle.currentState} (neverFreeze=$neverFreeze) and shouldPause=false -> resuming scene",
+                        )
+                        customSceneLifecycleOwner.resumeScene()
+                    }
+                    continue
+                }
+                if (!hostIsStarted) continue
                 if (LauncherCarSurfaceRecovery.isCovered()) continue
                 val last = frameState.lastFrameNs
                 if (last == 0L) {
@@ -868,6 +968,8 @@ private fun LauncherCarFilamentContent(
         settingsOrbitEvent,
         parkEngagedEvent,
         startupTopViewDone,
+        pauseRender,
+        neverFreezeRender,
     ) {
         wakeupNonce++
     }
@@ -908,6 +1010,7 @@ private fun LauncherCarFilamentContent(
                 syncedClock = syncedClock,
                 desiredTickDivisor = composeDesiredTickDivisor,
                 wakeupNonce = wakeupNonce,
+                keepRunningWhenStopped = neverFreezeRender,
                 engine = engine,
                 modelLoader = modelLoader,
                 cameraNode = cameraNode,
@@ -1385,7 +1488,7 @@ private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
  *
  * This genuinely throttles Filament `Renderer.beginFrame`/`render`/`endFrame` and GPU
  * submission to 30 FPS during view transitions/warmup, 15 FPS during animations/wakeups,
- * ~1 FPS in steady-state idle when visible, and 0 FPS when paused (cameras/fullscreen/ON_PAUSE),
+ * ~1 FPS in steady-state idle when visible, and 0 FPS when paused (cameras/fullscreen/ON_STOP),
  * while staying phase-locked to the virtual road (30 FPS) and PDC overlay (15 FPS).
  */
 @Composable
@@ -1395,6 +1498,7 @@ private fun ThrottledCarSceneView(
     syncedClock: LauncherSynced30FpsClock,
     desiredTickDivisor: Int,
     wakeupNonce: Int,
+    keepRunningWhenStopped: Boolean = false,
     engine: Engine,
     modelLoader: ModelLoader,
     cameraNode: CameraNode,
@@ -1535,14 +1639,17 @@ private fun ThrottledCarSceneView(
         }
     }
 
-    DisposableEffect(syncedClock, sceneRenderer, modelNode, isResumed) {
+    DisposableEffect(syncedClock, sceneRenderer, modelNode, isResumed, keepRunningWhenStopped) {
         if (!isResumed) {
             handleRef.set(null)
             return@DisposableEffect onDispose {}
         }
         val startDivisor = desiredDivisorRef.value
         appliedDivisorRef.set(startDivisor)
-        val handle = syncedClock.registerListenerWithHandle(tickDivisor = startDivisor) { frameTimeNanos, _ ->
+        val handle = syncedClock.registerListenerWithHandle(
+            tickDivisor = startDivisor,
+            keepRunningWhenStopped = keepRunningWhenStopped,
+        ) { frameTimeNanos, _ ->
             var nextDivisor = desiredDivisorRef.value
             sceneRenderer.renderFrame(frameTimeNanos) {
                 modelLoader.updateLoad()
@@ -1579,16 +1686,19 @@ private fun ThrottledCarSceneView(
  */
 internal class AdasSceneLifecycleOwner(
     private val hostLifecycle: Lifecycle,
+    initialNeverPauseOnHostStop: Boolean = false,
 ) : LifecycleOwner {
     private val registry = LifecycleRegistry(this)
     override val lifecycle: Lifecycle get() = registry
+    @Volatile
+    var neverPauseOnHostStop: Boolean = initialNeverPauseOnHostStop
 
     private val hostObserver = LifecycleEventObserver { _, event ->
-        when (event) {
-            Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+        when {
+            shouldPauseAdasSceneOnHostEvent(event, neverPauseOnHostStop) -> {
                 pauseScene()
             }
-            Lifecycle.Event.ON_DESTROY -> {
+            event == Lifecycle.Event.ON_DESTROY -> {
                 if (registry.currentState != Lifecycle.State.DESTROYED) {
                     registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
                 }
@@ -1598,15 +1708,18 @@ internal class AdasSceneLifecycleOwner(
     }
 
     init {
-        registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-        hostLifecycle.addObserver(hostObserver)
+        if (hostLifecycle.currentState != Lifecycle.State.DESTROYED) {
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            if (canResumeAdasSceneForHostState(hostLifecycle.currentState, neverPauseOnHostStop)) {
+                registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            }
+            hostLifecycle.addObserver(hostObserver)
+        }
     }
 
     fun resumeScene() {
-        if (hostLifecycle.currentState == Lifecycle.State.DESTROYED) return
-        if (!hostLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (!canResumeAdasSceneForHostState(hostLifecycle.currentState, neverPauseOnHostStop)) return
         if (registry.currentState != Lifecycle.State.RESUMED) {
             registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         }

@@ -133,6 +133,20 @@ internal fun goLauncherHome(
 
 
     val hasForeignApp = hasActiveForeignApp(context)
+    val hasActiveTrackedApp = LauncherActiveAppTracker.hasActiveApp()
+    val hiddenForExternalAppBefore = LauncherWindowState.hiddenForExternalApp
+    val homeAlive = home != null && !home.isFinishing && !home.isDestroyed
+    val dispatchSystemHome = shouldDispatchSystemHome(
+        fromHomeIntent = fromHomeIntent,
+        source = source,
+        homeAlive = homeAlive,
+        homeResumed = LauncherHomeActivityHolder.isResumed,
+        hiddenForExternalApp = hiddenForExternalAppBefore,
+        hasForeignApp = hasForeignApp,
+        hasActiveTrackedApp = hasActiveTrackedApp,
+        avmBlankShowing = LauncherAvmBlankActivity.isShowing(),
+    )
+
     runCatching { minimizeForeignFreeformTasks(context, source = source) }
     LauncherActiveAppTracker.onHomePressed()
 
@@ -141,7 +155,7 @@ internal fun goLauncherHome(
     runCatching { LauncherOverlayElevator.bringLauncherToFront(context) }
 
     var broughtToFront = false
-    if (home != null && !home.isFinishing && !home.isDestroyed) {
+    if (homeAlive) {
         runCatching {
             home.window.decorView.visibility = View.VISIBLE
             home.window.decorView.isFocusable = true
@@ -160,7 +174,7 @@ internal fun goLauncherHome(
         }
     }
 
-    if (!fromHomeIntent) {
+    if (dispatchSystemHome) {
         runCatching {
             context.startActivity(
                 Intent(Intent.ACTION_MAIN).apply {
@@ -184,9 +198,27 @@ internal fun goLauncherHome(
         action = "HOME",
         source = source,
         stateBefore = stateBefore,
-        decision = "closedOverlays=[${closedList.joinToString()}], settingsWereOpen=$settingsWereOpen, broughtHomeToFront=$broughtToFront, fromHomeIntent=$fromHomeIntent",
+        decision = "closedOverlays=[${closedList.joinToString()}], settingsWereOpen=$settingsWereOpen, broughtHomeToFront=$broughtToFront, fromHomeIntent=$fromHomeIntent, dispatchSystemHome=$dispatchSystemHome",
         result = "hasForeignApp=$hasForeignApp",
     )
+}
+
+internal fun shouldDispatchSystemHome(
+    fromHomeIntent: Boolean,
+    source: String,
+    homeAlive: Boolean,
+    homeResumed: Boolean,
+    hiddenForExternalApp: Boolean,
+    hasForeignApp: Boolean,
+    hasActiveTrackedApp: Boolean,
+    avmBlankShowing: Boolean,
+): Boolean {
+    if (fromHomeIntent) return false
+    if (source.startsWith("AVM")) return true
+    if (homeAlive && homeResumed && !hiddenForExternalApp && !hasForeignApp && !hasActiveTrackedApp && !avmBlankShowing) {
+        return false
+    }
+    return true
 }
 
 /**

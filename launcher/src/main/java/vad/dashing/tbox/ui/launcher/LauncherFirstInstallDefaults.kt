@@ -23,6 +23,11 @@ object LauncherFirstInstallDefaults {
         "exp_api28_render_node_compat_enable_from_08421_v1"
     internal const val KEY_EXP_ENABLE_API28_RENDER_NODE_COMPAT =
         "exp_enable_api28_render_node_compat"
+    internal const val KEY_MIGRATION_ENABLE_HIDE_APPS_ON_HOME =
+        "exp_hide_apps_on_home_enable_default_v1"
+    internal const val KEY_EXP_HIDE_APPS_ON_HOME = "exp_hide_apps_on_home"
+    internal const val KEY_EXP_HOME_MOVE_TASK_TO_BACK = "exp_home_move_task_to_back"
+    internal const val KEY_EXP_HOME_WINDOWING_MODE = "exp_home_windowing_mode"
 
     internal fun applyExpCpuAffinityReset084Migration(
         getBoolean: (key: String, defaultValue: Boolean) -> Boolean,
@@ -47,6 +52,22 @@ object LauncherFirstInstallDefaults {
         }
         putBoolean(KEY_EXP_ENABLE_API28_RENDER_NODE_COMPAT, true)
         putBoolean(KEY_MIGRATION_ENABLE_API28_RENDER_NODE_COMPAT_0842, true)
+        return true
+    }
+
+    internal fun applyHideAppsOnHomeEnableMigration(
+        getBoolean: (key: String, defaultValue: Boolean) -> Boolean,
+        putBoolean: (key: String, value: Boolean) -> Unit,
+    ): Boolean {
+        if (getBoolean(KEY_MIGRATION_ENABLE_HIDE_APPS_ON_HOME, false)) {
+            return false
+        }
+        if (!getBoolean(KEY_EXP_HIDE_APPS_ON_HOME, false)) {
+            putBoolean(KEY_EXP_HIDE_APPS_ON_HOME, true)
+            putBoolean(KEY_EXP_HOME_MOVE_TASK_TO_BACK, false)
+            putBoolean(KEY_EXP_HOME_WINDOWING_MODE, false)
+        }
+        putBoolean(KEY_MIGRATION_ENABLE_HIDE_APPS_ON_HOME, true)
         return true
     }
 
@@ -231,7 +252,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("show_player_name_in_widget", true)
         putIfMissing("enable_media_text_animation", true)
         putIfMissing("seat_mirror_launch_mode", "standard")
-        putIfMissing("exp_hide_apps_on_home", false)
+        putIfMissing("exp_hide_apps_on_home", true)
         putIfMissing("exp_home_move_task_to_back", false)
         putIfMissing("exp_home_windowing_mode", false)
         putIfMissing("exp_pin_3d_render_cpu45", false)
@@ -241,6 +262,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("exp_pin_service_bg_threads_cpu05", false)
         putIfMissing("exp_pin_light_pollers_cpu05", false)
         putIfMissing("exp_enable_api28_render_node_compat", true)
+        putIfMissing("exp_never_hide_left_car_model", false)
         putIfMissing("dock_icon_scale", 1.0f)
         putIfMissing("top_bar_cellular_network_type_visible", true)
         putIfMissing("top_bar_time_signal_border_enabled", true)
@@ -322,6 +344,17 @@ object LauncherFirstInstallDefaults {
         // was seeded as false by default: force it back on once while still allowing users
         // to manually disable it later.
         if (applyApi28RenderNodeCompatEnable0842Migration(
+                getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },
+                putBoolean = { key, value -> appEditor.putBoolean(key, value) },
+            )
+        ) {
+            appChanged = true
+        }
+
+        // One-time migration to enable "Hide apps on Home" by default on update if it was off,
+        // while clearing the two mutually exclusive experimental Home modes and preserving
+        // any later manual changes by the user.
+        if (applyHideAppsOnHomeEnableMigration(
                 getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },
                 putBoolean = { key, value -> appEditor.putBoolean(key, value) },
             )

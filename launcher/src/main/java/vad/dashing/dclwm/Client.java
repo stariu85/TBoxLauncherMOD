@@ -94,6 +94,32 @@ public final class Client {
         ok(command("SET_WINDOWING_MODE " + windowingMode));
     }
 
+    public int setWindowingModeBatch(List<Integer> taskIds, int windowingMode) throws Exception {
+        if (taskIds == null || taskIds.isEmpty()) {
+            return 0;
+        }
+        StringBuilder cmd = new StringBuilder("SET_WINDOWING_MODE_BATCH ").append(windowingMode);
+        for (int i = 0; i < taskIds.size(); i++) {
+            cmd.append(' ').append(taskIds.get(i));
+        }
+        String response = command(cmd.toString()).trim();
+        if ("ERR unknown".equals(response)) {
+            int switched = 0;
+            for (int i = 0; i < taskIds.size(); i++) {
+                setWindowingMode(taskIds.get(i), windowingMode);
+                switched++;
+            }
+            return switched;
+        }
+        if ("OK".equals(response)) {
+            return taskIds.size();
+        }
+        if (response.startsWith("OK ")) {
+            return Integer.parseInt(response.substring(3).trim());
+        }
+        throw new IllegalStateException(response);
+    }
+
     @android.annotation.SuppressLint({"DiscouragedPrivateApi", "BlockedPrivateApi"})
     @SuppressWarnings({"all"})
     public static void main(String[] args) throws Exception {

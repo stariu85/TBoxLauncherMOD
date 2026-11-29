@@ -1,5 +1,8 @@
 package vad.dashing.tbox.ui.launcher
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -271,5 +274,48 @@ class LauncherSynced30FpsClockTest {
         assertFalse(stillMoving)
         assertEquals(20f, spring.position, 1e-3f)
         assertEquals(0f, spring.velocity, 1e-3f)
+    }
+
+    @Test
+    fun keepRunningWhenStopped_tracksUnstoppableListenersAndTicksViaDirectFrameProvider() {
+        var fakeFrameNs = 1_000_000_000L
+        val directTicks = mutableListOf<Long>()
+        val clock = LauncherSynced30FpsClock(
+            frameIntervalNs = VIRTUAL_ROAD_FRAME_INTERVAL_NS,
+            wallClockNanos = { fakeFrameNs },
+            awaitDirectFrameNanos = {
+                fakeFrameNs += VIRTUAL_ROAD_FRAME_INTERVAL_NS
+                fakeFrameNs
+            },
+        )
+
+        assertFalse(clock.hasUnstoppableListeners)
+        val regularUnreg = clock.registerListener(tickDivisor = 1) { _, _ -> }
+        assertFalse(clock.hasUnstoppableListeners)
+
+        val unstoppableHandle = clock.registerListenerWithHandle(
+            tickDivisor = 1,
+            keepRunningWhenStopped = true,
+        ) { frameNs, _ ->
+            directTicks.add(frameNs)
+        }
+        assertTrue(clock.hasUnstoppableListeners)
+
+        runBlocking {
+            val job = launch {
+                clock.runWhileActive(useDirectChoreographer = true)
+            }
+            while (directTicks.size < 2) {
+                yield()
+            }
+            job.cancel()
+            job.join()
+        }
+        assertTrue(directTicks.size >= 2)
+
+        unstoppableHandle.unregister()
+        assertFalse(clock.hasUnstoppableListeners)
+        regularUnreg()
+        assertFalse(clock.hasActiveListeners)
     }
 }

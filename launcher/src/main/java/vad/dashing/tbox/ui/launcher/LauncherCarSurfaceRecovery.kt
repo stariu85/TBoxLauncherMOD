@@ -17,6 +17,7 @@ import vad.dashing.tbox.LauncherWindowState
 internal object LauncherCarSurfaceRecovery {
     private const val TAG = "LauncherCar3D"
     private const val MIN_RECOVER_INTERVAL_MS = 2_500L
+    internal const val AVM_CLOSE_TRAILING_WINDOW_GRACE_MS = 1_500L
 
     private val coveringPackages = setOf(
         "com.mengbo.avm",
@@ -40,6 +41,10 @@ internal object LauncherCarSurfaceRecovery {
     private var awaitFirstFrame = false
     @Volatile
     private var lastRecoverAtMs = 0L
+    @Volatile
+    private var lastAvmClosedAtMs = 0L
+    @Volatile
+    private var pendingRecoverOnHomeResume = false
 
     private fun logWarn(message: String) {
         runCatching { Log.w(TAG, message) }
@@ -63,45 +68,89 @@ internal object LauncherCarSurfaceRecovery {
     ) {
         if (packageName.isBlank()) return
         if (isCoveringPackage(packageName)) {
+            val now = elapsedRealtimeProvider()
+            if (!isAvmActive &&
+                lastAvmClosedAtMs != 0L &&
+                (now - lastAvmClosedAtMs) < AVM_CLOSE_TRAILING_WINDOW_GRACE_MS
+            ) {
+                logWarn("Ignoring trailing covering window $packageName after AVM close")
+                return
+            }
+            pendingRecoverOnHomeResume = false
             if (_coveredBy.value != packageName) {
                 _coveredBy.value = packageName
                 logWarn("3D surface covered by $packageName")
             }
             return
         }
-        val previous = _coveredBy.value ?: return
+        val previous = _coveredBy.value
+        val hadPendingRecover = pendingRecoverOnHomeResume
+        if (previous == null && !hadPendingRecover) return
         val isOwnPackage = packageName == ownPackage
         val isTransientSystem = packageName.lowercase() in transientSystemPackages
         if (isOwnPackage || (!isTransientSystem && !isAvmActive)) {
             _coveredBy.value = null
+            pendingRecoverOnHomeResume = false
             if (!hiddenForExternalApp) {
-                recover("window $packageName after $previous")
+                recover("window $packageName after ${previous ?: "avm_close"}")
             } else {
-                logWarn("3D surface cover cleared by $packageName (was=$previous, hiddenForExternalApp=true)")
+                logWarn("3D surface cover cleared by $packageName (was=$previous, pending=$hadPendingRecover, hiddenForExternalApp=true)")
             }
         }
     }
 
-    fun onAvmClosed(hiddenForExternalApp: Boolean = LauncherWindowState.hiddenForExternalApp) {
-        val previous = _coveredBy.value ?: return
+    fun onAvmClosed(
+        hiddenForExternalApp: Boolean = LauncherWindowState.hiddenForExternalApp,
+        deferUntilHomeResume: Boolean = false,
+    ) {
+        lastAvmClosedAtMs = elapsedRealtimeProvider()
+        val previous = _coveredBy.value
         _coveredBy.value = null
-        if (!hiddenForExternalApp) {
-            recover("avm closed after $previous")
-        } else {
+        if (hiddenForExternalApp) {
+            pendingRecoverOnHomeResume = false
             logWarn("3D surface cover cleared on avm close (was=$previous, hiddenForExternalApp=true)")
+            return
         }
+        if (deferUntilHomeResume) {
+            pendingRecoverOnHomeResume = true
+            logWarn("3D surface recovery deferred until home resume after avm close (was=$previous)")
+            return
+        }
+        pendingRecoverOnHomeResume = false
+        recover("avm closed (was=$previous)")
     }
 
     fun onHomePaused() {
         awaitFirstFrame = true
     }
 
-    fun onHomeResumed(hiddenForExternalApp: Boolean = LauncherWindowState.hiddenForExternalApp) {
+    fun onHomeResumed(
+        hiddenForExternalApp: Boolean = LauncherWindowState.hiddenForExternalApp,
+        isAvmActive: Boolean = LauncherAvmRepository.isAvmActive.value,
+    ) {
         awaitFirstFrame = true
         if (hiddenForExternalApp) return
-        val cover = _coveredBy.value ?: return
+        val cover = _coveredBy.value
+        val hadPendingRecover = pendingRecoverOnHomeResume && !isAvmActive
+        if (cover == null && !hadPendingRecover) return
         _coveredBy.value = null
-        recover("resume after $cover")
+        if (hadPendingRecover) {
+            pendingRecoverOnHomeResume = false
+        }
+        recover("resume after ${cover ?: "avm_close"}")
+    }
+
+    fun onHomeWindowFocused(
+        isAvmActive: Boolean = LauncherAvmRepository.isAvmActive.value,
+        hiddenForExternalApp: Boolean = LauncherWindowState.hiddenForExternalApp,
+    ) {
+        if (hiddenForExternalApp || isAvmActive) return
+        val cover = _coveredBy.value
+        val hadPendingRecover = pendingRecoverOnHomeResume
+        if (cover == null && !hadPendingRecover) return
+        _coveredBy.value = null
+        pendingRecoverOnHomeResume = false
+        recover("home window focused after ${cover ?: "avm_close"}")
     }
 
     fun onFrameObserved() {
@@ -115,6 +164,7 @@ internal object LauncherCarSurfaceRecovery {
         if (_coveredBy.value != null || hiddenForExternalApp) return
         awaitFirstFrame = false
         _coveredBy.value = null
+        pendingRecoverOnHomeResume = false
         val now = elapsedRealtimeProvider()
         if (lastRecoverAtMs != 0L && now - lastRecoverAtMs < MIN_RECOVER_INTERVAL_MS) return
         lastRecoverAtMs = now
@@ -129,6 +179,7 @@ internal object LauncherCarSurfaceRecovery {
     ) {
         if (_coveredBy.value != null || hiddenForExternalApp) return
         awaitFirstFrame = false
+        pendingRecoverOnHomeResume = false
         recover(if (neverStarted) "frames never started" else "frames stalled")
     }
 
@@ -154,5 +205,7 @@ internal object LauncherCarSurfaceRecovery {
         _epoch.value = 0
         awaitFirstFrame = false
         lastRecoverAtMs = 0L
+        lastAvmClosedAtMs = 0L
+        pendingRecoverOnHomeResume = false
     }
 }

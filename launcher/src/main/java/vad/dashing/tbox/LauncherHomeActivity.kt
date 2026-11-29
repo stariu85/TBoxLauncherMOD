@@ -301,6 +301,9 @@ class LauncherHomeActivity : ComponentActivity() {
                 )
                 LauncherForegroundHandoff.restoreLauncherWindow()
             }
+            vad.dashing.tbox.ui.launcher.LauncherCarSurfaceRecovery.onHomeWindowFocused(
+                isAvmActive = vad.dashing.tbox.ui.launcher.LauncherAvmRepository.isAvmActive.value,
+            )
             if (!wasWindowFocused) {
                 vad.dashing.tbox.ui.launcher.LauncherCar3DModelTrigger.notifyWindowReturned()
                 vad.dashing.tbox.camd.CamdCameraRepository.refreshStatus(this, fetchPresets = true, forceLog = false)

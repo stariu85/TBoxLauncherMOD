@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import androidx.lifecycle.Lifecycle
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -99,6 +100,19 @@ class LauncherCar3DAndSurfaceRecoveryTest {
                 carHidden = false,
                 isPaintChangeRecent = true,
                 isParkEngageRecent = true,
+            ),
+        )
+        assertTrue(
+            shouldPauseCar3dScene(
+                topShadeOpen = false,
+                isActiveAppFullscreen = false,
+                hiddenForExternalApp = false,
+                surfaceCovered = false,
+                isAvmActive = false,
+                carHidden = true,
+                isPaintChangeRecent = true,
+                isParkEngageRecent = true,
+                pauseRender = true,
             ),
         )
     }
@@ -358,5 +372,305 @@ class LauncherCar3DAndSurfaceRecoveryTest {
         assertEquals(CAR_3D_INITIAL_START_STALL_TIMEOUT_MS, initialTimeoutMs)
         assertEquals(CAR_3D_RESUME_STALL_TIMEOUT_MS, resumeTimeoutMs)
         assertTrue(resumeTimeoutMs < initialTimeoutMs)
+    }
+
+    @Test
+    fun shouldWatchdogResumeDesyncedScene_resumesOnlyWhenHostStartedAndNotPaused() {
+        assertTrue(
+            shouldWatchdogResumeDesyncedScene(
+                hostStarted = true,
+                sceneResumed = false,
+                shouldPause = false,
+            ),
+        )
+        assertFalse(
+            shouldWatchdogResumeDesyncedScene(
+                hostStarted = true,
+                sceneResumed = true,
+                shouldPause = false,
+            ),
+        )
+        assertFalse(
+            shouldWatchdogResumeDesyncedScene(
+                hostStarted = true,
+                sceneResumed = false,
+                shouldPause = true,
+            ),
+        )
+        assertFalse(
+            shouldWatchdogResumeDesyncedScene(
+                hostStarted = false,
+                sceneResumed = false,
+                shouldPause = false,
+            ),
+        )
+    }
+
+    @Test
+    fun surfaceRecovery_onAvmClosedRecoversEvenWithoutPriorAccessibilityCover() {
+        assertNull(LauncherCarSurfaceRecovery.coveredByFlow.value)
+        assertEquals(0, LauncherCarSurfaceRecovery.epoch.value)
+
+        LauncherCarSurfaceRecovery.onAvmClosed(
+            hiddenForExternalApp = false,
+            deferUntilHomeResume = false,
+        )
+
+        assertNull(LauncherCarSurfaceRecovery.coveredByFlow.value)
+        assertEquals(1, LauncherCarSurfaceRecovery.epoch.value)
+    }
+
+    @Test
+    fun surfaceRecovery_ignoresTrailingAvmWindowEventRightAfterAvmClosed() {
+        LauncherCarSurfaceRecovery.onWindowPackage(
+            packageName = "com.mengbo.avm",
+            isAvmActive = true,
+            ownPackage = "ras.dashing.tbox.launcher",
+            hiddenForExternalApp = false,
+        )
+        assertEquals("com.mengbo.avm", LauncherCarSurfaceRecovery.coveredByFlow.value)
+
+        LauncherCarSurfaceRecovery.onAvmClosed(
+            hiddenForExternalApp = false,
+            deferUntilHomeResume = false,
+        )
+        assertNull(LauncherCarSurfaceRecovery.coveredByFlow.value)
+        assertEquals(1, LauncherCarSurfaceRecovery.epoch.value)
+
+        // Trailing closing event from AVM 200ms after avm_state went OFF must not re-cover the car.
+        fakeClockMs += 200L
+        LauncherCarSurfaceRecovery.onWindowPackage(
+            packageName = "com.mengbo.avm",
+            isAvmActive = false,
+            ownPackage = "ras.dashing.tbox.launcher",
+            hiddenForExternalApp = false,
+        )
+        assertNull(LauncherCarSurfaceRecovery.coveredByFlow.value)
+
+        // After grace period expires, a genuine manual avmconfig open still marks surface covered.
+        fakeClockMs += LauncherCarSurfaceRecovery.AVM_CLOSE_TRAILING_WINDOW_GRACE_MS + 100L
+        LauncherCarSurfaceRecovery.onWindowPackage(
+            packageName = "com.mengbo.avmconfig",
+            isAvmActive = false,
+            ownPackage = "ras.dashing.tbox.launcher",
+            hiddenForExternalApp = false,
+        )
+        assertEquals("com.mengbo.avmconfig", LauncherCarSurfaceRecovery.coveredByFlow.value)
+    }
+
+    @Test
+    fun surfaceRecovery_deferredAvmCloseRecoversOnHomeResumeWithoutBurningThrottle() {
+        LauncherCarSurfaceRecovery.onWindowPackage(
+            packageName = "com.mengbo.avm",
+            isAvmActive = true,
+            ownPackage = "ras.dashing.tbox.launcher",
+            hiddenForExternalApp = false,
+        )
+
+        // Blank activity is still finishing while Home is not yet resumed.
+        LauncherCarSurfaceRecovery.onAvmClosed(
+            hiddenForExternalApp = false,
+            deferUntilHomeResume = true,
+        )
+        assertNull(LauncherCarSurfaceRecovery.coveredByFlow.value)
+        assertEquals(0, LauncherCarSurfaceRecovery.epoch.value)
+
+        // 150ms later Home resumes — must recover immediately without hitting the 2.5s throttle.
+        fakeClockMs += 150L
+        LauncherCarSurfaceRecovery.onHomeResumed(
+            hiddenForExternalApp = false,
+            isAvmActive = false,
+        )
+        assertEquals(1, LauncherCarSurfaceRecovery.epoch.value)
+    }
+
+    @Test
+    fun surfaceRecovery_onHomeWindowFocusedClearsStaleCoverWhenAvmInactive() {
+        LauncherCarSurfaceRecovery.onWindowPackage(
+            packageName = "com.mengbo.avm",
+            isAvmActive = true,
+            ownPackage = "ras.dashing.tbox.launcher",
+            hiddenForExternalApp = false,
+        )
+        assertEquals("com.mengbo.avm", LauncherCarSurfaceRecovery.coveredByFlow.value)
+
+        // While AVM is still active, focus notification does not clear cover.
+        LauncherCarSurfaceRecovery.onHomeWindowFocused(
+            isAvmActive = true,
+            hiddenForExternalApp = false,
+        )
+        assertEquals("com.mengbo.avm", LauncherCarSurfaceRecovery.coveredByFlow.value)
+        assertEquals(0, LauncherCarSurfaceRecovery.epoch.value)
+
+        // Once AVM is inactive and Home has window focus, stale cover is cleared and recovered.
+        LauncherCarSurfaceRecovery.onHomeWindowFocused(
+            isAvmActive = false,
+            hiddenForExternalApp = false,
+        )
+        assertNull(LauncherCarSurfaceRecovery.coveredByFlow.value)
+        assertEquals(1, LauncherCarSurfaceRecovery.epoch.value)
+    }
+
+    @Test
+    fun shouldDispatchSystemHome_skipsRedundantHomeWhenAlreadyResumedWithoutForeignApp() {
+        assertFalse(
+            shouldDispatchSystemHome(
+                fromHomeIntent = false,
+                source = "EdgeGesture:home",
+                homeAlive = true,
+                homeResumed = true,
+                hiddenForExternalApp = false,
+                hasForeignApp = false,
+                hasActiveTrackedApp = false,
+                avmBlankShowing = false,
+            ),
+        )
+        assertTrue(
+            shouldDispatchSystemHome(
+                fromHomeIntent = false,
+                source = "EdgeGesture:home",
+                homeAlive = true,
+                homeResumed = true,
+                hiddenForExternalApp = false,
+                hasForeignApp = false,
+                hasActiveTrackedApp = true,
+                avmBlankShowing = false,
+            ),
+        )
+        assertTrue(
+            shouldDispatchSystemHome(
+                fromHomeIntent = false,
+                source = "EdgeGesture:home",
+                homeAlive = true,
+                homeResumed = false,
+                hiddenForExternalApp = false,
+                hasForeignApp = false,
+                hasActiveTrackedApp = false,
+                avmBlankShowing = false,
+            ),
+        )
+        assertTrue(
+            shouldDispatchSystemHome(
+                fromHomeIntent = false,
+                source = "AVM:camera_on",
+                homeAlive = true,
+                homeResumed = true,
+                hiddenForExternalApp = false,
+                hasForeignApp = false,
+                hasActiveTrackedApp = false,
+                avmBlankShowing = false,
+            ),
+        )
+        assertFalse(
+            shouldDispatchSystemHome(
+                fromHomeIntent = true,
+                source = "onNewIntent",
+                homeAlive = true,
+                homeResumed = false,
+                hiddenForExternalApp = false,
+                hasForeignApp = true,
+                hasActiveTrackedApp = true,
+                avmBlankShowing = false,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldPauseCar3dScene_neverPausesWhenNeverFreezeRenderEnabled() {
+        assertFalse(
+            shouldPauseCar3dScene(
+                topShadeOpen = true,
+                isActiveAppFullscreen = true,
+                hiddenForExternalApp = true,
+                surfaceCovered = true,
+                isAvmActive = true,
+                carHidden = true,
+                isPaintChangeRecent = false,
+                isParkEngageRecent = false,
+                pauseRender = true,
+                neverFreezeRender = true,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldWatchdogResumeDesyncedScene_resumesWhenNeverFreezeRenderEnabledEvenIfHostStopped() {
+        assertTrue(
+            shouldWatchdogResumeDesyncedScene(
+                hostStarted = false,
+                sceneResumed = false,
+                shouldPause = false,
+                neverFreezeRender = true,
+            ),
+        )
+        assertFalse(
+            shouldWatchdogResumeDesyncedScene(
+                hostStarted = false,
+                sceneResumed = true,
+                shouldPause = false,
+                neverFreezeRender = true,
+            ),
+        )
+    }
+
+    @Test
+    fun adasSceneHostLifecycle_staysActiveOnPauseForFreeformAndPausesOnStopUnlessNeverFreeze() {
+        assertFalse(shouldPauseAdasSceneOnHostEvent(Lifecycle.Event.ON_PAUSE, neverPauseOnHostStop = false))
+        assertTrue(shouldPauseAdasSceneOnHostEvent(Lifecycle.Event.ON_STOP, neverPauseOnHostStop = false))
+        assertFalse(shouldPauseAdasSceneOnHostEvent(Lifecycle.Event.ON_STOP, neverPauseOnHostStop = true))
+
+        assertTrue(canResumeAdasSceneForHostState(Lifecycle.State.STARTED, neverPauseOnHostStop = false))
+        assertTrue(canResumeAdasSceneForHostState(Lifecycle.State.RESUMED, neverPauseOnHostStop = false))
+        assertFalse(canResumeAdasSceneForHostState(Lifecycle.State.CREATED, neverPauseOnHostStop = false))
+        assertTrue(canResumeAdasSceneForHostState(Lifecycle.State.CREATED, neverPauseOnHostStop = true))
+        assertFalse(canResumeAdasSceneForHostState(Lifecycle.State.DESTROYED, neverPauseOnHostStop = true))
+    }
+
+    @Test
+    fun resolveLeftCarHidden_keepsCarVisibleWhenNeverHideEnabled() {
+        assertFalse(
+            resolveLeftCarHidden(
+                neverHideLeftCarModel = true,
+                carModelVisible = true,
+                isAvmActive = true,
+                isReverseCamerasOpen = true,
+                isVehicleSettingsOpen = true,
+                isQuickSettingsOpen = true,
+                isCovered = true,
+            ),
+        )
+        assertTrue(
+            resolveLeftCarHidden(
+                neverHideLeftCarModel = true,
+                carModelVisible = false,
+                isAvmActive = false,
+                isReverseCamerasOpen = false,
+                isVehicleSettingsOpen = false,
+                isQuickSettingsOpen = false,
+                isCovered = false,
+            ),
+        )
+        assertTrue(
+            resolveLeftCarHidden(
+                neverHideLeftCarModel = false,
+                carModelVisible = true,
+                isAvmActive = false,
+                isReverseCamerasOpen = false,
+                isVehicleSettingsOpen = false,
+                isQuickSettingsOpen = false,
+                isCovered = true,
+            ),
+        )
+        assertFalse(
+            resolveLeftCarHidden(
+                neverHideLeftCarModel = false,
+                carModelVisible = true,
+                isAvmActive = false,
+                isReverseCamerasOpen = false,
+                isVehicleSettingsOpen = false,
+                isQuickSettingsOpen = false,
+                isCovered = false,
+            ),
+        )
     }
 }

@@ -17,7 +17,7 @@ import java.nio.charset.Charset;
  */
 public final class Helper {
     private static final Charset UTF8 = Charset.forName("UTF-8");
-    private static final int LINE_LIMIT = 180;
+    private static final int LINE_LIMIT = 512;
     private static final int SOCKET_TIMEOUT_MS = 2000;
     private static final long UID_REFRESH_INTERVAL_MS = 5000L;
 

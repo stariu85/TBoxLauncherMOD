@@ -86,6 +86,14 @@ public final class Session {
                     return setForeignTasksWindowingMode(mode);
                 }
             }
+            if ("SET_WINDOWING_MODE_BATCH".equals(op) && parts.length >= 3 && parts.length <= 66) {
+                int mode = parseWindowingMode(parts[1]);
+                int[] taskIds = new int[parts.length - 2];
+                for (int i = 0; i < taskIds.length; i++) {
+                    taskIds[i] = parseId(parts[i + 2]);
+                }
+                return setTasksWindowingModeBatch(mode, taskIds);
+            }
             return "ERR unknown\n";
         } catch (NumberFormatException bad) {
             return "ERR bad_args\n";
@@ -149,6 +157,7 @@ public final class Session {
         for (int attempt = 0; attempt <= VERIFY_RETRIES; attempt++) {
             if (attempt > 0) {
                 sleepQuietly(VERIFY_RETRY_SLEEP_MS);
+                applyResizeTask(taskId, left, top, right, bottom);
             }
             WindowTask after = StackListParser.find(read(), taskId);
             if (after != null
@@ -169,16 +178,22 @@ public final class Session {
         if (rejected != null) {
             return rejected;
         }
-        if (!applyTaskWindowingMode(taskId, 5, false)) {
-            return "ERR failed\n";
+        int targetStackId = task.stackId;
+        if (!"freeform".equalsIgnoreCase(task.mode)) {
+            if (!applyTaskWindowingMode(taskId, 5, false)) {
+                return "ERR failed\n";
+            }
+            WindowTask updated = StackListParser.find(read(), taskId);
+            if (updated != null) {
+                targetStackId = updated.stackId;
+            }
         }
-        WindowTask updated = StackListParser.find(read(), taskId);
-        int targetStackId = updated != null ? updated.stackId : task.stackId;
         moveStack(targetStackId, left, top, right, bottom);
         applyResizeTask(taskId, left, top, right, bottom);
         for (int attempt = 0; attempt <= VERIFY_RETRIES; attempt++) {
             if (attempt > 0) {
                 sleepQuietly(VERIFY_RETRY_SLEEP_MS);
+                applyResizeTask(taskId, left, top, right, bottom);
             }
             WindowTask after = StackListParser.find(read(), taskId);
             if (after != null
@@ -303,15 +318,42 @@ public final class Session {
         if (rejected != null) {
             return rejected;
         }
+        if (windowingModeName(windowingMode).equalsIgnoreCase(task.mode)) {
+            return "OK\n";
+        }
         boolean done = applyTaskWindowingMode(taskId, windowingMode, false);
         return done ? "OK\n" : "ERR failed\n";
     }
 
+    private String setTasksWindowingModeBatch(int windowingMode, int[] taskIds) throws AmFailure {
+        List<WindowTask> tasks = read();
+        String targetMode = windowingModeName(windowingMode);
+        int switched = 0;
+        for (int i = 0; i < taskIds.length; i++) {
+            int taskId = taskIds[i];
+            WindowTask task = StackListParser.find(tasks, taskId);
+            if (task == null || Protocol.LAUNCHER_PACKAGE.equals(task.packageName)) {
+                continue;
+            }
+            if (targetMode.equalsIgnoreCase(task.mode)) {
+                continue;
+            }
+            if (applyTaskWindowingMode(taskId, windowingMode, false)) {
+                switched++;
+            }
+        }
+        return "OK " + switched + "\n";
+    }
+
     private String setForeignTasksWindowingMode(int windowingMode) throws AmFailure {
         List<WindowTask> tasks = read();
+        String targetMode = windowingModeName(windowingMode);
         for (int i = 0; i < tasks.size(); i++) {
             WindowTask t = tasks.get(i);
             if (Protocol.LAUNCHER_PACKAGE.equals(t.packageName)) {
+                continue;
+            }
+            if (targetMode.equalsIgnoreCase(t.mode)) {
                 continue;
             }
             if ("freeform".equalsIgnoreCase(t.mode) || t.stackId != 0) {
@@ -433,8 +475,14 @@ public final class Session {
             }
             int paramCount = m.getParameterTypes().length;
             if (paramCount == 3) {
-                m.invoke(svc, taskId, rect, 0);
-                return true;
+                try {
+                    // 2 = RESIZE_MODE_FORCED: force bounds update even during windowing-mode reconfiguration
+                    m.invoke(svc, taskId, rect, 2);
+                    return true;
+                } catch (Throwable ignored) {
+                    m.invoke(svc, taskId, rect, 0);
+                    return true;
+                }
             }
             if (paramCount == 2) {
                 m.invoke(svc, taskId, rect);

@@ -474,6 +474,32 @@ internal fun LauncherExpRenderNodeCompatSettings() {
 }
 
 @Composable
+internal fun LauncherExpNeverHideLeftCarModelSettings() {
+    val context = LocalContext.current
+    val neverHideRevision by LauncherAppConfigStore.experimentalNeverHideLeftCarModelRevisionFlow
+        .collectAsStateWithLifecycle()
+    val neverHideLeftCarModel = remember(context, neverHideRevision) {
+        LauncherAppConfigStore.experimentalNeverHideLeftCarModel(context)
+    }
+
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_vs_exp_never_hide_left_car_model_title),
+        active = neverHideLeftCarModel,
+        onClick = {
+            LauncherAppConfigStore.setExperimentalNeverHideLeftCarModel(
+                context,
+                !neverHideLeftCarModel,
+            )
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_never_hide_left_car_model_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+}
+
+@Composable
 internal fun LauncherHomeSettingsContent() {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -519,8 +545,6 @@ internal fun LauncherHomeSettingsContent() {
         color = LauncherColors.TextMuted,
         fontSize = 12.sp,
     )
-
-    LauncherExpHomeMoveTaskToBackSettings()
 
     val miniPlayerRevision by LauncherAppConfigStore.mediaMiniPlayerRevisionFlow
         .collectAsStateWithLifecycle()

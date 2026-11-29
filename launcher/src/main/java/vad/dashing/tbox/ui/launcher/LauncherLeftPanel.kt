@@ -1080,6 +1080,11 @@ fun LauncherLeftPanel(
             val useNewSettingsView = remember(context, useNewSettingsViewRevision) {
                 LauncherAppConfigStore.useNewSettingsView(context)
             }
+            val neverHideLeftCarModelRevision by LauncherAppConfigStore.experimentalNeverHideLeftCarModelRevisionFlow
+                .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+            val neverHideLeftCarModel = remember(context, neverHideLeftCarModelRevision) {
+                LauncherAppConfigStore.experimentalNeverHideLeftCarModel(context)
+            }
             val isQuickSettingsOpen by LauncherAdasQuickSettingsWindow.isShowingFlow.collectAsStateWithLifecycle()
             val isReverseCamerasOpen by CamdCameraRepository.isReverseCamerasOpen.collectAsStateWithLifecycle()
             val isVehicleSettingsOverlayShowing by LauncherVehicleSettingsOverlayWindow.isShowingFlow.collectAsStateWithLifecycle()
@@ -1097,7 +1102,15 @@ fun LauncherLeftPanel(
                 minActiveState = Lifecycle.State.CREATED,
             )
             val isCovered = isActiveAppFullscreen || hiddenForExternalApp || surfaceCoveredBy != null
-            val carHidden = isAvmActive || isReverseCamerasOpen || isVehicleSettingsOpen || isQuickSettingsOpen || !carModelVisible || isCovered
+            val carHidden = resolveLeftCarHidden(
+                neverHideLeftCarModel = neverHideLeftCarModel,
+                carModelVisible = carModelVisible,
+                isAvmActive = isAvmActive,
+                isReverseCamerasOpen = isReverseCamerasOpen,
+                isVehicleSettingsOpen = isVehicleSettingsOpen,
+                isQuickSettingsOpen = isQuickSettingsOpen,
+                isCovered = isCovered,
+            )
             val parkEngagedEvent by LauncherCar3DModelTrigger.parkEngagedEvent.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
             var isParkEngageRecent by remember { mutableStateOf(false) }
             LaunchedEffect(parkEngagedEvent) {
@@ -1110,7 +1123,7 @@ fun LauncherLeftPanel(
                 }
                 isParkEngageRecent = false
             }
-            val showCarInComposition = carModelVisible && !isVehicleSettingsOpen && (cameraAnimEnabled || !carHidden || isParkEngageRecent)
+            val showCarInComposition = carModelVisible && (cameraAnimEnabled || !carHidden || isParkEngageRecent)
             val showTireBadgesAdas = !tirePressureOnlyTopView || !showDriveView
             if (!carHidden && !racing && carOverlayAlpha > 0.001f) {
                 Box(
@@ -1190,8 +1203,10 @@ fun LauncherLeftPanel(
                     showRoad = false,
                     isAvmActive = isAvmActive,
                     carHidden = carHidden,
-                    settingsView = settingsProgress > 0.02f,
-                    settingsProgress = settingsProgress,
+                    pauseRender = !neverHideLeftCarModel && isVehicleSettingsOpen,
+                    neverFreezeRender = neverHideLeftCarModel,
+                    settingsView = useNewSettingsView && settingsProgress > 0.02f,
+                    settingsProgress = if (useNewSettingsView) settingsProgress else 0f,
                     settingsUserYawDeg = settingsUserYawDeg,
                     customModelScale = carModelScale,
                     customModelDriveScale = carModelDriveScale,
@@ -2219,6 +2234,19 @@ private fun BoxScope.LauncherTrunkGearWarningBanner(
             )
         }
     }
+}
+
+internal fun resolveLeftCarHidden(
+    neverHideLeftCarModel: Boolean,
+    carModelVisible: Boolean,
+    isAvmActive: Boolean,
+    isReverseCamerasOpen: Boolean,
+    isVehicleSettingsOpen: Boolean,
+    isQuickSettingsOpen: Boolean,
+    isCovered: Boolean,
+): Boolean {
+    if (neverHideLeftCarModel) return !carModelVisible
+    return isAvmActive || isReverseCamerasOpen || isVehicleSettingsOpen || isQuickSettingsOpen || !carModelVisible || isCovered
 }
 
 /**

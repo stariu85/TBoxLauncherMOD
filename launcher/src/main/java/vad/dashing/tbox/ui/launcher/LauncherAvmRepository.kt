@@ -145,11 +145,14 @@ object LauncherAvmRepository {
                         }
                     }
                 } else {
-                    if (LauncherAvmBlankActivity.isShowing()) {
+                    val hadBlankActivity = LauncherAvmBlankActivity.isShowing()
+                    if (hadBlankActivity) {
                         LauncherAvmBlankActivity.hide()
                     }
                     LauncherHomeSnapshotHolder.onAvmClosed()
-                    LauncherCarSurfaceRecovery.onAvmClosed()
+                    LauncherCarSurfaceRecovery.onAvmClosed(
+                        deferUntilHomeResume = hadBlankActivity && !LauncherHomeActivityHolder.isResumed,
+                    )
                     val cameraAction = LauncherAppConfigStore.avmCameraAction(appCtx)
                     val restoreTarget = targetBeforeAvm
                     targetBeforeAvm = null

@@ -991,20 +991,75 @@ object CamdCameraRepository {
         }
     }
 
+    private const val PASSIVE_STATUS_REFRESH_COOLDOWN_MS = 1_500L
+    private const val PASSIVE_PRESETS_REFRESH_COOLDOWN_MS = 15_000L
+
+    @Volatile
+    private var lastStatusRefreshCompletedAtMs: Long = 0L
+
+    @Volatile
+    private var lastPresetsFetchedAtMs: Long = 0L
+
+    internal fun shouldSkipPassiveStatusRefresh(
+        forceLog: Boolean,
+        isConnected: Boolean,
+        nowMs: Long,
+        lastRefreshMs: Long,
+        cooldownMs: Long = PASSIVE_STATUS_REFRESH_COOLDOWN_MS,
+    ): Boolean {
+        if (forceLog || !isConnected || lastRefreshMs <= 0L) return false
+        return (nowMs - lastRefreshMs) in 0 until cooldownMs
+    }
+
+    internal fun shouldFetchPresetsForRefresh(
+        requestedFetchPresets: Boolean,
+        forceLog: Boolean,
+        hasCachedPresets: Boolean,
+        nowMs: Long,
+        lastPresetsMs: Long,
+        cooldownMs: Long = PASSIVE_PRESETS_REFRESH_COOLDOWN_MS,
+    ): Boolean {
+        if (!requestedFetchPresets) return false
+        if (forceLog || !hasCachedPresets || lastPresetsMs <= 0L) return true
+        return (nowMs - lastPresetsMs) >= cooldownMs || nowMs < lastPresetsMs
+    }
+
     private suspend fun refreshStatusInternal(
         context: Context,
         fetchPresets: Boolean,
         forceLog: Boolean,
     ) {
         statusRefreshMutex.withLock {
+            val nowMs = SystemClock.elapsedRealtime()
             val prevConnected = _status.value as? CamdConnectionStatus.Connected
+            if (shouldSkipPassiveStatusRefresh(
+                    forceLog = forceLog,
+                    isConnected = prevConnected != null,
+                    nowMs = nowMs,
+                    lastRefreshMs = lastStatusRefreshCompletedAtMs,
+                )
+            ) {
+                return
+            }
             val existingPresets = prevConnected?.presets.orEmpty()
+            val effectiveFetchPresets = shouldFetchPresetsForRefresh(
+                requestedFetchPresets = fetchPresets,
+                forceLog = forceLog,
+                hasCachedPresets = existingPresets.isNotEmpty(),
+                nowMs = nowMs,
+                lastPresetsMs = lastPresetsFetchedAtMs,
+            )
             val s = CamdSocketClient.checkStatus(
                 context = context,
-                fetchPresets = fetchPresets,
+                fetchPresets = effectiveFetchPresets,
                 existingPresets = existingPresets,
                 logToRecorder = forceLog,
             )
+            val finishedAtMs = SystemClock.elapsedRealtime()
+            lastStatusRefreshCompletedAtMs = finishedAtMs
+            if (effectiveFetchPresets && s is CamdConnectionStatus.Connected && s.presets.isNotEmpty()) {
+                lastPresetsFetchedAtMs = finishedAtMs
+            }
             applyStatusUpdate(s, forceLog = forceLog)
         }
     }

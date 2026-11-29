@@ -27,6 +27,7 @@ import vad.dashing.tbox.ShellExecutor
 import vad.dashing.dclwm.Client as DclwmClient
 import vad.dashing.dclwm.Protocol as DclwmProtocol
 import vad.dashing.dclwm.Starter as DclwmStarter
+import vad.dashing.dclwm.WindowTask as DclwmWindowTask
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
@@ -336,6 +337,11 @@ internal fun tryLaunchIntentInBounds(
 ): Boolean {
     if (!launchAdjacent) {
         cancelPendingSplitRightLaunch()
+        cancelPendingDeferredLaunches(excludePackages = excludePackages)
+        cancelPendingPinJobs(excludePackages = excludePackages)
+    } else {
+        cancelPendingDeferredLaunchForPackage(packageName)
+        cancelPendingPinJobForPackage(packageName)
     }
     markPackageLaunching(packageName)
     cancelPendingMinimizeTasks()
@@ -398,13 +404,6 @@ internal fun tryLaunchIntentInBounds(
     if (existingTaskId != null && isKnownAlive) {
         val isHomeWindowingMode = LauncherAppConfigStore.experimentalHomeWindowingMode(context)
 
-        // For overlay-fullscreen: task was switched to Fullscreen (mode 1) when Home was pressed.
-        // Switch back to freeform and dispatch DclwmClient resize off the Main thread to avoid UI stalls.
-        if (isHomeWindowingMode) {
-            setTaskWindowingModeFreeform(am, existingTaskId, toTop = false)
-        }
-        forceFreeformBoundsByTaskId(context, existingTaskId, targetBounds, bringToFront = false, label = packageName)
-
         LastAppTracker.recordLaunch(context, packageName)
         LauncherActiveAppTracker.onAppLaunched(
             packageName = packageName,
@@ -420,31 +419,97 @@ internal fun tryLaunchIntentInBounds(
         // touch routing (InputChannel / touchableRegion) over the Home stack (which was brought
         // to front with MOVE_TASK_WITH_HOME). An explicit startActivity is mandatory to trigger
         // the WMS transition, transfer touch focus, and properly pause LauncherHomeActivity.
-        val launcherAct = (context as? Activity) ?: context.findLauncherActivity() ?: LauncherHomeActivityHolder.instance
-        val targetContext = launcherAct ?: context
-        val started = runCatching {
-            targetContext.startActivity(launchIntent, options.toBundle())
-            true
-        }.onFailure { err ->
-            Log.w("LauncherAppLaunch", "startActivity for reused task $existingTaskId failed", err)
-        }.getOrDefault(false)
+        val startReusedTask: (Boolean, Boolean) -> Unit = { restoredViaDclwm, viaDeferredRestore ->
+            val launcherAct = LauncherHomeActivityHolder.instance
+            if (launcherAct != null) {
+                runCatching { launcherAct.window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) }
+            }
+            val targetContext = launcherAct ?: (context as? Activity) ?: context.findLauncherActivity() ?: appCtx
+            val started = runCatching {
+                targetContext.startActivity(launchIntent, options.toBundle())
+                true
+            }.onFailure { err ->
+                Log.w("LauncherAppLaunch", "startActivity for reused task $existingTaskId failed", err)
+            }.getOrDefault(false)
 
-        if (!started) {
-            bringTaskToFrontInternal(am, existingTaskId, targetBounds)
+            if (!started) {
+                bringTaskToFrontInternal(am, existingTaskId, targetBounds)
+            }
+
+            val strategyName = when {
+                viaDeferredRestore && started -> "dclwmRestoreFreeform+startActivity(REUSED_TASK)"
+                viaDeferredRestore -> "dclwmRestoreFreeform+am.moveTaskToFront"
+                started -> "startActivity(REUSED_TASK)"
+                else -> "am.moveTaskToFront"
+            }
+            LauncherNavLogger.logAppLaunch(
+                packageName = packageName,
+                component = launchIntent.component?.flattenToString(),
+                intentAction = launchIntent.action,
+                intentFlags = "0x" + Integer.toHexString(launchIntent.flags),
+                mode = "REUSED_TASK",
+                bounds = targetBounds,
+                windowingMode = WINDOWING_MODE_FREEFORM,
+                taskId = existingTaskId,
+                strategy = strategyName,
+                success = true,
+            )
+            if (shouldPinBoundsAfterReusedTask(isHomeWindowingMode, restoredViaDclwm)) {
+                pinFreeformBounds(appCtx, packageName, targetBounds)
+            }
         }
 
-        LauncherNavLogger.logAppLaunch(
-            packageName = packageName,
-            component = launchIntent.component?.flattenToString(),
-            intentAction = launchIntent.action,
-            intentFlags = "0x" + Integer.toHexString(launchIntent.flags),
-            mode = "REUSED_TASK",
-            bounds = targetBounds,
-            windowingMode = WINDOWING_MODE_FREEFORM,
-            strategy = if (started) "startActivity(REUSED_TASK)" else "am.moveTaskToFront",
-            success = true,
-        )
-        pinFreeformBounds(appCtx, packageName, targetBounds)
+        if (shouldDeferReusedTaskStartUntilRestore(
+                isHomeWindowingMode = isHomeWindowingMode,
+                isFullscreenLaunch = isFullscreenLaunch,
+                isMainThread = Looper.myLooper() == Looper.getMainLooper(),
+            )
+        ) {
+            // Task was switched to Fullscreen (mode 1) when Home was pressed.
+            // Complete dclwm restoreFreeform (mode 5 + target bounds) off the Main thread
+            // BEFORE calling startActivity, so AMS never brings a Fullscreen task over
+            // LauncherHomeActivity (which would drive Home into onStop and leave a black backdrop).
+            lateinit var launchJob: Job
+            launchJob = freeformResizeScope.launch {
+                try {
+                    val restoredOk = forceFreeformBoundsByTaskIdInternal(
+                        context = appCtx,
+                        taskId = existingTaskId,
+                        bounds = targetBounds,
+                        bringToFront = false,
+                        label = packageName,
+                    )
+                    if (!isActive || LauncherAvmRepository.isAvmActive.value) return@launch
+                    withContext(Dispatchers.Main) {
+                        if (!isActive || LauncherAvmRepository.isAvmActive.value) return@withContext
+                        startReusedTask(restoredOk, true)
+                    }
+                } finally {
+                    pendingDeferredLaunchJobs.remove(packageName, launchJob)
+                }
+            }
+            pendingDeferredLaunchJobs.put(packageName, launchJob)?.cancel()
+            return true
+        }
+
+        if (isHomeWindowingMode && !isFullscreenLaunch) {
+            // Already off the Main thread: run restoreFreeform synchronously before startActivity.
+            val restoredOk = forceFreeformBoundsByTaskIdInternal(
+                context = appCtx,
+                taskId = existingTaskId,
+                bounds = targetBounds,
+                bringToFront = false,
+                label = packageName,
+            )
+            startReusedTask(restoredOk, true)
+            return true
+        }
+
+        if (isHomeWindowingMode) {
+            setTaskWindowingModeFreeform(am, existingTaskId, toTop = false)
+        }
+        forceFreeformBoundsByTaskId(context, existingTaskId, targetBounds, bringToFront = false, label = packageName)
+        startReusedTask(false, false)
         return true
     }
 
@@ -495,21 +560,66 @@ internal fun tryLaunchIntentInBounds(
 }
 
 private val freeformResizeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+private val pendingDeferredLaunchJobs = ConcurrentHashMap<String, Job>()
+private val pendingPinJobs = ConcurrentHashMap<String, Job>()
+
+internal fun shouldDeferReusedTaskStartUntilRestore(
+    isHomeWindowingMode: Boolean,
+    isFullscreenLaunch: Boolean,
+    isMainThread: Boolean,
+): Boolean = isHomeWindowingMode && !isFullscreenLaunch && isMainThread
+
+internal fun shouldPinBoundsAfterReusedTask(
+    isHomeWindowingMode: Boolean,
+    restoreSucceeded: Boolean,
+): Boolean = !isHomeWindowingMode || !restoreSucceeded
+
+internal fun cancelPendingDeferredLaunchForPackage(packageName: String) {
+    pendingDeferredLaunchJobs.remove(packageName)?.cancel()
+}
+
+internal fun cancelPendingDeferredLaunches(excludePackages: Set<String> = emptySet()) {
+    val keys = pendingDeferredLaunchJobs.keys.toList()
+    for (pkg in keys) {
+        if (pkg in excludePackages) continue
+        pendingDeferredLaunchJobs.remove(pkg)?.cancel()
+    }
+}
+
+internal fun cancelPendingPinJobForPackage(packageName: String) {
+    pendingPinJobs.remove(packageName)?.cancel()
+}
+
+internal fun cancelPendingPinJobs(excludePackages: Set<String> = emptySet()) {
+    val keys = pendingPinJobs.keys.toList()
+    for (pkg in keys) {
+        if (pkg in excludePackages) continue
+        pendingPinJobs.remove(pkg)?.cancel()
+    }
+}
 
 @Suppress("DEPRECATION")
 private val FREEFORM_PIN_DELAYS_MS = longArrayOf(300L)
 
 /** Re-apply freeform bounds while splash/game activities try to go fullscreen. */
 private fun pinFreeformBounds(context: Context, packageName: String, bounds: Rect) {
+    cancelPendingPinJobForPackage(packageName)
     val apply = { forceFreeformBounds(context, packageName, bounds, bringToFront = false) }
     FREEFORM_PIN_DELAYS_MS.forEach { delayMs ->
         if (delayMs <= 0L) {
             apply()
         } else {
-            freeformResizeScope.launch {
-                delay(delayMs)
-                apply()
+            lateinit var pinJob: Job
+            pinJob = freeformResizeScope.launch {
+                try {
+                    delay(delayMs)
+                    if (!isActive) return@launch
+                    apply()
+                } finally {
+                    pendingPinJobs.remove(packageName, pinJob)
+                }
             }
+            pendingPinJobs.put(packageName, pinJob)?.cancel()
         }
     }
 }
@@ -556,21 +666,38 @@ private fun forceFreeformBoundsByTaskIdInternal(
     bounds: Rect,
     bringToFront: Boolean = false,
     label: String = "task=$taskId",
-) {
+): Boolean {
     val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     val rect = Rect(bounds)
     val isHomeWindowingMode = LauncherAppConfigStore.experimentalHomeWindowingMode(context)
 
     var dclwmResized = false
     if (isHomeWindowingMode) {
+        val startMs = SystemClock.elapsedRealtime()
+        var restoreError: Throwable? = null
         dclwmResized = runCatching {
             DclwmClient().restoreFreeform(taskId, rect.left, rect.top, rect.right, rect.bottom)
             true
-        }.onFailure {
-            Log.w("LauncherAppLaunch", "dclwm restoreFreeform failed task=$taskId", it)
+        }.onFailure { err ->
+            restoreError = err
+            Log.w("LauncherAppLaunch", "dclwm restoreFreeform failed task=$taskId label=$label", err)
         }.getOrDefault(false)
+        val elapsedMs = SystemClock.elapsedRealtime() - startMs
         if (dclwmResized) {
-            Log.w("LauncherAppLaunch", "dclwm restoreFreeform ok task=$taskId label=$label bounds=$rect")
+            Log.w("LauncherAppLaunch", "dclwm restoreFreeform ok task=$taskId label=$label bounds=$rect (${elapsedMs}ms)")
+            LauncherNavLogger.logNavAction(
+                action = "RESTORE_FREEFORM_DCLWM",
+                source = label,
+                decision = "taskId=$taskId bounds=${rect.toShortString()} size=${rect.width()}x${rect.height()}",
+                result = "OK (${elapsedMs}ms)",
+            )
+        } else {
+            LauncherNavLogger.logNavError(
+                action = "RESTORE_FREEFORM_DCLWM",
+                source = label,
+                reason = "Failed taskId=$taskId bounds=${rect.toShortString()} size=${rect.width()}x${rect.height()} (${elapsedMs}ms)",
+                error = restoreError,
+            )
         }
     } else if (LauncherAppConfigStore.experimentalHideAppsOnHome(context)) {
         dclwmResized = runCatching {
@@ -588,8 +715,9 @@ private fun forceFreeformBoundsByTaskIdInternal(
         setTaskWindowingModeFreeform(am, taskId, toTop = true)
     }
 
+    var fallbackResized = false
     if (!dclwmResized) {
-        val resized = runCatching {
+        fallbackResized = runCatching {
             val method = cachedResizeTask3Method ?: error("resizeTask(int,Rect,int) unavailable")
             method.invoke(am, taskId, rect, RESIZE_MODE_SYSTEM)
             true
@@ -617,7 +745,7 @@ private fun forceFreeformBoundsByTaskIdInternal(
         }.getOrDefault(false)
         Log.w(
             "LauncherAppLaunch",
-            "resizeTask ok=$resized task=$taskId label=$label bounds=$rect",
+            "resizeTask ok=$fallbackResized task=$taskId label=$label bounds=$rect",
         )
     }
 
@@ -629,6 +757,7 @@ private fun forceFreeformBoundsByTaskIdInternal(
         }
         bringTaskToFrontInternal(am, taskId, rect)
     }
+    return dclwmResized || fallbackResized
 }
 
 private fun bringTaskToFrontInternal(am: ActivityManager, taskId: Int, bounds: Rect) {
@@ -953,6 +1082,8 @@ internal fun markPackageLaunching(packageName: String, windowMs: Long = 1500L) {
 internal fun clearLaunchingPackage() {
     launchingPackage = null
     launchingPackageUntilMs = 0L
+    cancelPendingDeferredLaunches()
+    cancelPendingPinJobs()
 }
 
 internal fun isPackageCurrentlyLaunching(packageName: String): Boolean {
@@ -1054,15 +1185,39 @@ internal fun moveForeignFreeformTasksToBackViaDclwm(
     return true
 }
 
+internal fun selectTasksToSwitchToFullscreen(
+    tasks: List<DclwmWindowTask>,
+    launcherPackage: String,
+    protectedPackages: Set<String>,
+    isLaunching: (String) -> Boolean,
+): List<DclwmWindowTask> {
+    return tasks.filter { task ->
+        task.packageName != launcherPackage &&
+            task.packageName !in protectedPackages &&
+            !isLaunching(task.packageName) &&
+            !task.mode.equals("fullscreen", ignoreCase = true)
+    }
+}
+
 /**
  * Switch foreign app tasks from Freeform to Fullscreen (windowingMode = 1)
  * via dclwm root helper, so the fullscreen launcher naturally draws over them.
+ * Returns summary string on success, or null on dclwm failure.
  */
 internal fun switchForeignFreeformTasksToFullscreenViaDclwm(
     context: Context,
     source: String = "unknown",
     isActiveCheck: () -> Boolean = { true },
 ): Boolean {
+    return switchForeignFreeformTasksToFullscreenViaDclwmDetailed(context, source, isActiveCheck) != null
+}
+
+private fun switchForeignFreeformTasksToFullscreenViaDclwmDetailed(
+    context: Context,
+    source: String = "unknown",
+    isActiveCheck: () -> Boolean = { true },
+): String? {
+    val startMs = SystemClock.elapsedRealtime()
     val client = DclwmClient()
     val tasks = runCatching {
         client.list()
@@ -1070,33 +1225,47 @@ internal fun switchForeignFreeformTasksToFullscreenViaDclwm(
         Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, trying Starter.ensure")
         DclwmStarter.ensure(context.applicationContext)
         client.list()
-    }.getOrNull() ?: return false
+    }.getOrNull() ?: return null
+
+    if (!isActiveCheck()) return null
 
     val launcherPackage = DclwmProtocol.LAUNCHER_PACKAGE
-    var switchedCount = 0
     for (task in tasks) {
-        if (!isActiveCheck()) return false
         if (task.packageName == launcherPackage) continue
         if (task.packageName in SYSTEM_PROTECTED_PACKAGES) continue
-        if (isPackageCurrentlyLaunching(task.packageName)) {
-            Log.w("LauncherAppLaunch", "dclwm setWindowingMode: skipping launching package ${task.packageName}")
-            continue
-        }
-        runCatching {
-            // 1 = WINDOWING_MODE_FULLSCREEN
-            client.setWindowingMode(task.id, 1)
-            switchedCount++
-            LauncherActiveAppTracker.recordKnownTaskId(task.packageName, task.id)
-            if (isYandexNavigationPackage(task.packageName)) {
-                YandexNavWindowTracker.onWindowMinimized(task.packageName)
-            }
-            Log.w("LauncherAppLaunch", "dclwm switched task to fullscreen id=${task.id} pkg=${task.packageName}")
-        }.onFailure { err ->
-            Log.w("LauncherAppLaunch", "dclwm setWindowingMode failed for task id=${task.id} pkg=${task.packageName}", err)
-        }
+        LauncherActiveAppTracker.recordKnownTaskId(task.packageName, task.id)
     }
-    Log.w("LauncherAppLaunch", "dclwm setWindowingMode complete: switched $switchedCount tasks (source=$source)")
-    return true
+
+    val targets = selectTasksToSwitchToFullscreen(
+        tasks = tasks,
+        launcherPackage = launcherPackage,
+        protectedPackages = SYSTEM_PROTECTED_PACKAGES,
+        isLaunching = ::isPackageCurrentlyLaunching,
+    )
+    if (targets.isEmpty()) {
+        val elapsedMs = SystemClock.elapsedRealtime() - startMs
+        Log.w("LauncherAppLaunch", "dclwm setWindowingMode complete: no non-fullscreen tasks (${elapsedMs}ms, source=$source)")
+        return "No non-fullscreen foreign tasks to switch (${elapsedMs}ms)"
+    }
+
+    if (!isActiveCheck()) return null
+    val targetIds = targets.map { it.id }
+    val switchedCount = runCatching {
+        // 1 = WINDOWING_MODE_FULLSCREEN (single batched socket roundtrip)
+        client.setWindowingModeBatch(targetIds, 1)
+    }.onFailure { err ->
+        Log.w("LauncherAppLaunch", "dclwm setWindowingModeBatch failed for ids=$targetIds", err)
+    }.getOrNull() ?: return null
+
+    for (task in targets) {
+        if (isYandexNavigationPackage(task.packageName)) {
+            YandexNavWindowTracker.onWindowMinimized(task.packageName)
+        }
+        Log.w("LauncherAppLaunch", "dclwm switched task to fullscreen id=${task.id} pkg=${task.packageName}")
+    }
+    val elapsedMs = SystemClock.elapsedRealtime() - startMs
+    Log.w("LauncherAppLaunch", "dclwm setWindowingMode complete: switched $switchedCount/${targets.size} tasks (${elapsedMs}ms, source=$source)")
+    return "Switched $switchedCount/${targets.size} foreign tasks to fullscreen via dclwm (${elapsedMs}ms)"
 }
 
 /**
@@ -1110,6 +1279,8 @@ internal fun minimizeForeignFreeformTasks(
     source: String = "unknown",
 ) {
     cancelPendingSplitRightLaunch()
+    cancelPendingDeferredLaunches()
+    cancelPendingPinJobs()
     val appCtx = context.applicationContext
     val launcherPackage = appCtx.packageName
     val tracked = FreeformLaunchRegistry.snapshot()
@@ -1121,18 +1292,18 @@ internal fun minimizeForeignFreeformTasks(
         val activeCheck: () -> Boolean = { isActive }
         runCatching {
             if (LauncherAppConfigStore.experimentalHomeWindowingMode(appCtx)) {
-                val dclwmOk = runCatching {
-                    switchForeignFreeformTasksToFullscreenViaDclwm(appCtx, source, activeCheck)
-                }.getOrDefault(false)
+                val dclwmSummary = runCatching {
+                    switchForeignFreeformTasksToFullscreenViaDclwmDetailed(appCtx, source, activeCheck)
+                }.getOrNull()
 
                 if (!isActive) return@launch
 
-                if (dclwmOk) {
+                if (dclwmSummary != null) {
                     LauncherNavLogger.logNavAction(
                         action = "SET_WINDOWING_MODE_DCLWM",
                         source = source,
                         stateBefore = stateBefore,
-                        result = "Successfully switched foreign tasks to fullscreen via dclwm",
+                        result = dclwmSummary,
                     )
                     withContext(Dispatchers.Main) {
                         onComplete()

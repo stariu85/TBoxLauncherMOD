@@ -129,4 +129,37 @@ class Api28RenderNodeCompatTest {
         assertFalse(secondRunChanged)
         assertFalse(prefs[LauncherFirstInstallDefaults.KEY_EXP_ENABLE_API28_RENDER_NODE_COMPAT]!!)
     }
+
+    @Test
+    fun hideAppsOnHomeEnableMigration_enablesOnceClearsExperimentalModesAndPreservesManualChange() {
+        val prefs = mutableMapOf(
+            LauncherFirstInstallDefaults.KEY_EXP_HIDE_APPS_ON_HOME to false,
+            LauncherFirstInstallDefaults.KEY_EXP_HOME_MOVE_TASK_TO_BACK to false,
+            LauncherFirstInstallDefaults.KEY_EXP_HOME_WINDOWING_MODE to true,
+        )
+
+        val firstRunChanged = LauncherFirstInstallDefaults.applyHideAppsOnHomeEnableMigration(
+            getBoolean = { key, defaultValue -> prefs[key] ?: defaultValue },
+            putBoolean = { key, value -> prefs[key] = value },
+        )
+
+        assertTrue(firstRunChanged)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_EXP_HIDE_APPS_ON_HOME]!!)
+        assertFalse(prefs[LauncherFirstInstallDefaults.KEY_EXP_HOME_MOVE_TASK_TO_BACK]!!)
+        assertFalse(prefs[LauncherFirstInstallDefaults.KEY_EXP_HOME_WINDOWING_MODE]!!)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_MIGRATION_ENABLE_HIDE_APPS_ON_HOME]!!)
+
+        // User manually disables "Hide apps on Home" and switches to moveTaskToBack after the update
+        prefs[LauncherFirstInstallDefaults.KEY_EXP_HIDE_APPS_ON_HOME] = false
+        prefs[LauncherFirstInstallDefaults.KEY_EXP_HOME_MOVE_TASK_TO_BACK] = true
+
+        val secondRunChanged = LauncherFirstInstallDefaults.applyHideAppsOnHomeEnableMigration(
+            getBoolean = { key, defaultValue -> prefs[key] ?: defaultValue },
+            putBoolean = { key, value -> prefs[key] = value },
+        )
+
+        assertFalse(secondRunChanged)
+        assertFalse(prefs[LauncherFirstInstallDefaults.KEY_EXP_HIDE_APPS_ON_HOME]!!)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_EXP_HOME_MOVE_TASK_TO_BACK]!!)
+    }
 }

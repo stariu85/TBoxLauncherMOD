@@ -20,9 +20,13 @@ public final class SessionTest {
         failed += check("arm_force_restart", armForceRestart());
         failed += check("version", versionTest());
         failed += check("restore_freeform", restoreFreeformTest());
+        failed += check("restore_freeform_already_freeform", restoreFreeformAlreadyFreeformTest());
+        failed += check("restore_freeform_retry_resize", restoreFreeformRetryResizeTest());
         failed += check("restore_freeform_launcher", restoreFreeformLauncherTest());
         failed += check("move_task_to_back", moveTaskToBackTest());
         failed += check("set_windowing_mode", setWindowingModeTest());
+        failed += check("set_windowing_mode_already_target", setWindowingModeAlreadyTargetTest());
+        failed += check("set_windowing_mode_batch", setWindowingModeBatchTest());
         if (failed != 0) {
             System.exit(1);
         }
@@ -149,9 +153,9 @@ public final class SessionTest {
 
     private static boolean restoreFreeformTest() {
         Fake am = new Fake();
-        am.outputs.add(sample(0, 0, 1920, 1080, 0, 0, 1920, 1080));
+        am.outputs.add(sampleWithMode("fullscreen", 0, 0, 1920, 1080, 0, 0, 1920, 1080));
         am.outputs.add("");
-        am.outputs.add(sample(0, 0, 1920, 1080, 0, 0, 1920, 1080));
+        am.outputs.add(sample(344, 57, 684, 1006, 0, 0, 1920, 1080));
         am.outputs.add("");
         am.outputs.add("");
         am.outputs.add(sample(80, 120, 700, 700, 80, 120, 700, 700));
@@ -161,6 +165,35 @@ public final class SessionTest {
                 && am.calls.get(1).equals(Arrays.asList("am", "task", "set-windowing-mode", "406", "5"))
                 && am.calls.get(3).equals(Arrays.asList("am", "stack", "resize", "4", "80", "120", "700", "700"))
                 && am.calls.get(4).equals(Arrays.asList("am", "task", "resize", "406", "80", "120", "700", "700"));
+    }
+
+    private static boolean restoreFreeformAlreadyFreeformTest() {
+        Fake am = new Fake();
+        am.outputs.add(sample(344, 57, 684, 1006, 0, 0, 1920, 1080));
+        am.outputs.add("");
+        am.outputs.add("");
+        am.outputs.add(sample(344, 57, 1920, 1006, 344, 57, 1920, 1006));
+        String response = new Session(am).handle("RESTORE_FREEFORM 406 344 57 1920 1006", 10098, 10098);
+        return "OK\n".equals(response)
+                && am.calls.size() == 4
+                && am.calls.get(1).equals(Arrays.asList("am", "stack", "resize", "4", "344", "57", "1920", "1006"))
+                && am.calls.get(2).equals(Arrays.asList("am", "task", "resize", "406", "344", "57", "1920", "1006"));
+    }
+
+    private static boolean restoreFreeformRetryResizeTest() {
+        Fake am = new Fake();
+        am.outputs.add(sampleWithMode("fullscreen", 0, 0, 1920, 1080, 0, 0, 1920, 1080));
+        am.outputs.add(""); // set-windowing-mode 5
+        am.outputs.add(sample(344, 57, 684, 1006, 0, 0, 1920, 1080)); // re-read stack
+        am.outputs.add(""); // stack resize
+        am.outputs.add(""); // task resize attempt 0
+        am.outputs.add(sample(344, 57, 684, 1006, 0, 0, 1920, 1080)); // verify 0: still narrow split bounds!
+        am.outputs.add(""); // task resize retry 1
+        am.outputs.add(sample(344, 57, 1920, 1006, 344, 57, 1920, 1006)); // verify 1: resized!
+        String response = new Session(am).handle("RESTORE_FREEFORM 406 344 57 1920 1006", 10098, 10098);
+        return "OK\n".equals(response)
+                && am.calls.size() == 8
+                && am.calls.get(6).equals(Arrays.asList("am", "task", "resize", "406", "344", "57", "1920", "1006"));
     }
 
     private static boolean restoreFreeformLauncherTest() {
@@ -188,11 +221,47 @@ public final class SessionTest {
                 && am.calls.get(1).equals(Arrays.asList("am", "task", "set-windowing-mode", "406", "1"));
     }
 
+    private static boolean setWindowingModeAlreadyTargetTest() {
+        Fake am = new Fake();
+        am.outputs.add(sampleWithMode("fullscreen", 0, 0, 1920, 1080, 0, 0, 1920, 1080));
+        String response = new Session(am).handle("SET_WINDOWING_MODE 406 1", 0, 10098);
+        return "OK\n".equals(response) && am.calls.size() == 1;
+    }
+
+    private static boolean setWindowingModeBatchTest() {
+        Fake am = new Fake();
+        String multi = "Stack id=4 bounds=[344,57][684,1006] displayId=0 userId=0\n"
+                + " configuration={mWindowingMode=freeform mActivityType=standard}\n"
+                + "  taskId=406: ru.yandex.yandexnavi/ru.yandex.yandexnavi.Main bounds=[344,57][684,1006] userId=0 visible=true\n"
+                + "Stack id=5 bounds=[684,57][1920,1006] displayId=0 userId=0\n"
+                + " configuration={mWindowingMode=freeform mActivityType=standard}\n"
+                + "  taskId=407: com.vk.vkvideo/com.vk.vkvideo.Main bounds=[684,57][1920,1006] userId=0 visible=true\n"
+                + "Stack id=6 bounds=[0,0][1920,1080] displayId=0 userId=0\n"
+                + " configuration={mWindowingMode=fullscreen mActivityType=standard}\n"
+                + "  taskId=408: com.example.alreadyfs/com.example.Main bounds=[0,0][1920,1080] userId=0 visible=false\n"
+                + homeOnly();
+        am.outputs.add(multi);
+        am.outputs.add("");
+        am.outputs.add("");
+        String response = new Session(am).handle("SET_WINDOWING_MODE_BATCH 1 406 407 408 402 999", 10098, 10098);
+        return "OK 2\n".equals(response)
+                && am.calls.size() == 3
+                && am.calls.get(1).equals(Arrays.asList("am", "task", "set-windowing-mode", "406", "1"))
+                && am.calls.get(2).equals(Arrays.asList("am", "task", "set-windowing-mode", "407", "1"));
+    }
+
     private static String sample(
             int left, int top, int right, int bottom,
             int stackLeft, int stackTop, int stackRight, int stackBottom) {
+        return sampleWithMode("freeform", left, top, right, bottom, stackLeft, stackTop, stackRight, stackBottom);
+    }
+
+    private static String sampleWithMode(
+            String mode,
+            int left, int top, int right, int bottom,
+            int stackLeft, int stackTop, int stackRight, int stackBottom) {
         return "Stack id=4 bounds=[" + stackLeft + "," + stackTop + "][" + stackRight + "," + stackBottom + "] displayId=0 userId=0\n"
-                + " configuration={mWindowingMode=freeform mActivityType=standard}\n"
+                + " configuration={mWindowingMode=" + mode + " mActivityType=standard}\n"
                 + "  taskId=406: vad.dashing.tbox/vad.dashing.tbox.MainActivity bounds=["
                 + left + "," + top + "][" + right + "," + bottom + "] userId=0 visible=true "
                 + "topActivity=ComponentInfo{vad.dashing.tbox/vad.dashing.tbox.MainActivity}\n"

@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.view.Choreographer
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.runtime.Composable
@@ -22,7 +23,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -47,6 +50,7 @@ import kotlin.math.sqrt
 class LauncherSynced30FpsClock(
     internal val frameIntervalNs: Long = VIRTUAL_ROAD_FRAME_INTERVAL_NS,
     private val wallClockNanos: () -> Long = { System.nanoTime() },
+    private val awaitDirectFrameNanos: suspend () -> Long = ::awaitChoreographerFrameNanos,
 ) {
     interface ListenerHandle {
         fun setTickDivisor(newDivisor: Int)
@@ -55,6 +59,7 @@ class LauncherSynced30FpsClock(
 
     private class ListenerEntry(
         var tickDivisor: Int,
+        val keepRunningWhenStopped: Boolean,
         val onTick: (frameNs: Long, deltaNs: Long) -> Unit,
         var ticksSinceDispatch: Int = 0,
         var accumulatedDeltaNs: Long = 0L,
@@ -62,30 +67,39 @@ class LauncherSynced30FpsClock(
 
     private val listeners = LinkedHashSet<ListenerEntry>()
     private val hasActiveListenersState = mutableStateOf(false)
+    private val hasUnstoppableListenersState = mutableStateOf(false)
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
     private var minActiveDivisor: Int = 1
     private var lastTickFrameNs: Long = 0L
     private var lastTickWallNs: Long = 0L
 
     val hasActiveListeners: Boolean get() = hasActiveListenersState.value
+    val hasUnstoppableListeners: Boolean get() = hasUnstoppableListenersState.value
 
     internal val effectiveIntervalNs: Long
         get() = frameIntervalNs * minActiveDivisor
 
     fun registerListener(
         tickDivisor: Int = 1,
+        keepRunningWhenStopped: Boolean = false,
         onTick: (frameNs: Long, deltaNs: Long) -> Unit,
     ): () -> Unit {
-        val handle = registerListenerWithHandle(tickDivisor, onTick)
+        val handle = registerListenerWithHandle(
+            tickDivisor = tickDivisor,
+            keepRunningWhenStopped = keepRunningWhenStopped,
+            onTick = onTick,
+        )
         return handle::unregister
     }
 
     fun registerListenerWithHandle(
         tickDivisor: Int = 1,
+        keepRunningWhenStopped: Boolean = false,
         onTick: (frameNs: Long, deltaNs: Long) -> Unit,
     ): ListenerHandle {
         val entry = ListenerEntry(
             tickDivisor = tickDivisor.coerceAtLeast(1),
+            keepRunningWhenStopped = keepRunningWhenStopped,
             onTick = onTick,
         )
         val prevMinDiv = minActiveDivisor
@@ -126,12 +140,17 @@ class LauncherSynced30FpsClock(
     private fun recomputeListenerState() {
         hasActiveListenersState.value = listeners.isNotEmpty()
         var minDiv = Int.MAX_VALUE
+        var hasUnstoppable = false
         for (entry in listeners) {
             if (entry.tickDivisor < minDiv) {
                 minDiv = entry.tickDivisor
             }
+            if (entry.keepRunningWhenStopped) {
+                hasUnstoppable = true
+            }
         }
         minActiveDivisor = if (minDiv == Int.MAX_VALUE) 1 else minDiv
+        hasUnstoppableListenersState.value = hasUnstoppable
     }
 
     internal fun reset() {
@@ -200,7 +219,7 @@ class LauncherSynced30FpsClock(
         return dispatchedAny
     }
 
-    internal suspend fun runWhileActive() {
+    internal suspend fun runWhileActive(useDirectChoreographer: Boolean = false) {
         reset()
         try {
             while (currentCoroutineContext().isActive) {
@@ -211,8 +230,13 @@ class LauncherSynced30FpsClock(
                         wakeSignal.receive()
                     }
                 }
-                withFrameNanos { frameNs ->
+                if (useDirectChoreographer) {
+                    val frameNs = awaitDirectFrameNanos()
                     stepFrame(frameNs, wallClockNanos())
+                } else {
+                    withFrameNanos { frameNs ->
+                        stepFrame(frameNs, wallClockNanos())
+                    }
                 }
             }
         } finally {
@@ -226,6 +250,20 @@ class LauncherSynced30FpsClock(
         private const val MIN_SLEEP_NS = 1_000_000L
     }
 }
+
+private suspend fun awaitChoreographerFrameNanos(): Long =
+    suspendCancellableCoroutine { cont ->
+        val choreographer = Choreographer.getInstance()
+        val callback = Choreographer.FrameCallback { frameTimeNanos ->
+            if (cont.isActive) {
+                cont.resume(frameTimeNanos)
+            }
+        }
+        cont.invokeOnCancellation {
+            choreographer.removeFrameCallback(callback)
+        }
+        choreographer.postFrameCallback(callback)
+    }
 
 /**
  * Provides the shared left-panel [LauncherSynced30FpsClock] to all nested overlays and widgets
@@ -241,9 +279,10 @@ internal val LocalLauncherSynced30FpsClock = staticCompositionLocalOf<LauncherSy
 @Composable
 internal fun LauncherSynced30FpsClockHost(clock: LauncherSynced30FpsClock) {
     val active = clock.hasActiveListeners
-    LaunchedEffect(clock, active) {
+    val keepRunningWhenStopped = clock.hasUnstoppableListeners
+    LaunchedEffect(clock, active, keepRunningWhenStopped) {
         if (active) {
-            clock.runWhileActive()
+            clock.runWhileActive(useDirectChoreographer = keepRunningWhenStopped)
         }
     }
 }
