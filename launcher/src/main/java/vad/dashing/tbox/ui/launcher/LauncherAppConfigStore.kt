@@ -1205,7 +1205,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun experimentalEnableApi28RenderNodeCompat(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_EXPERIMENTAL_ENABLE_API28_RENDER_NODE_COMPAT, false)
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_ENABLE_API28_RENDER_NODE_COMPAT, true)
 
     fun setExperimentalEnableApi28RenderNodeCompat(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_ENABLE_API28_RENDER_NODE_COMPAT, enabled).apply()

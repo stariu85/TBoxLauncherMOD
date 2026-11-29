@@ -4,6 +4,7 @@ import android.content.Context
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Bundle
 import android.os.SystemClock
 import vad.dashing.tbox.LauncherWindowState
 import vad.dashing.tbox.TboxRepository
@@ -197,7 +198,7 @@ fun LauncherLeftPanel(
             return@DisposableEffect onDispose {}
         }
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        val listener = LocationListener { location ->
+        val listener = createApi28SafeLocationListener { location ->
             val tboxLoc = TboxRepository.locValues.value
             if (!tboxLoc.hasGpsFix || (abs(tboxLoc.latitude) < 0.001 && abs(tboxLoc.longitude) < 0.001)) {
                 LauncherGpsCompassTracker.onCoordinatesUpdate(location.latitude, location.longitude)
@@ -2218,4 +2219,26 @@ private fun BoxScope.LauncherTrunkGearWarningBanner(
             )
         }
     }
+}
+
+/**
+ * Creates a [LocationListener] that explicitly implements all 4 abstract methods required on
+ * Android 9 (API 28). Using a Kotlin SAM lambda with compileSdk >= 29 omits
+ * [LocationListener.onProviderEnabled], [LocationListener.onProviderDisabled], and
+ * [LocationListener.onStatusChanged], causing [AbstractMethodError] on API 28 whenever the
+ * system delivers a provider status/state callback.
+ */
+internal fun createApi28SafeLocationListener(
+    onLocation: (Location) -> Unit,
+): LocationListener = object : LocationListener {
+    override fun onLocationChanged(location: Location) {
+        onLocation(location)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+
+    override fun onProviderEnabled(provider: String) = Unit
+
+    override fun onProviderDisabled(provider: String) = Unit
 }

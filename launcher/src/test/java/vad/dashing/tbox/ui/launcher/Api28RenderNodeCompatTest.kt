@@ -37,8 +37,8 @@ class Api28RenderNodeCompatTest {
     }
 
     @Test
-    fun shouldApplyRenderNodeExemption_disabledByDefault() {
-        assertFalse(Api28RenderNodeCompat.shouldApplyRenderNodeExemption(Build.VERSION_CODES.P))
+    fun shouldApplyRenderNodeExemption_enabledByDefault() {
+        assertTrue(Api28RenderNodeCompat.shouldApplyRenderNodeExemption(Build.VERSION_CODES.P))
         assertFalse(
             Api28RenderNodeCompat.shouldApplyRenderNodeExemption(
                 sdkInt = Build.VERSION_CODES.P,
@@ -72,5 +72,61 @@ class Api28RenderNodeCompatTest {
             arrayOf("L"),
             Api28RenderNodeCompat.mergeExemptionPrefixes("L"),
         )
+    }
+
+    @Test
+    fun api28SafeLocationListener_declaresAllFourApi28MethodsDirectly() {
+        val listener = createApi28SafeLocationListener { }
+        val clazz = listener.javaClass
+
+        val requiredMethods = listOf(
+            clazz.getDeclaredMethod("onLocationChanged", android.location.Location::class.java),
+            clazz.getDeclaredMethod(
+                "onStatusChanged",
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                android.os.Bundle::class.java,
+            ),
+            clazz.getDeclaredMethod("onProviderEnabled", String::class.java),
+            clazz.getDeclaredMethod("onProviderDisabled", String::class.java),
+        )
+        requiredMethods.forEach { method ->
+            assertFalse(
+                "Method ${method.name} must be concrete for Android 9 (API 28)",
+                java.lang.reflect.Modifier.isAbstract(method.modifiers),
+            )
+        }
+
+        // Calling provider lifecycle callbacks must not throw AbstractMethodError
+        listener.onProviderEnabled("gps")
+        listener.onProviderDisabled("gps")
+        @Suppress("DEPRECATION")
+        listener.onStatusChanged("gps", 0, null)
+    }
+
+    @Test
+    fun api28RenderNodeCompatEnable0842Migration_enablesOnceAndPreservesLaterManualDisable() {
+        val prefs = mutableMapOf(
+            LauncherFirstInstallDefaults.KEY_EXP_ENABLE_API28_RENDER_NODE_COMPAT to false,
+        )
+
+        val firstRunChanged = LauncherFirstInstallDefaults.applyApi28RenderNodeCompatEnable0842Migration(
+            getBoolean = { key, defaultValue -> prefs[key] ?: defaultValue },
+            putBoolean = { key, value -> prefs[key] = value },
+        )
+
+        assertTrue(firstRunChanged)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_EXP_ENABLE_API28_RENDER_NODE_COMPAT]!!)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_MIGRATION_ENABLE_API28_RENDER_NODE_COMPAT_0842]!!)
+
+        // User manually disables the toggle after the update
+        prefs[LauncherFirstInstallDefaults.KEY_EXP_ENABLE_API28_RENDER_NODE_COMPAT] = false
+        val secondRunChanged = LauncherFirstInstallDefaults.applyApi28RenderNodeCompatEnable0842Migration(
+            getBoolean = { key, defaultValue -> prefs[key] ?: defaultValue },
+            putBoolean = { key, value -> prefs[key] = value },
+        )
+
+        assertFalse(secondRunChanged)
+        assertFalse(prefs[LauncherFirstInstallDefaults.KEY_EXP_ENABLE_API28_RENDER_NODE_COMPAT]!!)
     }
 }

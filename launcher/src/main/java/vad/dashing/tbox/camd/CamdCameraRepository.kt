@@ -7,7 +7,6 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,7 +20,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.mbcan.MbCanSignal
 import vad.dashing.tbox.mbcan.TurnSignalSide
@@ -207,10 +205,11 @@ object CamdCameraRepository {
     )
 
     @Volatile private var desktopOperationJob: Job? = null
-    @Volatile private var turnSignalJob: Job? = null
+    @Volatile private var manualTestSideCameraJob: Job? = null
     @Volatile private var reverseCamerasJob: Job? = null
     const val STEER_OFF_HOLD_MS = 3000L
     const val PDC_OFF_DELAY_MS = 3000L
+    const val STOCK_AVM_MIN_SPEED_OPEN_HYSTERESIS_KMH = 1.0f
     private const val STATUS_POLL_INTERVAL_MS = 2500L
     private const val STATUS_POLL_NOT_INSTALLED_INTERVAL_MS = 10_000L
     private const val DVR_REQUEST_DEDUP_MS = 5_000L
@@ -233,6 +232,8 @@ object CamdCameraRepository {
     @Volatile
     private var lastAutoAvmHoldOff: Boolean? = null
     @Volatile
+    private var pendingAutoAvmHoldOff: Boolean? = null
+    @Volatile
     private var lastAutoAvmSignals: Set<MbCanSignal>? = null
     @Volatile
     private var avmVerificationJob: Job? = null
@@ -248,9 +249,52 @@ object CamdCameraRepository {
     private var lastLogged360State: String? = null
     @Volatile
     private var lastSuppressedForStockAvm: Boolean = false
+    private val autoAvmDecisionMutex = Mutex()
     private val dvrCommandMutex = Mutex()
     private val cameraOperationMutex = Mutex()
     private val statusRefreshMutex = Mutex()
+
+    private val sideCameraReconciler: CamdSideCameraReconciler = CamdSideCameraReconciler(
+        scope = scope,
+        canStillOpen = { target ->
+            val ctx = appContext
+            ctx != null && canOpenSideCameraNow(ctx, target)
+        },
+        openCamera = { target ->
+            val ctx = appContext
+            if (ctx == null) {
+                null
+            } else {
+                val logicalCamId = if (target.side == TurnSignalSide.Left) CAMERA_ID_LEFT else CAMERA_ID_RIGHT
+                openTurnSignalSideCamera(
+                    context = ctx,
+                    cameraId = logicalCamId,
+                    isLowSpeed = target.isLowSpeed,
+                    preSendCheck = {
+                        sideCameraReconciler.currentDesiredTarget() == target &&
+                            canOpenSideCameraNow(ctx, target)
+                    },
+                )
+            }
+        },
+        closeCamera = { inputId ->
+            val ctx = appContext
+            if (ctx != null) {
+                closeCamera(ctx, inputId, clearSideState = false)
+            }
+        },
+        onAppliedStateChanged = { applied ->
+            _activeTurnSignalCamera.value = applied?.inputId
+            _activeTurnSignalSide.value = applied?.side
+            _activeIsLowSpeed = applied?.isLowSpeed ?: false
+        },
+        onClosedToIdle = {
+            val ctx = appContext
+            if (ctx != null) {
+                flushPendingAutoAvmIfIdle(ctx)
+            }
+        },
+    )
 
     fun startSideCamerasMonitor(context: Context) {
         val appCtx = context.applicationContext
@@ -758,15 +802,83 @@ object CamdCameraRepository {
         }
     }
 
-    private suspend fun checkAutoAvmSpeed(context: Context, speed: Float?, activeGear: Char?) {
+    internal data class AutoAvmDecision(
+        val applyHoldOff: Boolean?,
+        val nextPendingHoldOff: Boolean?,
+        val nextLastAppliedHoldOff: Boolean?,
+        val deferred: Boolean,
+    )
+
+    internal fun resolveAutoAvmTransition(
+        speed: Float?,
+        activeGear: Char?,
+        onSpeed: Int,
+        offSpeed: Int,
+        lastAppliedHoldOff: Boolean?,
+        pendingHoldOff: Boolean?,
+        isCameraActive: Boolean,
+    ): AutoAvmDecision {
+        val resolved = resolveAutoAvmHoldOff(speed, activeGear, onSpeed, offSpeed)
+        val effectiveTarget = resolved ?: pendingHoldOff
+
+        if (effectiveTarget == null || effectiveTarget == lastAppliedHoldOff) {
+            return AutoAvmDecision(
+                applyHoldOff = null,
+                nextPendingHoldOff = null,
+                nextLastAppliedHoldOff = lastAppliedHoldOff,
+                deferred = false,
+            )
+        }
+
+        // In explicit "R-only" mode (onSpeed == 0), shifting into R gear should enable stock AVM
+        // immediately rather than waiting on a latched turn-signal camera. For speed thresholds
+        // (slowing below onSpeed or accelerating above offSpeed), defer while any CAMD camera is active.
+        val isReverseOnlyGearTrigger = onSpeed == 0 && activeGear == 'R' && !effectiveTarget
+        if (isCameraActive && !isReverseOnlyGearTrigger) {
+            return AutoAvmDecision(
+                applyHoldOff = null,
+                nextPendingHoldOff = effectiveTarget,
+                nextLastAppliedHoldOff = lastAppliedHoldOff,
+                deferred = true,
+            )
+        }
+
+        return AutoAvmDecision(
+            applyHoldOff = effectiveTarget,
+            nextPendingHoldOff = null,
+            nextLastAppliedHoldOff = effectiveTarget,
+            deferred = false,
+        )
+    }
+
+    private fun isCamdCameraActiveForAutoAvmDeferral(): Boolean =
+        _isDesktopCamerasOpen.value ||
+            _activeWidgetCameraMode.value != CamdWidgetCameraMode.NONE ||
+            _isReverseCamerasOpen.value ||
+            _activeTurnSignalCamera.value != null ||
+            _activeTurnSignalSide.value != null ||
+            sideCameraReconciler.hasActiveOrPendingCamera()
+
+    private suspend fun flushPendingAutoAvmIfIdle(context: Context) {
+        if (pendingAutoAvmHoldOff == null) return
+        if (isCamdCameraActiveForAutoAvmDeferral()) return
+        checkAutoAvmSpeed(
+            context = context,
+            speed = UniversalCanRepository.carSpeedState.value,
+            activeGear = getCurrentActiveGear(),
+        )
+    }
+
+    private suspend fun checkAutoAvmSpeed(context: Context, speed: Float?, activeGear: Char?) = autoAvmDecisionMutex.withLock {
         val enabled = LauncherAppConfigStore.camdAutoDisableStockAvm(context)
         if (!enabled) {
-            if (lastAutoAvmHoldOff != null || lastAutoAvmSignals != null) {
+            if (lastAutoAvmHoldOff != null || pendingAutoAvmHoldOff != null || lastAutoAvmSignals != null) {
                 lastAutoAvmHoldOff = null
+                pendingAutoAvmHoldOff = null
                 lastAutoAvmSignals = null
                 UniversalCanRepository.setSourceSignals("camd_auto_avm", emptySet())
             }
-            return
+            return@withLock
         }
 
         val onSpeed = LauncherAppConfigStore.camdAutoAvmOnSpeed(context)
@@ -782,21 +894,42 @@ object CamdCameraRepository {
             UniversalCanRepository.setSourceSignals("camd_auto_avm", signals)
         }
 
-        if (!CamdSocketClient.isInstalled(context)) return
+        if (!CamdSocketClient.isInstalled(context)) return@withLock
 
         // > offSpeed: disable OEM AVM (holdOff = true, command "AVM ON")
         // < onSpeed (or gear == 'R' if onSpeed == 0): enable OEM AVM (holdOff = false, command "AVM OFF")
-        val targetHoldOff = resolveAutoAvmHoldOff(speed, activeGear, onSpeed, offSpeed) ?: return
+        val cameraActive = isCamdCameraActiveForAutoAvmDeferral()
+        val decision = resolveAutoAvmTransition(
+            speed = speed,
+            activeGear = activeGear,
+            onSpeed = onSpeed,
+            offSpeed = offSpeed,
+            lastAppliedHoldOff = lastAutoAvmHoldOff,
+            pendingHoldOff = pendingAutoAvmHoldOff,
+            isCameraActive = cameraActive,
+        )
 
-        if (lastAutoAvmHoldOff != targetHoldOff) {
-            lastAutoAvmHoldOff = targetHoldOff
-            vad.dashing.tbox.DclLogRecorder.log(
-                "CAMD_AUTO_AVM",
-                "Speed=$speed km/h gear=$activeGear (on<$onSpeed, off>$offSpeed) -> targetHoldOff=$targetHoldOff"
-            )
-            setHoldStockAvm(context, targetHoldOff)
-            LauncherAppConfigStore.setCamdDisableStockAvm(context, targetHoldOff)
+        if (decision.deferred) {
+            if (pendingAutoAvmHoldOff != decision.nextPendingHoldOff) {
+                pendingAutoAvmHoldOff = decision.nextPendingHoldOff
+                vad.dashing.tbox.DclLogRecorder.log(
+                    "CAMD_AUTO_AVM",
+                    "Deferred targetHoldOff=${decision.nextPendingHoldOff} until camera closes (speed=$speed km/h gear=$activeGear on<$onSpeed off>$offSpeed)"
+                )
+            }
+            return@withLock
         }
+
+        pendingAutoAvmHoldOff = decision.nextPendingHoldOff
+        val targetHoldOff = decision.applyHoldOff ?: return@withLock
+
+        lastAutoAvmHoldOff = decision.nextLastAppliedHoldOff
+        vad.dashing.tbox.DclLogRecorder.log(
+            "CAMD_AUTO_AVM",
+            "Speed=$speed km/h gear=$activeGear (on<$onSpeed, off>$offSpeed) -> targetHoldOff=$targetHoldOff"
+        )
+        setHoldStockAvm(context, targetHoldOff)
+        LauncherAppConfigStore.setCamdDisableStockAvm(context, targetHoldOff)
     }
 
     /**
@@ -893,7 +1026,9 @@ object CamdCameraRepository {
     }
 
     suspend fun setHoldStockAvm(context: Context, holdOff: Boolean): Result<String> {
-        val res = CamdSocketClient.setAvmHold(context, holdOff)
+        val res = cameraOperationMutex.withLock {
+            CamdSocketClient.setAvmHold(context, holdOff)
+        }
         refreshStatusNow(context, fetchPresets = false, forceLog = true)
         return res
     }
@@ -1102,10 +1237,12 @@ object CamdCameraRepository {
         activeGear: Char?,
         speed: Float?,
         minSpeed: Float = 1f,
+        minSpeedHysteresisKmh: Float = 0f,
     ): Boolean {
         if (disableStockAvm) return false
         val isBlockedGear = activeGear == 'R' || activeGear == 'P'
-        val isBelowMinSpeed = speed == null || speed < minSpeed
+        val effectiveMinSpeed = if (minSpeed > 0f) minSpeed + minSpeedHysteresisKmh else minSpeed
+        val isBelowMinSpeed = speed == null || speed < effectiveMinSpeed
         return isBlockedGear || isBelowMinSpeed
     }
 
@@ -1129,7 +1266,8 @@ object CamdCameraRepository {
 
         reverseAvmRetryJob = scope.launch {
             val hadActiveCameras = hasActiveCameras() ||
-                turnSignalJob?.isActive == true ||
+                sideCameraReconciler.hasActiveOrPendingWork() ||
+                manualTestSideCameraJob?.isActive == true ||
                 desktopOperationJob?.isActive == true ||
                 reverseCamerasJob?.isActive == true
 
@@ -1220,14 +1358,18 @@ object CamdCameraRepository {
 
         if (targetActive) {
             if (!_isReverseCamerasOpen.value && reverseCamerasJob?.isActive != true) {
-                turnSignalJob?.cancel()
+                sideCameraReconciler.clearDesired(immediateClose = true)
+                manualTestSideCameraJob?.cancel()
                 val active = _activeTurnSignalCamera.value
                 _activeTurnSignalCamera.value = null
                 _activeTurnSignalSide.value = null
                 _activeIsLowSpeed = false
 
                 reverseCamerasJob = scope.launch {
-                    if (active != null) closeCamera(context, active)
+                    if (active != null) {
+                        closeCamera(context, active, clearSideState = true)
+                        sideCameraReconciler.onExternalClosedAll()
+                    }
                     openReverseCameras(context)
                 }
             }
@@ -1283,14 +1425,17 @@ object CamdCameraRepository {
         _isReverseCamerasOpen.value = (successCount > 0)
     }
 
-    private suspend fun closeReverseCameras(context: Context) = cameraOperationMutex.withLock {
-        vad.dashing.tbox.DclLogRecorder.log("CamdCameraRepository", "closeReverseCameras: sending CLOSE")
-        val res = CamdSocketClient.sendCommand("CLOSE")
-        if (res.isFailure) {
-            CamdSocketClient.sendCommandWithWakeup(context, "CLOSE")
+    private suspend fun closeReverseCameras(context: Context) {
+        cameraOperationMutex.withLock {
+            vad.dashing.tbox.DclLogRecorder.log("CamdCameraRepository", "closeReverseCameras: sending CLOSE")
+            val res = CamdSocketClient.sendCommand("CLOSE")
+            if (res.isFailure) {
+                CamdSocketClient.sendCommandWithWakeup(context, "CLOSE")
+            }
+            _isReverseCamerasOpen.value = false
+            LauncherCar3DModelTrigger.notifyReverseCamerasClosed()
         }
-        _isReverseCamerasOpen.value = false
-        LauncherCar3DModelTrigger.notifyReverseCamerasClosed()
+        flushPendingAutoAvmIfIdle(context)
     }
 
     internal fun build360CameraCommands(
@@ -1391,6 +1536,7 @@ object CamdCameraRepository {
             _isReverseCamerasOpen.value ||
             _activeTurnSignalCamera.value != null ||
             _activeTurnSignalSide.value != null ||
+            sideCameraReconciler.hasActiveOrPendingCamera() ||
             ((_status.value as? CamdConnectionStatus.Connected)?.openWindows?.isNotEmpty() == true)
 
     /**
@@ -1398,13 +1544,19 @@ object CamdCameraRepository {
      */
     fun closeAllIfOpen(context: Context) {
         if (!CamdSocketClient.isInstalled(context)) return
-        if (hasActiveCameras() || desktopOperationJob?.isActive == true || turnSignalJob?.isActive == true || reverseCamerasJob?.isActive == true) {
+        if (hasActiveCameras() ||
+            desktopOperationJob?.isActive == true ||
+            sideCameraReconciler.hasActiveOrPendingWork() ||
+            manualTestSideCameraJob?.isActive == true ||
+            reverseCamerasJob?.isActive == true
+        ) {
             vad.dashing.tbox.DclLogRecorder.log(
                 "CamdCameraRepository",
                 "closeAllIfOpen: closing cameras (active=${hasActiveCameras()})"
             )
             desktopOperationJob?.cancel()
-            turnSignalJob?.cancel()
+            sideCameraReconciler.clearDesired(immediateClose = true)
+            manualTestSideCameraJob?.cancel()
             reverseCamerasJob?.cancel()
             desktopOperationJob = scope.launch {
                 closeAll(context)
@@ -1438,7 +1590,8 @@ object CamdCameraRepository {
         }
 
         desktopOperationJob?.cancel()
-        turnSignalJob?.cancel()
+        sideCameraReconciler.clearDesired(immediateClose = true)
+        manualTestSideCameraJob?.cancel()
         desktopOperationJob = scope.launch {
             closeAll(appCtx)
             openWidgetCameras(appCtx, mode)
@@ -1650,7 +1803,8 @@ object CamdCameraRepository {
         steerOffJob = null
         pdcOffJob?.cancel()
         pdcOffJob = null
-        turnSignalJob?.cancel()
+        sideCameraReconciler.clearDesired(immediateClose = true)
+        manualTestSideCameraJob?.cancel()
         reverseCamerasJob?.cancel()
         cameraOperationMutex.withLock {
             val res = CamdSocketClient.sendCommand("CLOSE")
@@ -1665,12 +1819,14 @@ object CamdCameraRepository {
             _activeIsLowSpeed = false
             _activeTurnSignalCamera.value = null
             _activeTurnSignalSide.value = null
+            sideCameraReconciler.onExternalClosedAll()
             turnSignalsLatch.reset()
             LauncherCar3DModelTrigger.notifyReverseCamerasClosed()
         }
+        flushPendingAutoAvmIfIdle(context)
     }
 
-    suspend fun closeCamera(context: Context, id: Int?) {
+    suspend fun closeCamera(context: Context, id: Int?, clearSideState: Boolean = true) {
         cameraOperationMutex.withLock {
             val cmd = if (id != null) "CLOSE $id" else "CLOSE"
             vad.dashing.tbox.DclLogRecorder.log("CamdCameraRepository", "closeCamera cmd='$cmd' id=$id")
@@ -1682,16 +1838,23 @@ object CamdCameraRepository {
                 vad.dashing.tbox.DclLogRecorder.log("CamdCameraRepository", "closeCamera id=$id failed (${res.getOrNull()}), fallback to CLOSE")
                 CamdSocketClient.sendCommandWithWakeup(context, "CLOSE")
             }
-            if (id == null) {
-                _isDesktopCamerasOpen.value = false
-                _activeTurnSignalCamera.value = null
-                _activeTurnSignalSide.value = null
-            } else {
-                if (_activeTurnSignalCamera.value == id) {
+            if (clearSideState) {
+                if (id == null) {
+                    _isDesktopCamerasOpen.value = false
                     _activeTurnSignalCamera.value = null
                     _activeTurnSignalSide.value = null
+                    _activeIsLowSpeed = false
+                } else {
+                    if (_activeTurnSignalCamera.value == id) {
+                        _activeTurnSignalCamera.value = null
+                        _activeTurnSignalSide.value = null
+                        _activeIsLowSpeed = false
+                    }
                 }
             }
+        }
+        if (clearSideState) {
+            flushPendingAutoAvmIfIdle(context)
         }
     }
 
@@ -1739,21 +1902,26 @@ object CamdCameraRepository {
 
         checkReverseAvmRetry(context, activeGear, isAvmActive)
 
-        if (shouldCloseCamerasForStockAvm(disableStockAvm, activeGear, speed, minSpeed)) {
+        val hasOpenSideCamera = _activeTurnSignalCamera.value != null || _activeTurnSignalSide.value != null
+        val openHysteresisKmh = if (hasOpenSideCamera) 0f else STOCK_AVM_MIN_SPEED_OPEN_HYSTERESIS_KMH
+
+        if (shouldCloseCamerasForStockAvm(disableStockAvm, activeGear, speed, minSpeed, minSpeedHysteresisKmh = openHysteresisKmh)) {
             if (!lastSuppressedForStockAvm) {
                 lastSuppressedForStockAvm = true
                 vad.dashing.tbox.DclLogRecorder.log(
                     "CamdCameraRepository",
-                    "evaluateSideCameraState: suppressed by shouldCloseCamerasForStockAvm (disableStockAvm=$disableStockAvm, activeGear=$activeGear, speed=$speed, minSpeed=$minSpeed)"
+                    "evaluateSideCameraState: suppressed by shouldCloseCamerasForStockAvm (disableStockAvm=$disableStockAvm, activeGear=$activeGear, speed=$speed, minSpeed=$minSpeed, openHyst=$openHysteresisKmh)"
                 )
             }
-            if (hasActiveCameras() || desktopOperationJob?.isActive == true || turnSignalJob?.isActive == true || reverseCamerasJob?.isActive == true) {
+            sideCameraReconciler.clearDesired(immediateClose = true)
+            val hasNonSideOrOpenCamera = _isDesktopCamerasOpen.value ||
+                _activeWidgetCameraMode.value != CamdWidgetCameraMode.NONE ||
+                _isReverseCamerasOpen.value ||
+                desktopOperationJob?.isActive == true ||
+                reverseCamerasJob?.isActive == true ||
+                manualTestSideCameraJob?.isActive == true
+            if (hasNonSideOrOpenCamera) {
                 closeAllIfOpen(context)
-            }
-            if (_activeTurnSignalSide.value != null || _activeTurnSignalCamera.value != null || _activeIsLowSpeed) {
-                _activeTurnSignalSide.value = null
-                _activeTurnSignalCamera.value = null
-                _activeIsLowSpeed = false
             }
             return
         }
@@ -1763,16 +1931,7 @@ object CamdCameraRepository {
         val lowSpeedEnabled = LauncherAppConfigStore.camdLowSpeedSideCameras(context)
 
         if (!turnSignalCameras && !lowSpeedEnabled) {
-            turnSignalJob?.cancel()
-            if (_activeTurnSignalCamera.value != null || _activeTurnSignalSide.value != null) {
-                val active = _activeTurnSignalCamera.value
-                _activeTurnSignalCamera.value = null
-                _activeTurnSignalSide.value = null
-                _activeIsLowSpeed = false
-                turnSignalJob = scope.launch {
-                    if (active != null) closeCamera(context, active) else closeCamera(context, null)
-                }
-            }
+            sideCameraReconciler.clearDesired(immediateClose = true)
             return
         }
 
@@ -1786,6 +1945,14 @@ object CamdCameraRepository {
         val reverseCamerasEnabled = LauncherAppConfigStore.camdReverseCameras(context)
         val invertSteerOnReverse = disableStockAvm && !reverseCamerasEnabled
 
+        val effectiveActiveSide = _activeTurnSignalSide.value ?: sideCameraReconciler.currentDesiredTarget()?.side
+        val effectiveActiveIsLowSpeed = if (_activeTurnSignalSide.value != null) {
+            _activeIsLowSpeed
+        } else {
+            sideCameraReconciler.currentDesiredTarget()?.isLowSpeed ?: false
+        }
+        val effectiveMinSpeed = if (minSpeed > 0f) minSpeed + openHysteresisKmh else minSpeed
+
         val (targetSide, targetIsLowSpeed) = resolveTargetSideCamera(
             speed = speed,
             lowSpeedThreshold = lowSpeedThreshold,
@@ -1794,8 +1961,8 @@ object CamdCameraRepository {
             triggerMode = triggerMode,
             turnSignalSide = turnSignalSide,
             steerSide = steerSide,
-            activeSide = _activeTurnSignalSide.value,
-            activeIsLowSpeed = _activeIsLowSpeed,
+            activeSide = effectiveActiveSide,
+            activeIsLowSpeed = effectiveActiveIsLowSpeed,
             isAvmActive = isAvmActive,
             isReverseActive = isReverseActive,
             isReverseGear = isReverseGear,
@@ -1803,10 +1970,11 @@ object CamdCameraRepository {
             isWidgetActive = isWidgetActive,
             disableStockAvm = disableStockAvm,
             activeGear = activeGear,
-            minSpeed = minSpeed,
+            minSpeed = effectiveMinSpeed,
         )
 
-        applyTargetSideCamera(context, targetSide, targetIsLowSpeed)
+        val immediateClose = isAvmActive || isReverseActive || isWidgetActive
+        applyTargetSideCamera(context, targetSide, targetIsLowSpeed, immediateClose = immediateClose)
     }
 
     internal fun resolveTargetSideCamera(
@@ -1884,58 +2052,87 @@ object CamdCameraRepository {
         }
     }
 
-    private fun applyTargetSideCamera(context: Context, targetSide: TurnSignalSide?, isLowSpeed: Boolean) {
-        if (_activeTurnSignalSide.value == targetSide && _activeIsLowSpeed == isLowSpeed) {
-            return
-        }
-        vad.dashing.tbox.DclLogRecorder.log(
-            "CamdCameraRepository",
-            "applyTargetSideCamera target=$targetSide isLowSpeed=$isLowSpeed active=${_activeTurnSignalSide.value} activeLow=$_activeIsLowSpeed"
-        )
-
-        turnSignalJob?.cancel()
-        val previousIsLowSpeed = _activeIsLowSpeed
-        val activeCamera = _activeTurnSignalCamera.value
-
-        if (targetSide == null) {
-            _activeTurnSignalSide.value = null
-            _activeTurnSignalCamera.value = null
-            _activeIsLowSpeed = false
-            turnSignalJob = scope.launch {
-                kotlinx.coroutines.delay(50L)
-                if (activeCamera != null) closeCamera(context, activeCamera) else closeCamera(context, null)
+    private fun resolveSideCameraPresetAndInput(
+        context: Context,
+        side: TurnSignalSide,
+        isLowSpeed: Boolean,
+    ): Pair<String?, Int> {
+        val logicalCamId = if (side == TurnSignalSide.Left) CAMERA_ID_LEFT else CAMERA_ID_RIGHT
+        val presetName = if (isLowSpeed) {
+            when (logicalCamId) {
+                CAMERA_ID_LEFT -> LauncherAppConfigStore.camdLowSpeedLeftPreset(context).ifBlank { null }
+                CAMERA_ID_RIGHT -> LauncherAppConfigStore.camdLowSpeedRightPreset(context).ifBlank { null }
+                else -> null
             }
-            return
+        } else {
+            when (logicalCamId) {
+                CAMERA_ID_LEFT -> LauncherAppConfigStore.camdTurnSignalLeftPreset(context).ifBlank { null }
+                CAMERA_ID_RIGHT -> LauncherAppConfigStore.camdTurnSignalRightPreset(context).ifBlank { null }
+                else -> null
+            }
+        }
+        val targetInputId = if (!presetName.isNullOrBlank()) {
+            presetName.toIntOrNull()
+                ?: (_status.value as? CamdConnectionStatus.Connected)
+                    ?.presets
+                    ?.firstOrNull { it.name == presetName }
+                    ?.cameraId
+                ?: logicalCamId
+        } else {
+            logicalCamId
+        }
+        return presetName to targetInputId
+    }
+
+    private fun canOpenSideCameraNow(context: Context, target: SideCameraTarget): Boolean {
+        if (!vad.dashing.tbox.LauncherHomeActivityHolder.isFirstDrawComplete) return false
+        if (LauncherAvmRepository.isAvmActive.value) return false
+        val isReverseActive = _isReverseCamerasOpen.value || reverseCamerasTriggered || pdcCamerasTriggered
+        if (isReverseActive) return false
+        val isWidgetActive = _activeWidgetCameraMode.value != CamdWidgetCameraMode.NONE || _isDesktopCamerasOpen.value
+        if (isWidgetActive) return false
+
+        val disableStockAvm = LauncherAppConfigStore.camdDisableStockAvm(context)
+        val activeGear = getCurrentActiveGear()
+        val speed = UniversalCanRepository.carSpeedState.value ?: 0f
+        val minSpeed = LauncherAppConfigStore.camdStockAvmSideCamerasMinSpeed(context).toFloat()
+        val hasOpenSideCamera = _activeTurnSignalCamera.value != null || _activeTurnSignalSide.value != null
+        val openHysteresisKmh = if (hasOpenSideCamera) 0f else STOCK_AVM_MIN_SPEED_OPEN_HYSTERESIS_KMH
+        if (shouldCloseCamerasForStockAvm(disableStockAvm, activeGear, speed, minSpeed, minSpeedHysteresisKmh = openHysteresisKmh)) {
+            return false
         }
 
-        _activeTurnSignalSide.value = targetSide
-        _activeIsLowSpeed = isLowSpeed
-        val targetCamId = if (targetSide == TurnSignalSide.Left) CAMERA_ID_LEFT else CAMERA_ID_RIGHT
+        val turnSignalCameras = LauncherAppConfigStore.camdTurnSignalCameras(context)
+        val lowSpeedEnabled = LauncherAppConfigStore.camdLowSpeedSideCameras(context)
+        return if (target.isLowSpeed) lowSpeedEnabled else turnSignalCameras
+    }
 
-        turnSignalJob = scope.launch {
-            kotlinx.coroutines.delay(50L)
-            val current = _activeTurnSignalCamera.value ?: activeCamera
-            if (current != null && (current != targetCamId || previousIsLowSpeed != isLowSpeed)) {
-                closeCamera(context, current)
-                _activeTurnSignalCamera.value = null
-            }
-            val openedCamId = openTurnSignalSideCamera(context, targetCamId, isLowSpeed = isLowSpeed)
-            if (!isActive || _activeTurnSignalSide.value != targetSide || _activeIsLowSpeed != isLowSpeed) {
-                Log.i(TAG, "Side camera target changed during open, closing immediately")
-                if (openedCamId != null) {
-                    withContext(NonCancellable) {
-                        closeCamera(context, openedCamId)
-                    }
-                }
-                if (_activeTurnSignalSide.value == targetSide && _activeIsLowSpeed == isLowSpeed) {
-                    _activeTurnSignalCamera.value = null
-                    _activeTurnSignalSide.value = null
-                    _activeIsLowSpeed = false
-                }
-                return@launch
-            }
-            _activeTurnSignalCamera.value = openedCamId
+    private fun applyTargetSideCamera(
+        context: Context,
+        targetSide: TurnSignalSide?,
+        isLowSpeed: Boolean,
+        immediateClose: Boolean = false,
+    ) {
+        val target = if (targetSide != null) {
+            val (presetName, targetInputId) = resolveSideCameraPresetAndInput(context, targetSide, isLowSpeed)
+            SideCameraTarget(
+                side = targetSide,
+                isLowSpeed = isLowSpeed,
+                presetName = presetName,
+                targetInputId = targetInputId,
+            )
+        } else {
+            null
         }
+
+        val prevDesired = sideCameraReconciler.currentDesiredTarget()
+        if (prevDesired != target || (target == null && immediateClose && sideCameraReconciler.hasActiveOrPendingCamera())) {
+            vad.dashing.tbox.DclLogRecorder.log(
+                "CamdCameraRepository",
+                "applyTargetSideCamera target=$targetSide isLowSpeed=$isLowSpeed input=${target?.targetInputId} immediateClose=$immediateClose active=${_activeTurnSignalSide.value} activeLow=$_activeIsLowSpeed"
+            )
+        }
+        sideCameraReconciler.submit(SideCameraDesired(target = target, immediateClose = immediateClose))
     }
 
     /**
@@ -1948,8 +2145,9 @@ object CamdCameraRepository {
             "CamdCameraRepository",
             "testSideCamera: cameraId=$cameraId side=$side lowSpeed=$lowSpeed activeSide=${_activeTurnSignalSide.value} activeCam=${_activeTurnSignalCamera.value}"
         )
-        turnSignalJob?.cancel()
-        turnSignalJob = scope.launch {
+        sideCameraReconciler.clearDesired(immediateClose = true)
+        manualTestSideCameraJob?.cancel()
+        manualTestSideCameraJob = scope.launch {
             if (_activeTurnSignalSide.value == side) {
                 val current = _activeTurnSignalCamera.value
                 _activeTurnSignalCamera.value = null
@@ -1960,26 +2158,39 @@ object CamdCameraRepository {
                 } else {
                     closeCamera(context, null)
                 }
+                sideCameraReconciler.onExternalClosedAll()
             } else {
                 val current = _activeTurnSignalCamera.value
                 if (current != null) {
-                    closeCamera(context, current)
+                    closeCamera(context, current, clearSideState = false)
                     _activeTurnSignalCamera.value = null
                 }
                 _activeTurnSignalSide.value = side
                 _activeIsLowSpeed = lowSpeed
                 val openedCamId = openTurnSignalSideCamera(context, cameraId, isLowSpeed = lowSpeed)
                 _activeTurnSignalCamera.value = openedCamId
-                _activeTurnSignalSide.value = side
+                _activeTurnSignalSide.value = if (openedCamId != null) side else null
             }
         }
     }
 
-    private suspend fun openTurnSignalSideCamera(context: Context, cameraId: Int, isLowSpeed: Boolean = false): Int? = cameraOperationMutex.withLock {
+    private suspend fun openTurnSignalSideCamera(
+        context: Context,
+        cameraId: Int,
+        isLowSpeed: Boolean = false,
+        preSendCheck: (() -> Boolean)? = null,
+    ): Int? = cameraOperationMutex.withLock {
+        if (preSendCheck != null && !preSendCheck()) {
+            vad.dashing.tbox.DclLogRecorder.log(
+                "CamdCameraRepository",
+                "openTurnSignalSideCamera: aborted by preSendCheck (cameraId=$cameraId isLowSpeed=$isLowSpeed)"
+            )
+            return@withLock null
+        }
         val screen = LauncherEmbeddedBoundsState.screenBounds
         val dispW = (screen?.width()?.takeIf { it > 0 } ?: 1920).toFloat()
         val dispH = (screen?.height()?.takeIf { it > 0 } ?: 1080).toFloat()
-        if (dispW <= 0f || dispH <= 0f) return null
+        if (dispW <= 0f || dispH <= 0f) return@withLock null
 
         val shapeCircle: Boolean
         val effectiveShapeCircle: Boolean

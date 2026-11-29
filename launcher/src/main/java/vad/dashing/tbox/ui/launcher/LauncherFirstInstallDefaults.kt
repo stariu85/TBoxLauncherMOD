@@ -19,6 +19,10 @@ object LauncherFirstInstallDefaults {
         "exp_pin_service_bg_threads_cpu05",
         "exp_pin_light_pollers_cpu05",
     )
+    internal const val KEY_MIGRATION_ENABLE_API28_RENDER_NODE_COMPAT_0842 =
+        "exp_api28_render_node_compat_enable_from_08421_v1"
+    internal const val KEY_EXP_ENABLE_API28_RENDER_NODE_COMPAT =
+        "exp_enable_api28_render_node_compat"
 
     internal fun applyExpCpuAffinityReset084Migration(
         getBoolean: (key: String, defaultValue: Boolean) -> Boolean,
@@ -32,6 +36,39 @@ object LauncherFirstInstallDefaults {
         }
         putBoolean(KEY_MIGRATION_RESET_EXP_CPU_AFFINITY_084, true)
         return true
+    }
+
+    internal fun applyApi28RenderNodeCompatEnable0842Migration(
+        getBoolean: (key: String, defaultValue: Boolean) -> Boolean,
+        putBoolean: (key: String, value: Boolean) -> Unit,
+    ): Boolean {
+        if (getBoolean(KEY_MIGRATION_ENABLE_API28_RENDER_NODE_COMPAT_0842, false)) {
+            return false
+        }
+        putBoolean(KEY_EXP_ENABLE_API28_RENDER_NODE_COMPAT, true)
+        putBoolean(KEY_MIGRATION_ENABLE_API28_RENDER_NODE_COMPAT_0842, true)
+        return true
+    }
+
+    /**
+     * Runs the one-time API 28 RenderNode compat default-enable migration early
+     * (e.g. from [Api28RenderNodeCompat.installIfNeeded] in Application.attachBaseContext)
+     * so users upgrading from 0.8.421 get it enabled immediately on the first launch.
+     */
+    fun ensureApi28RenderNodeCompatMigration(context: Context) {
+        runCatching {
+            val appConfig = context.getSharedPreferences("tbox_launcher_app_config", Context.MODE_PRIVATE)
+            val appEditor = appConfig.edit()
+            if (applyApi28RenderNodeCompatEnable0842Migration(
+                    getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },
+                    putBoolean = { key, value -> appEditor.putBoolean(key, value) },
+                )
+            ) {
+                appEditor.commit()
+            }
+        }.onFailure { error ->
+            Log.w(TAG, "Failed to apply API 28 RenderNode compat migration", error)
+        }
     }
 
     fun applyIfNeeded(context: Context) {
@@ -203,7 +240,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("exp_pin_render_thread_smart_cpu05", false)
         putIfMissing("exp_pin_service_bg_threads_cpu05", false)
         putIfMissing("exp_pin_light_pollers_cpu05", false)
-        putIfMissing("exp_enable_api28_render_node_compat", false)
+        putIfMissing("exp_enable_api28_render_node_compat", true)
         putIfMissing("dock_icon_scale", 1.0f)
         putIfMissing("top_bar_cellular_network_type_visible", true)
         putIfMissing("top_bar_time_signal_border_enabled", true)
@@ -274,6 +311,17 @@ object LauncherFirstInstallDefaults {
         // CPU affinity toggles were enabled by default: force them back off once while
         // still allowing users to manually re-enable them later.
         if (applyExpCpuAffinityReset084Migration(
+                getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },
+                putBoolean = { key, value -> appEditor.putBoolean(key, value) },
+            )
+        ) {
+            appChanged = true
+        }
+
+        // One-time migration for users upgrading from 0.8.421 where Api28RenderNodeCompat
+        // was seeded as false by default: force it back on once while still allowing users
+        // to manually disable it later.
+        if (applyApi28RenderNodeCompatEnable0842Migration(
                 getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },
                 putBoolean = { key, value -> appEditor.putBoolean(key, value) },
             )

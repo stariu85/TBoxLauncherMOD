@@ -42,12 +42,13 @@ internal object Api28RenderNodeCompat {
 
     internal fun shouldApplyRenderNodeExemption(
         sdkInt: Int,
-        enabledByUser: Boolean = false,
+        enabledByUser: Boolean = true,
     ): Boolean = enabledByUser && sdkInt == Build.VERSION_CODES.P
 
     private fun isEnabledByConfig(context: Context): Boolean = runCatching {
+        LauncherFirstInstallDefaults.ensureApi28RenderNodeCompatMigration(context)
         LauncherAppConfigStore.experimentalEnableApi28RenderNodeCompat(context)
-    }.getOrDefault(false)
+    }.getOrDefault(true)
 
     internal fun mergeExemptionPrefixes(
         existingRaw: String?,
