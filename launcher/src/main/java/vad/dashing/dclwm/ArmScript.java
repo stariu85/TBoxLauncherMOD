@@ -22,9 +22,21 @@ public final class ArmScript {
         return "#!/system/bin/sh\n"
                 + "DEX=" + qdex + "\n"
                 + "PID=" + Protocol.PID_FILE + "\n"
+                + "VDPID=" + Protocol.VD_PID_FILE + "\n"
                 + "LOG=" + Protocol.LOG_FILE + "\n"
                 + "MARK=" + Protocol.ARM_MARKER + "\n"
                 + (cleanNonce.isEmpty() ? "" : "rm -f \"$MARK\"\n")
+                + (forceRestart
+                    ? "if [ -f \"$VDPID\" ]; then\n"
+                      + "  oldvd=`cat \"$VDPID\"`\n"
+                      + "  if kill -0 \"$oldvd\" 2>/dev/null && grep -q \"vad.dashing.dclwm.VdAgent\" \"/proc/$oldvd/cmdline\" 2>/dev/null; then\n"
+                      + "    kill \"$oldvd\" 2>/dev/null || true\n"
+                      + "    sleep 0.1\n"
+                      + "    kill -9 \"$oldvd\" 2>/dev/null || true\n"
+                      + "  fi\n"
+                      + "  rm -f \"$VDPID\"\n"
+                      + "fi\n"
+                    : "")
                 + "if [ -f \"$PID\" ]; then\n"
                 + "  old=`cat \"$PID\"`\n"
                 + "  if kill -0 \"$old\" 2>/dev/null && grep -q \"vad.dashing.dclwm.Helper\" \"/proc/$old/cmdline\" 2>/dev/null; then\n"

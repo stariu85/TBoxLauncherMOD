@@ -16,6 +16,7 @@ public final class WindowTask {
     public final int stackRight;
     public final int stackBottom;
     public final boolean visible;
+    public final int displayId;
 
     public WindowTask(
             int id,
@@ -32,6 +33,40 @@ public final class WindowTask {
             int stackRight,
             int stackBottom,
             boolean visible) {
+        this(
+                id,
+                stackId,
+                packageName,
+                activity,
+                mode,
+                left,
+                top,
+                right,
+                bottom,
+                stackLeft,
+                stackTop,
+                stackRight,
+                stackBottom,
+                visible,
+                0);
+    }
+
+    public WindowTask(
+            int id,
+            int stackId,
+            String packageName,
+            String activity,
+            String mode,
+            int left,
+            int top,
+            int right,
+            int bottom,
+            int stackLeft,
+            int stackTop,
+            int stackRight,
+            int stackBottom,
+            boolean visible,
+            int displayId) {
         this.id = id;
         this.stackId = stackId;
         this.packageName = packageName;
@@ -46,6 +81,7 @@ public final class WindowTask {
         this.stackRight = stackRight;
         this.stackBottom = stackBottom;
         this.visible = visible;
+        this.displayId = displayId;
     }
 
     public String format() {

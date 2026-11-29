@@ -38,6 +38,7 @@ private const val KEY_EXPERIMENTAL_PIN_SERVICE_BG_THREADS_CPU05 = "exp_pin_servi
 private const val KEY_EXPERIMENTAL_PIN_LIGHT_POLLERS_CPU05 = "exp_pin_light_pollers_cpu05"
 private const val KEY_EXPERIMENTAL_ENABLE_API28_RENDER_NODE_COMPAT = "exp_enable_api28_render_node_compat"
 private const val KEY_EXPERIMENTAL_NEVER_HIDE_LEFT_CAR_MODEL = "exp_never_hide_left_car_model"
+private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE = "exp_virtual_display_mode"
 private const val KEY_USE_NEW_SETTINGS_VIEW = "use_new_settings_view"
 private const val KEY_BOOT_LOG_ENABLED = "boot_log_enabled"
 private const val KEY_SEAT_MIRROR_LAUNCH_MODE = "seat_mirror_launch_mode"
@@ -628,6 +629,9 @@ internal object LauncherAppConfigStore {
     private val experimentalNeverHideLeftCarModelRevision = registeredRevisionFlow()
     internal val experimentalNeverHideLeftCarModelRevisionFlow: StateFlow<Int> =
         experimentalNeverHideLeftCarModelRevision
+    private val experimentalVirtualDisplayModeRevision = registeredRevisionFlow()
+    internal val experimentalVirtualDisplayModeRevisionFlow: StateFlow<Int> =
+        experimentalVirtualDisplayModeRevision
     private val useNewSettingsViewRevision = registeredRevisionFlow()
     internal val useNewSettingsViewRevisionFlow: StateFlow<Int> = useNewSettingsViewRevision
     private val bootLogRevision = registeredRevisionFlow()
@@ -1299,10 +1303,19 @@ internal object LauncherAppConfigStore {
         experimentalHomeWindowingModeRevision.update { it + 1 }
     }
 
+    fun experimentalVirtualDisplayMode(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE, false)
+
+    fun setExperimentalVirtualDisplayMode(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE, enabled).apply()
+        experimentalVirtualDisplayModeRevision.update { it + 1 }
+    }
+
     fun isAnyDclwmRequired(context: Context): Boolean =
         experimentalHideAppsOnHome(context) ||
             experimentalHomeMoveTaskToBack(context) ||
-            experimentalHomeWindowingMode(context)
+            experimentalHomeWindowingMode(context) ||
+            experimentalVirtualDisplayMode(context)
 
     fun bootLogEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_BOOT_LOG_ENABLED, false)

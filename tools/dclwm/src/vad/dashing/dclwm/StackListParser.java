@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 public final class StackListParser {
     private static final Pattern STACK = Pattern.compile(
             "Stack id=(\\d+) bounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]");
+    private static final Pattern DISPLAY_ID = Pattern.compile("displayId=(\\d+)");
     private static final Pattern MODE = Pattern.compile("mWindowingMode=([A-Za-z0-9_]+)");
     private static final Pattern TASK = Pattern.compile(
             "taskId=(\\d+): ([^/\\s]+)/(\\S+) bounds=\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\].*visible=(true|false)");
@@ -27,6 +28,7 @@ public final class StackListParser {
         int stackTop = 0;
         int stackRight = 0;
         int stackBottom = 0;
+        int displayId = 0;
         String mode = "unknown";
         String[] lines = text.split("\n");
         for (int i = 0; i < lines.length; i++) {
@@ -38,6 +40,8 @@ public final class StackListParser {
                 stackTop = Integer.parseInt(stack.group(3));
                 stackRight = Integer.parseInt(stack.group(4));
                 stackBottom = Integer.parseInt(stack.group(5));
+                Matcher dm = DISPLAY_ID.matcher(line);
+                displayId = dm.find() ? Integer.parseInt(dm.group(1)) : 0;
                 mode = "unknown";
                 continue;
             }
@@ -66,7 +70,8 @@ public final class StackListParser {
                     stackTop,
                     stackRight,
                     stackBottom,
-                    "true".equals(task.group(8))));
+                    "true".equals(task.group(8)),
+                    displayId));
         }
         return tasks;
     }

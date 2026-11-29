@@ -937,6 +937,8 @@ internal fun LauncherVehicleSettingsContent(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
             )
             Spacer(modifier = Modifier.height(8.dp))
+            LauncherExpVirtualDisplaySettings()
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = stringResource(R.string.launcher_vs_exp_player_launch_title),
                 color = LauncherColors.TextPrimary,

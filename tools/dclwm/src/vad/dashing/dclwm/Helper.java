@@ -3,9 +3,12 @@ package vad.dashing.dclwm;
 import android.net.Credentials;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -20,10 +23,13 @@ public final class Helper {
     private static final int LINE_LIMIT = 512;
     private static final int SOCKET_TIMEOUT_MS = 2000;
     private static final long UID_REFRESH_INTERVAL_MS = 5000L;
+    private static final long VD_AGENT_START_TIMEOUT_MS = 4000L;
 
     public static void main(String[] args) {
         ProcessAm am = new ProcessAm();
-        Session session = new Session(am);
+        InputBridge inputBridge = new InputBridge();
+        VdAgentSupervisor vdSupervisor = new VdAgentSupervisor(am);
+        Session session = new Session(am, inputBridge, vdSupervisor);
         LocalServerSocket server;
         try {
             server = new LocalServerSocket(Protocol.SOCKET);
@@ -36,14 +42,15 @@ public final class Helper {
         System.err.println("listening uid=" + android.os.Process.myUid());
         while (true) {
             LocalSocket client = null;
+            boolean handedOff = false;
             try {
                 client = server.accept();
                 client.setSoTimeout(SOCKET_TIMEOUT_MS);
-                serve(client, session, am);
+                handedOff = serve(client, session, am, inputBridge);
             } catch (Exception error) {
                 System.err.println("client " + error.getMessage());
             } finally {
-                if (client != null) {
+                if (client != null && !handedOff) {
                     try {
                         client.close();
                     } catch (Exception ignored) {
@@ -54,7 +61,7 @@ public final class Helper {
         }
     }
 
-    private static void serve(LocalSocket client, Session session, Am am) throws Exception {
+    private static boolean serve(LocalSocket client, Session session, Am am, final InputBridge inputBridge) throws Exception {
         int peer = peerUid(client);
         int launcherUid = launcherUid(am, peer);
         if (!Session.isAllowed(peer, launcherUid)) {
@@ -67,9 +74,26 @@ public final class Helper {
             } catch (Exception ignored) {
                 // The peer already has the bytes.
             }
-            return;
+            return false;
         }
         String line = readLine(new BufferedInputStream(client.getInputStream()));
+        if (Protocol.INPUT_STREAM_CMD.equals(line.trim())) {
+            System.err.println("peer=" + peer + " opened INPUT_STREAM");
+            OutputStream out = client.getOutputStream();
+            out.write("OK\n".getBytes(UTF8));
+            out.flush();
+            client.setSoTimeout(0);
+            final LocalSocket streamClient = client;
+            Thread inputThread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    inputBridge.serveStream(streamClient);
+                }
+            }, "dclwm-input");
+            inputThread.setDaemon(true);
+            inputThread.start();
+            return true;
+        }
         System.err.println("peer=" + peer + " launcherUid=" + launcherUid + " cmd=" + line);
         byte[] response = session.handle(line, peer, launcherUid).getBytes(UTF8);
         OutputStream out = client.getOutputStream();
@@ -80,6 +104,7 @@ public final class Helper {
         } catch (Exception ignored) {
             // The peer already has the bytes.
         }
+        return false;
     }
 
     private static int peerUid(LocalSocket client) {
@@ -169,6 +194,150 @@ public final class Helper {
                     out.close();
                 } catch (Exception ignored) {
                     // The pid file is best-effort.
+                }
+            }
+        }
+    }
+
+    private static final class VdAgentSupervisor implements VdAgentDelegate {
+        private final Am am;
+
+        VdAgentSupervisor(Am am) {
+            this.am = am;
+        }
+
+        @Override
+        public synchronized String registerVdAgent() {
+            if (!ensureRunning()) {
+                return "ERR vdagent_start_failed\n";
+            }
+            try {
+                String resp = sendCommand("PUSH_BINDER");
+                return resp.endsWith("\n") ? resp : (resp + "\n");
+            } catch (Exception err) {
+                System.err.println("vdagent PUSH_BINDER failed: " + err.getMessage());
+                return "ERR vdagent_push_failed\n";
+            }
+        }
+
+        private boolean ensureRunning() {
+            String expected = "OK " + Protocol.VERSION;
+            try {
+                if (expected.equals(sendCommand("PING").trim())) {
+                    return true;
+                }
+            } catch (Exception ignored) {
+            }
+
+            killStaleAgent();
+
+            String classpath = System.getenv("CLASSPATH");
+            if (classpath == null || classpath.isEmpty()) {
+                classpath = "/data/user/0/" + Protocol.LAUNCHER_PACKAGE + "/files/" + Protocol.DEX_ASSET;
+            }
+            try {
+                File logFile = new File(Protocol.VD_LOG_FILE);
+                if (!logFile.exists()) {
+                    logFile.createNewFile();
+                }
+                logFile.setReadable(true, false);
+
+                ProcessBuilder pb = new ProcessBuilder(
+                        "/system/bin/app_process",
+                        "/system/bin",
+                        "vad.dashing.dclwm.VdAgent");
+                pb.environment().put("CLASSPATH", classpath);
+                pb.redirectInput(new File("/dev/null"));
+                pb.redirectErrorStream(true);
+                pb.redirectOutput(ProcessBuilder.Redirect.appendTo(logFile));
+                pb.start();
+            } catch (Exception err) {
+                System.err.println("vdagent spawn failed: " + err.getMessage());
+                return false;
+            }
+
+            long deadline = System.currentTimeMillis() + VD_AGENT_START_TIMEOUT_MS;
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    if (expected.equals(sendCommand("PING").trim())) {
+                        return true;
+                    }
+                } catch (Exception ignored) {
+                }
+                try {
+                    Thread.sleep(100L);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            System.err.println("vdagent did not respond within deadline");
+            return false;
+        }
+
+        private void killStaleAgent() {
+            File pidFile = new File(Protocol.VD_PID_FILE);
+            if (!pidFile.exists()) {
+                return;
+            }
+            try {
+                String text = readSmallFile(pidFile).trim();
+                int pid = Integer.parseInt(text);
+                String cmdline = readSmallFile(new File("/proc/" + pid + "/cmdline"));
+                if (cmdline.contains("vad.dashing.dclwm.VdAgent")) {
+                    android.os.Process.sendSignal(pid, 9);
+                    try {
+                        Thread.sleep(100L);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            pidFile.delete();
+        }
+
+        private static String readSmallFile(File file) {
+            FileInputStream in = null;
+            try {
+                in = new FileInputStream(file);
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[256];
+                int n;
+                while ((n = in.read(chunk)) > 0) {
+                    buf.write(chunk, 0, n);
+                    if (buf.size() >= 1024) {
+                        break;
+                    }
+                }
+                return new String(buf.toByteArray(), UTF8);
+            } catch (Exception ignored) {
+                return "";
+            } finally {
+                if (in != null) {
+                    try {
+                        in.close();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        }
+
+        private static String sendCommand(String cmd) throws Exception {
+            LocalSocket s = new LocalSocket();
+            try {
+                s.connect(new android.net.LocalSocketAddress(
+                        Protocol.VD_SOCKET,
+                        android.net.LocalSocketAddress.Namespace.ABSTRACT));
+                s.setSoTimeout(SOCKET_TIMEOUT_MS);
+                OutputStream out = s.getOutputStream();
+                out.write((cmd + "\n").getBytes(UTF8));
+                out.flush();
+                return readLine(new BufferedInputStream(s.getInputStream()));
+            } finally {
+                try {
+                    s.close();
+                } catch (Exception ignored) {
                 }
             }
         }

@@ -27,6 +27,11 @@ public final class SessionTest {
         failed += check("set_windowing_mode", setWindowingModeTest());
         failed += check("set_windowing_mode_already_target", setWindowingModeAlreadyTargetTest());
         failed += check("set_windowing_mode_batch", setWindowingModeBatchTest());
+        failed += check("launch_on_display", launchOnDisplayTest());
+        failed += check("launch_on_display_launcher_rejected", launchOnDisplayLauncherRejectedTest());
+        failed += check("move_pkg_to_display", movePackageToDisplayTest());
+        failed += check("send_key", sendKeyTest());
+        failed += check("register_vd_agent", registerVdAgentTest());
         if (failed != 0) {
             System.exit(1);
         }
@@ -141,6 +146,7 @@ public final class SessionTest {
         String script = ArmScript.text("/data/local/tmp/dclwm.dex", true);
         return script.indexOf('\r') < 0
                 && !script.contains("echo already > \"$MARK\"")
+                && script.contains("VDPID=" + Protocol.VD_PID_FILE)
                 && script.contains("kill \"$old\"")
                 && script.contains("kill -9 \"$old\"");
     }
@@ -248,6 +254,82 @@ public final class SessionTest {
                 && am.calls.size() == 3
                 && am.calls.get(1).equals(Arrays.asList("am", "task", "set-windowing-mode", "406", "1"))
                 && am.calls.get(2).equals(Arrays.asList("am", "task", "set-windowing-mode", "407", "1"));
+    }
+
+    private static boolean launchOnDisplayTest() {
+        Fake am = new Fake();
+        am.outputs.add(sample(344, 37, 1920, 1000, 0, 0, 1920, 1080)); // before: task 406 on display 0 freeform
+        am.outputs.add(""); // set-windowing-mode 406 1
+        am.outputs.add(""); // move-stack 4 7
+        am.outputs.add(""); // am start --display 7 ...
+        String onDisplay7 = "Stack id=4 bounds=[0,0][1576,947] displayId=7 userId=0\n"
+                + " configuration={mWindowingMode=fullscreen mActivityType=standard}\n"
+                + "  taskId=406: vad.dashing.tbox/vad.dashing.tbox.MainActivity bounds=[0,0][1576,947] userId=0 visible=true\n"
+                + homeOnly();
+        am.outputs.add(onDisplay7); // after check
+        String response = new Session(am).handle(
+                "LAUNCH_ON_DISPLAY 7 vad.dashing.tbox vad.dashing.tbox/vad.dashing.tbox.MainActivity",
+                10098,
+                10098);
+        return "OK\n".equals(response)
+                && am.calls.size() == 5
+                && am.calls.get(1).equals(Arrays.asList("am", "task", "set-windowing-mode", "406", "1"))
+                && am.calls.get(2).equals(Arrays.asList("am", "display", "move-stack", "4", "7"))
+                && am.calls.get(3).equals(Arrays.asList(
+                        "am", "start", "--display", "7", "--windowingMode", "1", "-f", "0x10200000",
+                        "-n", "vad.dashing.tbox/vad.dashing.tbox.MainActivity"));
+    }
+
+    private static boolean launchOnDisplayLauncherRejectedTest() {
+        Fake am = new Fake();
+        String response = new Session(am).handle(
+                "LAUNCH_ON_DISPLAY 7 " + Protocol.LAUNCHER_PACKAGE,
+                10098,
+                10098);
+        return "ERR launcher\n".equals(response) && am.calls.isEmpty();
+    }
+
+    private static boolean movePackageToDisplayTest() {
+        Fake am = new Fake();
+        String onDisplay7 = "Stack id=4 bounds=[0,0][1576,947] displayId=7 userId=0\n"
+                + " configuration={mWindowingMode=fullscreen mActivityType=standard}\n"
+                + "  taskId=406: vad.dashing.tbox/vad.dashing.tbox.MainActivity bounds=[0,0][1576,947] userId=0 visible=true\n"
+                + homeOnly();
+        am.outputs.add(onDisplay7);
+        am.outputs.add(""); // move-stack 4 0
+        String response = new Session(am).handle("MOVE_PKG_TO_DISPLAY vad.dashing.tbox 0", 10098, 10098);
+        return "OK\n".equals(response)
+                && am.calls.size() == 2
+                && am.calls.get(1).equals(Arrays.asList("am", "display", "move-stack", "4", "0"));
+    }
+
+    private static boolean sendKeyTest() {
+        Fake am = new Fake();
+        final int[] received = new int[2];
+        Session s = new Session(am, new DisplayInputDelegate() {
+            @Override
+            public boolean sendKey(int displayId, int keyCode) {
+                received[0] = displayId;
+                received[1] = keyCode;
+                return true;
+            }
+        });
+        String response = s.handle("SEND_KEY 7 4", 10098, 10098);
+        return "OK\n".equals(response) && received[0] == 7 && received[1] == 4;
+    }
+
+    private static boolean registerVdAgentTest() {
+        Fake am = new Fake();
+        final int[] calls = new int[1];
+        Session s = new Session(am, null, new VdAgentDelegate() {
+            @Override
+            public String registerVdAgent() {
+                calls[0]++;
+                return "OK\n";
+            }
+        });
+        String response = s.handle(Protocol.REGISTER_VD_AGENT_CMD, 10098, 10098);
+        return "OK\n".equals(response) && calls[0] == 1;
     }
 
     private static String sample(

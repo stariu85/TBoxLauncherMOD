@@ -474,6 +474,36 @@ internal fun LauncherExpRenderNodeCompatSettings() {
 }
 
 @Composable
+internal fun LauncherExpVirtualDisplaySettings() {
+    val context = LocalContext.current
+    val vdRevision by LauncherAppConfigStore.experimentalVirtualDisplayModeRevisionFlow
+        .collectAsStateWithLifecycle()
+    val virtualDisplayEnabled = remember(context, vdRevision) {
+        LauncherAppConfigStore.experimentalVirtualDisplayMode(context)
+    }
+
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_vs_exp_virtual_display_title),
+        active = virtualDisplayEnabled,
+        onClick = {
+            val next = !virtualDisplayEnabled
+            LauncherAppConfigStore.setExperimentalVirtualDisplayMode(context, next)
+            if (next) {
+                startDclwmStorageWatcher(context.applicationContext)
+            } else {
+                LauncherVirtualDisplayManager.releaseAll()
+                stopDclwmStorageWatcherIfUnused(context.applicationContext)
+            }
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_virtual_display_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+}
+
+@Composable
 internal fun LauncherExpNeverHideLeftCarModelSettings() {
     val context = LocalContext.current
     val neverHideRevision by LauncherAppConfigStore.experimentalNeverHideLeftCarModelRevisionFlow

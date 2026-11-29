@@ -1555,6 +1555,8 @@
     <string name="launcher_vs_section_comfort_sub">Heaters and Seats</string>
     <string name="launcher_vs_section_experimental">Experimental</string>
     <string name="launcher_vs_section_experimental_sub">Welcome lights, lock animations, and rare OEM switches</string>
+    <string name="launcher_vs_exp_virtual_display_title">Virtual Display Mode (experimental)</string>
+    <string name="launcher_vs_exp_virtual_display_desc">Launch apps (including All Apps) and split presets inside virtual displays via dclwm instead of freeform. Fullscreen apps open over the launcher on the default display; Home hides virtual displays (setSurface(null)) without destroying them</string>
     <string name="launcher_vs_exp_player_launch_title">Experimental player launch (cold start)</string>
     <string name="launcher_vs_exp_player_launch_desc">Test background launch methods for player audio stream</string>
     <string name="launcher_exp_player_mode_disabled">0. Standard player application launch</string>

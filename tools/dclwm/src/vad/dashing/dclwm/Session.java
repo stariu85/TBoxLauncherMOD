@@ -19,9 +19,21 @@ public final class Session {
     private static volatile Constructor<?> cachedRectCtor;
 
     private final Am am;
+    private final DisplayInputDelegate inputDelegate;
+    private final VdAgentDelegate vdAgentDelegate;
 
     public Session(Am am) {
+        this(am, null, null);
+    }
+
+    public Session(Am am, DisplayInputDelegate inputDelegate) {
+        this(am, inputDelegate, null);
+    }
+
+    public Session(Am am, DisplayInputDelegate inputDelegate, VdAgentDelegate vdAgentDelegate) {
         this.am = am;
+        this.inputDelegate = inputDelegate;
+        this.vdAgentDelegate = vdAgentDelegate;
     }
 
     public String handle(String line, int peerUid, int launcherUid) {
@@ -94,6 +106,24 @@ public final class Session {
                 }
                 return setTasksWindowingModeBatch(mode, taskIds);
             }
+            if ("DONT_OVERRIDE_DISPLAY".equals(op) && parts.length == 2) {
+                return dontOverrideDisplay(parseDisplayId(parts[1]));
+            }
+            if ("LAUNCH_ON_DISPLAY".equals(op) && (parts.length == 3 || parts.length == 4)) {
+                int displayId = parseDisplayId(parts[1]);
+                String pkg = parts[2];
+                String component = parts.length == 4 ? parts[3] : null;
+                return launchOnDisplay(displayId, pkg, component);
+            }
+            if ("MOVE_PKG_TO_DISPLAY".equals(op) && parts.length == 3) {
+                return movePackageToDisplay(parts[1], parseDisplayId(parts[2]));
+            }
+            if ("SEND_KEY".equals(op) && parts.length == 3) {
+                return sendKey(parseDisplayId(parts[1]), parseId(parts[2]));
+            }
+            if (Protocol.REGISTER_VD_AGENT_CMD.equals(op) && parts.length == 1) {
+                return registerVdAgent();
+            }
             return "ERR unknown\n";
         } catch (NumberFormatException bad) {
             return "ERR bad_args\n";
@@ -131,6 +161,31 @@ public final class Session {
             throw new NumberFormatException(text);
         }
         return value;
+    }
+
+    private static int parseDisplayId(String text) {
+        int value = Integer.parseInt(text);
+        if (value < 0 || value > 10000) {
+            throw new NumberFormatException(text);
+        }
+        return value;
+    }
+
+    private static boolean isSafeToken(String token) {
+        if (token == null || token.isEmpty() || token.length() > 256) {
+            return false;
+        }
+        for (int i = 0; i < token.length(); i++) {
+            char c = token.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z')
+                    || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9')
+                    || c == '.' || c == '_' || c == '$' || c == '/' || c == '-';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private String list() throws AmFailure {
@@ -402,6 +457,170 @@ public final class Session {
         return false;
     }
 
+    private String dontOverrideDisplay(int displayId) {
+        if (displayId <= 0) {
+            return "ERR bad_args\n";
+        }
+        applyDontOverrideDisplayInfo(displayId);
+        return "OK\n";
+    }
+
+    private String launchOnDisplay(int displayId, String pkg, String component) throws AmFailure {
+        if (displayId <= 0 || !isSafeToken(pkg)) {
+            return "ERR bad_args\n";
+        }
+        if (component != null && !isSafeToken(component)) {
+            return "ERR bad_args\n";
+        }
+        if (Protocol.LAUNCHER_PACKAGE.equals(pkg)) {
+            return "ERR launcher\n";
+        }
+        applyDontOverrideDisplayInfo(displayId);
+
+        // If the package already has a running task on another display or in freeform mode,
+        // move its stack to the target virtual display and switch it to fullscreen mode first.
+        List<WindowTask> before = read();
+        for (int i = 0; i < before.size(); i++) {
+            WindowTask task = before.get(i);
+            if (!pkg.equals(task.packageName)) {
+                continue;
+            }
+            if (!"fullscreen".equalsIgnoreCase(task.mode)) {
+                applyTaskWindowingMode(task.id, 1, false);
+            }
+            if (task.displayId != displayId) {
+                moveStackToDisplay(task.stackId, displayId);
+            }
+        }
+
+        // Launch (or bring to front) on the target virtual display.
+        String dispStr = Integer.toString(displayId);
+        // 0x10200000 = FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        String flagsHex = "0x10200000";
+        if (component != null) {
+            try {
+                am.run("am", "start", "--display", dispStr, "--windowingMode", "1", "-f", flagsHex, "-n", component);
+            } catch (AmFailure firstErr) {
+                am.run("am", "start", "--display", dispStr, "-f", flagsHex, "-n", component);
+            }
+        } else {
+            try {
+                am.run("am", "start", "--display", dispStr, "--windowingMode", "1", "-f", flagsHex,
+                        "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", pkg);
+            } catch (AmFailure firstErr) {
+                am.run("am", "start", "--display", dispStr, "-f", flagsHex,
+                        "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", pkg);
+            }
+        }
+
+        // Verify post-launch placement: singleTask apps may have resumed on another display.
+        List<WindowTask> after = read();
+        for (int i = 0; i < after.size(); i++) {
+            WindowTask task = after.get(i);
+            if (!pkg.equals(task.packageName)) {
+                continue;
+            }
+            if (!"fullscreen".equalsIgnoreCase(task.mode)) {
+                applyTaskWindowingMode(task.id, 1, false);
+            }
+            if (task.displayId != displayId) {
+                moveStackToDisplay(task.stackId, displayId);
+            }
+        }
+        return "OK\n";
+    }
+
+    private String movePackageToDisplay(String pkg, int displayId) throws AmFailure {
+        if (!isSafeToken(pkg)) {
+            return "ERR bad_args\n";
+        }
+        if (Protocol.LAUNCHER_PACKAGE.equals(pkg)) {
+            return "ERR launcher\n";
+        }
+        List<WindowTask> tasks = read();
+        boolean movedAny = false;
+        for (int i = 0; i < tasks.size(); i++) {
+            WindowTask task = tasks.get(i);
+            if (!pkg.equals(task.packageName)) {
+                continue;
+            }
+            if (task.displayId != displayId) {
+                if (!"fullscreen".equalsIgnoreCase(task.mode)) {
+                    applyTaskWindowingMode(task.id, 1, false);
+                }
+                moveStackToDisplay(task.stackId, displayId);
+            }
+            movedAny = true;
+        }
+        return movedAny ? "OK\n" : "ERR not_found\n";
+    }
+
+    private String sendKey(int displayId, int keyCode) {
+        if (keyCode <= 0) {
+            return "ERR bad_args\n";
+        }
+        if (inputDelegate != null && inputDelegate.sendKey(displayId, keyCode)) {
+            return "OK\n";
+        }
+        return "ERR failed\n";
+    }
+
+    private String registerVdAgent() {
+        if (vdAgentDelegate == null) {
+            return "ERR unsupported\n";
+        }
+        String resp = vdAgentDelegate.registerVdAgent();
+        if (resp == null || resp.isEmpty()) {
+            return "ERR failed\n";
+        }
+        return resp.endsWith("\n") ? resp : (resp + "\n");
+    }
+
+    private void moveStackToDisplay(int stackId, int displayId) throws AmFailure {
+        if (invokeMoveStackToDisplay("android.app.ActivityTaskManager", stackId, displayId)
+                || invokeMoveStackToDisplay("android.app.ActivityManager", stackId, displayId)) {
+            return;
+        }
+        am.run("am", "display", "move-stack", Integer.toString(stackId), Integer.toString(displayId));
+    }
+
+    private static boolean invokeMoveStackToDisplay(String serviceClass, int stackId, int displayId) {
+        try {
+            Object svc = getService(serviceClass);
+            if (svc == null) {
+                return false;
+            }
+            Method m = findMoveStackToDisplayMethod(svc.getClass());
+            if (m == null) {
+                return false;
+            }
+            m.setAccessible(true);
+            m.invoke(svc, stackId, displayId);
+            return true;
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    static void applyDontOverrideDisplayInfo(int displayId) {
+        try {
+            Class<?> wmg = Class.forName("android.view.WindowManagerGlobal");
+            Object wm = wmg.getMethod("getWindowManagerService").invoke(null);
+            if (wm != null) {
+                Method m;
+                try {
+                    Class<?> iwm = Class.forName("android.view.IWindowManager");
+                    m = iwm.getMethod("dontOverrideDisplayInfo", int.class);
+                } catch (Throwable ignored) {
+                    m = wm.getClass().getMethod("dontOverrideDisplayInfo", int.class);
+                }
+                m.setAccessible(true);
+                m.invoke(wm, displayId);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** @return an ERR line, or null when the task may be moved */
     private static String reject(WindowTask task) {
         if (task == null) {
@@ -505,6 +724,28 @@ public final class Session {
                 if ("moveTaskToBack".equals(m.getName())) {
                     Class<?>[] p = m.getParameterTypes();
                     if (p.length == 1 && p[0] == int.class) {
+                        found = m;
+                        break;
+                    }
+                }
+            }
+            METHOD_CACHE.put(key, found != null ? found : MISSING_METHOD);
+            return found;
+        }
+    }
+
+    private static Method findMoveStackToDisplayMethod(Class<?> svcClass) {
+        String key = svcClass.getName() + "#moveStackToDisplay";
+        synchronized (METHOD_CACHE) {
+            if (METHOD_CACHE.containsKey(key)) {
+                Object cached = METHOD_CACHE.get(key);
+                return cached == MISSING_METHOD ? null : (Method) cached;
+            }
+            Method found = null;
+            for (Method m : svcClass.getMethods()) {
+                if ("moveStackToDisplay".equals(m.getName())) {
+                    Class<?>[] p = m.getParameterTypes();
+                    if (p.length == 2 && p[0] == int.class && p[1] == int.class) {
                         found = m;
                         break;
                     }
@@ -629,6 +870,11 @@ public final class Session {
                     visible = infoClass.getField("visible").getBoolean(info);
                 } catch (Throwable ignored) {
                 }
+                int displayId = 0;
+                try {
+                    displayId = infoClass.getField("displayId").getInt(info);
+                } catch (Throwable ignored) {
+                }
                 Object topActivity = null;
                 try {
                     topActivity = infoClass.getField("topActivity").get(info);
@@ -664,7 +910,8 @@ public final class Session {
                             mode,
                             tb[0], tb[1], tb[2], tb[3],
                             sb[0], sb[1], sb[2], sb[3],
-                            visible));
+                            visible,
+                            displayId));
                 }
             }
             return tasks;
@@ -680,6 +927,7 @@ public final class Session {
                 return null;
             }
             Method m = svc.getClass().getMethod("getAllStackInfos");
+            m.setAccessible(true);
             Object result = m.invoke(svc);
             if (result instanceof List) {
                 return (List<?>) result;

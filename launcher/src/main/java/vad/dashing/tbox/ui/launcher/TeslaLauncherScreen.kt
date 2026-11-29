@@ -243,78 +243,92 @@ fun TeslaLauncherScreen(
                                 .height(topBarHeightDp.dp)
                                 .launcherTopBarAmbilight(ambilightUiState),
                         )
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxSize()
-                                .onGloballyPositioned { coordinates ->
-                                    contentRowWidthPx = coordinates.size.width.toFloat()
-                                    contentRowHeightPx = coordinates.size.height.toFloat()
-                                    val rect = coordinates.boundsInWindow()
-                                    LauncherEmbeddedBoundsState.contentRowBounds = android.graphics.Rect(
-                                        rect.left.toInt(),
-                                        rect.top.toInt(),
-                                        rect.right.toInt(),
-                                        rect.bottom.toInt(),
-                                    )
-                                },
+                                .fillMaxSize(),
                         ) {
-                            if (adasPanelVisible) {
-                                LauncherLeftPanel(
-                                    tboxViewModel = tboxViewModel,
-                                    canViewModel = canViewModel,
-                                    onOpenVehicleSettings = openVehicleSettings,
-                                    modelRevision = surfaceRecoveryEpoch,
-                                    paintId = carPaintId,
-                                    paintRevision = carPaintRevision,
-                                    onCarBoundsChanged = {},
-                                    colorPickerVisible = colorPickerVisible && (useNewSettingsView || !settingsOpen),
-                                    roadVisible = if (useNewSettingsView) true else !settingsOpen,
-                                    carHidden = false,
-                                    settingsTransitionProgress = 0f,
-                                    settingsUserYawDeg = 0f,
-                                    onColorPickerOpen = { colorPickerVisible = true },
-                                    onColorPickerDismiss = { colorPickerVisible = false },
-                                    onPaintChanged = { id ->
-                                        LauncherAppConfigStore.setCarPaintId(context, id)
-                                    },
-                                    modifier = Modifier
-                                        .width(sidebarWidth)
-                                        .fillMaxHeight(),
-                                )
-                            }
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .background(LauncherColors.CanvasDark),
-                            ) {
-                                var rightPanelConfigRev by remember { mutableIntStateOf(0) }
-                                LauncherRightPanel(
-                                    canViewModel = canViewModel,
-                                    settingsViewModel = settingsViewModel,
-                                    tboxViewModel = tboxViewModel,
-                                    onOpenApps = {
-                                        val activity = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity)
-                                        if (activity != null) {
-                                            LauncherAppDrawerWindow.toggle(activity, settingsViewModel, {})
-                                        }
+                                    .fillMaxSize()
+                                    .onGloballyPositioned { coordinates ->
+                                        contentRowWidthPx = coordinates.size.width.toFloat()
+                                        contentRowHeightPx = coordinates.size.height.toFloat()
+                                        val rect = coordinates.boundsInWindow()
+                                        LauncherEmbeddedBoundsState.contentRowBounds = android.graphics.Rect(
+                                            rect.left.toInt(),
+                                            rect.top.toInt(),
+                                            rect.right.toInt(),
+                                            rect.bottom.toInt(),
+                                        )
                                     },
-                                    configRevision = rightPanelConfigRev,
-                                    onConfigChanged = { rightPanelConfigRev++ },
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-
-                                if (settingsOpen && useNewSettingsView) {
-                                    LauncherNewSettingsScreen(
-                                        canViewModel = canViewModel,
+                            ) {
+                                if (adasPanelVisible) {
+                                    LauncherLeftPanel(
                                         tboxViewModel = tboxViewModel,
-                                        onClose = closeVehicleSettings,
+                                        canViewModel = canViewModel,
+                                        onOpenVehicleSettings = openVehicleSettings,
+                                        modelRevision = surfaceRecoveryEpoch,
+                                        paintId = carPaintId,
+                                        paintRevision = carPaintRevision,
+                                        onCarBoundsChanged = {},
+                                        colorPickerVisible = colorPickerVisible && (useNewSettingsView || !settingsOpen),
+                                        roadVisible = if (useNewSettingsView) true else !settingsOpen,
+                                        carHidden = false,
+                                        settingsTransitionProgress = 0f,
+                                        settingsUserYawDeg = 0f,
+                                        onColorPickerOpen = { colorPickerVisible = true },
+                                        onColorPickerDismiss = { colorPickerVisible = false },
+                                        onPaintChanged = { id ->
+                                            LauncherAppConfigStore.setCarPaintId(context, id)
+                                        },
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .zIndex(10f),
+                                            .width(sidebarWidth)
+                                            .fillMaxHeight(),
                                     )
                                 }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .background(LauncherColors.CanvasDark),
+                                ) {
+                                    var rightPanelConfigRev by remember { mutableIntStateOf(0) }
+                                    LauncherRightPanel(
+                                        canViewModel = canViewModel,
+                                        settingsViewModel = settingsViewModel,
+                                        tboxViewModel = tboxViewModel,
+                                        onOpenApps = {
+                                            val activity = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity)
+                                            if (activity != null) {
+                                                LauncherAppDrawerWindow.toggle(activity, settingsViewModel, {})
+                                            }
+                                        },
+                                        configRevision = rightPanelConfigRev,
+                                        onConfigChanged = { rightPanelConfigRev++ },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+
+                            LauncherVirtualDisplayOverlay(
+                                adasPanelVisible = adasPanelVisible,
+                                sidebarWidth = sidebarWidth,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(5f),
+                            )
+
+                            if (settingsOpen && useNewSettingsView) {
+                                LauncherNewSettingsScreen(
+                                    canViewModel = canViewModel,
+                                    tboxViewModel = tboxViewModel,
+                                    onClose = closeVehicleSettings,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(start = if (adasPanelVisible) sidebarWidth else 0.dp)
+                                        .zIndex(10f),
+                                )
                             }
                         }
                         LauncherBottomBar(

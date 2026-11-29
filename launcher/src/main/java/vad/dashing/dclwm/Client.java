@@ -120,6 +120,29 @@ public final class Client {
         throw new IllegalStateException(response);
     }
 
+    public void dontOverrideDisplay(int displayId) throws Exception {
+        ok(command("DONT_OVERRIDE_DISPLAY " + displayId));
+    }
+
+    public void launchOnDisplay(int displayId, String packageName, String component) throws Exception {
+        String cmd = (component != null && !component.isEmpty())
+                ? ("LAUNCH_ON_DISPLAY " + displayId + " " + packageName + " " + component)
+                : ("LAUNCH_ON_DISPLAY " + displayId + " " + packageName);
+        ok(command(cmd));
+    }
+
+    public void movePackageToDisplay(String packageName, int displayId) throws Exception {
+        ok(command("MOVE_PKG_TO_DISPLAY " + packageName + " " + displayId));
+    }
+
+    public void sendKey(int displayId, int keyCode) throws Exception {
+        ok(command("SEND_KEY " + displayId + " " + keyCode));
+    }
+
+    public void registerVdAgent() throws Exception {
+        ok(command(Protocol.REGISTER_VD_AGENT_CMD));
+    }
+
     @android.annotation.SuppressLint({"DiscouragedPrivateApi", "BlockedPrivateApi"})
     @SuppressWarnings({"all"})
     public static void main(String[] args) throws Exception {

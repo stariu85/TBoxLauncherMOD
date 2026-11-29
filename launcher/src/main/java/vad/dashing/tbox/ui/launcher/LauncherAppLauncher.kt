@@ -1,6 +1,7 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.app.Activity
+import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.graphics.Rect
 import android.os.Process
 import android.provider.Settings
 import android.util.Log
+import android.view.Display
 import android.widget.Toast
 import vad.dashing.tbox.BackgroundService
 import vad.dashing.tbox.LastAppTracker
@@ -72,6 +74,20 @@ internal fun launchLauncherAppFullWidth(
         return
     }
     LauncherRightPanelOverlayWindow.hide()
+    if (LauncherAppConfigStore.experimentalVirtualDisplayMode(context)) {
+        cancelPendingMinimizeTasks()
+        LauncherHistoryTracker.recordLaunch(
+            context,
+            LaunchedTarget.SingleApp(packageName, intent.component?.className),
+        )
+        LauncherVirtualDisplayManager.launchSingleApp(
+            context = context,
+            packageName = packageName,
+            componentName = intent.component?.flattenToString(),
+            fullWidth = true,
+        )
+        return
+    }
     val bounds = LauncherEmbeddedBoundsState.fullWidthBounds()
     tryLaunchIntentInBounds(
         context = context,
@@ -522,6 +538,30 @@ private fun startResolved(
         LaunchedTarget.SingleApp(packageName, component?.className),
     )
 
+    if (LauncherAppConfigStore.experimentalVirtualDisplayMode(context)) {
+        if (!forceFullscreen) {
+            LauncherVirtualDisplayManager.launchSingleApp(
+                context = context,
+                packageName = packageName,
+                componentName = component?.flattenToString(),
+                fullWidth = !preferEmbedded,
+            )
+            return
+        }
+        // FULLSCREEN in Virtual Display mode: hide VDs and launch on default display (display 0) over the launcher.
+        LauncherVirtualDisplayManager.prepareForDefaultDisplayFullscreen(context, packageName) {
+            launchFullscreenOnDefaultDisplay(
+                context = context,
+                activity = activity,
+                packageName = packageName,
+                launchIntent = launchIntent,
+                component = component,
+                targetBounds = targetBounds,
+            )
+        }
+        return
+    }
+
     // Default: freeform in the right-panel zone. Optional per-app fullscreen.
     if (activity != null && isFreeformEnabled(context)) {
         when {
@@ -678,6 +718,51 @@ private fun showLaunchFailed(
     ).show()
 }
 
+private fun launchFullscreenOnDefaultDisplay(
+    context: Context,
+    activity: Activity?,
+    packageName: String,
+    launchIntent: Intent,
+    component: ComponentName?,
+    targetBounds: Rect?,
+) {
+    val defaultDisplayOpts = ActivityOptions.makeBasic()
+        .setLaunchDisplayId(Display.DEFAULT_DISPLAY)
+        .toBundle()
+    val fallbackIntent = Intent(launchIntent).apply {
+        applyHomeLauncherLaunchFlags(this)
+    }
+    val launched = runCatching {
+        (activity ?: context).startActivity(fallbackIntent, defaultDisplayOpts)
+        true
+    }.onFailure { err ->
+        Log.w(TAG, "launchFullscreenOnDefaultDisplay startActivity failed pkg=$packageName", err)
+    }.getOrDefault(false)
+
+    if (launched || (component != null && tryStartMainActivity(context, packageName, component, activity))) {
+        LastAppTracker.recordLaunch(context, packageName)
+        LauncherActiveAppTracker.recordAppLaunchedAndResolveTaskId(
+            context = context,
+            packageName = packageName,
+            topActivityClass = component?.className,
+            isFullscreen = true,
+            launchMode = LauncherAppLaunchMode.FULLSCREEN,
+        )
+        LauncherNavLogger.logAppLaunch(
+            packageName = packageName,
+            component = component?.flattenToString(),
+            intentAction = fallbackIntent.action,
+            intentFlags = "0x" + Integer.toHexString(fallbackIntent.flags),
+            mode = "FULLSCREEN",
+            bounds = targetBounds,
+            strategy = "virtualDisplay->defaultDisplayFullscreen",
+            success = true,
+        )
+        return
+    }
+    showLaunchFailed(context, packageName, component, null)
+}
+
 private fun tryStartMainActivity(
     context: Context,
     packageName: String,
@@ -686,7 +771,7 @@ private fun tryStartMainActivity(
 ): Boolean {
     val launcherApps = context.getSystemService(LauncherApps::class.java) ?: return false
     val options = activity?.let {
-        android.app.ActivityOptions.makeBasic().toBundle()
+        ActivityOptions.makeBasic().toBundle()
     }
     return runCatching {
         launcherApps.startMainActivity(component, Process.myUserHandle(), null, options)

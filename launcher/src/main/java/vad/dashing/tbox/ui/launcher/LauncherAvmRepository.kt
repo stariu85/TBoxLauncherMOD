@@ -51,6 +51,25 @@ object LauncherAvmRepository {
     }
 
     private fun captureTargetBeforeAvm(context: Context): LaunchedTarget? {
+        if (LauncherVirtualDisplayManager.hasVisibleDisplays()) {
+            val vdState = LauncherVirtualDisplayManager.uiState.value
+            val primaryPkg = vdState.primaryPackage
+            val secondaryPkg = vdState.secondaryPackage
+            if (isCameraPackage(primaryPkg) || isCameraPackage(secondaryPkg)) {
+                return null
+            }
+            if (vdState.isSecondaryVisible && !primaryPkg.isNullOrBlank() && !secondaryPkg.isNullOrBlank()) {
+                return LaunchedTarget.SplitPreset(
+                    leftPackage = primaryPkg,
+                    rightPackage = secondaryPkg,
+                    leftRatio = vdState.splitLeftRatio,
+                )
+            }
+            if (!primaryPkg.isNullOrBlank()) {
+                return LaunchedTarget.SingleApp(primaryPkg)
+            }
+        }
+
         val foreign = findForeignAppTask(context)
         val trackedPackages = FreeformLaunchRegistry.snapshot()
         val hasActiveApp = LauncherActiveAppTracker.hasActiveApp()

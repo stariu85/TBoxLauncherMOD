@@ -10,10 +10,12 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import vad.dashing.dclwm.Protocol
 import vad.dashing.tbox.ui.launcher.LauncherActiveAppTracker
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.LauncherAppLaunchMode
 import vad.dashing.tbox.ui.launcher.LauncherCruisePresetController
+import vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayManager
 import vad.dashing.tbox.ui.launcher.launchLauncherAppEmbedded
 import vad.dashing.tbox.ui.launcher.launchLauncherAppFullscreen
 import vad.dashing.tbox.ui.launcher.launchLauncherAppFullWidth
@@ -48,6 +50,10 @@ class DclLauncherApiProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        if (method == Protocol.VD_PROVIDER_METHOD) {
+            return handleRegisterVdAgent(extras)
+        }
+
         try {
             checkCallingPermission()
         } catch (e: SecurityException) {
@@ -71,6 +77,32 @@ class DclLauncherApiProvider : ContentProvider() {
                 putString("errorCode", "unsupported")
                 putString("message", "Unsupported method: $method")
             }
+        }
+    }
+
+    private fun handleRegisterVdAgent(extras: Bundle?): Bundle {
+        val callingUid = Binder.getCallingUid()
+        if (callingUid != Process.SYSTEM_UID && callingUid != 0 && callingUid != Process.myUid()) {
+            Log.w(TAG, "Unauthorized registerVdAgent caller uid=$callingUid")
+            return Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "forbidden")
+                putString("message", "Unauthorized uid=$callingUid")
+            }
+        }
+        val binder = extras?.getBinder("vd_binder")
+        val version = extras?.getInt("version", 0) ?: 0
+        if (binder == null) {
+            return Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "invalid_args")
+                putString("message", "Missing vd_binder")
+            }
+        }
+        LauncherVirtualDisplayManager.onVdBinderRegistered(binder, version)
+        return Bundle().apply {
+            putString("status", "ok")
+            putInt("version", version)
         }
     }
 

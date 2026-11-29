@@ -132,10 +132,46 @@ internal fun goLauncherHome(
 
 
 
+    val virtualDisplayMode = LauncherAppConfigStore.experimentalVirtualDisplayMode(context)
+    val hadVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays()
+    if (hadVisibleVirtualDisplays || virtualDisplayMode) {
+        LauncherVirtualDisplayManager.hideAll(source = source)
+    }
+
     val hasForeignApp = hasActiveForeignApp(context)
     val hasActiveTrackedApp = LauncherActiveAppTracker.hasActiveApp()
     val hiddenForExternalAppBefore = LauncherWindowState.hiddenForExternalApp
     val homeAlive = home != null && !home.isFinishing && !home.isDestroyed
+
+    if (virtualDisplayMode) {
+        val needsDefaultDisplayHome = !homeAlive ||
+            !LauncherHomeActivityHolder.isResumed ||
+            hiddenForExternalAppBefore ||
+            LauncherActiveAppTracker.isFullscreen() ||
+            LauncherAvmBlankActivity.isShowing() ||
+            source.startsWith("AVM")
+        LauncherActiveAppTracker.onHomePressed()
+        if (!needsDefaultDisplayHome) {
+            runCatching { LauncherForegroundHandoff.restoreLauncherWindow() }
+            runCatching { LauncherOverlayElevator.clearHoldWithoutRestore() }
+            runCatching {
+                home.window.decorView.visibility = View.VISIBLE
+                home.window.decorView.isFocusable = true
+                home.window.decorView.isFocusableInTouchMode = true
+                home.window.decorView.requestFocus()
+            }
+            LauncherRightPanelOverlayWindow.hide()
+            LauncherNavLogger.logNavAction(
+                action = "HOME",
+                source = source,
+                stateBefore = stateBefore,
+                decision = "VirtualDisplay mode: hid VDs via setSurface(null) and restored launcher focus (closedOverlays=[${closedList.joinToString()}], hadVisibleVirtualDisplays=$hadVisibleVirtualDisplays)",
+                result = "vdHidden=true",
+            )
+            return
+        }
+    }
+
     val dispatchSystemHome = shouldDispatchSystemHome(
         fromHomeIntent = fromHomeIntent,
         source = source,
@@ -147,8 +183,10 @@ internal fun goLauncherHome(
         avmBlankShowing = LauncherAvmBlankActivity.isShowing(),
     )
 
-    runCatching { minimizeForeignFreeformTasks(context, source = source) }
-    LauncherActiveAppTracker.onHomePressed()
+    if (!virtualDisplayMode) {
+        runCatching { minimizeForeignFreeformTasks(context, source = source) }
+        LauncherActiveAppTracker.onHomePressed()
+    }
 
     runCatching { LauncherForegroundHandoff.restoreLauncherWindow() }
     runCatching { LauncherOverlayElevator.clearHoldWithoutRestore() }
@@ -293,6 +331,13 @@ internal fun goLauncherBack(
         }
     }
 
+    if (LauncherVirtualDisplayManager.hasVisibleDisplays() &&
+        LauncherVirtualDisplayManager.sendBackToActiveDisplay()
+    ) {
+        LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Dispatched BACK to active VirtualDisplay")
+        return
+    }
+
     if (findForeignAppTask(context) == null) {
         Log.w(TAG, "goLauncherBack: on root desktop — BACK ignored")
         LauncherNavLogger.logNavAction("BACK", source, stateBefore, decision = "Ignored on root desktop")
@@ -390,7 +435,7 @@ internal fun hasActiveForeignApp(context: Context): Boolean {
 }
 
 internal fun isSplitActiveOnScreen(@Suppress("UNUSED_PARAMETER") context: Context): Boolean {
-    return FreeformLaunchRegistry.snapshot().size >= 2
+    return LauncherVirtualDisplayManager.isSplitVisible() || FreeformLaunchRegistry.snapshot().size >= 2
 }
 
 internal fun findForeignAppTask(context: Context): ForeignAppTask? {

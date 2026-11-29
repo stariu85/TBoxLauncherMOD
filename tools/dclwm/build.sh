@@ -27,6 +27,8 @@ javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -d "$BUILD_DIR/check" 
     "$DIR/src/vad/dashing/dclwm/LauncherUid.java" \
     "$DIR/src/vad/dashing/dclwm/AmFailure.java" \
     "$DIR/src/vad/dashing/dclwm/Am.java" \
+    "$DIR/src/vad/dashing/dclwm/DisplayInputDelegate.java" \
+    "$DIR/src/vad/dashing/dclwm/VdAgentDelegate.java" \
     "$DIR/src/vad/dashing/dclwm/Session.java" \
     "$DIR/src/vad/dashing/dclwm/ProcessAm.java" \
     "$DIR/src/vad/dashing/dclwm/ArmScript.java" \

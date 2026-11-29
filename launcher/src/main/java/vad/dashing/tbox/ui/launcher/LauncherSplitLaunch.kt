@@ -54,6 +54,60 @@ internal fun launchSplitApps(
     recordHistory: Boolean = true,
 ) {
     LauncherRightPanelOverlayWindow.hide()
+    val ratio = leftRatio.coerceIn(0.2f, 0.8f)
+
+    if (LauncherAppConfigStore.experimentalVirtualDisplayMode(context)) {
+        val leftIntent = resolveLaunchIntent(context, left.packageName)
+            ?: left.activityName?.let { activity ->
+                Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                    setClassName(left.packageName, activity)
+                }
+            }
+        val rightIntent = resolveLaunchIntent(context, right.packageName)
+            ?: right.activityName?.let { activity ->
+                Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                    setClassName(right.packageName, activity)
+                }
+            }
+        if (leftIntent == null || rightIntent == null) {
+            LauncherNavLogger.logNavError(
+                action = "SPLIT_LAUNCH",
+                source = "launchSplitApps(VD)",
+                reason = "Failed resolving launch intent leftPkg=${left.packageName} (ok=${leftIntent != null}), rightPkg=${right.packageName} (ok=${rightIntent != null})",
+            )
+            Toast.makeText(context, context.getString(R.string.launcher_split_resolve_failed), Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (recordHistory) {
+            LauncherHistoryTracker.recordLaunch(
+                context,
+                LaunchedTarget.SplitPreset(
+                    presetId = null,
+                    leftPackage = left.packageName,
+                    rightPackage = right.packageName,
+                    leftRatio = ratio,
+                ),
+            )
+        }
+        cancelPendingSplitRightLaunch()
+        LauncherNavLogger.logNavAction(
+            action = "SPLIT_LAUNCH",
+            source = "launchSplitApps(VD)",
+            decision = "Launching split preset in virtual displays left=${left.packageName}, right=${right.packageName}, ratio=$ratio",
+        )
+        LauncherVirtualDisplayManager.launchSplitApps(
+            context = context,
+            leftPackage = left.packageName,
+            leftComponent = leftIntent.component?.flattenToString(),
+            rightPackage = right.packageName,
+            rightComponent = rightIntent.component?.flattenToString(),
+            leftRatio = ratio,
+        )
+        return
+    }
+
     if (!isFreeformEnabled(context)) {
         LauncherNavLogger.logNavError("SPLIT_LAUNCH", "launchSplitApps", "Freeform mode is disabled in system settings")
         Toast.makeText(context, context.getString(R.string.launcher_split_freeform_required), Toast.LENGTH_LONG).show()
@@ -64,7 +118,6 @@ internal fun launchSplitApps(
         Toast.makeText(context, context.getString(R.string.launcher_split_bounds_unavailable), Toast.LENGTH_SHORT).show()
         return
     }
-    val ratio = leftRatio.coerceIn(0.2f, 0.8f)
     val panes = LauncherEmbeddedBoundsState.splitPaneBounds(ratio) ?: run {
         LauncherNavLogger.logNavError("SPLIT_LAUNCH", "launchSplitApps", "Split pane bounds calculation failed for ratio=$ratio")
         Toast.makeText(context, context.getString(R.string.launcher_split_bounds_unavailable), Toast.LENGTH_SHORT).show()

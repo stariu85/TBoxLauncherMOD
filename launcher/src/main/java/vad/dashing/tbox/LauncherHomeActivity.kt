@@ -36,6 +36,7 @@ import vad.dashing.tbox.ui.launcher.PassengerSeatOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherThemeState
 import vad.dashing.tbox.ui.launcher.LauncherVehicleSettingsOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherVehicleStatusOverlayWindow
+import vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayManager
 import vad.dashing.tbox.ui.launcher.LauncherWifiApRepository
 import android.view.ViewTreeObserver
 import vad.dashing.tbox.mbcan.UniversalCanRepository
@@ -232,7 +233,9 @@ class LauncherHomeActivity : ComponentActivity() {
                 LauncherForegroundHandoff.restoreLauncherWindow()
             }
             val foreign = findForeignAppTask(this)
-            val inAppView = foreign != null && !LauncherRightPanelOverlayWindow.isShowing()
+            val inAppView = foreign != null &&
+                !LauncherRightPanelOverlayWindow.isShowing() &&
+                !LauncherVirtualDisplayManager.hasVisibleDisplays()
             if (inAppView) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
             } else {
@@ -368,6 +371,7 @@ class LauncherHomeActivity : ComponentActivity() {
         PassengerSeatOverlayWindow.hide()
         LauncherOverlayBar.hide()
         LauncherEdgeGestureOverlay.hide()
+        LauncherVirtualDisplayManager.releaseAll()
         runCatching { vad.dashing.tbox.camd.CamdCameraRepository.closeAllIfOpen(this) }
         runCatching { minimizeForeignFreeformTasks(this) }
         LauncherOverlayElevator.reset()
