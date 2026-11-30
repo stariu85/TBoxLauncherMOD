@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -87,9 +89,16 @@ private fun VirtualDisplaySurfaceHost(
     slot: VirtualDisplaySlot,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val resolutionRevision by LauncherAppConfigStore.experimentalVirtualDisplayResolutionRevisionFlow
+        .collectAsStateWithLifecycle()
+    val resolutionPercent = remember(context, resolutionRevision) {
+        LauncherAppConfigStore.experimentalVirtualDisplayResolutionPercent(context)
+    }
     AndroidView(
-        factory = { ctx -> VirtualDisplayTextureView(ctx, slot) },
+        factory = { ctx -> VirtualDisplayTextureView(ctx, slot, resolutionPercent) },
         modifier = modifier,
+        update = { view -> view.updateResolutionPercent(resolutionPercent) },
     )
 }
 
@@ -97,6 +106,7 @@ private fun VirtualDisplaySurfaceHost(
 private class VirtualDisplayTextureView(
     context: Context,
     private val slot: VirtualDisplaySlot,
+    private var resolutionPercent: Int,
 ) : TextureView(context), TextureView.SurfaceTextureListener {
 
     private var boundSurface: Surface? = null
@@ -109,8 +119,8 @@ private class VirtualDisplayTextureView(
     }
 
     override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-        val w = width.coerceAtLeast(200) and 1.inv()
-        val h = height.coerceAtLeast(200) and 1.inv()
+        val w = scaleVirtualDisplayDimension(width, resolutionPercent)
+        val h = scaleVirtualDisplayDimension(height, resolutionPercent)
         surfaceTexture.setDefaultBufferSize(w, h)
         val surface = Surface(surfaceTexture)
         boundSurface = surface
@@ -118,9 +128,20 @@ private class VirtualDisplayTextureView(
     }
 
     override fun onSurfaceTextureSizeChanged(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-        val w = width.coerceAtLeast(200) and 1.inv()
-        val h = height.coerceAtLeast(200) and 1.inv()
+        val w = scaleVirtualDisplayDimension(width, resolutionPercent)
+        val h = scaleVirtualDisplayDimension(height, resolutionPercent)
         surfaceTexture.setDefaultBufferSize(w, h)
+        LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)
+    }
+
+    fun updateResolutionPercent(percent: Int) {
+        if (resolutionPercent == percent) return
+        resolutionPercent = percent
+        val texture = surfaceTexture ?: return
+        if (boundSurface == null || width <= 0 || height <= 0) return
+        val w = scaleVirtualDisplayDimension(width, percent)
+        val h = scaleVirtualDisplayDimension(height, percent)
+        texture.setDefaultBufferSize(w, h)
         LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)
     }
 

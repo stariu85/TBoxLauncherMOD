@@ -235,6 +235,7 @@ class LauncherCpuAffinityTest {
         assertTrue(
             LauncherCpuAffinity.isExternalAppForegroundForRenderThread(
                 hiddenForExternalApp = false,
+                hasVisibleVirtualDisplays = false,
                 activeAppPackage = "ru.yandex.yandexnavi",
                 isActiveAppFullscreen = false,
                 isWindowFocused = false,
@@ -244,6 +245,7 @@ class LauncherCpuAffinityTest {
         assertFalse(
             LauncherCpuAffinity.isExternalAppForegroundForRenderThread(
                 hiddenForExternalApp = false,
+                hasVisibleVirtualDisplays = false,
                 activeAppPackage = "ru.yandex.yandexnavi",
                 isActiveAppFullscreen = false,
                 isWindowFocused = false,
@@ -253,6 +255,7 @@ class LauncherCpuAffinityTest {
         assertFalse(
             LauncherCpuAffinity.isExternalAppForegroundForRenderThread(
                 hiddenForExternalApp = false,
+                hasVisibleVirtualDisplays = false,
                 activeAppPackage = null,
                 isActiveAppFullscreen = false,
                 isWindowFocused = true,
@@ -262,6 +265,7 @@ class LauncherCpuAffinityTest {
         assertFalse(
             LauncherCpuAffinity.isExternalAppForegroundForRenderThread(
                 hiddenForExternalApp = false,
+                hasVisibleVirtualDisplays = false,
                 activeAppPackage = "ru.yandex.yandexnavi",
                 isActiveAppFullscreen = true,
                 isWindowFocused = true,
@@ -271,10 +275,45 @@ class LauncherCpuAffinityTest {
         assertTrue(
             LauncherCpuAffinity.isExternalAppForegroundForRenderThread(
                 hiddenForExternalApp = true,
+                hasVisibleVirtualDisplays = false,
                 activeAppPackage = null,
                 isActiveAppFullscreen = false,
                 isWindowFocused = false,
                 isLauncherOverlayOpen = false,
+            ),
+        )
+    }
+
+    @Test
+    fun renderThreadAffinity_smartModeAccountsForVisibleVirtualDisplays() {
+        assertTrue(
+            LauncherCpuAffinity.isExternalAppForegroundForRenderThread(
+                hiddenForExternalApp = false,
+                hasVisibleVirtualDisplays = true,
+                activeAppPackage = null,
+                isActiveAppFullscreen = false,
+                isWindowFocused = true,
+                isLauncherOverlayOpen = false,
+            ),
+        )
+        assertFalse(
+            LauncherCpuAffinity.isExternalAppForegroundForRenderThread(
+                hiddenForExternalApp = false,
+                hasVisibleVirtualDisplays = false,
+                activeAppPackage = null,
+                isActiveAppFullscreen = false,
+                isWindowFocused = true,
+                isLauncherOverlayOpen = false,
+            ),
+        )
+        assertFalse(
+            LauncherCpuAffinity.isExternalAppForegroundForRenderThread(
+                hiddenForExternalApp = false,
+                hasVisibleVirtualDisplays = true,
+                activeAppPackage = null,
+                isActiveAppFullscreen = false,
+                isWindowFocused = true,
+                isLauncherOverlayOpen = true,
             ),
         )
     }

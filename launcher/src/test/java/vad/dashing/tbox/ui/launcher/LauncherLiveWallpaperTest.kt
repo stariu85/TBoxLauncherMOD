@@ -158,6 +158,40 @@ class LauncherLiveWallpaperTest {
     }
 
     @Test
+    fun frameRateLimiter_caps60FpsAt30() {
+        val limiter = VideoRenderFrameLimiter()
+        val renderedFrames = (0 until 120).filter { frame ->
+            limiter.shouldRender(frame * 1_000_000L / 60L)
+        }
+
+        assertEquals(30, VIDEO_TARGET_FPS)
+        assertEquals(60, renderedFrames.size)
+        assertTrue(renderedFrames.all { it % 2 == 0 })
+    }
+
+    @Test
+    fun frameRateLimiter_preservesEveryFrameAtOrBelow30Fps() {
+        for (sourceFps in listOf(24L, 30L)) {
+            val limiter = VideoRenderFrameLimiter()
+            val renderedFrames = (0 until sourceFps.toInt() * 2).count { frame ->
+                limiter.shouldRender(frame * 1_000_000L / sourceFps)
+            }
+            assertEquals("sourceFps=$sourceFps", sourceFps.toInt() * 2, renderedFrames)
+        }
+    }
+
+    @Test
+    fun frameRateLimiter_resetAcceptsFirstFrameOfNextLoop() {
+        val limiter = VideoRenderFrameLimiter()
+
+        assertTrue(limiter.shouldRender(0L))
+        assertFalse(limiter.shouldRender(16_667L))
+        assertTrue(limiter.shouldRender(33_334L))
+        limiter.reset()
+        assertTrue(limiter.shouldRender(0L))
+    }
+
+    @Test
     fun videoTransformScale_matchesWallpaperScaleModes() {
         // View 1200x800 (1.5), Video 1920x1080 (16/9 = 1.7778)
         val fillHeight = computeVideoTransformScale(1200, 800, 1920, 1080, WallpaperScaleMode.FILL_HEIGHT)

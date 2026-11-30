@@ -131,6 +131,24 @@ public final class Client {
         ok(command(cmd));
     }
 
+    public String launchSplitOnDisplays(
+            int leftDisplayId,
+            String leftPackage,
+            String leftComponent,
+            int rightDisplayId,
+            String rightPackage,
+            String rightComponent) throws Exception {
+        String left = leftComponent == null || leftComponent.isEmpty() ? "-" : leftComponent;
+        String right = rightComponent == null || rightComponent.isEmpty() ? "-" : rightComponent;
+        String response = command("LAUNCH_SPLIT_ON_DISPLAYS "
+                + leftDisplayId + " " + leftPackage + " " + left + " "
+                + rightDisplayId + " " + rightPackage + " " + right);
+        if (!response.startsWith("OK")) {
+            throw new IllegalStateException(response.trim());
+        }
+        return response.trim();
+    }
+
     public void movePackageToDisplay(String packageName, int displayId) throws Exception {
         ok(command("MOVE_PKG_TO_DISPLAY " + packageName + " " + displayId));
     }

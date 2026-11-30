@@ -1,6 +1,7 @@
 package vad.dashing.tbox.ui.launcher
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -126,6 +127,30 @@ class YandexNavMinimapOptimizationTest {
                 accOverride = false,
                 manuallyHidden = false,
                 accOverrideVisible = true,
+            ),
+        )
+    }
+
+    @Test
+    fun isNavMinimapEffectivelyVisible_hidesDuringAvm() {
+        assertFalse(
+            isNavMinimapEffectivelyVisible(
+                minimapSettingEnabled = true,
+                hideOnAccEnabled = false,
+                accActive = false,
+                accOverride = false,
+                manuallyHidden = false,
+                isAvmActive = true,
+            ),
+        )
+        assertTrue(
+            isNavMinimapEffectivelyVisible(
+                minimapSettingEnabled = true,
+                hideOnAccEnabled = false,
+                accActive = false,
+                accOverride = false,
+                manuallyHidden = false,
+                isAvmActive = false,
             ),
         )
     }

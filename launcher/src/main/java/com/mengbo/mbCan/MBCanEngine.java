@@ -700,7 +700,7 @@ public class MBCanEngine extends MBCanClient {
         }
     }
 
-    private static final int HIGH_FREQ_TELEMETRY_INTERVAL_MS = 80;
+    private static final int HIGH_FREQ_TELEMETRY_INTERVAL_MS = 200;
 
     private void initSubscribe() {
         // Applies only to SPEED, STEERING_ANGLE, WHEEL, ENGINE; buttons/BCM/CFG/doors remain 0.

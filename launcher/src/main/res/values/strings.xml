@@ -729,6 +729,8 @@
     <string name="launcher_vs_exp_player_launch_title">Экспериментальный запуск плеера (холодный старт)</string>
     <string name="launcher_vs_exp_virtual_display_title">Режим виртуальных дисплеев (тест)</string>
     <string name="launcher_vs_exp_virtual_display_desc">Открывать приложения (включая «Все приложения») и сплит-пресеты в виртуальных дисплеях через dclwm вместо freeform. Полноэкранные приложения открываются поверх лаунчера на основном дисплее; кнопка «Домой» скрывает дисплеи (setSurface(null)) без уничтожения</string>
+    <string name="launcher_vs_exp_virtual_display_resolution_title">Разрешение виртуальных дисплеев</string>
+    <string name="launcher_vs_exp_virtual_display_resolution_desc" formatted="false">100% — исходное разрешение и значение по умолчанию. 83%, 67% и 50% задают стороны ⅚, ⅔ и ½. Для полного экрана 1920×1080 это 1600×900, 1280×720 и 960×540 соответственно. Размер и DPI рассчитываются от доступной области с учётом панелей</string>
     <string name="launcher_vs_exp_player_launch_desc">Тестовые способы скрытого запуска аудиопотока плеера на ГУ</string>
     <string name="launcher_exp_player_mode_disabled">0. Обычный запуск приложения плеера</string>
     <string name="launcher_exp_player_mode_micro_window">1. Микро-окно за экраном (1x1px)</string>

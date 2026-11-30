@@ -14,6 +14,8 @@ import java.util.Map;
 public final class Session {
     private static final int VERIFY_RETRIES = 2;
     private static final long VERIFY_RETRY_SLEEP_MS = 50L;
+    private static final int DISPLAY_VERIFY_RETRIES = 3;
+    private static final long DISPLAY_VERIFY_SLEEP_MS = 75L;
     private static final Object MISSING_METHOD = new Object();
     private static final Map<String, Object> METHOD_CACHE = new HashMap<String, Object>();
     private static volatile Constructor<?> cachedRectCtor;
@@ -21,19 +23,33 @@ public final class Session {
     private final Am am;
     private final DisplayInputDelegate inputDelegate;
     private final VdAgentDelegate vdAgentDelegate;
+    private final TaskRemoveDelegate taskRemoveDelegate;
 
     public Session(Am am) {
-        this(am, null, null);
+        this(am, null, null, null);
     }
 
     public Session(Am am, DisplayInputDelegate inputDelegate) {
-        this(am, inputDelegate, null);
+        this(am, inputDelegate, null, null);
     }
 
     public Session(Am am, DisplayInputDelegate inputDelegate, VdAgentDelegate vdAgentDelegate) {
+        this(am, inputDelegate, vdAgentDelegate, null);
+    }
+
+    Session(Am am, TaskRemoveDelegate taskRemoveDelegate) {
+        this(am, null, null, taskRemoveDelegate);
+    }
+
+    private Session(
+            Am am,
+            DisplayInputDelegate inputDelegate,
+            VdAgentDelegate vdAgentDelegate,
+            TaskRemoveDelegate taskRemoveDelegate) {
         this.am = am;
         this.inputDelegate = inputDelegate;
         this.vdAgentDelegate = vdAgentDelegate;
+        this.taskRemoveDelegate = taskRemoveDelegate;
     }
 
     public String handle(String line, int peerUid, int launcherUid) {
@@ -114,6 +130,11 @@ public final class Session {
                 String pkg = parts[2];
                 String component = parts.length == 4 ? parts[3] : null;
                 return launchOnDisplay(displayId, pkg, component);
+            }
+            if ("LAUNCH_SPLIT_ON_DISPLAYS".equals(op) && parts.length == 7) {
+                return launchSplitOnDisplays(
+                        parseDisplayId(parts[1]), parts[2], nullableComponent(parts[3]),
+                        parseDisplayId(parts[4]), parts[5], nullableComponent(parts[6]));
             }
             if ("MOVE_PKG_TO_DISPLAY".equals(op) && parts.length == 3) {
                 return movePackageToDisplay(parts[1], parseDisplayId(parts[2]));
@@ -493,7 +514,135 @@ public final class Session {
             }
         }
 
-        // Launch (or bring to front) on the target virtual display.
+        startActivityOnDisplay(displayId, pkg, component);
+
+        // Verify post-launch placement: singleTask apps may have resumed on another display.
+        List<WindowTask> after = read();
+        for (int i = 0; i < after.size(); i++) {
+            WindowTask task = after.get(i);
+            if (!pkg.equals(task.packageName)) {
+                continue;
+            }
+            if (!"fullscreen".equalsIgnoreCase(task.mode)) {
+                applyTaskWindowingMode(task.id, 1, false);
+            }
+            if (task.displayId != displayId) {
+                moveStackToDisplay(task.stackId, displayId);
+            }
+        }
+        return "OK\n";
+    }
+
+    private String launchSplitOnDisplays(
+            int leftDisplayId,
+            String leftPackage,
+            String leftComponent,
+            int rightDisplayId,
+            String rightPackage,
+            String rightComponent) throws AmFailure {
+        if (leftDisplayId <= 0 || rightDisplayId <= 0 || leftDisplayId == rightDisplayId
+                || !isSafeToken(leftPackage) || !isSafeToken(rightPackage)
+                || (leftComponent != null && !isSafeToken(leftComponent))
+                || (rightComponent != null && !isSafeToken(rightComponent))) {
+            return "ERR bad_args\n";
+        }
+        if (Protocol.LAUNCHER_PACKAGE.equals(leftPackage) || Protocol.LAUNCHER_PACKAGE.equals(rightPackage)) {
+            return "ERR launcher\n";
+        }
+        SplitTarget left = new SplitTarget(leftDisplayId, leftPackage, leftComponent);
+        SplitTarget right = new SplitTarget(rightDisplayId, rightPackage, rightComponent);
+        applyDontOverrideDisplayInfo(leftDisplayId);
+        applyDontOverrideDisplayInfo(rightDisplayId);
+
+        List<WindowTask> before = read();
+        logSplitPlacement("before", before, left, right);
+        prepareSplitTask(before, left);
+        prepareSplitTask(before, right);
+        startActivityOnDisplay(left.displayId, left.packageName, left.component);
+        startActivityOnDisplay(right.displayId, right.packageName, right.component);
+
+        SplitPlacement placement = verifySplitPlacement(left, right);
+        if (placement.isOk()) {
+            return "OK\n";
+        }
+        logSplitPlacement("placement_failed", placement.tasks, left, right);
+
+        boolean leftRecreated = false;
+        boolean rightRecreated = false;
+        if (!placement.leftOk) {
+            leftRecreated = recreateSplitTask(placement.tasks, left);
+        }
+        if (!placement.rightOk) {
+            List<WindowTask> current = leftRecreated ? read() : placement.tasks;
+            rightRecreated = recreateSplitTask(current, right);
+        }
+
+        placement = verifySplitPlacement(left, right);
+        if (!placement.isOk()) {
+            logSplitPlacement("recreate_failed", placement.tasks, left, right);
+            return "ERR split left=" + displayPlacement(placement.leftTask)
+                    + " right=" + displayPlacement(placement.rightTask) + "\n";
+        }
+        if (leftRecreated || rightRecreated) {
+            String sides = leftRecreated && rightRecreated ? "left,right" : (leftRecreated ? "left" : "right");
+            System.err.println("vd split recreated=" + sides);
+            return "OK recreated=" + sides + "\n";
+        }
+        return "OK\n";
+    }
+
+    private void prepareSplitTask(List<WindowTask> tasks, SplitTarget target) throws AmFailure {
+        WindowTask task = findTaskForPackage(tasks, target.packageName);
+        if (task == null) {
+            return;
+        }
+        if (!"fullscreen".equalsIgnoreCase(task.mode)) {
+            applyTaskWindowingMode(task.id, 1, false);
+        }
+        if (task.displayId != target.displayId && isOnlyTaskInStack(tasks, task)) {
+            moveStackToDisplay(task.stackId, target.displayId);
+        }
+    }
+
+    private boolean recreateSplitTask(List<WindowTask> tasks, SplitTarget target) throws AmFailure {
+        WindowTask task = findTaskForPackage(tasks, target.packageName);
+        if (task != null) {
+            System.err.println("vd split remove task=" + task.id + " pkg=" + target.packageName
+                    + " actualDisplay=" + task.displayId + " targetDisplay=" + target.displayId);
+            boolean removed = taskRemoveDelegate != null
+                    ? taskRemoveDelegate.removeTask(task.id)
+                    : (invokeRemoveTask("android.app.ActivityTaskManager", task.id)
+                            || invokeRemoveTask("android.app.ActivityManager", task.id));
+            if (!removed && isOnlyTaskInStack(tasks, task)) {
+                am.run("am", "stack", "remove", Integer.toString(task.stackId));
+                removed = true;
+            }
+            if (!removed) {
+                System.err.println("vd split remove failed task=" + task.id);
+                return false;
+            }
+        }
+        startActivityOnDisplay(target.displayId, target.packageName, target.component);
+        return true;
+    }
+
+    private SplitPlacement verifySplitPlacement(SplitTarget left, SplitTarget right) throws AmFailure {
+        SplitPlacement placement = readSplitPlacement(left, right);
+        for (int attempt = 0; attempt < DISPLAY_VERIFY_RETRIES && !placement.isOk(); attempt++) {
+            sleepQuietly(DISPLAY_VERIFY_SLEEP_MS);
+            placement = readSplitPlacement(left, right);
+        }
+        return placement;
+    }
+
+    private SplitPlacement readSplitPlacement(SplitTarget left, SplitTarget right) throws AmFailure {
+        List<WindowTask> tasks = read();
+        WindowTask leftTask = findTaskForPackage(tasks, left.packageName);
+        WindowTask rightTask = findTaskForPackage(tasks, right.packageName);
+        return new SplitPlacement(tasks, leftTask, rightTask, left.displayId, right.displayId);
+    }
+
+    private void startActivityOnDisplay(int displayId, String pkg, String component) throws AmFailure {
         String dispStr = Integer.toString(displayId);
         // 0x10200000 = FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         String flagsHex = "0x10200000";
@@ -512,22 +661,112 @@ public final class Session {
                         "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", pkg);
             }
         }
+    }
 
-        // Verify post-launch placement: singleTask apps may have resumed on another display.
-        List<WindowTask> after = read();
-        for (int i = 0; i < after.size(); i++) {
-            WindowTask task = after.get(i);
+    private static WindowTask findTaskForPackage(List<WindowTask> tasks, String pkg) {
+        WindowTask fallback = null;
+        for (int i = 0; i < tasks.size(); i++) {
+            WindowTask task = tasks.get(i);
             if (!pkg.equals(task.packageName)) {
                 continue;
             }
-            if (!"fullscreen".equalsIgnoreCase(task.mode)) {
-                applyTaskWindowingMode(task.id, 1, false);
+            if (task.visible) {
+                return task;
             }
-            if (task.displayId != displayId) {
-                moveStackToDisplay(task.stackId, displayId);
+            if (fallback == null) {
+                fallback = task;
             }
         }
-        return "OK\n";
+        return fallback;
+    }
+
+    private static boolean isOnlyTaskInStack(List<WindowTask> tasks, WindowTask target) {
+        for (int i = 0; i < tasks.size(); i++) {
+            WindowTask task = tasks.get(i);
+            if (task.stackId == target.stackId && task.id != target.id) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean invokeRemoveTask(String serviceClass, int taskId) {
+        try {
+            Object svc = getService(serviceClass);
+            if (svc == null) {
+                return false;
+            }
+            for (Method m : svc.getClass().getMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if ("removeTask".equals(m.getName()) && p.length == 1 && p[0] == int.class) {
+                    m.setAccessible(true);
+                    Object result = m.invoke(svc, taskId);
+                    return !(result instanceof Boolean) || (Boolean) result;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static String nullableComponent(String token) {
+        return "-".equals(token) ? null : token;
+    }
+
+    private static void logSplitPlacement(
+            String phase,
+            List<WindowTask> tasks,
+            SplitTarget left,
+            SplitTarget right) {
+        WindowTask leftTask = findTaskForPackage(tasks, left.packageName);
+        WindowTask rightTask = findTaskForPackage(tasks, right.packageName);
+        System.err.println("vd split " + phase
+                + " left=" + taskPlacement(leftTask) + " right=" + taskPlacement(rightTask));
+    }
+
+    private static String taskPlacement(WindowTask task) {
+        return task == null ? "missing" : "task=" + task.id + ",stack=" + task.stackId + ",display=" + task.displayId;
+    }
+
+    private static String displayPlacement(WindowTask task) {
+        return task == null ? "missing" : Integer.toString(task.displayId);
+    }
+
+    private static final class SplitTarget {
+        final int displayId;
+        final String packageName;
+        final String component;
+
+        SplitTarget(int displayId, String packageName, String component) {
+            this.displayId = displayId;
+            this.packageName = packageName;
+            this.component = component;
+        }
+    }
+
+    private static final class SplitPlacement {
+        final List<WindowTask> tasks;
+        final WindowTask leftTask;
+        final WindowTask rightTask;
+        final boolean leftOk;
+        final boolean rightOk;
+
+        SplitPlacement(
+                List<WindowTask> tasks,
+                WindowTask leftTask,
+                WindowTask rightTask,
+                int leftDisplayId,
+                int rightDisplayId) {
+            this.tasks = tasks;
+            this.leftTask = leftTask;
+            this.rightTask = rightTask;
+            this.leftOk = leftTask != null && leftTask.displayId == leftDisplayId;
+            this.rightOk = rightTask != null && rightTask.displayId == rightDisplayId;
+        }
+
+        boolean isOk() {
+            return leftOk && rightOk;
+        }
     }
 
     private String movePackageToDisplay(String pkg, int displayId) throws AmFailure {

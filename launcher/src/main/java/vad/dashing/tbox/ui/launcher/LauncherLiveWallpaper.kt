@@ -9,7 +9,6 @@ import android.graphics.SurfaceTexture
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
 import android.media.MediaMetadataRetriever
-import android.media.MediaPlayer
 import android.util.Log
 import android.view.Surface
 import android.view.TextureView
@@ -358,11 +357,8 @@ private val videoReleaseExecutor = Executors.newSingleThreadExecutor { runnable 
 private var pendingVideoReleaseFuture: java.util.concurrent.Future<*>? = null
 
 /**
- * Manages [MediaPlayer] bound to a [TextureView] with instant hardware decoder release on pause.
- *
- * When paused, the Surface is detached synchronously on the main thread (preventing BufferQueue
- * conflicts on rapid resume) and [MediaPlayer.release] runs off the main thread so AVM/settings
- * transitions stay jank-free.
+ * Renders video through a 30 FPS-capped decoder while retaining [TextureView] ambilight capture.
+ * Decoder shutdown is requested immediately on pause; codec cleanup runs off the main thread.
  */
 private class LiveVideoWallpaperController(
     private val textureView: TextureView,
@@ -378,7 +374,7 @@ private class LiveVideoWallpaperController(
 
     private var surfaceTexture: SurfaceTexture? = null
     private var activeSurface: Surface? = null
-    private var mediaPlayer: MediaPlayer? = null
+    private var videoPlayer: FrameCappedVideoPlayer? = null
     private var isPrepared: Boolean = false
     private var hasReportedFirstFrame: Boolean = false
 
@@ -387,6 +383,8 @@ private class LiveVideoWallpaperController(
     private var videoHeight: Int = 0
     private var viewWidth: Int = 0
     private var viewHeight: Int = 0
+    private var frameMetricStartNs: Long = 0L
+    private var frameMetricCount: Int = 0
 
     init {
         textureView.surfaceTextureListener = this
@@ -421,25 +419,32 @@ private class LiveVideoWallpaperController(
             applyTransform()
         }
         paused = newPaused
+        if (pauseChanged || fileChanged) {
+            vad.dashing.tbox.DclLogRecorder.log(
+                "LiveWallpaper",
+                "VIDEO_STATE paused=$paused pauseChanged=$pauseChanged fileChanged=$fileChanged " +
+                    "playerPresent=${videoPlayer != null} positionMs=$lastPositionMs",
+            )
+        }
 
         if (paused) {
-            if (mediaPlayer != null) {
+            if (videoPlayer != null) {
                 if (pauseChanged) {
-                    Log.d(TAG, "Smart pause -> releasing MediaPlayer at pos=${lastPositionMs}ms")
+                    Log.d(TAG, "Smart pause -> releasing video decoder at pos=${lastPositionMs}ms")
                 }
                 releasePlayer(savePosition = true)
             }
         } else {
-            if (mediaPlayer == null && surfaceTexture != null && filePath.isNotBlank()) {
+            if (videoPlayer == null && surfaceTexture != null && filePath.isNotBlank()) {
                 startPlayer()
             }
         }
     }
 
     fun currentPlaybackPositionMs(): Long {
-        val mp = mediaPlayer ?: return lastPositionMs.toLong()
+        val player = videoPlayer ?: return lastPositionMs.toLong()
         if (!isPrepared) return lastPositionMs.toLong()
-        return runCatching { mp.currentPosition.toLong() }.getOrDefault(lastPositionMs.toLong())
+        return player.currentPositionMs.toLong()
     }
 
     fun currentVideoDimensions(): Pair<Int, Int> = videoWidth to videoHeight
@@ -456,7 +461,7 @@ private class LiveVideoWallpaperController(
         viewWidth = width
         viewHeight = height
         applyTransform()
-        if (!destroyed && !paused && mediaPlayer == null && filePath.isNotBlank()) {
+        if (!destroyed && !paused && videoPlayer == null && filePath.isNotBlank()) {
             startPlayer()
         }
     }
@@ -476,9 +481,34 @@ private class LiveVideoWallpaperController(
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
-        if (!hasReportedFirstFrame && isPrepared && !paused && mediaPlayer?.isPlaying == true) {
+        recordVideoFrame()
+        if (!hasReportedFirstFrame && isPrepared && !paused && videoPlayer?.isPrepared == true) {
             hasReportedFirstFrame = true
             onFirstFrameRendered(true)
+        }
+    }
+
+    private fun recordVideoFrame() {
+        if (!vad.dashing.tbox.DclLogRecorder.isLoggingActive()) {
+            frameMetricStartNs = 0L
+            frameMetricCount = 0
+            return
+        }
+        val nowNs = System.nanoTime()
+        if (frameMetricStartNs == 0L) {
+            frameMetricStartNs = nowNs
+        }
+        frameMetricCount++
+        val elapsedNs = nowNs - frameMetricStartNs
+        if (elapsedNs >= 2_000_000_000L) {
+            val sourceFps = frameMetricCount * 1_000_000_000f / elapsedNs
+            vad.dashing.tbox.DclLogRecorder.log(
+                "LiveWallpaper",
+                "VIDEO_FRAMES textureViewFps=%.1f targetFps=$VIDEO_TARGET_FPS " +
+                    "paused=$paused prepared=$isPrepared".format(sourceFps),
+            )
+            frameMetricStartNs = nowNs
+            frameMetricCount = 0
         }
     }
 
@@ -491,104 +521,86 @@ private class LiveVideoWallpaperController(
         }
 
         releasePlayer(savePosition = false)
-        // Briefly await pending async MediaPlayer release so hardware MediaCodec slots
-        // are freed before instantiating a new decoder on constrained Android 9 head units.
         pendingVideoReleaseFuture?.let { future ->
             runCatching { future.get(250L, java.util.concurrent.TimeUnit.MILLISECONDS) }
             pendingVideoReleaseFuture = null
         }
 
         val surface = Surface(st)
-        val mp = MediaPlayer()
         activeSurface = surface
-        mediaPlayer = mp
         isPrepared = false
         hasReportedFirstFrame = false
 
-        try {
-            mp.setSurface(surface)
-            mp.setDataSource(file.absolutePath)
-            mp.isLooping = true
-            mp.setVolume(0f, 0f)
-
-            mp.setOnVideoSizeChangedListener { player, width, height ->
-                if (mediaPlayer !== player || destroyed) return@setOnVideoSizeChangedListener
+        val callback = object : FrameCappedVideoPlayer.Callback {
+            override fun onPrepared(
+                player: FrameCappedVideoPlayer,
+                width: Int,
+                height: Int,
+                durationMs: Int,
+                sourceFps: Float,
+            ) {
+                if (videoPlayer !== player) return
+                if (destroyed || paused) {
+                    releasePlayer(savePosition = false)
+                    return
+                }
+                isPrepared = true
                 if (width > 0 && height > 0) {
                     videoWidth = width
                     videoHeight = height
                     applyTransform()
                 }
+                lastPositionMs = player.currentPositionMs
+                vad.dashing.tbox.DclLogRecorder.log(
+                    "LiveWallpaper",
+                    "VIDEO_PREPARED renderer=MediaCodec targetFps=$VIDEO_TARGET_FPS " +
+                        "sourceFpsHint=$sourceFps width=$videoWidth height=$videoHeight " +
+                        "durationMs=$durationMs resumePositionMs=$lastPositionMs",
+                )
             }
 
-            mp.setOnInfoListener { player, what, _ ->
-                if (mediaPlayer !== player || destroyed || paused) return@setOnInfoListener false
-                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
-                    if (!hasReportedFirstFrame) {
-                        hasReportedFirstFrame = true
-                        onFirstFrameRendered(true)
-                    }
-                }
-                false
+            override fun onVideoSizeChanged(player: FrameCappedVideoPlayer, width: Int, height: Int) {
+                if (videoPlayer !== player || destroyed || width <= 0 || height <= 0) return
+                videoWidth = width
+                videoHeight = height
+                applyTransform()
             }
 
-            mp.setOnCompletionListener { player ->
-                if (mediaPlayer !== player || destroyed || paused) return@setOnCompletionListener
-                runCatching {
-                    player.seekTo(0)
-                    player.start()
-                }
+            override fun onFirstFrame(player: FrameCappedVideoPlayer) {
+                if (videoPlayer !== player || destroyed || paused || hasReportedFirstFrame) return
+                hasReportedFirstFrame = true
+                onFirstFrameRendered(true)
             }
 
-            mp.setOnErrorListener { player, what, extra ->
-                if (mediaPlayer !== player) return@setOnErrorListener true
-                Log.e(TAG, "MediaPlayer error what=$what extra=$extra file=${file.name}")
+            override fun onError(player: FrameCappedVideoPlayer, error: Exception) {
+                if (videoPlayer !== player) return
+                Log.e(TAG, "Video decoder failed for ${file.name}: ${error.message}")
                 releasePlayer(savePosition = false)
                 onPlaybackError()
-                true
             }
-
-            mp.setOnPreparedListener { player ->
-                if (mediaPlayer !== player || destroyed || paused) {
-                    releasePlayer(savePosition = false)
-                    return@setOnPreparedListener
-                }
-                isPrepared = true
-                if (player.videoWidth > 0 && player.videoHeight > 0) {
-                    videoWidth = player.videoWidth
-                    videoHeight = player.videoHeight
-                    applyTransform()
-                }
-                player.setVolume(0f, 0f)
-                player.isLooping = true
-                val duration = runCatching { player.duration }.getOrDefault(0)
-                if (lastPositionMs > 0 && duration > 500 && lastPositionMs < duration - 200) {
-                    runCatching {
-                        player.seekTo(lastPositionMs.toLong(), MediaPlayer.SEEK_CLOSEST_SYNC)
-                    }
-                }
-                runCatching {
-                    player.start()
-                }.onFailure { e ->
-                    Log.e(TAG, "MediaPlayer start failed", e)
-                    releasePlayer(savePosition = false)
-                    onPlaybackError()
-                }
-            }
-
-            mp.prepareAsync()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to initialize MediaPlayer for ${file.name}", e)
+        }
+        val player = FrameCappedVideoPlayer(
+            file = file,
+            surface = surface,
+            startPositionMs = lastPositionMs,
+            callback = callback,
+        )
+        videoPlayer = player
+        try {
+            player.start()
+        } catch (error: Exception) {
+            Log.e(TAG, "Failed to start video decoder for ${file.name}", error)
             releasePlayer(savePosition = false)
             onPlaybackError()
         }
     }
 
     private fun releasePlayer(savePosition: Boolean) {
-        val mp = mediaPlayer
+        val player = videoPlayer
         val surface = activeSurface
         val wasPrepared = isPrepared
 
-        mediaPlayer = null
+        videoPlayer = null
         activeSurface = null
         isPrepared = false
         if (hasReportedFirstFrame) {
@@ -596,24 +608,22 @@ private class LiveVideoWallpaperController(
             onFirstFrameRendered(false)
         }
 
-        if (mp != null) {
+        frameMetricStartNs = 0L
+        frameMetricCount = 0
+
+        if (player != null) {
             if (savePosition && wasPrepared) {
-                lastPositionMs = runCatching { mp.currentPosition }.getOrDefault(lastPositionMs)
+                lastPositionMs = player.currentPositionMs
             }
-            mp.setOnPreparedListener(null)
-            mp.setOnVideoSizeChangedListener(null)
-            mp.setOnInfoListener(null)
-            mp.setOnCompletionListener(null)
-            mp.setOnErrorListener(null)
-
-            // Detach Surface synchronously on main thread to avoid BufferQueue races on fast resume
-            runCatching { if (wasPrepared && mp.isPlaying) mp.pause() }
-            runCatching { mp.setSurface(null) }
-            runCatching { surface?.release() }
-
+            vad.dashing.tbox.DclLogRecorder.log(
+                "LiveWallpaper",
+                "VIDEO_RELEASE renderer=MediaCodec savePosition=$savePosition " +
+                    "wasPrepared=$wasPrepared positionMs=$lastPositionMs asyncRelease=true",
+            )
+            player.stop()
             pendingVideoReleaseFuture = videoReleaseExecutor.submit {
-                runCatching { mp.reset() }
-                runCatching { mp.release() }
+                runCatching { player.release() }
+                runCatching { surface?.release() }
             }
         } else {
             runCatching { surface?.release() }

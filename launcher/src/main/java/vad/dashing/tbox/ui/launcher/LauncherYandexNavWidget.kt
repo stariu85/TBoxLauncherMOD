@@ -912,8 +912,9 @@ internal fun isNavMinimapEffectivelyVisible(
     accOverride: Boolean,
     manuallyHidden: Boolean,
     accOverrideVisible: Boolean = false,
+    isAvmActive: Boolean = false,
 ): Boolean {
-    if (!minimapSettingEnabled) return false
+    if (isAvmActive || !minimapSettingEnabled) return false
     val accSuppressed = shouldSuppressNavMinimapForAcc(
         hideOnAccEnabled = hideOnAccEnabled,
         accActive = accActive,

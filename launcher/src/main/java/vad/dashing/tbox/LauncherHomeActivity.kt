@@ -123,6 +123,7 @@ class LauncherHomeActivity : ComponentActivity() {
         LauncherHomeActivityHolder.isFirstDrawComplete = true
         Log.i(TAG, "First HOME frame drawn -> calling reportFullyDrawn and scheduling staged warmup")
         vad.dashing.tbox.DclLogRecorder.log("UI_FRAME", "First HOME frame drawn -> reportFullyDrawn called")
+        vad.dashing.tbox.ui.launcher.Api28RenderNodeCompat.logDiagnostics(window.decorView)
         runCatching { reportFullyDrawn() }
 
         if (!stagedWarmupStarted) {

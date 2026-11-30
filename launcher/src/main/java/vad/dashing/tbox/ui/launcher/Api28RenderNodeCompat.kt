@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -38,7 +40,20 @@ internal object Api28RenderNodeCompat {
         "Landroid/graphics/Canvas;",
     )
 
+    private data class InstallState(
+        val sdkInt: Int = Build.VERSION.SDK_INT,
+        val enabledByUser: Boolean = false,
+        val installRequested: Boolean = false,
+        val exemptionsApplied: Boolean = false,
+        val renderNodeCallsVerified: Boolean = false,
+        val prefixes: List<String> = emptyList(),
+        val error: String? = null,
+    )
+
     private val installed = AtomicBoolean(false)
+
+    @Volatile
+    private var installState = InstallState()
 
     internal fun shouldApplyRenderNodeExemption(
         sdkInt: Int,
@@ -74,17 +89,27 @@ internal object Api28RenderNodeCompat {
         sdkInt: Int = Build.VERSION.SDK_INT,
         enabledByUser: Boolean = isEnabledByConfig(context),
     ): Boolean {
+        if (!installed.get()) {
+            installState = InstallState(
+                sdkInt = sdkInt,
+                enabledByUser = enabledByUser,
+                installRequested = true,
+            )
+        }
         if (sdkInt == Build.VERSION_CODES.P && !enabledByUser) {
             Log.i(TAG, "Skipped API 28 RenderNode hidden-API exemption (disabled in settings)")
             return false
         }
         if (!shouldApplyRenderNodeExemption(sdkInt, enabledByUser)) return false
-        if (!installed.compareAndSet(false, true)) return true
+        if (!installed.compareAndSet(false, true)) {
+            return installState.exemptionsApplied && installState.renderNodeCallsVerified
+        }
 
         val existingRaw = runCatching {
             Settings.Global.getString(context.contentResolver, SETTING_HIDDEN_API_EXEMPTIONS)
         }.getOrNull()
         val prefixes = mergeExemptionPrefixes(existingRaw)
+        installState = installState.copy(prefixes = prefixes.toList())
 
         val exempted = runCatching {
             val classArrayType = emptyArray<Class<*>>().javaClass
@@ -110,12 +135,15 @@ internal object Api28RenderNodeCompat {
             setHiddenApiExemptions.invoke(vmRuntime, prefixes)
             true
         }.onFailure { error ->
+            installState = installState.copy(error = error.toString())
             Log.w(TAG, "Failed to install API 28 RenderNode hidden-API exemption: ${error.message}")
         }.getOrDefault(false)
 
+        installState = installState.copy(exemptionsApplied = exempted)
         if (!exempted) return false
 
         val verified = verifyRenderNodeAccess()
+        installState = installState.copy(renderNodeCallsVerified = verified)
         Log.i(
             TAG,
             "Installed API 28 RenderNode hidden-API exemption (verified=$verified, prefixes=${prefixes.joinToString(",")})",
@@ -126,12 +154,91 @@ internal object Api28RenderNodeCompat {
     @Suppress("PrivateApi", "DiscouragedPrivateApi")
     private fun verifyRenderNodeAccess(): Boolean = runCatching {
         val renderNodeClass = Class.forName("android.view.RenderNode")
-        renderNodeClass.getDeclaredMethod("getAmbientShadowColor")
-        renderNodeClass.getDeclaredMethod("setAmbientShadowColor", Int::class.javaPrimitiveType)
+        val createRenderNode = renderNodeClass.getDeclaredMethod(
+            "create",
+            String::class.java,
+            View::class.java,
+        )
+        val renderNode = createRenderNode.invoke(null, "Api28RenderNodeCompatProbe", null)
+            ?: error("RenderNode.create returned null")
+        val getAmbientShadowColor = renderNodeClass.getDeclaredMethod("getAmbientShadowColor")
+        val setAmbientShadowColor = renderNodeClass.getDeclaredMethod(
+            "setAmbientShadowColor",
+            Int::class.javaPrimitiveType,
+        )
+        val ambientShadowColor = getAmbientShadowColor.invoke(renderNode) as Int
+        setAmbientShadowColor.invoke(renderNode, ambientShadowColor)
+        val scaleX = renderNodeClass.getDeclaredMethod("getScaleX").invoke(renderNode) as Float
+        renderNodeClass.getDeclaredMethod("setScaleX", Float::class.javaPrimitiveType)
+            .invoke(renderNode, scaleX)
         val displayListCanvasClass = Class.forName("android.view.DisplayListCanvas")
         displayListCanvasClass.getDeclaredMethod("drawRenderNode", renderNodeClass)
         true
     }.onFailure { error ->
+        installState = installState.copy(error = error.toString())
         Log.w(TAG, "API 28 RenderNode access verification failed: ${error.message}")
     }.getOrDefault(false)
+
+    internal fun logDiagnostics(root: View? = null) {
+        val state = installState
+        val viewLayers = root?.let(::observeViewLayers)
+        val backend = when {
+            viewLayers == null -> "NOT_MEASURED"
+            viewLayers.containers > 0 || viewLayers.views > 0 -> "GRAPHICS_VIEW_LAYER_OBSERVED"
+            state.renderNodeCallsVerified -> "NATIVE_ACCESS_VERIFIED_NO_VIEW_FALLBACK"
+            else -> "NO_VIEW_FALLBACK_OBSERVED"
+        }
+        vad.dashing.tbox.DclLogRecorder.log(
+            "RenderNodeCompat",
+            buildString(384) {
+                append("API28_COMPAT sdk=")
+                append(state.sdkInt)
+                append(" enabled=")
+                append(state.enabledByUser)
+                append(" installRequested=")
+                append(state.installRequested)
+                append(" exemptionsApplied=")
+                append(state.exemptionsApplied)
+                append(" renderNodeCallsVerified=")
+                append(state.renderNodeCallsVerified)
+                append(" backend=")
+                append(backend)
+                append(" viewLayerContainers=")
+                append(viewLayers?.containers ?: -1)
+                append(" viewLayers=")
+                append(viewLayers?.views ?: -1)
+                append(" prefixes=")
+                append(state.prefixes.joinToString(","))
+                append(" error=")
+                append(state.error?.replace('\n', ' ') ?: "none")
+            },
+        )
+    }
+
+    private data class ViewLayerObservation(val containers: Int, val views: Int)
+
+    private fun observeViewLayers(root: View): ViewLayerObservation {
+        var containers = 0
+        var views = 0
+        val pending = ArrayDeque<View>()
+        pending.add(root)
+        while (pending.isNotEmpty()) {
+            val view = pending.removeFirst()
+            val classNames = generateSequence(view.javaClass as Class<*>) { it.superclass }
+                .map { it.simpleName }
+                .toList()
+            if ("ViewLayerContainer" in classNames || "DrawChildContainer" in classNames) {
+                containers++
+            }
+            if ("ViewLayer" in classNames) {
+                views++
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    pending.add(view.getChildAt(index))
+                }
+            }
+        }
+        return ViewLayerObservation(containers, views)
+    }
 }

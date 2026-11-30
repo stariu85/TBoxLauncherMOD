@@ -29,6 +29,8 @@ public final class SessionTest {
         failed += check("set_windowing_mode_batch", setWindowingModeBatchTest());
         failed += check("launch_on_display", launchOnDisplayTest());
         failed += check("launch_on_display_launcher_rejected", launchOnDisplayLauncherRejectedTest());
+        failed += check("launch_split_on_displays", launchSplitOnDisplaysTest());
+        failed += check("launch_split_recreate_only_misplaced", launchSplitRecreateOnlyMisplacedTest());
         failed += check("move_pkg_to_display", movePackageToDisplayTest());
         failed += check("send_key", sendKeyTest());
         failed += check("register_vd_agent", registerVdAgentTest());
@@ -303,6 +305,62 @@ public final class SessionTest {
                 && am.calls.get(1).equals(Arrays.asList("am", "display", "move-stack", "4", "0"));
     }
 
+    private static boolean launchSplitOnDisplaysTest() {
+        Fake am = new Fake();
+        String left = "ru.yandex.yandexnavi";
+        String right = "com.vk.vkvideo";
+        am.outputs.add(taskOnDisplay(406, 10, 1, left) + taskOnDisplay(407, 10, 1, right) + homeOnly());
+        am.outputs.add("");
+        am.outputs.add("");
+        am.outputs.add(taskOnDisplay(406, 10, 1, left) + taskOnDisplay(407, 11, 2, right) + homeOnly());
+        String response = new Session(am).handle(
+                "LAUNCH_SPLIT_ON_DISPLAYS 1 " + left + " " + left + "/Main 2 " + right + " " + right + "/Main",
+                10098,
+                10098);
+        return "OK\n".equals(response)
+                && am.calls.size() == 4
+                && am.calls.get(1).equals(Arrays.asList(
+                        "am", "start", "--display", "1", "--windowingMode", "1", "-f", "0x10200000",
+                        "-n", left + "/Main"))
+                && am.calls.get(2).equals(Arrays.asList(
+                        "am", "start", "--display", "2", "--windowingMode", "1", "-f", "0x10200000",
+                        "-n", right + "/Main"));
+    }
+
+    private static boolean launchSplitRecreateOnlyMisplacedTest() {
+        Fake am = new Fake();
+        String left = "ru.yandex.yandexnavi";
+        String right = "com.vk.vkvideo";
+        String misplaced = taskOnDisplay(406, 10, 1, left) + taskOnDisplay(407, 10, 1, right) + homeOnly();
+        String placed = taskOnDisplay(406, 10, 1, left) + taskOnDisplay(407, 11, 2, right) + homeOnly();
+        am.outputs.add(misplaced);
+        am.outputs.add("");
+        am.outputs.add("");
+        for (int i = 0; i < 4; i++) {
+            am.outputs.add(misplaced);
+        }
+        am.outputs.add("");
+        am.outputs.add(placed);
+        final List<Integer> removed = new ArrayList<Integer>();
+        Session session = new Session(am, new TaskRemoveDelegate() {
+            @Override
+            public boolean removeTask(int taskId) {
+                removed.add(taskId);
+                return true;
+            }
+        });
+        String response = session.handle(
+                "LAUNCH_SPLIT_ON_DISPLAYS 1 " + left + " " + left + "/Main 2 " + right + " " + right + "/Main",
+                10098,
+                10098);
+        return "OK recreated=right\n".equals(response)
+                && removed.equals(Arrays.asList(407))
+                && am.calls.size() == 9
+                && am.calls.get(7).equals(Arrays.asList(
+                        "am", "start", "--display", "2", "--windowingMode", "1", "-f", "0x10200000",
+                        "-n", right + "/Main"));
+    }
+
     private static boolean sendKeyTest() {
         Fake am = new Fake();
         final int[] received = new int[2];
@@ -348,6 +406,14 @@ public final class SessionTest {
                 + left + "," + top + "][" + right + "," + bottom + "] userId=0 visible=true "
                 + "topActivity=ComponentInfo{vad.dashing.tbox/vad.dashing.tbox.MainActivity}\n"
                 + homeOnly();
+    }
+
+    private static String taskOnDisplay(int taskId, int stackId, int displayId, String pkg) {
+        return "Stack id=" + stackId + " bounds=[0,0][800,948] displayId=" + displayId + " userId=0\n"
+                + " configuration={mWindowingMode=fullscreen mActivityType=standard}\n"
+                + "  taskId=" + taskId + ": " + pkg + "/" + pkg + ".MainActivity "
+                + "bounds=[0,0][800,948] userId=0 visible=true "
+                + "topActivity=ComponentInfo{" + pkg + "/" + pkg + ".MainActivity}\n";
     }
 
     private static String homeOnly() {

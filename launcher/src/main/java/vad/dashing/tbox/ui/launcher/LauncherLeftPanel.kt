@@ -486,6 +486,7 @@ fun LauncherLeftPanel(
     LaunchedEffect(navBgMinimapAccSuppressed) {
         navBgMinimapAccOverrideVisible = false
     }
+    val isAvmActive by LauncherAvmRepository.isAvmActive.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val navBgMinimapEffectiveVisible = isNavMinimapEffectivelyVisible(
         minimapSettingEnabled = navBgMinimapVisible,
         hideOnAccEnabled = navBgMinimapHideOnAccEnabled,
@@ -493,6 +494,7 @@ fun LauncherLeftPanel(
         accOverride = adas.accOverride,
         manuallyHidden = navBgMinimapManuallyHidden,
         accOverrideVisible = navBgMinimapAccOverrideVisible,
+        isAvmActive = isAvmActive,
     )
     val navBgMinimapPositionRevision by LauncherAppConfigStore.navBgMinimapPositionRevisionFlow.collectAsStateWithLifecycle()
     var navBgMinimapXRatio by remember { mutableFloatStateOf(LauncherAppConfigStore.navBgMinimapXRatio(context)) }
@@ -534,9 +536,11 @@ fun LauncherLeftPanel(
         LauncherAppConfigStore.navHideWidgetsOnScreen(context)
     }
     val isYandexOnScreen by YandexNavWindowTracker.isWindowOnScreen.collectAsStateWithLifecycle()
+    val virtualDisplayState by LauncherVirtualDisplayManager.uiState.collectAsStateWithLifecycle()
+    val isYandexOnVirtualDisplay = isYandexNavigationOnVirtualDisplay(virtualDisplayState)
     val hideYandexWidgets = shouldHideYandexNavWidgets(
         hideWhenOnScreenEnabled = navHideWidgetsOnScreen,
-        isYandexWindowOnScreen = isYandexOnScreen,
+        isYandexWindowOnScreen = isYandexOnScreen || isYandexOnVirtualDisplay,
     )
     val smartPanelRevision by LauncherAppConfigStore.smartPanelRevisionFlow
         .collectAsStateWithLifecycle()
@@ -591,7 +595,6 @@ fun LauncherLeftPanel(
         isHighBeamBurning = headlightBeams.highBeam,
         showAll = simulateEnabled && LauncherDevVehicleState.showAllIndicators,
     )
-    val isAvmActive by LauncherAvmRepository.isAvmActive.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val parkingRadar by UniversalCanRepository.parkingRadarState.collectAsStateWithLifecycle()
     val pasOn = (parkingRadar is MbCanBinaryState.On) || adas.pdcActive || adas.pdc.hasAny || (simulateEnabled && LauncherDevVehicleState.showAllIndicators)
     val pasObstacle = adas.pdc.hasAny

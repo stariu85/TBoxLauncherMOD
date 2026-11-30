@@ -1458,10 +1458,14 @@ internal fun dismissForeignFreeformTasks(
     cancelPendingSplitRightLaunch()
     val appCtx = context.applicationContext
     val launcherPackage = appCtx.packageName
-    val tracked = FreeformLaunchRegistry.snapshot()
+    val virtualDisplayPackages = LauncherVirtualDisplayManager.activePackagesSnapshot()
+    val tracked = FreeformLaunchRegistry.snapshot() + virtualDisplayPackages
     val stateBefore = LauncherNavLogger.captureCurrentState(context)
     LauncherActiveAppTracker.clearAll()
     FreeformLaunchRegistry.clear()
+    if (virtualDisplayPackages.isNotEmpty() || LauncherVirtualDisplayManager.hasVisibleDisplays()) {
+        LauncherVirtualDisplayManager.hideAll(source = source)
+    }
 
     // Show desktop overlay immediately on click
     LauncherRightPanelOverlayWindow.show(context)

@@ -486,6 +486,8 @@ private fun LauncherRenderThreadAffinityEffect() {
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isQuickSettingsOpen by LauncherAdasQuickSettingsWindow.isShowingFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val virtualDisplayState by LauncherVirtualDisplayManager.uiState
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
 
     val isLauncherOverlayOpen = isTopShadeOpen ||
         isVehicleSettingsOpen ||
@@ -495,6 +497,7 @@ private fun LauncherRenderThreadAffinityEffect() {
 
     val isExternalAppOpen = LauncherCpuAffinity.isExternalAppForegroundForRenderThread(
         hiddenForExternalApp = hiddenForExternalApp,
+        hasVisibleVirtualDisplays = virtualDisplayState.hasAnyVisible,
         activeAppPackage = activeAppPackage,
         isActiveAppFullscreen = isActiveAppFullscreen,
         isWindowFocused = isWindowFocused,

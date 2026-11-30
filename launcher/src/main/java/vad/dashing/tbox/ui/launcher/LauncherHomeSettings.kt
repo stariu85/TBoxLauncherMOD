@@ -481,6 +481,15 @@ internal fun LauncherExpVirtualDisplaySettings() {
     val virtualDisplayEnabled = remember(context, vdRevision) {
         LauncherAppConfigStore.experimentalVirtualDisplayMode(context)
     }
+    val resolutionRevision by LauncherAppConfigStore.experimentalVirtualDisplayResolutionRevisionFlow
+        .collectAsStateWithLifecycle()
+    val resolutionPercent = remember(context, resolutionRevision) {
+        LauncherAppConfigStore.experimentalVirtualDisplayResolutionPercent(context)
+    }
+    val resolutionOptions = EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTION_PERCENTS
+    var resolutionPosition by remember(context, resolutionRevision) {
+        mutableFloatStateOf(resolutionOptions.indexOf(resolutionPercent).coerceAtLeast(0).toFloat())
+    }
 
     LauncherSettingsToggleRow(
         label = stringResource(R.string.launcher_vs_exp_virtual_display_title),
@@ -498,6 +507,44 @@ internal fun LauncherExpVirtualDisplaySettings() {
     )
     Text(
         text = stringResource(R.string.launcher_vs_exp_virtual_display_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.launcher_vs_exp_virtual_display_resolution_title),
+            color = LauncherColors.TextPrimary,
+            fontSize = 16.sp,
+        )
+        Text(
+            text = "${resolutionOptions[resolutionPosition.roundToInt()]}%",
+            color = LauncherColors.TextSecondary,
+            fontSize = 16.sp,
+        )
+    }
+    Slider(
+        value = resolutionPosition,
+        onValueChange = { resolutionPosition = it.roundToInt().toFloat() },
+        onValueChangeFinished = {
+            val index = resolutionPosition.roundToInt().coerceIn(resolutionOptions.indices)
+            LauncherAppConfigStore.setExperimentalVirtualDisplayResolutionPercent(
+                context,
+                resolutionOptions[index],
+            )
+        },
+        valueRange = 0f..resolutionOptions.lastIndex.toFloat(),
+        steps = resolutionOptions.size - 2,
+        colors = SliderDefaults.colors(
+            thumbColor = LauncherColors.AccentCyan,
+            activeTrackColor = LauncherColors.AccentCyan,
+        ),
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_virtual_display_resolution_desc),
         color = LauncherColors.TextMuted,
         fontSize = 12.sp,
     )

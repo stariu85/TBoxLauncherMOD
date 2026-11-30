@@ -408,6 +408,10 @@ object DclLogRecorder {
             }
         }
 
+        vad.dashing.tbox.ui.launcher.Api28RenderNodeCompat.logDiagnostics(
+            attachedWindow?.get()?.decorView,
+        )
+
         if (extending) {
             val extLine = "SESSION_EXTENDED reason=$reason duration_ms=$durationMs deadline_in=${durationMs / 1000}s"
             executor.execute {
@@ -478,6 +482,10 @@ object DclLogRecorder {
             timeStamp = fileDateFormat.get()?.format(Date()) ?: System.currentTimeMillis().toString()
             scheduleMetricsSampling(appCtx)
         }
+
+        vad.dashing.tbox.ui.launcher.Api28RenderNodeCompat.logDiagnostics(
+            attachedWindow?.get()?.decorView,
+        )
 
         executor.execute {
             val logsDir = resolveLogsDir(appCtx)

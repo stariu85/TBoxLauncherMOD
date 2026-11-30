@@ -30,8 +30,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * - Optional experimental toggles can also pin:
  *   - Filament 3D rendering threads (`FEngine::loop`, `JobSystem::loop`, etc.);
  *   - CAN bus polling/request threads (`dcl-can-poll-*`, `mbcan-state-apply`, vendor `can-thread`);
- *   - Launcher `RenderThread` (always or smartly when an external app is foreground, together with
- *     ART Runtime GC/JIT/finalizer threads in smart mode);
+ *   - Launcher `RenderThread` (always or smartly while an external app is visible, including on a
+ *     virtual display, together with ART Runtime GC/JIT/finalizer threads in smart mode);
  *   - Dedicated service background threads (`dcl-logger`, `tbox-diag-log`, `launcher-tbox-packets`,
  *     `vhal-state-apply`, `dcl-shell-drain`, `dcl-affinity-ctl`, `dcl-screencap`, `LiveWallpaperRelease`);
  *   - Lightweight background pollers pool (`dcl-poll-*`).
@@ -289,12 +289,14 @@ internal object LauncherCpuAffinity {
 
     internal fun isExternalAppForegroundForRenderThread(
         hiddenForExternalApp: Boolean,
+        hasVisibleVirtualDisplays: Boolean,
         activeAppPackage: String?,
         isActiveAppFullscreen: Boolean,
         isWindowFocused: Boolean,
         isLauncherOverlayOpen: Boolean,
     ): Boolean {
         if (isLauncherOverlayOpen) return false
+        if (hasVisibleVirtualDisplays) return true
         if (hiddenForExternalApp) return true
         if (!activeAppPackage.isNullOrBlank()) {
             val recoveredFromFullscreen = isActiveAppFullscreen && isWindowFocused

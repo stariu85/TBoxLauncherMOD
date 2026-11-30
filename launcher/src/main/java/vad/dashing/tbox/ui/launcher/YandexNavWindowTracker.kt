@@ -71,6 +71,12 @@ internal fun shouldHideYandexNavWidgets(
     isYandexWindowOnScreen: Boolean,
 ): Boolean = hideWhenOnScreenEnabled && isYandexWindowOnScreen
 
+internal fun isYandexNavigationOnVirtualDisplay(state: VirtualDisplayUiState): Boolean {
+    if (!state.hasAnyVisible) return false
+    return isYandexNavigationPackage(state.primaryPackage) ||
+        (state.isSecondaryVisible && isYandexNavigationPackage(state.secondaryPackage))
+}
+
 /**
  * Pure helper controlling whether a widget backed by Yandex Navigator broadcasts
  * is allowed to appear on screen.

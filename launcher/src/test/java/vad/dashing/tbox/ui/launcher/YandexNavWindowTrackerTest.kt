@@ -195,6 +195,55 @@ class YandexNavWindowTrackerTest {
     }
 
     @Test
+    fun isYandexNavigationOnVirtualDisplay_tracksOnlyVisibleNavigationDisplays() {
+        val navigator = "ru.yandex.yandexnavi"
+        val music = "ru.yandex.music"
+
+        assertFalse(
+            isYandexNavigationOnVirtualDisplay(
+                VirtualDisplayUiState(
+                    mode = VirtualDisplayLayoutMode.HIDDEN,
+                    primaryPackage = navigator,
+                ),
+            ),
+        )
+        assertTrue(
+            isYandexNavigationOnVirtualDisplay(
+                VirtualDisplayUiState(
+                    mode = VirtualDisplayLayoutMode.EMBEDDED,
+                    primaryPackage = navigator,
+                ),
+            ),
+        )
+        assertFalse(
+            isYandexNavigationOnVirtualDisplay(
+                VirtualDisplayUiState(
+                    mode = VirtualDisplayLayoutMode.FULL_WIDTH,
+                    primaryPackage = music,
+                ),
+            ),
+        )
+        assertTrue(
+            isYandexNavigationOnVirtualDisplay(
+                VirtualDisplayUiState(
+                    mode = VirtualDisplayLayoutMode.SPLIT,
+                    primaryPackage = music,
+                    secondaryPackage = navigator,
+                ),
+            ),
+        )
+        assertFalse(
+            isYandexNavigationOnVirtualDisplay(
+                VirtualDisplayUiState(
+                    mode = VirtualDisplayLayoutMode.SPLIT,
+                    primaryPackage = music,
+                    secondaryPackage = "com.vk.vkvideo",
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun shouldHideYandexNavWidgets_onlyHidesWhenToggleEnabledAndNavOnScreen() {
         assertFalse(shouldHideYandexNavWidgets(hideWhenOnScreenEnabled = false, isYandexWindowOnScreen = false))
         assertFalse(shouldHideYandexNavWidgets(hideWhenOnScreenEnabled = false, isYandexWindowOnScreen = true))
