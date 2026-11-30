@@ -39,16 +39,14 @@ private const val KEY_EXPERIMENTAL_PIN_LIGHT_POLLERS_CPU05 = "exp_pin_light_poll
 private const val KEY_EXPERIMENTAL_ENABLE_API28_RENDER_NODE_COMPAT = "exp_enable_api28_render_node_compat"
 private const val KEY_EXPERIMENTAL_NEVER_HIDE_LEFT_CAR_MODEL = "exp_never_hide_left_car_model"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE = "exp_virtual_display_mode"
-private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTION_PERCENT =
-    "exp_virtual_display_resolution_percent"
-internal const val DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTION_PERCENT = 100
-internal val EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTION_PERCENTS = listOf(50, 67, 83, 100)
+private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY = "exp_virtual_display_one_app_per_display"
+private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW = "exp_virtual_display_surface_view"
+private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = "exp_virtual_display_dpi"
+internal const val DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = 240
+internal val EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS = listOf(120, 160, 200, 240)
 
-internal fun normalizeExperimentalVirtualDisplayResolutionPercent(percent: Int): Int = when (percent) {
-    in EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTION_PERCENTS -> percent
-    25, 75 -> 50
-    else -> DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTION_PERCENT
-}
+internal fun normalizeExperimentalVirtualDisplayDpi(dpi: Int): Int =
+    if (dpi in EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS) dpi else DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI
 private const val KEY_USE_NEW_SETTINGS_VIEW = "use_new_settings_view"
 private const val KEY_BOOT_LOG_ENABLED = "boot_log_enabled"
 private const val KEY_SEAT_MIRROR_LAUNCH_MODE = "seat_mirror_launch_mode"
@@ -642,9 +640,15 @@ internal object LauncherAppConfigStore {
     private val experimentalVirtualDisplayModeRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplayModeRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplayModeRevision
-    private val experimentalVirtualDisplayResolutionRevision = registeredRevisionFlow()
-    internal val experimentalVirtualDisplayResolutionRevisionFlow: StateFlow<Int> =
-        experimentalVirtualDisplayResolutionRevision
+    private val experimentalVirtualDisplayOneAppPerDisplayRevision = registeredRevisionFlow()
+    internal val experimentalVirtualDisplayOneAppPerDisplayRevisionFlow: StateFlow<Int> =
+        experimentalVirtualDisplayOneAppPerDisplayRevision
+    private val experimentalVirtualDisplaySurfaceViewRevision = registeredRevisionFlow()
+    internal val experimentalVirtualDisplaySurfaceViewRevisionFlow: StateFlow<Int> =
+        experimentalVirtualDisplaySurfaceViewRevision
+    private val experimentalVirtualDisplayDpiRevision = registeredRevisionFlow()
+    internal val experimentalVirtualDisplayDpiRevisionFlow: StateFlow<Int> =
+        experimentalVirtualDisplayDpiRevision
     private val useNewSettingsViewRevision = registeredRevisionFlow()
     internal val useNewSettingsViewRevisionFlow: StateFlow<Int> = useNewSettingsViewRevision
     private val bootLogRevision = registeredRevisionFlow()
@@ -1324,18 +1328,34 @@ internal object LauncherAppConfigStore {
         experimentalVirtualDisplayModeRevision.update { it + 1 }
     }
 
-    fun experimentalVirtualDisplayResolutionPercent(context: Context): Int {
-        val value = prefs(context).getInt(
-            KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTION_PERCENT,
-            DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTION_PERCENT,
-        )
-        return normalizeExperimentalVirtualDisplayResolutionPercent(value)
+    fun experimentalVirtualDisplayOneAppPerDisplay(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY, false)
+
+    fun setExperimentalVirtualDisplayOneAppPerDisplay(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY, enabled).apply()
+        experimentalVirtualDisplayOneAppPerDisplayRevision.update { it + 1 }
     }
 
-    fun setExperimentalVirtualDisplayResolutionPercent(context: Context, percent: Int) {
-        val value = normalizeExperimentalVirtualDisplayResolutionPercent(percent)
-        prefs(context).edit().putInt(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTION_PERCENT, value).apply()
-        experimentalVirtualDisplayResolutionRevision.update { it + 1 }
+    fun experimentalVirtualDisplaySurfaceView(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW, false)
+
+    fun setExperimentalVirtualDisplaySurfaceView(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW, enabled).apply()
+        experimentalVirtualDisplaySurfaceViewRevision.update { it + 1 }
+    }
+
+    fun experimentalVirtualDisplayDpi(context: Context): Int {
+        val value = prefs(context).getInt(
+            KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI,
+            DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI,
+        )
+        return normalizeExperimentalVirtualDisplayDpi(value)
+    }
+
+    fun setExperimentalVirtualDisplayDpi(context: Context, dpi: Int) {
+        val value = normalizeExperimentalVirtualDisplayDpi(dpi)
+        prefs(context).edit().putInt(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI, value).apply()
+        experimentalVirtualDisplayDpiRevision.update { it + 1 }
     }
 
     fun isAnyDclwmRequired(context: Context): Boolean =

@@ -44,7 +44,7 @@ import java.nio.charset.Charset;
 public final class VdAgent {
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final int SYSTEM_UID = 1000;
-    private static final int MAX_SLOTS = 2;
+    private static final int MAX_SLOTS = 10;
     private static final int MAX_POINTERS = 10;
     private static final int SOCKET_TIMEOUT_MS = 2000;
     private static final int VIRTUAL_DISPLAY_FLAG_PUBLIC = 1;
@@ -82,7 +82,15 @@ public final class VdAgent {
     private final Object lock = new Object();
     private final SlotState[] slots = new SlotState[]{
             new SlotState(0, "dcl_vd_primary"),
-            new SlotState(1, "dcl_vd_secondary")
+            new SlotState(1, "dcl_vd_secondary"),
+            new SlotState(2, "dcl_vd_app_2"),
+            new SlotState(3, "dcl_vd_app_3"),
+            new SlotState(4, "dcl_vd_app_4"),
+            new SlotState(5, "dcl_vd_app_5"),
+            new SlotState(6, "dcl_vd_app_6"),
+            new SlotState(7, "dcl_vd_app_7"),
+            new SlotState(8, "dcl_vd_app_8"),
+            new SlotState(9, "dcl_vd_app_9")
     };
     private final InputBridge inputBridge = new InputBridge();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -529,29 +537,42 @@ public final class VdAgent {
         }
     }
 
+    private void releaseSlot(int slotIndex) {
+        if (slotIndex < 0 || slotIndex >= MAX_SLOTS) {
+            return;
+        }
+        synchronized (lock) {
+            releaseSlotLocked(slots[slotIndex]);
+        }
+        System.err.println("vdagent releaseSlot slot=" + slotIndex);
+    }
+
     private void releaseAllSlots() {
         synchronized (lock) {
             unlinkClientDeathLocked();
             for (int i = 0; i < MAX_SLOTS; i++) {
-                SlotState slot = slots[i];
-                detachSurfaceLocked(slot);
-                if (slot.displayId > 0) {
-                    inputBridge.evictDisplay(slot.displayId);
-                }
-                if (slot.virtualDisplay != null) {
-                    try {
-                        slot.virtualDisplay.release();
-                    } catch (Throwable ignored) {
-                    }
-                    slot.virtualDisplay = null;
-                }
-                slot.displayId = -1;
-                slot.width = 0;
-                slot.height = 0;
-                slot.densityDpi = 0;
+                releaseSlotLocked(slots[i]);
             }
         }
         System.err.println("vdagent releaseAllSlots");
+    }
+
+    private void releaseSlotLocked(SlotState slot) {
+        detachSurfaceLocked(slot);
+        if (slot.displayId > 0) {
+            inputBridge.evictDisplay(slot.displayId);
+        }
+        if (slot.virtualDisplay != null) {
+            try {
+                slot.virtualDisplay.release();
+            } catch (Throwable ignored) {
+            }
+            slot.virtualDisplay = null;
+        }
+        slot.displayId = -1;
+        slot.width = 0;
+        slot.height = 0;
+        slot.densityDpi = 0;
     }
 
     private void onClientDied() {
@@ -791,6 +812,15 @@ public final class VdAgent {
                     int height = data.readInt();
                     int densityDpi = data.readInt();
                     resizeSlot(slot, width, height, densityDpi);
+                    if (reply != null) {
+                        reply.writeNoException();
+                    }
+                    return true;
+                }
+                case Protocol.VD_TX_RELEASE_SLOT: {
+                    data.enforceInterface(Protocol.VD_BINDER_DESCRIPTOR);
+                    int slot = data.readInt();
+                    releaseSlot(slot);
                     if (reply != null) {
                         reply.writeNoException();
                     }

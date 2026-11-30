@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
@@ -42,25 +43,33 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vad.dashing.tbox.R
 import vad.dashing.tbox.toOwnedImageBitmap
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
 
 private const val MAX_IMAGE_WALLPAPER_BYTES = 30L * 1024L * 1024L
 private const val MAX_VIDEO_WALLPAPER_BYTES = 150L * 1024L * 1024L
 
 internal sealed interface WallpaperSaveResult {
-    data class Success(val path: String) : WallpaperSaveResult
+    data class Success(val path: String, val usedOriginal: Boolean = false) : WallpaperSaveResult
     data class TooLarge(val maxMb: Int) : WallpaperSaveResult
     data object InvalidMedia : WallpaperSaveResult
+    data object SaveFailed : WallpaperSaveResult
 }
 
 private sealed interface WallpaperDialogError {
     data class TooLarge(val maxMb: Int) : WallpaperDialogError
     data object InvalidMedia : WallpaperDialogError
+    data object SaveFailed : WallpaperDialogError
+    data object TranscodeFallback : WallpaperDialogError
 }
 
 @Composable
@@ -87,6 +96,7 @@ fun LauncherWallpaperDialog(
     var targetThemeForPicker by remember { mutableStateOf<Boolean?>(null) } // true = dark, false = light
     var expectVideoForPicker by remember { mutableStateOf(false) }
     var isCopying by remember(visible) { mutableStateOf(false) }
+    var transcodeProgress by remember(visible) { mutableStateOf<Int?>(null) }
     var dialogError by remember(visible) { mutableStateOf<WallpaperDialogError?>(null) }
 
     val mediaPicker = rememberLauncherForActivityResult(
@@ -102,31 +112,47 @@ fun LauncherWallpaperDialog(
             isCopying = true
             dialogError = null
             coroutineScope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    saveWallpaperMediaToInternalStorage(
+                try {
+                    val result = importWallpaperMediaToInternalStorage(
                         context = context,
                         uri = uri,
                         isDark = targetDark,
                         expectVideo = expectVideo,
+                        onProgress = { transcodeProgress = it },
                     )
-                }
-                isCopying = false
-                when (result) {
-                    is WallpaperSaveResult.Success -> {
-                        if (targetDark) {
-                            darkUri = result.path
-                            LauncherAppConfigStore.setWallpaperDarkUri(context, result.path)
-                        } else {
-                            lightUri = result.path
-                            LauncherAppConfigStore.setWallpaperLightUri(context, result.path)
+                    when (result) {
+                        is WallpaperSaveResult.Success -> {
+                            if (targetDark) {
+                                LauncherAppConfigStore.setWallpaperDarkUri(context, result.path)
+                                darkUri = result.path
+                            } else {
+                                LauncherAppConfigStore.setWallpaperLightUri(context, result.path)
+                                lightUri = result.path
+                            }
+                            cleanupReplacedWallpaperFiles(context, targetDark, result.path)
+                            dialogError = if (result.usedOriginal) {
+                                WallpaperDialogError.TranscodeFallback
+                            } else {
+                                null
+                            }
+                        }
+                        is WallpaperSaveResult.TooLarge -> {
+                            dialogError = WallpaperDialogError.TooLarge(result.maxMb)
+                        }
+                        WallpaperSaveResult.InvalidMedia -> {
+                            dialogError = WallpaperDialogError.InvalidMedia
+                        }
+                        WallpaperSaveResult.SaveFailed -> {
+                            dialogError = WallpaperDialogError.SaveFailed
                         }
                     }
-                    is WallpaperSaveResult.TooLarge -> {
-                        dialogError = WallpaperDialogError.TooLarge(result.maxMb)
-                    }
-                    WallpaperSaveResult.InvalidMedia -> {
-                        dialogError = WallpaperDialogError.InvalidMedia
-                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    dialogError = WallpaperDialogError.SaveFailed
+                } finally {
+                    isCopying = false
+                    transcodeProgress = null
                 }
             }
         }
@@ -160,13 +186,26 @@ fun LauncherWallpaperDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = LauncherColors.AccentCyan,
-                        )
+                        val progress = transcodeProgress
+                        if (progress == null) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = LauncherColors.AccentCyan,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { progress / 100f },
+                                modifier = Modifier.weight(1f),
+                                color = LauncherColors.AccentCyan,
+                            )
+                        }
                         Text(
-                            text = stringResource(R.string.launcher_wallpaper_copying),
+                            text = if (progress == null) {
+                                stringResource(R.string.launcher_wallpaper_copying)
+                            } else {
+                                stringResource(R.string.launcher_wallpaper_optimizing, progress)
+                            },
                             color = LauncherColors.AccentCyan,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -183,15 +222,26 @@ fun LauncherWallpaperDialog(
                         WallpaperDialogError.InvalidMedia -> stringResource(
                             R.string.launcher_wallpaper_error_invalid,
                         )
+                        WallpaperDialogError.SaveFailed -> stringResource(
+                            R.string.launcher_wallpaper_error_save,
+                        )
+                        WallpaperDialogError.TranscodeFallback -> stringResource(
+                            R.string.launcher_wallpaper_transcode_fallback,
+                        )
+                    }
+                    val messageColor = if (err == WallpaperDialogError.TranscodeFallback) {
+                        LauncherColors.WarningAmber
+                    } else {
+                        LauncherColors.WarningRed
                     }
                     Text(
                         text = msg,
-                        color = LauncherColors.WarningRed,
+                        color = messageColor,
                         fontSize = 12.sp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(LauncherColors.WarningRed.copy(alpha = 0.12f))
+                            .background(messageColor.copy(alpha = 0.12f))
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
@@ -533,7 +583,12 @@ private fun validateSavedWallpaperFile(file: File, isVideo: Boolean): Boolean {
             val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
             val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
             val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            (hasVideo.equals("yes", ignoreCase = true) || (width > 0 && height > 0))
+            if (!hasVideo.equals("yes", ignoreCase = true) && (width <= 0 || height <= 0)) {
+                return false
+            }
+            val frame = retriever.getFrameAtTime(0L) ?: return false
+            frame.recycle()
+            true
         } catch (_: Exception) {
             false
         } finally {
@@ -559,31 +614,52 @@ private fun validateSavedWallpaperFile(file: File, isVideo: Boolean): Boolean {
     }.getOrDefault(false)
 }
 
-internal fun saveWallpaperMediaToInternalStorage(
+private data class StagedWallpaperMedia(
+    val sourceFile: File,
+    val wallpaperDir: File,
+    val basePrefix: String,
+    val extension: String,
+    val isVideo: Boolean,
+)
+
+private sealed interface WallpaperStageResult {
+    data class Ready(val media: StagedWallpaperMedia) : WallpaperStageResult
+    data class Failure(val result: WallpaperSaveResult) : WallpaperStageResult
+}
+
+private fun stageWallpaperMedia(
     context: Context,
     uri: Uri,
     isDark: Boolean,
-    expectVideo: Boolean = false,
-): WallpaperSaveResult {
-    val (ext, isVideo) = resolveWallpaperExtension(context, uri, expectVideo)
+    expectVideo: Boolean,
+): WallpaperStageResult {
+    val (extension, isVideo) = resolveWallpaperExtension(context, uri, expectVideo)
     val maxBytes = if (isVideo) MAX_VIDEO_WALLPAPER_BYTES else MAX_IMAGE_WALLPAPER_BYTES
     val maxMb = (maxBytes / (1024L * 1024L)).toInt()
-
     val declaredSize = queryUriSizeBytes(context, uri)
     if (declaredSize != null && declaredSize > maxBytes) {
-        return WallpaperSaveResult.TooLarge(maxMb)
+        return WallpaperStageResult.Failure(WallpaperSaveResult.TooLarge(maxMb))
     }
 
     val wallpaperDir = File(context.filesDir, "wallpapers").apply { mkdirs() }
     val basePrefix = if (isDark) "wallpaper_dark" else "wallpaper_light"
-    val tempFile = File(wallpaperDir, "$basePrefix.tmp.$ext")
-    val targetFile = File(wallpaperDir, "$basePrefix.$ext")
+    val sourceFile = File(
+        wallpaperDir,
+        "$basePrefix.import.${UUID.randomUUID()}.$extension",
+    )
+    val media = StagedWallpaperMedia(
+        sourceFile = sourceFile,
+        wallpaperDir = wallpaperDir,
+        basePrefix = basePrefix,
+        extension = extension,
+        isVideo = isVideo,
+    )
 
     return try {
         var totalBytes = 0L
         var exceededLimit = false
         val copied = context.contentResolver.openInputStream(uri)?.use { inputStream ->
-            tempFile.outputStream().use { outputStream ->
+            sourceFile.outputStream().use { outputStream ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
                     val read = inputStream.read(buffer)
@@ -599,42 +675,184 @@ internal fun saveWallpaperMediaToInternalStorage(
             true
         } ?: false
 
-        if (exceededLimit) {
-            runCatching { tempFile.delete() }
-            return WallpaperSaveResult.TooLarge(maxMb)
-        }
-        if (!copied || !tempFile.exists() || tempFile.length() <= 0L) {
-            runCatching { tempFile.delete() }
-            return WallpaperSaveResult.InvalidMedia
-        }
-
-        if (!validateSavedWallpaperFile(tempFile, isVideo)) {
-            runCatching { tempFile.delete() }
-            return WallpaperSaveResult.InvalidMedia
-        }
-
-        // Remove any previous wallpaper files for this theme (including different extensions)
-        wallpaperDir.listFiles()?.forEach { existing ->
-            if (existing.isFile && existing.name.startsWith("$basePrefix.") && existing != tempFile) {
-                LiveWallpaperPosterCache.invalidatePath(existing.absolutePath)
-                runCatching { existing.delete() }
+        when {
+            exceededLimit -> {
+                runCatching { sourceFile.delete() }
+                WallpaperStageResult.Failure(WallpaperSaveResult.TooLarge(maxMb))
             }
+            !copied || !sourceFile.isFile || sourceFile.length() <= 0L -> {
+                runCatching { sourceFile.delete() }
+                WallpaperStageResult.Failure(WallpaperSaveResult.InvalidMedia)
+            }
+            !validateSavedWallpaperFile(sourceFile, isVideo) -> {
+                runCatching { sourceFile.delete() }
+                WallpaperStageResult.Failure(WallpaperSaveResult.InvalidMedia)
+            }
+            else -> WallpaperStageResult.Ready(media)
         }
+    } catch (_: Exception) {
+        runCatching { sourceFile.delete() }
+        WallpaperStageResult.Failure(WallpaperSaveResult.InvalidMedia)
+    }
+}
 
-        if (!tempFile.renameTo(targetFile)) {
-            tempFile.copyTo(targetFile, overwrite = true)
-            runCatching { tempFile.delete() }
+private fun moveReplacingFile(source: File, target: File) {
+    try {
+        Files.move(
+            source.toPath(),
+            target.toPath(),
+            StandardCopyOption.REPLACE_EXISTING,
+            StandardCopyOption.ATOMIC_MOVE,
+        )
+    } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+
+private fun commitStagedWallpaper(
+    media: StagedWallpaperMedia,
+    candidateFile: File,
+    finalExtension: String,
+    usedOriginal: Boolean,
+): WallpaperSaveResult {
+    val targetFile = File(media.wallpaperDir, "${media.basePrefix}.$finalExtension")
+    val backupFile = if (targetFile.isFile) {
+        File(media.wallpaperDir, "${media.basePrefix}.backup.${UUID.randomUUID()}")
+    } else {
+        null
+    }
+
+    try {
+        if (backupFile != null) {
+            targetFile.copyTo(backupFile, overwrite = true)
         }
+        moveReplacingFile(candidateFile, targetFile)
+        runCatching { backupFile?.delete() }
         LiveWallpaperPosterCache.invalidatePath(targetFile.absolutePath)
-        if (isVideo) {
-            // Warm poster cache on IO thread right away so transition has zero delay
+        if (media.isVideo) {
             extractVideoPosterBitmap(targetFile)
         }
-
-        WallpaperSaveResult.Success(targetFile.absolutePath)
+        return WallpaperSaveResult.Success(targetFile.absolutePath, usedOriginal)
     } catch (_: Exception) {
-        runCatching { tempFile.delete() }
-        WallpaperSaveResult.InvalidMedia
+        if (backupFile?.isFile == true) {
+            runCatching {
+                Files.copy(
+                    backupFile.toPath(),
+                    targetFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+        }
+        runCatching { candidateFile.delete() }
+        return WallpaperSaveResult.SaveFailed
+    } finally {
+        runCatching { backupFile?.delete() }
+    }
+}
+
+private fun cleanupReplacedWallpaperFiles(context: Context, isDark: Boolean, currentPath: String) {
+    val wallpaperDir = File(context.filesDir, "wallpapers")
+    val basePrefix = if (isDark) "wallpaper_dark" else "wallpaper_light"
+    val currentFile = File(currentPath).absoluteFile
+    wallpaperDir.listFiles()?.forEach { existing ->
+        if (existing.isFile &&
+            existing.name.startsWith("$basePrefix.") &&
+            existing.absoluteFile != currentFile
+        ) {
+            LiveWallpaperPosterCache.invalidatePath(existing.absolutePath)
+            runCatching { existing.delete() }
+        }
+    }
+}
+
+internal suspend fun importWallpaperMediaToInternalStorage(
+    context: Context,
+    uri: Uri,
+    isDark: Boolean,
+    expectVideo: Boolean = false,
+    onProgress: (Int?) -> Unit = {},
+): WallpaperSaveResult {
+    onProgress(null)
+    val media = when (
+        val staged = withContext(Dispatchers.IO) {
+            stageWallpaperMedia(context, uri, isDark, expectVideo)
+        }
+    ) {
+        is WallpaperStageResult.Failure -> return staged.result
+        is WallpaperStageResult.Ready -> staged.media
+    }
+
+    if (!media.isVideo) {
+        return try {
+            withContext(Dispatchers.IO) {
+                commitStagedWallpaper(media, media.sourceFile, media.extension, usedOriginal = false)
+            }
+        } finally {
+            runCatching { media.sourceFile.delete() }
+        }
+    }
+
+    val transcodedFile = File(
+        media.wallpaperDir,
+        "${media.basePrefix}.transcoded.${UUID.randomUUID()}.mp4",
+    )
+    return try {
+        val targetHeightPx = resolveWallpaperVideoTargetHeight(context)
+        val exportSucceeded = transcodeWallpaperVideo(
+            context = context,
+            inputFile = media.sourceFile,
+            outputFile = transcodedFile,
+            targetHeightPx = targetHeightPx,
+            onProgress = { onProgress(it) },
+        )
+        val outputValid = exportSucceeded && withContext(Dispatchers.IO) {
+            validateTranscodedWallpaperVideo(transcodedFile)
+        }
+        when (selectWallpaperVideoCandidate(exportSucceeded, outputValid)) {
+            WallpaperVideoCandidate.TRANSCODED -> {
+                val result = withContext(Dispatchers.IO) {
+                    commitStagedWallpaper(
+                        media = media,
+                        candidateFile = transcodedFile,
+                        finalExtension = "mp4",
+                        usedOriginal = false,
+                    )
+                }
+                if (result is WallpaperSaveResult.Success) onProgress(100)
+                result
+            }
+            WallpaperVideoCandidate.ORIGINAL -> {
+                onProgress(null)
+                withContext(Dispatchers.IO) {
+                    commitStagedWallpaper(
+                        media = media,
+                        candidateFile = media.sourceFile,
+                        finalExtension = media.extension,
+                        usedOriginal = true,
+                    )
+                }
+            }
+        }
+    } finally {
+        runCatching { media.sourceFile.delete() }
+        runCatching { transcodedFile.delete() }
+    }
+}
+
+internal fun saveWallpaperMediaToInternalStorage(
+    context: Context,
+    uri: Uri,
+    isDark: Boolean,
+    expectVideo: Boolean = false,
+): WallpaperSaveResult {
+    val media = when (val staged = stageWallpaperMedia(context, uri, isDark, expectVideo)) {
+        is WallpaperStageResult.Failure -> return staged.result
+        is WallpaperStageResult.Ready -> staged.media
+    }
+    return try {
+        commitStagedWallpaper(media, media.sourceFile, media.extension, usedOriginal = false)
+    } finally {
+        runCatching { media.sourceFile.delete() }
     }
 }
 

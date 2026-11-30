@@ -1546,6 +1546,9 @@ internal fun dismissForeignFreeformTasks(
             Log.w("LauncherAppLaunch", "dismissForeignFreeform failed", err)
             LauncherNavLogger.logNavError("CLOSE_APPS", source, "Failed dismissing foreign freeform tasks", err, stateBefore)
         }
+        if (LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(appCtx)) {
+            LauncherVirtualDisplayManager.releaseAll()
+        }
         withContext(Dispatchers.Main) {
             onComplete()
         }

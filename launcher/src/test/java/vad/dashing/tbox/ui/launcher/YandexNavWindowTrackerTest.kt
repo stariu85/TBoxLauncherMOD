@@ -48,11 +48,10 @@ class YandexNavWindowTrackerTest {
     }
 
     @Test
-    fun resolveEffectiveNavSpeedLimit_removesLimitWhenYandexWindowClosed() {
-        // When window is closed, speed limit is removed regardless of available data
-        assertNull(resolveEffectiveNavSpeedLimit(isYandexWindowOpen = false, yandexLimit = "60", cameraLimit = "90"))
+    fun resolveEffectiveNavSpeedLimit_hidesOnlyYandexLimitWhenWindowClosed() {
+        assertEquals("90", resolveEffectiveNavSpeedLimit(isYandexWindowOpen = false, yandexLimit = "60", cameraLimit = "90"))
         assertNull(resolveEffectiveNavSpeedLimit(isYandexWindowOpen = false, yandexLimit = "80", cameraLimit = null))
-        assertNull(resolveEffectiveNavSpeedLimit(isYandexWindowOpen = false, yandexLimit = null, cameraLimit = "90"))
+        assertEquals("90", resolveEffectiveNavSpeedLimit(isYandexWindowOpen = false, yandexLimit = null, cameraLimit = "90"))
         assertNull(resolveEffectiveNavSpeedLimit(isYandexWindowOpen = false, yandexLimit = null, cameraLimit = null))
     }
 

@@ -541,7 +541,10 @@
     <string name="launcher_wallpaper_type_animated">Анимация</string>
     <string name="launcher_wallpaper_type_image">Фото</string>
     <string name="launcher_wallpaper_default">Обои по умолчанию</string>
-    <string name="launcher_wallpaper_copying">Копирование обоев…</string>
+    <string name="launcher_wallpaper_copying">Копирование и проверка обоев…</string>
+    <string name="launcher_wallpaper_optimizing">Оптимизация видео: %1$d%%</string>
+    <string name="launcher_wallpaper_transcode_fallback">Не удалось оптимизировать видео. Установлен оригинал.</string>
+    <string name="launcher_wallpaper_error_save">Не удалось сохранить обои. Прежние обои сохранены.</string>
     <string name="launcher_wallpaper_error_too_large">Файл слишком большой (лимит %1$d МБ)</string>
     <string name="launcher_wallpaper_error_invalid">Не удалось прочитать файл. Поддерживаются JPG, PNG, GIF, WebP, MP4, WebM</string>
     <string name="launcher_wallpaper_live_hint">Поддерживаются фото, GIF/WebP и видео (MP4 H.264 / WebM). Живые обои автоматически ставятся на паузу при открытии приложений, настроек, шторки и камер.</string>
@@ -729,8 +732,12 @@
     <string name="launcher_vs_exp_player_launch_title">Экспериментальный запуск плеера (холодный старт)</string>
     <string name="launcher_vs_exp_virtual_display_title">Режим виртуальных дисплеев (тест)</string>
     <string name="launcher_vs_exp_virtual_display_desc">Открывать приложения (включая «Все приложения») и сплит-пресеты в виртуальных дисплеях через dclwm вместо freeform. Полноэкранные приложения открываются поверх лаунчера на основном дисплее; кнопка «Домой» скрывает дисплеи (setSurface(null)) без уничтожения</string>
-    <string name="launcher_vs_exp_virtual_display_resolution_title">Разрешение виртуальных дисплеев</string>
-    <string name="launcher_vs_exp_virtual_display_resolution_desc" formatted="false">100% — исходное разрешение и значение по умолчанию. 83%, 67% и 50% задают стороны ⅚, ⅔ и ½. Для полного экрана 1920×1080 это 1600×900, 1280×720 и 960×540 соответственно. Размер и DPI рассчитываются от доступной области с учётом панелей</string>
+    <string name="launcher_vs_exp_virtual_display_one_app_per_display_title">Одно приложение — один экран</string>
+    <string name="launcher_vs_exp_virtual_display_one_app_per_display_desc">В режиме VD каждое приложение получает отдельный виртуальный экран (до 10). «Домой» сохраняет экраны; после полного закрытия приложения его экран уничтожается. При смене настройки текущие VD пересоздаются</string>
+    <string name="launcher_vs_exp_virtual_display_surface_view_title">SurfaceView для виртуальных дисплеев</string>
+    <string name="launcher_vs_exp_virtual_display_surface_view_desc">Экспериментально: при включённом режиме VD выводить приложения через SurfaceView вместо TextureView. При активном VD переключение сразу пересоздаёт поверхность; панели и оверлеи лаунчера остаются поверх приложения</string>
+    <string name="launcher_vs_exp_virtual_display_dpi_title">DPI виртуальных дисплеев</string>
+    <string name="launcher_vs_exp_virtual_display_dpi_desc">120 — крупный интерфейс, 240 — мелкий. По умолчанию — 240. DPI меняет только масштаб содержимого VD и не влияет на основной экран; разрешение VD остаётся равным доступной области</string>
     <string name="launcher_vs_exp_player_launch_desc">Тестовые способы скрытого запуска аудиопотока плеера на ГУ</string>
     <string name="launcher_exp_player_mode_disabled">0. Обычный запуск приложения плеера</string>
     <string name="launcher_exp_player_mode_micro_window">1. Микро-окно за экраном (1x1px)</string>

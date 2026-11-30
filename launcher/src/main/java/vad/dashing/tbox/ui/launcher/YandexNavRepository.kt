@@ -97,8 +97,7 @@ data class MinimapFrame(
 
 object YandexNavRepository {
     private const val TAG = "YandexNavRepository"
-    private const val TRAFFIC_LIGHT_TIMER_TIMEOUT_MS = 3_000L
-    private const val TRAFFIC_LIGHT_STALE_TIMEOUT_MS = 5_000L
+    private const val TRAFFIC_LIGHT_STALE_TIMEOUT_MS = 180_000L
     private const val LANES_STALE_TIMEOUT_MS = 4_000L
 
     internal const val MINIMAP_MOVING_DECODE_INTERVAL_MS = 67L // ~15 FPS while moving
@@ -230,17 +229,9 @@ object YandexNavRepository {
     }
 
     private val jobLock = Any()
-    @Volatile private var timerStaleJob: Job? = null
     @Volatile private var trafficLightStaleJob: Job? = null
     @Volatile private var minimapWindowStateJob: Job? = null
     @Volatile private var lanesStaleJob: Job? = null
-
-    private fun cancelTimerStaleJob() {
-        synchronized(jobLock) {
-            timerStaleJob?.cancel()
-            timerStaleJob = null
-        }
-    }
 
     private fun cancelTrafficLightStaleJob() {
         synchronized(jobLock) {
@@ -263,25 +254,6 @@ object YandexNavRepository {
                         trafficLightLastUpdateMs = 0L,
                         trafficLightCountdownLastUpdateMs = 0L,
                     )
-                }
-            }
-        }
-    }
-
-    private fun scheduleTimerStaleJob(timestampMs: Long) {
-        synchronized(jobLock) {
-            timerStaleJob?.cancel()
-            timerStaleJob = repositoryScope.launch {
-                delay(TRAFFIC_LIGHT_TIMER_TIMEOUT_MS)
-                _state.update { current ->
-                    if (current.trafficLightCountdownLastUpdateMs == timestampMs) {
-                        current.copy(
-                            trafficLightCountdownSeconds = null,
-                            trafficLightCountdownLastUpdateMs = 0L,
-                        )
-                    } else {
-                        current
-                    }
                 }
             }
         }
@@ -502,7 +474,6 @@ object YandexNavRepository {
                             (colorClean == null && secs == null && arrow == null && dist == null)
 
                     if (isCleared) {
-                        cancelTimerStaleJob()
                         cancelTrafficLightStaleJob()
                         _state.update {
                             it.copy(
@@ -519,22 +490,15 @@ object YandexNavRepository {
                         scheduleTrafficLightStaleJob()
                         val validSecs = secs?.takeIf { it >= 0 }
                         val timerExplicitlyProvided = secs != null
-                        if (validSecs != null) {
-                            scheduleTimerStaleJob(now)
-                        } else if (timerExplicitlyProvided) {
-                            cancelTimerStaleJob()
-                        }
                         _state.update {
                             val newCountdownSeconds = when {
                                 validSecs != null -> validSecs
                                 timerExplicitlyProvided -> null
-                                it.trafficLightCountdownLastUpdateMs > 0L && (now - it.trafficLightCountdownLastUpdateMs) > TRAFFIC_LIGHT_TIMER_TIMEOUT_MS -> null
                                 else -> it.trafficLightCountdownSeconds
                             }
                             val newCountdownLastUpdateMs = when {
                                 validSecs != null -> now
                                 timerExplicitlyProvided -> 0L
-                                it.trafficLightCountdownLastUpdateMs > 0L && (now - it.trafficLightCountdownLastUpdateMs) > TRAFFIC_LIGHT_TIMER_TIMEOUT_MS -> 0L
                                 else -> it.trafficLightCountdownLastUpdateMs
                             }
                             it.copy(
@@ -732,7 +696,6 @@ object YandexNavRepository {
                     }
                 }
                 "NAVIGATION_ENDED", "NAVIGATION_STOPPED" -> {
-                    cancelTimerStaleJob()
                     cancelLanesStaleJob()
                     _state.update {
                         YandexNavState(isNavigating = false)
@@ -897,7 +860,6 @@ object YandexNavRepository {
                     if (!isOpen) {
                         clearMinimapFrame()
                         if (wasOpen) {
-                            cancelTimerStaleJob()
                             cancelTrafficLightStaleJob()
                             cancelLanesStaleJob()
                             _state.update { cur ->
@@ -934,7 +896,6 @@ object YandexNavRepository {
     }
 
     fun stop(context: Context) {
-        cancelTimerStaleJob()
         cancelTrafficLightStaleJob()
         cancelLanesStaleJob()
         synchronized(jobLock) {
@@ -957,7 +918,6 @@ object YandexNavRepository {
 
     @VisibleForTesting
     internal fun resetForTest() {
-        cancelTimerStaleJob()
         cancelTrafficLightStaleJob()
         cancelLanesStaleJob()
         clearMinimapFrame()

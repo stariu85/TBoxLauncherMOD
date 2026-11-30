@@ -108,7 +108,7 @@ internal fun LauncherNavSpeedOverlay(
     }
 
     val rawCameraLimit = (adas.speedLimitKmh ?: adas.tsr.speedLimitKmh.takeIf { adas.tsr.valid })?.toString()
-    val cameraLimit = if (tsrSystemEnabled && !classicSpeedLimitVisible && yandexLimit == null) rawCameraLimit else null
+    val cameraLimit = if (tsrSystemEnabled && !classicSpeedLimitVisible) rawCameraLimit else null
     val effectiveSpeedLimit = resolveEffectiveNavSpeedLimit(
         isYandexWindowOpen = isYandexOpen,
         yandexLimit = yandexLimit,
@@ -202,7 +202,6 @@ internal fun LauncherNavSpeedOverlay(
 }
 
 private const val TRAFFIC_LIGHT_STALE_TIMEOUT_MS = 180_000L // 180s backup timeout
-private const val TRAFFIC_LIGHT_TIMER_STALE_TIMEOUT_MS = 3_000L // 3s backup timeout for timer
 
 /**
  * Freely movable Overlay 4: Next Traffic Light Signal & Distance.
@@ -231,25 +230,14 @@ internal fun LauncherNavTrafficLightOverlay(
         }
     }
 
-    LaunchedEffect(navState.trafficLightCountdownLastUpdateMs) {
-        if (navState.trafficLightCountdownLastUpdateMs > 0L) {
-            val elapsed = System.currentTimeMillis() - navState.trafficLightCountdownLastUpdateMs
-            val remaining = TRAFFIC_LIGHT_TIMER_STALE_TIMEOUT_MS - elapsed
-            if (remaining > 0) {
-                delay(remaining + 50L)
-            }
-            currentTimeMs = System.currentTimeMillis()
-        }
-    }
-
-    val isTrafficLightStale = navState.trafficLightLastUpdateMs == 0L ||
-            (currentTimeMs - navState.trafficLightLastUpdateMs) > TRAFFIC_LIGHT_STALE_TIMEOUT_MS
+    val isTrafficLightStale = isTrafficLightDataStale(
+        lastUpdateMs = navState.trafficLightLastUpdateMs,
+        currentTimeMs = currentTimeMs,
+    )
 
     val effectiveCountdownSeconds = resolveEffectiveTrafficLightTimer(
         countdownSeconds = navState.trafficLightCountdownSeconds,
         lastUpdateMs = navState.trafficLightCountdownLastUpdateMs,
-        currentTimeMs = currentTimeMs,
-        timeoutMs = TRAFFIC_LIGHT_TIMER_STALE_TIMEOUT_MS,
     )
 
     val hasTrafficLightData = !isTrafficLightStale &&
@@ -324,18 +312,24 @@ internal fun resolveEffectiveNavSpeedLimit(
     yandexLimit: String?,
     cameraLimit: String?,
 ): String? {
-    if (!isYandexWindowOpen) return null
-    return yandexLimit ?: cameraLimit
+    val visibleYandexLimit = if (isYandexWindowOpen) yandexLimit else null
+    return visibleYandexLimit ?: cameraLimit
+}
+
+internal fun isTrafficLightDataStale(
+    lastUpdateMs: Long,
+    currentTimeMs: Long,
+    timeoutMs: Long = TRAFFIC_LIGHT_STALE_TIMEOUT_MS,
+): Boolean {
+    if (lastUpdateMs <= 0L) return true
+    return currentTimeMs >= lastUpdateMs && (currentTimeMs - lastUpdateMs) > timeoutMs
 }
 
 internal fun resolveEffectiveTrafficLightTimer(
     countdownSeconds: Int?,
     lastUpdateMs: Long,
-    currentTimeMs: Long,
-    timeoutMs: Long = TRAFFIC_LIGHT_TIMER_STALE_TIMEOUT_MS,
 ): Int? {
     if (countdownSeconds == null || lastUpdateMs <= 0L) return null
-    if (currentTimeMs >= lastUpdateMs && (currentTimeMs - lastUpdateMs) > timeoutMs) return null
     return countdownSeconds.takeIf { it >= 0 }
 }
 

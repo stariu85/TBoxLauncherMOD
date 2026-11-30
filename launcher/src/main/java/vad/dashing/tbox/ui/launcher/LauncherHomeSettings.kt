@@ -481,14 +481,24 @@ internal fun LauncherExpVirtualDisplaySettings() {
     val virtualDisplayEnabled = remember(context, vdRevision) {
         LauncherAppConfigStore.experimentalVirtualDisplayMode(context)
     }
-    val resolutionRevision by LauncherAppConfigStore.experimentalVirtualDisplayResolutionRevisionFlow
+    val oneAppPerDisplayRevision by LauncherAppConfigStore.experimentalVirtualDisplayOneAppPerDisplayRevisionFlow
         .collectAsStateWithLifecycle()
-    val resolutionPercent = remember(context, resolutionRevision) {
-        LauncherAppConfigStore.experimentalVirtualDisplayResolutionPercent(context)
+    val oneAppPerDisplay = remember(context, oneAppPerDisplayRevision) {
+        LauncherAppConfigStore.experimentalVirtualDisplayOneAppPerDisplay(context)
     }
-    val resolutionOptions = EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTION_PERCENTS
-    var resolutionPosition by remember(context, resolutionRevision) {
-        mutableFloatStateOf(resolutionOptions.indexOf(resolutionPercent).coerceAtLeast(0).toFloat())
+    val surfaceViewRevision by LauncherAppConfigStore.experimentalVirtualDisplaySurfaceViewRevisionFlow
+        .collectAsStateWithLifecycle()
+    val useSurfaceView = remember(context, surfaceViewRevision) {
+        LauncherAppConfigStore.experimentalVirtualDisplaySurfaceView(context)
+    }
+    val dpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayDpiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val densityDpi = remember(context, dpiRevision) {
+        LauncherAppConfigStore.experimentalVirtualDisplayDpi(context)
+    }
+    val dpiOptions = EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS
+    var dpiPosition by remember(context, dpiRevision) {
+        mutableFloatStateOf(dpiOptions.indexOf(densityDpi).coerceAtLeast(0).toFloat())
     }
 
     LauncherSettingsToggleRow(
@@ -510,41 +520,72 @@ internal fun LauncherExpVirtualDisplaySettings() {
         color = LauncherColors.TextMuted,
         fontSize = 12.sp,
     )
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_vs_exp_virtual_display_one_app_per_display_title),
+        active = oneAppPerDisplay,
+        onClick = {
+            LauncherAppConfigStore.setExperimentalVirtualDisplayOneAppPerDisplay(
+                context,
+                !oneAppPerDisplay,
+            )
+            LauncherVirtualDisplayManager.releaseAll()
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_virtual_display_one_app_per_display_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_vs_exp_virtual_display_surface_view_title),
+        active = useSurfaceView,
+        onClick = {
+            LauncherAppConfigStore.setExperimentalVirtualDisplaySurfaceView(
+                context,
+                !useSurfaceView,
+            )
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_virtual_display_surface_view_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = stringResource(R.string.launcher_vs_exp_virtual_display_resolution_title),
+            text = stringResource(R.string.launcher_vs_exp_virtual_display_dpi_title),
             color = LauncherColors.TextPrimary,
             fontSize = 16.sp,
         )
         Text(
-            text = "${resolutionOptions[resolutionPosition.roundToInt()]}%",
+            text = dpiOptions[dpiPosition.roundToInt()].toString(),
             color = LauncherColors.TextSecondary,
             fontSize = 16.sp,
         )
     }
     Slider(
-        value = resolutionPosition,
-        onValueChange = { resolutionPosition = it.roundToInt().toFloat() },
+        value = dpiPosition,
+        onValueChange = { dpiPosition = it.roundToInt().toFloat() },
         onValueChangeFinished = {
-            val index = resolutionPosition.roundToInt().coerceIn(resolutionOptions.indices)
-            LauncherAppConfigStore.setExperimentalVirtualDisplayResolutionPercent(
+            val index = dpiPosition.roundToInt().coerceIn(dpiOptions.indices)
+            LauncherAppConfigStore.setExperimentalVirtualDisplayDpi(
                 context,
-                resolutionOptions[index],
+                dpiOptions[index],
             )
         },
-        valueRange = 0f..resolutionOptions.lastIndex.toFloat(),
-        steps = resolutionOptions.size - 2,
+        valueRange = 0f..dpiOptions.lastIndex.toFloat(),
+        steps = dpiOptions.size - 2,
         colors = SliderDefaults.colors(
             thumbColor = LauncherColors.AccentCyan,
             activeTrackColor = LauncherColors.AccentCyan,
         ),
     )
     Text(
-        text = stringResource(R.string.launcher_vs_exp_virtual_display_resolution_desc),
+        text = stringResource(R.string.launcher_vs_exp_virtual_display_dpi_desc),
         color = LauncherColors.TextMuted,
         fontSize = 12.sp,
     )

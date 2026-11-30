@@ -97,53 +97,90 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
-    fun scaleVirtualDisplayDimension_matchesFourResolutionSteps() {
-        assertEquals(1920, scaleVirtualDisplayDimension(1920, 100))
-        assertEquals(1600, scaleVirtualDisplayDimension(1920, 83))
-        assertEquals(1280, scaleVirtualDisplayDimension(1920, 67))
-        assertEquals(960, scaleVirtualDisplayDimension(1920, 50))
-
-        assertEquals(1080, scaleVirtualDisplayDimension(1080, 100))
-        assertEquals(900, scaleVirtualDisplayDimension(1080, 83))
-        assertEquals(720, scaleVirtualDisplayDimension(1080, 67))
-        assertEquals(540, scaleVirtualDisplayDimension(1080, 50))
-
-        assertEquals(948, scaleVirtualDisplayDimension(949, 100))
-        assertEquals(790, scaleVirtualDisplayDimension(949, 83))
-        assertEquals(632, scaleVirtualDisplayDimension(949, 67))
-        assertEquals(474, scaleVirtualDisplayDimension(949, 50))
+    fun experimentalVirtualDisplayDpi_supportsFourStepsAndDefaultsTo240() {
+        assertEquals(listOf(120, 160, 200, 240), EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS)
+        assertEquals(240, DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI)
+        EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS.forEach { dpi ->
+            assertEquals(dpi, normalizeExperimentalVirtualDisplayDpi(dpi))
+        }
+        assertEquals(240, normalizeExperimentalVirtualDisplayDpi(100))
+        assertEquals(240, normalizeExperimentalVirtualDisplayDpi(320))
     }
 
     @Test
-    fun scaleVirtualDisplayDensity_matchesResolutionAndKeepsMinimum() {
-        assertEquals(320, scaleVirtualDisplayDensity(320, 100))
-        assertEquals(266, scaleVirtualDisplayDensity(320, 83))
-        assertEquals(213, scaleVirtualDisplayDensity(320, 67))
-        assertEquals(160, scaleVirtualDisplayDensity(320, 50))
-        assertEquals(120, scaleVirtualDisplayDensity(160, 50))
+    fun perAppSlotAllocation_reusesPackageAndAllocatesDistinctDisplays() {
+        val empty = VirtualDisplaySlot.values().associateWith { null as String? }
+        assertEquals(VirtualDisplaySlot.PRIMARY, selectVirtualDisplaySlotForPackage(empty, "com.example.a"))
+
+        val assigned = empty + mapOf(
+            VirtualDisplaySlot.PRIMARY to "com.example.a",
+            VirtualDisplaySlot.SECONDARY to "com.example.b",
+        )
+        assertEquals(VirtualDisplaySlot.PRIMARY, selectVirtualDisplaySlotForPackage(assigned, "com.example.a"))
+        assertEquals(VirtualDisplaySlot.APP_2, selectVirtualDisplaySlotForPackage(assigned, "com.example.c"))
+        assertEquals(
+            VirtualDisplaySlot.APP_2,
+            selectVirtualDisplaySlotForPackage(
+                assignments = assigned,
+                packageName = "com.example.c",
+                excludedSlots = setOf(VirtualDisplaySlot.PRIMARY),
+            ),
+        )
+
+        val full = VirtualDisplaySlot.values().associateWith { "com.example.${it.ordinal}" }
+        assertNull(selectVirtualDisplaySlotForPackage(full, "com.example.new"))
     }
 
     @Test
-    fun experimentalVirtualDisplayResolution_normalizesLegacyValues() {
-        assertEquals(listOf(50, 67, 83, 100), EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTION_PERCENTS)
-        assertEquals(50, normalizeExperimentalVirtualDisplayResolutionPercent(25))
-        assertEquals(50, normalizeExperimentalVirtualDisplayResolutionPercent(75))
-        assertEquals(50, normalizeExperimentalVirtualDisplayResolutionPercent(50))
-        assertEquals(67, normalizeExperimentalVirtualDisplayResolutionPercent(67))
-        assertEquals(83, normalizeExperimentalVirtualDisplayResolutionPercent(83))
-        assertEquals(100, normalizeExperimentalVirtualDisplayResolutionPercent(100))
-        assertEquals(100, normalizeExperimentalVirtualDisplayResolutionPercent(10))
+    fun releaseVisibleSplitSlot_keepsSurvivorAndLastReleaseHidesState() {
+        val split = VirtualDisplayUiState(
+            mode = VirtualDisplayLayoutMode.SPLIT,
+            primaryPackage = "com.example.a",
+            secondaryPackage = "com.example.b",
+            primarySlot = VirtualDisplaySlot.APP_2,
+            secondarySlot = VirtualDisplaySlot.APP_3,
+        )
+        val survivor = virtualDisplayStateAfterRelease(
+            state = split,
+            releasedSlot = VirtualDisplaySlot.APP_2,
+            releasedPackage = "com.example.a",
+            revision = 2L,
+        )
+        assertEquals(VirtualDisplayLayoutMode.EMBEDDED, survivor.mode)
+        assertEquals(VirtualDisplaySlot.APP_3, survivor.primarySlot)
+        assertEquals("com.example.b", survivor.primaryPackage)
+        assertNull(survivor.secondaryPackage)
+
+        val hidden = virtualDisplayStateAfterRelease(
+            state = survivor,
+            releasedSlot = VirtualDisplaySlot.APP_3,
+            releasedPackage = "com.example.b",
+            revision = 3L,
+        )
+        assertEquals(VirtualDisplayLayoutMode.HIDDEN, hidden.mode)
+        assertNull(hidden.primaryPackage)
     }
 
     @Test
-    fun scaleVirtualDisplayDimension_unknownPercentKeepsOriginalSize() {
-        assertEquals(1576, scaleVirtualDisplayDimension(1577, 10))
-        assertEquals(200, scaleVirtualDisplayDimension(100, 50))
+    fun previousTarget_usesLastOnHomeAndDifferentCurrentInApp() {
+        val a = LaunchedTarget.SingleApp("com.example.a")
+        val b = LaunchedTarget.SingleApp("com.example.b")
+        val split = LaunchedTarget.SplitPreset(
+            leftPackage = "com.example.c",
+            rightPackage = "com.example.d",
+        )
+        val history = listOf(a, b, split)
+        assertEquals(split, selectPreviousLaunchTarget(history, currentTarget = null, isHomeActive = true))
+        assertEquals(b, selectPreviousLaunchTarget(history, currentTarget = split, isHomeActive = false))
+        assertEquals(b, selectPreviousLaunchTarget(history, currentTarget = null, isHomeActive = false))
+        assertEquals(a, selectPreviousLaunchTarget(listOf(a), currentTarget = a, isHomeActive = false))
+        assertNull(selectPreviousLaunchTarget(emptyList(), currentTarget = null, isHomeActive = true))
     }
 
     @Test
     fun dclwmProtocolAndWindowTask_supportVirtualDisplayIds() {
-        assertEquals(7, Protocol.VERSION)
+        assertEquals(8, Protocol.VERSION)
+        assertEquals(8, Protocol.VD_TX_RELEASE_SLOT)
 
         val defaultTask = WindowTask(
             1, 2, "com.example.a", "Main", "fullscreen",

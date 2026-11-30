@@ -679,7 +679,7 @@ object LauncherBackupManager {
                 "time_gap_level", "last_cruise_speed", "wallpaper_scale_mode", "wallpaper_ambilight_mode", "dock_columns",
                 "nav_bg_minimap_transparency", "nav_bg_minimap_height_dp",
                 "nav_bg_minimap_resolution_percent", "nav_bg_minimap_filter_quality",
-                "exp_virtual_display_resolution_percent" -> PrefType.INT
+                "exp_virtual_display_dpi" -> PrefType.INT
 
                 "cruise_increase_interval", "cruise_decrease_interval" -> PrefType.LONG
 
@@ -698,6 +698,8 @@ object LauncherBackupManager {
                 "exp_hide_apps_on_home",
                 "exp_home_move_task_to_back",
                 "exp_home_windowing_mode",
+                "exp_virtual_display_one_app_per_display",
+                "exp_virtual_display_surface_view",
                 "exp_hide_apps_on_home_enable_default_v1",
                 "exp_cpu_affinity_reset_from_084_v1",
                 "nav_bg_minimap_hide_on_acc",

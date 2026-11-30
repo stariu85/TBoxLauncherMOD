@@ -220,7 +220,10 @@
     <string name="launcher_wallpaper_type_animated">Animated</string>
     <string name="launcher_wallpaper_type_image">Photo</string>
     <string name="launcher_wallpaper_default">Default wallpaper</string>
-    <string name="launcher_wallpaper_copying">Copying wallpaper…</string>
+    <string name="launcher_wallpaper_copying">Copying and validating wallpaper…</string>
+    <string name="launcher_wallpaper_optimizing">Optimizing video: %1$d%%</string>
+    <string name="launcher_wallpaper_transcode_fallback">Could not optimize the video. The original has been applied.</string>
+    <string name="launcher_wallpaper_error_save">Could not save the wallpaper. The previous wallpaper was preserved.</string>
     <string name="launcher_wallpaper_error_too_large">File is too large (limit %1$d MB)</string>
     <string name="launcher_wallpaper_error_invalid">Could not read file. Supported: JPG, PNG, GIF, WebP, MP4, WebM</string>
     <string name="launcher_wallpaper_live_hint">Supports photos, GIF/WebP, and videos (MP4 H.264 / WebM). Live wallpapers automatically pause when apps, settings, top shade, or cameras are open.</string>
@@ -1557,6 +1560,12 @@
     <string name="launcher_vs_section_experimental_sub">Welcome lights, lock animations, and rare OEM switches</string>
     <string name="launcher_vs_exp_virtual_display_title">Virtual Display Mode (experimental)</string>
     <string name="launcher_vs_exp_virtual_display_desc">Launch apps (including All Apps) and split presets inside virtual displays via dclwm instead of freeform. Fullscreen apps open over the launcher on the default display; Home hides virtual displays (setSurface(null)) without destroying them</string>
+    <string name="launcher_vs_exp_virtual_display_one_app_per_display_title">One app per display</string>
+    <string name="launcher_vs_exp_virtual_display_one_app_per_display_desc">In VD mode, each app gets its own virtual display (up to 10). Home keeps the displays alive; fully closing an app destroys its display. Changing this setting recreates current VDs</string>
+    <string name="launcher_vs_exp_virtual_display_surface_view_title">SurfaceView for virtual displays</string>
+    <string name="launcher_vs_exp_virtual_display_surface_view_desc">Experimental: when VD mode is enabled, render apps through SurfaceView instead of TextureView. Switching while VD is active immediately recreates the surface; launcher panels and overlays remain above the app</string>
+    <string name="launcher_vs_exp_virtual_display_dpi_title">Virtual display DPI</string>
+    <string name="launcher_vs_exp_virtual_display_dpi_desc">120 makes the UI larger; 240 makes it smaller. Default is 240. DPI changes only the VD content scale, not the main display; VD resolution still matches the available area</string>
     <string name="launcher_vs_exp_player_launch_title">Experimental player launch (cold start)</string>
     <string name="launcher_vs_exp_player_launch_desc">Test background launch methods for player audio stream</string>
     <string name="launcher_exp_player_mode_disabled">0. Standard player application launch</string>

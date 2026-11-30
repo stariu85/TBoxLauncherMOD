@@ -1357,7 +1357,7 @@ fun LauncherLeftPanel(
                             val isYandexOpen by YandexNavWindowTracker.isWindowOpen.collectAsStateWithLifecycle()
                             val yandexLimit = navState.speedLimit?.filter { it.isDigit() }?.takeIf { it.isNotEmpty() }
                             val cameraLimitRaw = (adas.speedLimitKmh ?: adas.tsr.speedLimitKmh.takeIf { adas.tsr.valid })?.toString()
-                            val cameraLimit = if (tsrSystemEnabled && !classicSpeedLimitVisible && yandexLimit == null) cameraLimitRaw else null
+                            val cameraLimit = if (tsrSystemEnabled && !classicSpeedLimitVisible) cameraLimitRaw else null
                             val effectiveSpeedLimit = resolveEffectiveNavSpeedLimit(
                                 isYandexWindowOpen = isYandexOpen,
                                 yandexLimit = yandexLimit,

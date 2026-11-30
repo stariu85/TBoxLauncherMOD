@@ -2,9 +2,12 @@ package vad.dashing.tbox.ui.launcher
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.PixelFormat
 import android.graphics.SurfaceTexture
 import android.view.MotionEvent
 import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.TextureView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -62,18 +65,18 @@ internal fun LauncherVirtualDisplayOverlay(
                 .fillMaxSize()
                 .background(Color.Black),
         ) {
-            key(VirtualDisplaySlot.PRIMARY) {
+            key(state.primarySlot) {
                 VirtualDisplaySurfaceHost(
-                    slot = VirtualDisplaySlot.PRIMARY,
+                    slot = state.primarySlot,
                     modifier = Modifier
                         .weight(leftWeight)
                         .fillMaxHeight(),
                 )
             }
             if (isSplit) {
-                key(VirtualDisplaySlot.SECONDARY) {
+                key(state.secondarySlot) {
                     VirtualDisplaySurfaceHost(
-                        slot = VirtualDisplaySlot.SECONDARY,
+                        slot = state.secondarySlot,
                         modifier = Modifier
                             .weight(rightWeight)
                             .fillMaxHeight(),
@@ -90,23 +93,38 @@ private fun VirtualDisplaySurfaceHost(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val resolutionRevision by LauncherAppConfigStore.experimentalVirtualDisplayResolutionRevisionFlow
+    val dpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayDpiRevisionFlow
         .collectAsStateWithLifecycle()
-    val resolutionPercent = remember(context, resolutionRevision) {
-        LauncherAppConfigStore.experimentalVirtualDisplayResolutionPercent(context)
+    val densityDpi = remember(context, dpiRevision) {
+        LauncherAppConfigStore.experimentalVirtualDisplayDpi(context)
     }
-    AndroidView(
-        factory = { ctx -> VirtualDisplayTextureView(ctx, slot, resolutionPercent) },
-        modifier = modifier,
-        update = { view -> view.updateResolutionPercent(resolutionPercent) },
-    )
+    val surfaceViewRevision by LauncherAppConfigStore.experimentalVirtualDisplaySurfaceViewRevisionFlow
+        .collectAsStateWithLifecycle()
+    val useSurfaceView = remember(context, surfaceViewRevision) {
+        LauncherAppConfigStore.experimentalVirtualDisplaySurfaceView(context)
+    }
+    key(useSurfaceView) {
+        if (useSurfaceView) {
+            AndroidView(
+                factory = { ctx -> VirtualDisplaySurfaceView(ctx, slot, densityDpi) },
+                modifier = modifier,
+                update = { view -> view.updateDensityDpi(densityDpi) },
+            )
+        } else {
+            AndroidView(
+                factory = { ctx -> VirtualDisplayTextureView(ctx, slot, densityDpi) },
+                modifier = modifier,
+                update = { view -> view.updateDensityDpi(densityDpi) },
+            )
+        }
+    }
 }
 
 @SuppressLint("ViewConstructor")
 private class VirtualDisplayTextureView(
     context: Context,
     private val slot: VirtualDisplaySlot,
-    private var resolutionPercent: Int,
+    private var densityDpi: Int,
 ) : TextureView(context), TextureView.SurfaceTextureListener {
 
     private var boundSurface: Surface? = null
@@ -119,8 +137,8 @@ private class VirtualDisplayTextureView(
     }
 
     override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-        val w = scaleVirtualDisplayDimension(width, resolutionPercent)
-        val h = scaleVirtualDisplayDimension(height, resolutionPercent)
+        val w = normalizeVirtualDisplayDimension(width)
+        val h = normalizeVirtualDisplayDimension(height)
         surfaceTexture.setDefaultBufferSize(w, h)
         val surface = Surface(surfaceTexture)
         boundSurface = surface
@@ -128,21 +146,17 @@ private class VirtualDisplayTextureView(
     }
 
     override fun onSurfaceTextureSizeChanged(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-        val w = scaleVirtualDisplayDimension(width, resolutionPercent)
-        val h = scaleVirtualDisplayDimension(height, resolutionPercent)
+        val w = normalizeVirtualDisplayDimension(width)
+        val h = normalizeVirtualDisplayDimension(height)
         surfaceTexture.setDefaultBufferSize(w, h)
         LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)
     }
 
-    fun updateResolutionPercent(percent: Int) {
-        if (resolutionPercent == percent) return
-        resolutionPercent = percent
-        val texture = surfaceTexture ?: return
+    fun updateDensityDpi(dpi: Int) {
+        if (densityDpi == dpi) return
+        densityDpi = dpi
         if (boundSurface == null || width <= 0 || height <= 0) return
-        val w = scaleVirtualDisplayDimension(width, percent)
-        val h = scaleVirtualDisplayDimension(height, percent)
-        texture.setDefaultBufferSize(w, h)
-        LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)
+        LauncherVirtualDisplayManager.resizeSurface(context, slot, width, height)
     }
 
     override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
@@ -155,6 +169,79 @@ private class VirtualDisplayTextureView(
     }
 
     override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            parent?.requestDisallowInterceptTouchEvent(true)
+        }
+        LauncherVirtualDisplayManager.dispatchTouch(slot, event, width, height)
+        return true
+    }
+}
+
+@SuppressLint("ViewConstructor")
+private class VirtualDisplaySurfaceView(
+    context: Context,
+    private val slot: VirtualDisplaySlot,
+    private var densityDpi: Int,
+) : SurfaceView(context), SurfaceHolder.Callback {
+
+    private var boundSurface: Surface? = null
+    private var bufferWidth = 0
+    private var bufferHeight = 0
+
+    init {
+        holder.setFormat(PixelFormat.OPAQUE)
+        setZOrderOnTop(false)
+        setZOrderMediaOverlay(false)
+        isFocusable = true
+        isFocusableInTouchMode = true
+        holder.addCallback(this)
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        updateSurface(holder, width, height)
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        updateSurface(holder, width, height)
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        val surface = boundSurface
+        boundSurface = null
+        bufferWidth = 0
+        bufferHeight = 0
+        if (surface != null) {
+            LauncherVirtualDisplayManager.detachSurfaceIfMatches(slot, surface)
+        }
+    }
+
+    fun updateDensityDpi(dpi: Int) {
+        if (densityDpi == dpi) return
+        densityDpi = dpi
+        if (boundSurface == null || bufferWidth <= 0 || bufferHeight <= 0) return
+        LauncherVirtualDisplayManager.resizeSurface(context, slot, bufferWidth, bufferHeight)
+    }
+
+    private fun updateSurface(holder: SurfaceHolder, surfaceWidth: Int, surfaceHeight: Int) {
+        if (surfaceWidth <= 0 || surfaceHeight <= 0) return
+        val surface = holder.surface
+        if (!surface.isValid) return
+
+        val w = normalizeVirtualDisplayDimension(surfaceWidth)
+        val h = normalizeVirtualDisplayDimension(surfaceHeight)
+        val sizeChanged = bufferWidth != w || bufferHeight != h
+        val surfaceChanged = boundSurface !== surface
+        bufferWidth = w
+        bufferHeight = h
+        boundSurface = surface
+        when {
+            surfaceChanged -> LauncherVirtualDisplayManager.attachSurface(context, slot, surface, w, h)
+            sizeChanged -> LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)
+        }
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {

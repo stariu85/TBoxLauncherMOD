@@ -285,6 +285,18 @@ internal fun isCameraTarget(target: LaunchedTarget?): Boolean {
     }
 }
 
+internal fun selectPreviousLaunchTarget(
+    history: List<LaunchedTarget>,
+    currentTarget: LaunchedTarget?,
+    isHomeActive: Boolean,
+): LaunchedTarget? {
+    if (history.isEmpty()) return null
+    if (isHomeActive) return history.last()
+    val current = currentTarget ?: history.last()
+    return history.lastOrNull { !LauncherHistoryTracker.isSameTarget(it, current) }
+        ?: if (history.size >= 2) history[history.size - 2] else history.last()
+}
+
 /**
  * Executes the Return / Undo launch button behavior:
  * - If on Home screen or Launcher Settings: closes settings, launches the last launched app or split preset.
@@ -308,10 +320,16 @@ internal fun performUndoLaunch(context: Context, source: String = "unknown") {
         closedList += "VehicleSettings"
     }
 
+    val oneAppPerDisplay = LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(context)
     val history = LauncherHistoryTracker.getHistory(context)
-    if (history.isEmpty()) {
+    val availableHistory = if (oneAppPerDisplay) {
+        history.mapNotNull(LauncherVirtualDisplayManager::availableTarget)
+    } else {
+        history
+    }
+    if (availableHistory.isEmpty()) {
         val lastPkg = LauncherStateStore.lastLaunchedAppPackage(context)
-        if (lastPkg.isNotBlank()) {
+        if (!oneAppPerDisplay && history.isEmpty() && lastPkg.isNotBlank()) {
             LauncherNavLogger.logNavAction(
                 action = "PREVIOUS_APP",
                 source = source,
@@ -324,29 +342,40 @@ internal fun performUndoLaunch(context: Context, source: String = "unknown") {
             LauncherNavLogger.logNavError(
                 action = "PREVIOUS_APP",
                 source = source,
-                reason = "No history available and no stored lastLaunchedAppPackage found",
+                reason = if (oneAppPerDisplay) {
+                    "No live VirtualDisplay targets available"
+                } else {
+                    "No history available and no stored lastLaunchedAppPackage found"
+                },
                 state = stateBefore,
             )
         }
         return
     }
 
-    val isHomeActive = settingsWereOpen || !LauncherActiveAppTracker.hasActiveApp()
-
-    val targetToLaunch = if (isHomeActive) {
-        history.last()
+    val isHomeActive = settingsWereOpen || if (oneAppPerDisplay) {
+        !LauncherVirtualDisplayManager.hasVisibleDisplays()
     } else {
-        val currentActive = history.last()
-        history.lastOrNull { !LauncherHistoryTracker.isSameTarget(it, currentActive) }
-            ?: if (history.size >= 2) history[history.size - 2] else history.last()
+        !LauncherActiveAppTracker.hasActiveApp()
     }
 
-    Log.d(TAG, "performUndoLaunch isHomeActive=$isHomeActive targetToLaunch=$targetToLaunch historySize=${history.size} source=$source")
+    val currentTarget = if (oneAppPerDisplay) {
+        LauncherVirtualDisplayManager.visibleTarget()
+    } else {
+        availableHistory.lastOrNull()
+    }
+    val targetToLaunch = selectPreviousLaunchTarget(
+        history = availableHistory,
+        currentTarget = currentTarget,
+        isHomeActive = isHomeActive,
+    ) ?: return
+
+    Log.d(TAG, "performUndoLaunch isHomeActive=$isHomeActive targetToLaunch=$targetToLaunch historySize=${availableHistory.size} source=$source")
     LauncherNavLogger.logNavAction(
         action = "PREVIOUS_APP",
         source = source,
         stateBefore = stateBefore,
-        decision = "isHomeActive=$isHomeActive, closedOverlays=[${closedList.joinToString()}], selected targetToLaunch=$targetToLaunch from history(size=${history.size})",
+        decision = "isHomeActive=$isHomeActive, closedOverlays=[${closedList.joinToString()}], selected targetToLaunch=$targetToLaunch from history(size=${availableHistory.size})",
         result = "Launching target",
     )
     runCatching {
