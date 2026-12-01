@@ -179,7 +179,7 @@ class LauncherVirtualDisplayPolicyTest {
 
     @Test
     fun dclwmProtocolAndWindowTask_supportVirtualDisplayIds() {
-        assertEquals(8, Protocol.VERSION)
+        assertEquals(9, Protocol.VERSION)
         assertEquals(8, Protocol.VD_TX_RELEASE_SLOT)
 
         val defaultTask = WindowTask(
@@ -193,5 +193,6 @@ class LauncherVirtualDisplayPolicyTest {
             0, 0, 1400, 900, 0, 0, 1400, 900, true, 7,
         )
         assertEquals(7, vdTask.displayId)
+        assertTrue(vdTask.format().contains("display=7"))
     }
 }

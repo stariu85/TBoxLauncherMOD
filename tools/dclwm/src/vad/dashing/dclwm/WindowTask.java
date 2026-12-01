@@ -91,6 +91,7 @@ public final class WindowTask {
                 + " activity=" + activity
                 + " mode=" + mode
                 + " bounds=" + left + "," + top + "," + right + "," + bottom
-                + " visible=" + (visible ? 1 : 0);
+                + " visible=" + (visible ? 1 : 0)
+                + " display=" + displayId;
     }
 }

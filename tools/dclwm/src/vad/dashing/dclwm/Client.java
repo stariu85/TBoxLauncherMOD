@@ -316,6 +316,10 @@ public final class Client {
         String mode = field(line, "mode");
         String bounds = field(line, "bounds");
         int visible = fieldInt(line, "visible");
+        int display = fieldInt(line, "display");
+        if (display < 0) {
+            display = 0;
+        }
         if (pkg == null || activity == null || mode == null || bounds == null) {
             return null;
         }
@@ -337,7 +341,8 @@ public final class Client {
                 0,
                 0,
                 0,
-                visible == 1);
+                visible == 1,
+                display);
     }
 
     private static String field(String line, String key) {

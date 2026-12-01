@@ -193,8 +193,7 @@ private class VirtualDisplaySurfaceView(
 
     init {
         holder.setFormat(PixelFormat.OPAQUE)
-        setZOrderOnTop(false)
-        setZOrderMediaOverlay(false)
+        setZOrderOnTop(true)
         isFocusable = true
         isFocusableInTouchMode = true
         holder.addCallback(this)

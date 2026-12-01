@@ -55,6 +55,7 @@ public final class SessionTest {
         }
         WindowTask app = tasks.get(0);
         WindowTask home = tasks.get(1);
+        WindowTask vd = StackListParser.parse(taskOnDisplay(407, 10, 7, "com.example.vd")).get(0);
         return app.id == 406
                 && app.stackId == 4
                 && "vad.dashing.tbox".equals(app.packageName)
@@ -63,7 +64,9 @@ public final class SessionTest {
                 && app.visible
                 && home.id == 402
                 && "fullscreen".equals(home.mode)
-                && Protocol.LAUNCHER_PACKAGE.equals(home.packageName);
+                && Protocol.LAUNCHER_PACKAGE.equals(home.packageName)
+                && vd.displayId == 7
+                && vd.format().contains("display=7");
     }
 
     private static boolean uid() {

@@ -89,7 +89,7 @@ internal fun resolveVirtualDisplayStateAfterAvm(
  *
  * In the default mode PRIMARY hosts single apps and the left split pane, while SECONDARY hosts
  * the right split pane. The one-app-per-display mode allocates any of the 10 slots to a package
- * and releases that slot when its display has no tasks left.
+ * and releases that slot when the package has no tasks left on any display.
  *
  * Pressing Home hides all displays via {@code virtualDisplay.setSurface(null)} without destroying
  * them, keeping their tasks alive while returning focus to the launcher.
@@ -978,9 +978,13 @@ internal object LauncherVirtualDisplayManager {
                 ) {
                     return@forEach
                 }
-                val hasTask = tasks.any { it.displayId == holder.displayId }
-                if (hasTask) {
+                val packageTasks = tasks.filter { it.packageName == holder.currentPackage }
+                if (packageTasks.any { it.displayId == holder.displayId }) {
                     holder.taskObserved = true
+                    holder.missingTaskPolls = 0
+                    return@forEach
+                }
+                if (packageTasks.isNotEmpty()) {
                     holder.missingTaskPolls = 0
                     return@forEach
                 }
@@ -996,7 +1000,7 @@ internal object LauncherVirtualDisplayManager {
             }
         }
         slotsToRelease.forEach { slot ->
-            releaseSlot(slot, reason = "no_tasks_on_display")
+            releaseSlot(slot, reason = "no_tasks_for_package")
         }
     }
 
