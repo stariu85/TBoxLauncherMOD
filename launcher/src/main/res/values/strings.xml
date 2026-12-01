@@ -227,6 +227,7 @@
     <string name="launcher_split_right">Справа</string>
     <string name="launcher_split_pick_left">Приложение слева</string>
     <string name="launcher_split_pick_right">Приложение справа</string>
+    <string name="launcher_vd_split_picker_title">Открыть рядом</string>
     <string name="launcher_split_launch">Запустить</string>
     <string name="launcher_split_freeform_required">Включите freeform: adb shell settings put global enable_freeform_support 1</string>
     <string name="launcher_split_bounds_unavailable">Не удалось определить область экрана</string>

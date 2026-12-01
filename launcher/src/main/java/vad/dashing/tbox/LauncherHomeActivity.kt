@@ -407,6 +407,7 @@ class LauncherHomeActivity : ComponentActivity() {
         PassengerSeatOverlayWindow.hide()
         LauncherOverlayBar.hide()
         LauncherEdgeGestureOverlay.hide()
+        vad.dashing.tbox.ui.launcher.LauncherVirtualDisplaySplitHandleOverlay.hide()
         LauncherVirtualDisplayManager.releaseAll()
         runCatching { vad.dashing.tbox.camd.CamdCameraRepository.closeAllIfOpen(this) }
         runCatching { minimizeForeignFreeformTasks(this) }

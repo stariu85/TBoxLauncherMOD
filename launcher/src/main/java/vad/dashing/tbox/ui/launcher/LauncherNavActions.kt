@@ -331,6 +331,12 @@ internal fun goLauncherBack(
         }
     }
 
+    if (LauncherVirtualDisplayManager.isInteractiveSplitPickerVisible()) {
+        LauncherVirtualDisplayManager.cancelInteractiveSplit()
+        LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Cancelled interactive split picker")
+        return
+    }
+
     if (LauncherVirtualDisplayManager.hasVisibleDisplays() &&
         LauncherVirtualDisplayManager.sendBackToActiveDisplay()
     ) {

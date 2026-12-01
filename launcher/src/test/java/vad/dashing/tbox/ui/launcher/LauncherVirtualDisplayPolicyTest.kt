@@ -208,6 +208,34 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
+    fun interactiveSplitRatio_clampsPreviewAndRequiresEnoughSpaceForPicker() {
+        assertEquals(0.95f, normalizeInteractiveSplitRatio(1.1f), 0.0001f)
+        assertEquals(0.35f, normalizeInteractiveSplitRatio(0.1f), 0.0001f)
+        assertEquals(0.6f, normalizeInteractiveSplitRatio(0.6f), 0.0001f)
+        assertFalse(shouldCommitInteractiveSplit(0.8f))
+        assertTrue(shouldCommitInteractiveSplit(0.75f))
+        assertTrue(shouldCommitInteractiveSplit(0.6f))
+    }
+
+    @Test
+    fun virtualDisplayPickerPackages_sortByFrequencyThenRecency() {
+        val sorted = sortVirtualDisplayPickerPackages(
+            packages = listOf("com.example.a", "com.example.b", "com.example.c", "com.example.d"),
+            launchCounts = mapOf(
+                "com.example.a" to 2,
+                "com.example.b" to 5,
+                "com.example.c" to 5,
+            ),
+            recentPackages = listOf("com.example.c", "com.example.a", "com.example.b"),
+        )
+
+        assertEquals(
+            listOf("com.example.c", "com.example.b", "com.example.a", "com.example.d"),
+            sorted,
+        )
+    }
+
+    @Test
     fun releaseVisibleSplitSlot_keepsSurvivorAndLastReleaseHidesState() {
         val split = VirtualDisplayUiState(
             mode = VirtualDisplayLayoutMode.SPLIT,

@@ -64,6 +64,8 @@ internal data class VirtualDisplayUiState(
     val secondaryPackage: String? = null,
     val primarySlot: VirtualDisplaySlot = VirtualDisplaySlot.PRIMARY,
     val secondarySlot: VirtualDisplaySlot = VirtualDisplaySlot.SECONDARY,
+    val splitPickerVisible: Boolean = false,
+    val splitPickerOnLeft: Boolean = false,
     val revision: Long = 0L,
 ) {
     val isPrimaryVisible: Boolean
@@ -168,12 +170,84 @@ internal object LauncherVirtualDisplayManager {
     @Volatile
     private var stateBeforeAvm: VirtualDisplayUiState? = null
 
+    @Volatile
+    private var interactiveSplitOriginalState: VirtualDisplayUiState? = null
+
+    @Volatile
+    private var interactiveSplitPickerOnLeft: Boolean = false
+
     private val _uiState = MutableStateFlow(VirtualDisplayUiState())
     val uiState: StateFlow<VirtualDisplayUiState> = _uiState.asStateFlow()
 
     fun hasVisibleDisplays(): Boolean = _uiState.value.hasAnyVisible
 
     fun isSplitVisible(): Boolean = _uiState.value.mode == VirtualDisplayLayoutMode.SPLIT
+
+    fun isInteractiveSplitPickerVisible(): Boolean = _uiState.value.splitPickerVisible
+
+    fun beginInteractiveSplit(context: Context, pickerOnLeft: Boolean): Boolean {
+        val current = _uiState.value
+        if (!current.hasAnyVisible || current.mode == VirtualDisplayLayoutMode.SPLIT ||
+            current.primaryPackage.isNullOrBlank()
+        ) {
+            return false
+        }
+        appContext = context.applicationContext
+        interactiveSplitOriginalState = current
+        interactiveSplitPickerOnLeft = pickerOnLeft
+        return true
+    }
+
+    fun updateInteractiveSplitRatio(ratio: Float) {
+        val original = interactiveSplitOriginalState ?: return
+        _uiState.value = original.copy(
+            mode = VirtualDisplayLayoutMode.SPLIT,
+            splitLeftRatio = normalizeInteractiveSplitRatio(ratio),
+            secondaryPackage = null,
+            splitPickerVisible = true,
+            splitPickerOnLeft = interactiveSplitPickerOnLeft,
+            revision = seqGen.incrementAndGet(),
+        )
+    }
+
+    fun finishInteractiveSplit(commit: Boolean) {
+        if (!commit || !_uiState.value.splitPickerVisible) {
+            cancelInteractiveSplit()
+            return
+        }
+        appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+        DclLogRecorder.log("VD", "interactiveSplit picker shown ratio=${_uiState.value.splitLeftRatio}")
+    }
+
+    fun cancelInteractiveSplit() {
+        val original = interactiveSplitOriginalState
+        interactiveSplitOriginalState = null
+        if (original != null) {
+            _uiState.value = original.copy(revision = seqGen.incrementAndGet())
+        } else if (_uiState.value.splitPickerVisible) {
+            _uiState.value = _uiState.value.copy(
+                mode = VirtualDisplayLayoutMode.EMBEDDED,
+                secondaryPackage = null,
+                splitPickerVisible = false,
+                splitPickerOnLeft = false,
+                revision = seqGen.incrementAndGet(),
+            )
+        }
+        appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+    }
+
+    fun updateVisibleSplitRatio(ratio: Float) {
+        val current = _uiState.value
+        if (current.mode != VirtualDisplayLayoutMode.SPLIT || current.splitPickerVisible ||
+            current.secondaryPackage.isNullOrBlank()
+        ) {
+            return
+        }
+        _uiState.value = current.copy(
+            splitLeftRatio = ratio.coerceIn(0.2f, 0.8f),
+            revision = seqGen.incrementAndGet(),
+        )
+    }
 
     fun activePrimaryPackage(): String? =
         if (_uiState.value.isPrimaryVisible) _uiState.value.primaryPackage else null
@@ -357,9 +431,12 @@ internal object LauncherVirtualDisplayManager {
             launchMode = if (fullWidth) LauncherAppLaunchMode.FULL_WIDTH else LauncherAppLaunchMode.EMBEDDED,
         )
 
+        interactiveSplitOriginalState = null
         val prev = _uiState.value
         _uiState.value = prev.copy(
             mode = targetMode,
+            splitPickerVisible = false,
+            splitPickerOnLeft = false,
             primaryPackage = packageName,
             secondaryPackage = null,
             primarySlot = targetSlot,
@@ -471,6 +548,7 @@ internal object LauncherVirtualDisplayManager {
         packagesOnVirtualDisplays += rightPackage
         LauncherWindowState.hiddenForExternalApp = false
         LastAppTracker.recordLaunch(appCtx, leftPackage)
+        LastAppTracker.recordLaunch(appCtx, rightPackage)
         LauncherActiveAppTracker.onAppLaunched(
             packageName = leftPackage,
             topActivityClass = leftComponent?.substringAfter('/', ""),
@@ -478,6 +556,7 @@ internal object LauncherVirtualDisplayManager {
             launchMode = LauncherAppLaunchMode.EMBEDDED,
         )
 
+        interactiveSplitOriginalState = null
         _uiState.value = VirtualDisplayUiState(
             mode = VirtualDisplayLayoutMode.SPLIT,
             splitLeftRatio = ratio,
@@ -510,6 +589,7 @@ internal object LauncherVirtualDisplayManager {
      * Hide all virtual displays via {@code virtualDisplay.setSurface(null)} without destroying them.
      */
     fun hideAll(source: String = "home") {
+        interactiveSplitOriginalState = null
         val hadVisible = _uiState.value.hasAnyVisible
         val surfacesToRelease = mutableListOf<Surface>()
         synchronized(lock) {
@@ -526,6 +606,8 @@ internal object LauncherVirtualDisplayManager {
         if (hadVisible || _uiState.value.mode != VirtualDisplayLayoutMode.HIDDEN) {
             _uiState.value = _uiState.value.copy(
                 mode = VirtualDisplayLayoutMode.HIDDEN,
+                splitPickerVisible = false,
+                splitPickerOnLeft = false,
                 revision = seqGen.incrementAndGet(),
             )
             appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
@@ -635,6 +717,7 @@ internal object LauncherVirtualDisplayManager {
         reason: String,
         expectedPackage: String? = null,
     ) {
+        interactiveSplitOriginalState = null
         var surfaceToRelease: Surface? = null
         var releasedPackage: String? = null
         val oldState = _uiState.value
@@ -714,6 +797,7 @@ internal object LauncherVirtualDisplayManager {
      */
     fun releaseAll() {
         stateBeforeAvm = null
+        interactiveSplitOriginalState = null
         val surfacesToRelease = mutableListOf<Surface>()
         synchronized(lock) {
             slots.values.forEach { holder ->
@@ -847,6 +931,7 @@ internal object LauncherVirtualDisplayManager {
                 "VD",
                 "attachSurface slot=$slot displayId=$displayId ${width}x${height}@$densityDpi pending=${pending?.packageName}",
             )
+            mainHandler.post { LauncherVirtualDisplaySplitHandleOverlay.bringToFront() }
 
             val toLaunch = pending
             if (displayId > 0 && toLaunch != null) {
@@ -1445,6 +1530,10 @@ internal object LauncherVirtualDisplayManager {
 
     private fun normalizeDimension(px: Int): Int = normalizeVirtualDisplayDimension(px)
 }
+
+internal fun normalizeInteractiveSplitRatio(ratio: Float): Float = ratio.coerceIn(0.35f, 0.95f)
+
+internal fun shouldCommitInteractiveSplit(ratio: Float): Boolean = ratio <= 0.75f
 
 internal fun selectVirtualDisplaySlotForPackage(
     assignments: Map<VirtualDisplaySlot, String?>,

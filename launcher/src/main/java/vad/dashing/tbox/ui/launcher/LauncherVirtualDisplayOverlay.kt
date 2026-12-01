@@ -3,29 +3,61 @@ package vad.dashing.tbox.ui.launcher
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import vad.dashing.tbox.LastAppTracker
+import vad.dashing.tbox.R
+import vad.dashing.tbox.ui.LaunchableAppEntry
+import vad.dashing.tbox.ui.rememberLaunchableAppEntries
+import kotlin.math.roundToInt
 
 /**
  * Renders active experimental Virtual Display surfaces inside the content row
@@ -42,22 +74,67 @@ internal fun LauncherVirtualDisplayOverlay(
     sidebarWidth: Dp,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
     val state by LauncherVirtualDisplayManager.uiState.collectAsStateWithLifecycle()
-    if (!state.hasAnyVisible) return
-
+    var hostBounds by remember { mutableStateOf<Rect?>(null) }
     val startPadding = when {
         state.mode == VirtualDisplayLayoutMode.FULL_WIDTH -> 0.dp
         adasPanelVisible -> sidebarWidth
         else -> 0.dp
     }
+    val startPaddingPx = with(density) { startPadding.toPx() }.roundToInt()
+    val displayBounds = hostBounds?.let {
+        Rect((it.left + startPaddingPx).coerceAtMost(it.right), it.top, it.right, it.bottom)
+    }
+    SideEffect {
+        LauncherVirtualDisplaySplitHandleOverlay.update(context, state, displayBounds)
+    }
+    DisposableEffect(Unit) {
+        onDispose { LauncherVirtualDisplaySplitHandleOverlay.hide() }
+    }
+    if (!state.hasAnyVisible) return
 
     val isSplit = state.mode == VirtualDisplayLayoutMode.SPLIT
-    val leftWeight = if (isSplit) state.splitLeftRatio.coerceIn(0.2f, 0.8f) else 1f
-    val rightWeight = (1f - leftWeight).coerceAtLeast(0.2f)
+    val maxExistingWeight = if (state.splitPickerVisible) 0.95f else 0.8f
+    val existingWeight = if (isSplit) state.splitLeftRatio.coerceIn(0.2f, maxExistingWeight) else 1f
+    val otherWeight = (1f - existingWeight).coerceAtLeast(0.05f)
+    val pickerOnLeft = state.splitPickerVisible && state.splitPickerOnLeft
+    val onPickerAppSelected: (LaunchableAppEntry) -> Unit = { app ->
+        val currentPackage = state.primaryPackage
+        if (currentPackage != null) {
+            val currentApp = LaunchableAppEntry(currentPackage, currentPackage, null, null)
+            if (pickerOnLeft) {
+                launchSplitApps(
+                    context = context,
+                    left = app,
+                    right = currentApp,
+                    leftRatio = 1f - state.splitLeftRatio,
+                )
+            } else {
+                launchSplitApps(
+                    context = context,
+                    left = currentApp,
+                    right = app,
+                    leftRatio = state.splitLeftRatio,
+                )
+            }
+        }
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coordinates ->
+                val bounds = coordinates.boundsInWindow()
+                val next = Rect(
+                    bounds.left.toInt(),
+                    bounds.top.toInt(),
+                    bounds.right.toInt(),
+                    bounds.bottom.toInt(),
+                )
+                if (hostBounds != next) hostBounds = next
+            }
             .padding(start = startPadding),
     ) {
         Row(
@@ -65,23 +142,132 @@ internal fun LauncherVirtualDisplayOverlay(
                 .fillMaxSize()
                 .background(Color.Black),
         ) {
+            if (pickerOnLeft) {
+                VirtualDisplaySplitPicker(
+                    currentPackage = state.primaryPackage.orEmpty(),
+                    modifier = Modifier
+                        .weight(otherWeight)
+                        .fillMaxHeight(),
+                    onAppSelected = onPickerAppSelected,
+                    onCancel = LauncherVirtualDisplayManager::cancelInteractiveSplit,
+                )
+            }
             key(state.primarySlot) {
                 VirtualDisplaySurfaceHost(
                     slot = state.primarySlot,
                     packageName = state.primaryPackage,
                     modifier = Modifier
-                        .weight(leftWeight)
+                        .weight(existingWeight)
                         .fillMaxHeight(),
                 )
             }
             if (isSplit) {
-                key(state.secondarySlot) {
-                    VirtualDisplaySurfaceHost(
-                        slot = state.secondarySlot,
-                        packageName = state.secondaryPackage,
-                        modifier = Modifier
-                            .weight(rightWeight)
-                            .fillMaxHeight(),
+                if (state.splitPickerVisible) {
+                    if (!pickerOnLeft) {
+                        VirtualDisplaySplitPicker(
+                            currentPackage = state.primaryPackage.orEmpty(),
+                            modifier = Modifier
+                                .weight(otherWeight)
+                                .fillMaxHeight(),
+                            onAppSelected = onPickerAppSelected,
+                            onCancel = LauncherVirtualDisplayManager::cancelInteractiveSplit,
+                        )
+                    }
+                } else {
+                    key(state.secondarySlot) {
+                        VirtualDisplaySurfaceHost(
+                            slot = state.secondarySlot,
+                            packageName = state.secondaryPackage,
+                            modifier = Modifier
+                                .weight(otherWeight)
+                                .fillMaxHeight(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VirtualDisplaySplitPicker(
+    currentPackage: String,
+    onAppSelected: (LaunchableAppEntry) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val apps = rememberLaunchableAppEntries()
+    val homePackages = LauncherHomeStore.loadItems(context)
+        .filterIsInstance<LauncherHomeItem.App>()
+        .mapTo(mutableSetOf()) { it.packageName }
+    val appsByPackage = apps.filter {
+        it.packageName in homePackages && it.packageName != currentPackage &&
+            it.packageName != context.packageName
+    }.distinctBy { it.packageName }.associateBy { it.packageName }
+    val recentPackages = LauncherHistoryTracker.getHistory(context)
+        .mapNotNull { (it as? LaunchedTarget.SingleApp)?.packageName }
+        .asReversed()
+    val candidates = sortVirtualDisplayPickerPackages(
+        packages = appsByPackage.keys.toList(),
+        launchCounts = LastAppTracker.launchCounts(context),
+        recentPackages = recentPackages,
+    ).mapNotNull(appsByPackage::get)
+    Column(
+        modifier = modifier
+            .background(LauncherColors.SurfaceDark)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.launcher_vd_split_picker_title),
+                color = LauncherColors.TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            TextButton(onClick = onCancel) {
+                Text(
+                    text = stringResource(R.string.action_close),
+                    color = LauncherColors.AccentCyan,
+                )
+            }
+        }
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            items(candidates, key = { it.packageName }) { app ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(LauncherColors.CardDark)
+                        .clickable { onAppSelected(app) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (app.icon != null) {
+                        Image(
+                            bitmap = app.icon,
+                            contentDescription = app.label,
+                            modifier = Modifier.size(36.dp),
+                            contentScale = ContentScale.Fit,
+                        )
+                    }
+                    Text(
+                        text = app.label,
+                        color = LauncherColors.TextPrimary,
+                        fontSize = 14.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -124,7 +310,7 @@ private fun VirtualDisplaySurfaceHost(
         if (useSurfaceView) {
             AndroidView(
                 factory = { ctx -> VirtualDisplaySurfaceView(ctx, slot, densityDpi) },
-                modifier = modifier,
+                modifier = modifier.surfaceViewBottomOverlap1Px(),
                 update = { view -> view.updateDensityDpi(densityDpi) },
             )
         } else {
@@ -136,6 +322,28 @@ private fun VirtualDisplaySurfaceHost(
         }
     }
 }
+
+private fun Modifier.surfaceViewBottomOverlap1Px(): Modifier = layout { measurable, constraints ->
+    val surfaceHeight = constraints.maxHeight + 1
+    val placeable = measurable.measure(
+        constraints.copy(minHeight = surfaceHeight, maxHeight = surfaceHeight),
+    )
+    layout(placeable.width, constraints.maxHeight) {
+        placeable.place(0, 0)
+    }
+}
+
+internal fun sortVirtualDisplayPickerPackages(
+    packages: List<String>,
+    launchCounts: Map<String, Int>,
+    recentPackages: List<String>,
+): List<String> = packages.distinct().sortedWith(
+    compareByDescending<String> { launchCounts[it] ?: 0 }
+        .thenBy { packageName ->
+            recentPackages.indexOf(packageName).let { if (it >= 0) it else Int.MAX_VALUE }
+        }
+        .thenBy { it },
+)
 
 @SuppressLint("ViewConstructor")
 private class VirtualDisplayTextureView(
@@ -216,6 +424,13 @@ private class VirtualDisplaySurfaceView(
         holder.addCallback(this)
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w != oldw || h != oldh) {
+            updateSurface(holder, w, h)
+        }
+    }
+
     override fun surfaceCreated(holder: SurfaceHolder) {
         updateSurface(holder, width, height)
     }
@@ -253,6 +468,9 @@ private class VirtualDisplaySurfaceView(
         bufferWidth = w
         bufferHeight = h
         boundSurface = surface
+        if (sizeChanged) {
+            holder.setFixedSize(w, h)
+        }
         when {
             surfaceChanged -> LauncherVirtualDisplayManager.attachSurface(context, slot, surface, w, h)
             sizeChanged -> LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)

@@ -1459,6 +1459,7 @@
     <string name="launcher_split_edit_preset">Split Preset</string>
     <string name="launcher_split_freeform_required">Enable freeform support: adb shell settings put global enable_freeform_support 1</string>
     <string name="launcher_split_hint">Two apps side-by-side in freeform mode above the bottom bar.</string>
+    <string name="launcher_vd_split_picker_title">Open alongside</string>
     <string name="launcher_split_launch">Launch</string>
     <string name="launcher_split_left">Left</string>
     <string name="launcher_split_left_failed">Left app failed to launch</string>
