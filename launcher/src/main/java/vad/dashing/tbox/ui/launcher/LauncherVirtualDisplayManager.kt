@@ -1,6 +1,7 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
@@ -35,6 +36,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "LauncherVirtualDisplay"
+private val VIRTUAL_DISPLAY_VIDEO_PACKAGE_FALLBACKS = setOf(
+    "com.vk.vkvideo",
+    "free.zona",
+)
 
 internal enum class VirtualDisplaySlot(val displayName: String) {
     PRIMARY("dcl_vd_primary"),
@@ -43,10 +48,6 @@ internal enum class VirtualDisplaySlot(val displayName: String) {
     APP_3("dcl_vd_app_3"),
     APP_4("dcl_vd_app_4"),
     APP_5("dcl_vd_app_5"),
-    APP_6("dcl_vd_app_6"),
-    APP_7("dcl_vd_app_7"),
-    APP_8("dcl_vd_app_8"),
-    APP_9("dcl_vd_app_9"),
 }
 
 internal enum class VirtualDisplayLayoutMode {
@@ -88,8 +89,9 @@ internal fun resolveVirtualDisplayStateAfterAvm(
  * Experimental Virtual Display host controller backed by root {@code dclwm} + uid=1000 {@code VdAgent}.
  *
  * In the default mode PRIMARY hosts single apps and the left split pane, while SECONDARY hosts
- * the right split pane. The one-app-per-display mode allocates any of the 10 slots to a package
- * and releases that slot when the package has no tasks left on any display.
+ * the right split pane. The one-app-per-display mode allocates any of the 6 slots to a package
+ * and releases that slot when the package has no tasks left on any display. A sixth distinct app
+ * evicts the oldest regular app after launch, preferring to keep navigators and video players alive.
  *
  * Pressing Home hides all displays via {@code virtualDisplay.setSurface(null)} without destroying
  * them, keeping their tasks alive while returning focus to the launcher.
@@ -100,6 +102,7 @@ internal object LauncherVirtualDisplayManager {
         val token: Long,
         val packageName: String,
         val componentName: String?,
+        val evictAfterLaunch: Boolean = false,
     )
 
     private data class SplitLaunchRequest(
@@ -122,6 +125,7 @@ internal object LauncherVirtualDisplayManager {
         var currentPackage: String? = null
         var pendingLaunch: PendingLaunch? = null
         var activeLaunchJob: Job? = null
+        var launchOrder: Long = 0L
         var launchFinishedAtMs: Long = 0L
         var taskObserved: Boolean = false
         var missingTaskPolls: Int = 0
@@ -280,7 +284,7 @@ internal object LauncherVirtualDisplayManager {
             VirtualDisplayLayoutMode.EMBEDDED
         }
         val token = seqGen.incrementAndGet()
-        val launch = PendingLaunch(token, packageName, componentName)
+        var launch = PendingLaunch(token, packageName, componentName)
 
         var targetSlot = VirtualDisplaySlot.PRIMARY
         var allocationFailed = false
@@ -310,11 +314,17 @@ internal object LauncherVirtualDisplayManager {
                 holder.activeLaunchJob?.cancel()
                 holder.activeLaunchJob = null
                 if (holder.currentPackage != packageName) {
+                    holder.launchOrder = token
                     holder.launchFinishedAtMs = 0L
                     holder.taskObserved = false
                     holder.missingTaskPolls = 0
                 }
                 holder.currentPackage = packageName
+                if (oneAppPerDisplay && holder.launchOrder == token &&
+                    slots.values.count { it.currentPackage != null } == VirtualDisplaySlot.values().size
+                ) {
+                    launch = launch.copy(evictAfterLaunch = true)
+                }
                 holder.pendingLaunch = launch
                 lastTouchedSlot = targetSlot
                 if (holder.currentSurface != null && holder.attachedToAgent && holder.displayId > 0) {
@@ -620,13 +630,18 @@ internal object LauncherVirtualDisplayManager {
         }
     }
 
-    fun releaseSlot(slot: VirtualDisplaySlot, reason: String) {
+    fun releaseSlot(
+        slot: VirtualDisplaySlot,
+        reason: String,
+        expectedPackage: String? = null,
+    ) {
         var surfaceToRelease: Surface? = null
         var releasedPackage: String? = null
         val oldState = _uiState.value
         val newState: VirtualDisplayUiState
         synchronized(lock) {
             val holder = slots.getValue(slot)
+            if (expectedPackage != null && holder.currentPackage != expectedPackage) return
             releasedPackage = holder.currentPackage
             if (releasedPackage == null && holder.displayId <= 0 && holder.currentSurface == null) return
             holder.pendingLaunch = null
@@ -641,6 +656,7 @@ internal object LauncherVirtualDisplayManager {
             holder.height = 0
             holder.densityDpi = 0
             holder.currentPackage = null
+            holder.launchOrder = 0L
             holder.launchFinishedAtMs = 0L
             holder.taskObserved = false
             holder.missingTaskPolls = 0
@@ -713,6 +729,7 @@ internal object LauncherVirtualDisplayManager {
                 holder.height = 0
                 holder.densityDpi = 0
                 holder.currentPackage = null
+                holder.launchOrder = 0L
                 holder.launchFinishedAtMs = 0L
                 holder.taskObserved = false
                 holder.missingTaskPolls = 0
@@ -745,7 +762,7 @@ internal object LauncherVirtualDisplayManager {
         appContext = appCtx
         val width = normalizeDimension(rawWidth)
         val height = normalizeDimension(rawHeight)
-        val densityDpi = LauncherAppConfigStore.experimentalVirtualDisplayDpi(appCtx)
+        val densityDpi = densityDpiForSlot(appCtx, slot)
 
         val prevSurface: Surface?
         val mySeq: Long
@@ -854,7 +871,7 @@ internal object LauncherVirtualDisplayManager {
         val appCtx = context.applicationContext
         val width = normalizeDimension(rawWidth)
         val height = normalizeDimension(rawHeight)
-        val densityDpi = LauncherAppConfigStore.experimentalVirtualDisplayDpi(appCtx)
+        val densityDpi = densityDpiForSlot(appCtx, slot)
         val mySeq: Long
         synchronized(lock) {
             val holder = slots.getValue(slot)
@@ -1172,9 +1189,11 @@ internal object LauncherVirtualDisplayManager {
                 }
             }.getOrDefault(false)
 
+            var launchIsCurrent = false
             synchronized(lock) {
                 val holder = slots.getValue(slot)
                 if (holder.pendingLaunch?.token == launch.token) {
+                    launchIsCurrent = true
                     holder.pendingLaunch = null
                     holder.launchFinishedAtMs = SystemClock.elapsedRealtime()
                     holder.missingTaskPolls = 0
@@ -1183,6 +1202,9 @@ internal object LauncherVirtualDisplayManager {
             if (ok) {
                 Log.w(TAG, "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName}")
                 DclLogRecorder.log("VD", "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName}")
+                if (launchIsCurrent && launch.evictAfterLaunch) {
+                    evictOldestAppAfterLaunch(appCtx, launchedSlot = slot)
+                }
             }
         }
         synchronized(lock) {
@@ -1190,6 +1212,56 @@ internal object LauncherVirtualDisplayManager {
             holder.activeLaunchJob?.cancel()
             holder.activeLaunchJob = job
         }
+    }
+
+    private fun evictOldestAppAfterLaunch(appCtx: Context, launchedSlot: VirtualDisplaySlot) {
+        val assignments: Map<VirtualDisplaySlot, String?>
+        val launchOrders: Map<VirtualDisplaySlot, Long>
+        synchronized(lock) {
+            assignments = slots.mapValues { it.value.currentPackage }
+            launchOrders = slots.mapValues { it.value.launchOrder }
+        }
+        val protectedPackages = assignments.values.filterNotNull()
+            .filterTo(mutableSetOf()) { isNavigationOrVideoPlayerPackage(appCtx, it) }
+        val slotToEvict = selectVirtualDisplaySlotForEviction(
+            assignments = assignments,
+            launchOrders = launchOrders,
+            launchedSlot = launchedSlot,
+            protectedPackages = protectedPackages,
+        ) ?: return
+        val packageToEvict = assignments[slotToEvict] ?: return
+        val isStillCurrent = synchronized(lock) {
+            val holder = slots.getValue(slotToEvict)
+            holder.currentPackage == packageToEvict && holder.launchOrder == launchOrders[slotToEvict]
+        }
+        if (!isStillCurrent) return
+
+        Log.w(
+            TAG,
+            "evictAfterLaunch newSlot=$launchedSlot evictSlot=$slotToEvict pkg=$packageToEvict " +
+                "protected=${packageToEvict in protectedPackages}",
+        )
+        DclLogRecorder.log(
+            "VD",
+            "evictAfterLaunch newSlot=$launchedSlot evictSlot=$slotToEvict pkg=$packageToEvict " +
+                "protected=${packageToEvict in protectedPackages}",
+        )
+        closeAppPackage(appCtx, packageToEvict)
+        releaseSlot(
+            slot = slotToEvict,
+            reason = "display_limit_eviction",
+            expectedPackage = packageToEvict,
+        )
+    }
+
+    private fun isNavigationOrVideoPlayerPackage(context: Context, packageName: String): Boolean {
+        if (packageName in VIRTUAL_DISPLAY_VIDEO_PACKAGE_FALLBACKS || isYandexNavigationPackage(packageName)) {
+            return true
+        }
+        val category = runCatching {
+            context.packageManager.getApplicationInfo(packageName, 0).category
+        }.getOrDefault(ApplicationInfo.CATEGORY_UNDEFINED)
+        return category == ApplicationInfo.CATEGORY_MAPS || category == ApplicationInfo.CATEGORY_VIDEO
     }
 
     private fun ensureDclwmReady(appCtx: Context) {
@@ -1362,6 +1434,15 @@ internal object LauncherVirtualDisplayManager {
         }
     }
 
+    private fun densityDpiForSlot(context: Context, slot: VirtualDisplaySlot): Int {
+        val packageName = synchronized(lock) { slots.getValue(slot).currentPackage }
+        return if (packageName.isNullOrBlank()) {
+            LauncherAppConfigStore.experimentalVirtualDisplayDpi(context)
+        } else {
+            LauncherAppConfigStore.experimentalVirtualDisplayDpi(context, packageName)
+        }
+    }
+
     private fun normalizeDimension(px: Int): Int = normalizeVirtualDisplayDimension(px)
 }
 
@@ -1376,6 +1457,31 @@ internal fun selectVirtualDisplaySlotForPackage(
     return assignments.entries.firstOrNull {
         it.key !in excludedSlots && it.value == null
     }?.key
+}
+
+internal fun selectVirtualDisplaySlotForEviction(
+    assignments: Map<VirtualDisplaySlot, String?>,
+    launchOrders: Map<VirtualDisplaySlot, Long>,
+    launchedSlot: VirtualDisplaySlot,
+    protectedPackages: Set<String>,
+): VirtualDisplaySlot? {
+    if (assignments[launchedSlot] == null ||
+        assignments.values.count { it != null } < VirtualDisplaySlot.values().size
+    ) {
+        return null
+    }
+    val candidates = assignments.entries.mapNotNull { entry ->
+        val packageName = entry.value
+        if (entry.key == launchedSlot || packageName == null) {
+            null
+        } else {
+            entry.key to packageName
+        }
+    }
+    val regularCandidates = candidates.filterNot { it.second in protectedPackages }
+    return (regularCandidates.ifEmpty { candidates })
+        .minByOrNull { launchOrders[it.first] ?: Long.MAX_VALUE }
+        ?.first
 }
 
 internal fun virtualDisplayStateAfterRelease(
@@ -1418,7 +1524,4 @@ internal fun virtualDisplayStateAfterRelease(
     return state.copy(revision = revision)
 }
 
-internal fun normalizeVirtualDisplayDimension(px: Int): Int {
-    val clamped = px.coerceAtLeast(200)
-    return clamped and 1.inv()
-}
+internal fun normalizeVirtualDisplayDimension(px: Int): Int = px.coerceAtLeast(200)

@@ -190,6 +190,11 @@ internal object LauncherActiveAppTracker {
         context?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
     }
 
+    fun onLauncherForegroundReturned(context: Context, reason: String) {
+        logWarn("onLauncherForegroundReturned reason=$reason activePkg=${activeAppPackage()}")
+        onHomePressed(context)
+    }
+
     /**
      * Clears stale fullscreen state when the user exits a fullscreen external app via Back,
      * an in-app exit action, or process termination (without pressing Home).
@@ -310,6 +315,21 @@ internal object LauncherActiveAppTracker {
         YandexNavWindowTracker.onAppClosed(wasPkg)
     }
 }
+
+internal fun shouldClearActiveAppOnLauncherForeground(
+    hasFocus: Boolean,
+    firstDrawComplete: Boolean,
+    topTaskPackage: String?,
+    ownPackage: String,
+    hasVisibleVirtualDisplays: Boolean,
+    overlayHoldActive: Boolean,
+    hasActiveApp: Boolean,
+): Boolean = hasFocus &&
+    firstDrawComplete &&
+    hasActiveApp &&
+    topTaskPackage == ownPackage &&
+    !hasVisibleVirtualDisplays &&
+    !overlayHoldActive
 
 internal fun shouldClearFullscreenOnHomeResume(
     isTrackedFullscreen: Boolean,

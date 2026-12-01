@@ -68,6 +68,7 @@ internal fun LauncherVirtualDisplayOverlay(
             key(state.primarySlot) {
                 VirtualDisplaySurfaceHost(
                     slot = state.primarySlot,
+                    packageName = state.primaryPackage,
                     modifier = Modifier
                         .weight(leftWeight)
                         .fillMaxHeight(),
@@ -77,6 +78,7 @@ internal fun LauncherVirtualDisplayOverlay(
                 key(state.secondarySlot) {
                     VirtualDisplaySurfaceHost(
                         slot = state.secondarySlot,
+                        packageName = state.secondaryPackage,
                         modifier = Modifier
                             .weight(rightWeight)
                             .fillMaxHeight(),
@@ -90,13 +92,28 @@ internal fun LauncherVirtualDisplayOverlay(
 @Composable
 private fun VirtualDisplaySurfaceHost(
     slot: VirtualDisplaySlot,
+    packageName: String?,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val dpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayDpiRevisionFlow
         .collectAsStateWithLifecycle()
-    val densityDpi = remember(context, dpiRevision) {
-        LauncherAppConfigStore.experimentalVirtualDisplayDpi(context)
+    val appDpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayAppDpiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val oneAppPerDisplayRevision by LauncherAppConfigStore.experimentalVirtualDisplayOneAppPerDisplayRevisionFlow
+        .collectAsStateWithLifecycle()
+    val densityDpi = remember(
+        context,
+        packageName,
+        dpiRevision,
+        appDpiRevision,
+        oneAppPerDisplayRevision,
+    ) {
+        if (packageName.isNullOrBlank()) {
+            LauncherAppConfigStore.experimentalVirtualDisplayDpi(context)
+        } else {
+            LauncherAppConfigStore.experimentalVirtualDisplayDpi(context, packageName)
+        }
     }
     val surfaceViewRevision by LauncherAppConfigStore.experimentalVirtualDisplaySurfaceViewRevisionFlow
         .collectAsStateWithLifecycle()

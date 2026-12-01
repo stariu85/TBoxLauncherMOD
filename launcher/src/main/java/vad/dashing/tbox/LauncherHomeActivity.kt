@@ -219,10 +219,11 @@ class LauncherHomeActivity : ComponentActivity() {
         vad.dashing.tbox.DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onResume")
         if (firstDrawComplete) {
             LauncherAccessibilityHelper.ensureNavBackServiceEnabled(this)
+            val topTaskPackage = getTopTaskPackage(this)
             if (vad.dashing.tbox.ui.launcher.shouldClearFullscreenOnHomeResume(
                     isTrackedFullscreen = vad.dashing.tbox.ui.launcher.LauncherActiveAppTracker.isFullscreen(),
                     hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
-                    topTaskPackage = getTopTaskPackage(this),
+                    topTaskPackage = topTaskPackage,
                     ownPackage = packageName,
                     overlayHoldActive = LauncherOverlayElevator.overlayHoldActive,
                 )
@@ -233,6 +234,11 @@ class LauncherHomeActivity : ComponentActivity() {
                 )
                 LauncherForegroundHandoff.restoreLauncherWindow()
             }
+            clearStaleActiveAppOnLauncherForeground(
+                reason = "home_on_resume",
+                hasFocus = LauncherHomeActivityHolder.isWindowFocused,
+                topTaskPackage = topTaskPackage,
+            )
             val foreign = findForeignAppTask(this)
             val inAppView = foreign != null &&
                 !LauncherRightPanelOverlayWindow.isShowing() &&
@@ -256,6 +262,30 @@ class LauncherHomeActivity : ComponentActivity() {
             DclUiStateNotifier.notifyUiStateChanged(this)
             vad.dashing.tbox.camd.CamdCameraRepository.refreshStatus(this, fetchPresets = true, forceLog = false)
         }
+    }
+
+    private fun clearStaleActiveAppOnLauncherForeground(
+        reason: String,
+        hasFocus: Boolean,
+        topTaskPackage: String?,
+    ) {
+        val tracker = vad.dashing.tbox.ui.launcher.LauncherActiveAppTracker
+        val activePkg = tracker.activeAppPackage()
+        val shouldClear = vad.dashing.tbox.ui.launcher.shouldClearActiveAppOnLauncherForeground(
+            hasFocus = hasFocus,
+            firstDrawComplete = firstDrawComplete,
+            topTaskPackage = topTaskPackage,
+            ownPackage = packageName,
+            hasVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays(),
+            overlayHoldActive = LauncherOverlayElevator.overlayHoldActive,
+            hasActiveApp = !activePkg.isNullOrBlank(),
+        )
+        if (!shouldClear) return
+        DclLogRecorder.log(
+            "UI_LIFECYCLE",
+            "Launcher foreground return reason=$reason activePkg=$activePkg topTaskPackage=$topTaskPackage",
+        )
+        tracker.onLauncherForegroundReturned(this, reason)
     }
 
     override fun onPause() {
@@ -305,6 +335,11 @@ class LauncherHomeActivity : ComponentActivity() {
                 )
                 LauncherForegroundHandoff.restoreLauncherWindow()
             }
+            clearStaleActiveAppOnLauncherForeground(
+                reason = "home_window_focus",
+                hasFocus = true,
+                topTaskPackage = getTopTaskPackage(this),
+            )
             vad.dashing.tbox.ui.launcher.LauncherCarSurfaceRecovery.onHomeWindowFocused(
                 isAvmActive = vad.dashing.tbox.ui.launcher.LauncherAvmRepository.isAvmActive.value,
             )

@@ -273,6 +273,35 @@ class LauncherCar3DAndSurfaceRecoveryTest {
     }
 
     @Test
+    fun launcherForegroundReturnGuard_requiresActualDesktopAndActiveApp() {
+        val ownPkg = "ras.dashing.tbox.launcher"
+        fun evaluate(
+            hasFocus: Boolean = true,
+            firstDrawComplete: Boolean = true,
+            topTaskPackage: String? = ownPkg,
+            hasVisibleVirtualDisplays: Boolean = false,
+            overlayHoldActive: Boolean = false,
+            hasActiveApp: Boolean = true,
+        ): Boolean = shouldClearActiveAppOnLauncherForeground(
+            hasFocus = hasFocus,
+            firstDrawComplete = firstDrawComplete,
+            topTaskPackage = topTaskPackage,
+            ownPackage = ownPkg,
+            hasVisibleVirtualDisplays = hasVisibleVirtualDisplays,
+            overlayHoldActive = overlayHoldActive,
+            hasActiveApp = hasActiveApp,
+        )
+
+        assertTrue(evaluate())
+        assertFalse(evaluate(hasFocus = false))
+        assertFalse(evaluate(firstDrawComplete = false))
+        assertFalse(evaluate(topTaskPackage = "com.example.app"))
+        assertFalse(evaluate(hasVisibleVirtualDisplays = true))
+        assertFalse(evaluate(overlayHoldActive = true))
+        assertFalse(evaluate(hasActiveApp = false))
+    }
+
+    @Test
     fun fullscreenReturnGuards_matchOnlyRealHomeReturnAndRespectOverlayHold() {
         val ownPkg = "vad.dashing.tbox"
         val homeCls = "vad.dashing.tbox.LauncherHomeActivity"

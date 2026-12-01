@@ -45,13 +45,14 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
-    fun normalizeVirtualDisplayDimension_clampsMinimumAndAlignsEven() {
+    fun normalizeVirtualDisplayDimension_clampsMinimumAndPreservesOddSizes() {
         assertEquals(200, normalizeVirtualDisplayDimension(0))
         assertEquals(200, normalizeVirtualDisplayDimension(-50))
         assertEquals(200, normalizeVirtualDisplayDimension(199))
         assertEquals(200, normalizeVirtualDisplayDimension(200))
-        assertEquals(200, normalizeVirtualDisplayDimension(201))
-        assertEquals(1576, normalizeVirtualDisplayDimension(1577))
+        assertEquals(201, normalizeVirtualDisplayDimension(201))
+        assertEquals(1577, normalizeVirtualDisplayDimension(1577))
+        assertEquals(949, normalizeVirtualDisplayDimension(949))
         assertEquals(1920, normalizeVirtualDisplayDimension(1920))
     }
 
@@ -97,14 +98,30 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
-    fun experimentalVirtualDisplayDpi_supportsFourStepsAndDefaultsTo240() {
+    fun experimentalVirtualDisplayDpi_supportsGlobalAndPerAppValues() {
         assertEquals(listOf(120, 160, 200, 240), EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS)
-        assertEquals(240, DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI)
+        assertEquals(160, DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI)
         EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS.forEach { dpi ->
             assertEquals(dpi, normalizeExperimentalVirtualDisplayDpi(dpi))
         }
-        assertEquals(240, normalizeExperimentalVirtualDisplayDpi(100))
-        assertEquals(240, normalizeExperimentalVirtualDisplayDpi(320))
+        assertEquals(160, normalizeExperimentalVirtualDisplayDpi(100))
+        assertEquals(160, normalizeExperimentalVirtualDisplayDpi(320))
+        assertEquals(
+            160,
+            resolveExperimentalVirtualDisplayDpi(globalDpi = 240, perAppDpi = 160, usePerAppDpi = true),
+        )
+        assertEquals(
+            240,
+            resolveExperimentalVirtualDisplayDpi(globalDpi = 240, perAppDpi = 160, usePerAppDpi = false),
+        )
+        assertEquals(
+            200,
+            resolveExperimentalVirtualDisplayDpi(globalDpi = 200, perAppDpi = null, usePerAppDpi = true),
+        )
+        assertEquals(
+            200,
+            resolveExperimentalVirtualDisplayDpi(globalDpi = 200, perAppDpi = 100, usePerAppDpi = true),
+        )
     }
 
     @Test
@@ -129,6 +146,65 @@ class LauncherVirtualDisplayPolicyTest {
 
         val full = VirtualDisplaySlot.values().associateWith { "com.example.${it.ordinal}" }
         assertNull(selectVirtualDisplaySlotForPackage(full, "com.example.new"))
+    }
+
+    @Test
+    fun oneAppPerDisplay_limitIsSixAndEvictionPrefersOldestRegularApp() {
+        assertEquals(6, VirtualDisplaySlot.values().size)
+        val assignments = mapOf(
+            VirtualDisplaySlot.PRIMARY to "ru.yandex.yandexnavi",
+            VirtualDisplaySlot.SECONDARY to "com.example.first_regular",
+            VirtualDisplaySlot.APP_2 to "com.vk.vkvideo",
+            VirtualDisplaySlot.APP_3 to "com.example.second_regular",
+            VirtualDisplaySlot.APP_4 to "com.example.third_regular",
+            VirtualDisplaySlot.APP_5 to "com.example.new",
+        )
+        val launchOrders = VirtualDisplaySlot.values().associateWith { it.ordinal + 1L }
+        val protectedPackages = setOf("ru.yandex.yandexnavi", "com.vk.vkvideo")
+
+        assertEquals(
+            VirtualDisplaySlot.SECONDARY,
+            selectVirtualDisplaySlotForEviction(
+                assignments = assignments,
+                launchOrders = launchOrders,
+                launchedSlot = VirtualDisplaySlot.APP_5,
+                protectedPackages = protectedPackages,
+            ),
+        )
+
+        assertEquals(
+            VirtualDisplaySlot.APP_3,
+            selectVirtualDisplaySlotForEviction(
+                assignments = assignments + (VirtualDisplaySlot.SECONDARY to "com.example.next"),
+                launchOrders = launchOrders + (VirtualDisplaySlot.SECONDARY to 7L),
+                launchedSlot = VirtualDisplaySlot.SECONDARY,
+                protectedPackages = protectedPackages,
+            ),
+        )
+        assertNull(
+            selectVirtualDisplaySlotForEviction(
+                assignments = assignments + (VirtualDisplaySlot.APP_5 to null),
+                launchOrders = launchOrders,
+                launchedSlot = VirtualDisplaySlot.APP_4,
+                protectedPackages = protectedPackages,
+            ),
+        )
+    }
+
+    @Test
+    fun oneAppPerDisplay_evictsOldestProtectedAppWhenNoRegularCandidatesRemain() {
+        val assignments = VirtualDisplaySlot.values().associateWith { "com.example.protected_${it.ordinal}" }
+        val launchOrders = VirtualDisplaySlot.values().associateWith { 10L - it.ordinal }
+
+        assertEquals(
+            VirtualDisplaySlot.APP_4,
+            selectVirtualDisplaySlotForEviction(
+                assignments = assignments,
+                launchOrders = launchOrders,
+                launchedSlot = VirtualDisplaySlot.APP_5,
+                protectedPackages = assignments.values.toSet(),
+            ),
+        )
     }
 
     @Test

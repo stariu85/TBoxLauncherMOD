@@ -61,6 +61,7 @@ python tools/build_ota_launcher.py --channel release --changelog "…" --upload
 - HOME-активность, 3D-модель, ADAS/body/tire overlays
 - Bottom bar (климат / сиденья через mbCAN)
 - Freeform / embedded launch приложений
+- Виртуальные экраны «одно приложение — один экран»: максимум 6 экранов; после запуска шестого старейшее обычное приложение закрывается вместе с экраном, навигаторы и видеоплееры вытесняются последними; DPI приложения можно переопределить в настройках его ярлыка, иначе используется общий DPI
 - Настройки авто + скрытая симуляция
 - Media mini-player (через NotificationListener)
 - TBox UDP через `TboxLinkManager` (MDC сеть + CRT CAN → скорость/руль/давление для 3D)

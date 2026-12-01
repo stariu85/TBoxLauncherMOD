@@ -522,6 +522,72 @@ fun LauncherRightPanel(
                         }
                     }
 
+                    if (LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(context)) {
+                        val globalDpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayDpiRevisionFlow
+                            .collectAsStateWithLifecycle()
+                        val appDpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayAppDpiRevisionFlow
+                            .collectAsStateWithLifecycle()
+                        val dpiOptions = EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS
+                        val densityDpi = remember(
+                            context,
+                            settingsItem.packageName,
+                            globalDpiRevision,
+                            appDpiRevision,
+                        ) {
+                            LauncherAppConfigStore.experimentalVirtualDisplayDpi(
+                                context,
+                                settingsItem.packageName,
+                            )
+                        }
+                        var dpiPosition by remember(
+                            settingsItem.packageName,
+                            settingsIndex,
+                            globalDpiRevision,
+                            appDpiRevision,
+                        ) {
+                            mutableFloatStateOf(dpiOptions.indexOf(densityDpi).coerceAtLeast(0).toFloat())
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.launcher_icon_menu_virtual_display_dpi_title),
+                                color = LauncherColors.TextPrimary,
+                                fontSize = 14.sp,
+                            )
+                            Text(
+                                text = dpiOptions[dpiPosition.roundToInt()].toString(),
+                                color = LauncherColors.TextSecondary,
+                                fontSize = 14.sp,
+                            )
+                        }
+                        Slider(
+                            value = dpiPosition,
+                            onValueChange = { dpiPosition = it.roundToInt().toFloat() },
+                            onValueChangeFinished = {
+                                val index = dpiPosition.roundToInt().coerceIn(dpiOptions.indices)
+                                LauncherAppConfigStore.setExperimentalVirtualDisplayDpi(
+                                    context,
+                                    settingsItem.packageName,
+                                    dpiOptions[index],
+                                )
+                            },
+                            valueRange = 0f..dpiOptions.lastIndex.toFloat(),
+                            steps = dpiOptions.size - 2,
+                            colors = SliderDefaults.colors(
+                                thumbColor = LauncherColors.AccentCyan,
+                                activeTrackColor = LauncherColors.AccentCyan,
+                            ),
+                        )
+                        Text(
+                            text = stringResource(R.string.launcher_icon_menu_virtual_display_dpi_desc),
+                            color = LauncherColors.TextMuted,
+                            fontSize = 11.sp,
+                        )
+                    }
+
                     Text(
                         text = stringResource(R.string.launcher_icon_menu_change_app),
                         modifier = Modifier

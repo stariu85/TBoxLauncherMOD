@@ -42,11 +42,22 @@ private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE = "exp_virtual_display_m
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY = "exp_virtual_display_one_app_per_display"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW = "exp_virtual_display_surface_view"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = "exp_virtual_display_dpi"
-internal const val DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = 240
+private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX = "exp_virtual_display_app_dpi_"
+internal const val DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = 160
 internal val EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS = listOf(120, 160, 200, 240)
 
 internal fun normalizeExperimentalVirtualDisplayDpi(dpi: Int): Int =
     if (dpi in EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS) dpi else DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI
+
+internal fun resolveExperimentalVirtualDisplayDpi(
+    globalDpi: Int,
+    perAppDpi: Int?,
+    usePerAppDpi: Boolean,
+): Int = if (usePerAppDpi && perAppDpi != null && perAppDpi in EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS) {
+    perAppDpi
+} else {
+    normalizeExperimentalVirtualDisplayDpi(globalDpi)
+}
 private const val KEY_USE_NEW_SETTINGS_VIEW = "use_new_settings_view"
 private const val KEY_BOOT_LOG_ENABLED = "boot_log_enabled"
 private const val KEY_SEAT_MIRROR_LAUNCH_MODE = "seat_mirror_launch_mode"
@@ -649,6 +660,9 @@ internal object LauncherAppConfigStore {
     private val experimentalVirtualDisplayDpiRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplayDpiRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplayDpiRevision
+    private val experimentalVirtualDisplayAppDpiRevision = registeredRevisionFlow()
+    internal val experimentalVirtualDisplayAppDpiRevisionFlow: StateFlow<Int> =
+        experimentalVirtualDisplayAppDpiRevision
     private val useNewSettingsViewRevision = registeredRevisionFlow()
     internal val useNewSettingsViewRevisionFlow: StateFlow<Int> = useNewSettingsViewRevision
     private val bootLogRevision = registeredRevisionFlow()
@@ -1356,6 +1370,29 @@ internal object LauncherAppConfigStore {
         val value = normalizeExperimentalVirtualDisplayDpi(dpi)
         prefs(context).edit().putInt(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI, value).apply()
         experimentalVirtualDisplayDpiRevision.update { it + 1 }
+    }
+
+    fun experimentalVirtualDisplayDpi(context: Context, packageName: String): Int {
+        val perAppDpi = if (packageName.isBlank()) {
+            null
+        } else {
+            prefs(context).getInt(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX + packageName, -1)
+                .takeIf { it != -1 }
+        }
+        return resolveExperimentalVirtualDisplayDpi(
+            globalDpi = experimentalVirtualDisplayDpi(context),
+            perAppDpi = perAppDpi,
+            usePerAppDpi = experimentalVirtualDisplayOneAppPerDisplay(context),
+        )
+    }
+
+    fun setExperimentalVirtualDisplayDpi(context: Context, packageName: String, dpi: Int) {
+        if (packageName.isBlank()) return
+        val value = normalizeExperimentalVirtualDisplayDpi(dpi)
+        prefs(context).edit()
+            .putInt(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX + packageName, value)
+            .apply()
+        experimentalVirtualDisplayAppDpiRevision.update { it + 1 }
     }
 
     fun isAnyDclwmRequired(context: Context): Boolean =

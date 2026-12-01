@@ -265,7 +265,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("exp_never_hide_left_car_model", false)
         putIfMissing("exp_virtual_display_one_app_per_display", false)
         putIfMissing("exp_virtual_display_surface_view", false)
-        putIfMissing("exp_virtual_display_dpi", 240)
+        putIfMissing("exp_virtual_display_dpi", 160)
         putIfMissing("dock_icon_scale", 1.0f)
         putIfMissing("top_bar_cellular_network_type_visible", true)
         putIfMissing("top_bar_time_signal_border_enabled", true)
