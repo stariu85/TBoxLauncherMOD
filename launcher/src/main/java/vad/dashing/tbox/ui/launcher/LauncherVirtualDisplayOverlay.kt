@@ -288,6 +288,8 @@ private fun VirtualDisplaySurfaceHost(
         .collectAsStateWithLifecycle()
     val oneAppPerDisplayRevision by LauncherAppConfigStore.experimentalVirtualDisplayOneAppPerDisplayRevisionFlow
         .collectAsStateWithLifecycle()
+    val splitResizeInProgress by LauncherVirtualDisplayManager.visibleSplitResizeInProgressFlow
+        .collectAsStateWithLifecycle()
     val densityDpi = remember(
         context,
         packageName,
@@ -311,13 +313,19 @@ private fun VirtualDisplaySurfaceHost(
             AndroidView(
                 factory = { ctx -> VirtualDisplaySurfaceView(ctx, slot, densityDpi) },
                 modifier = modifier.surfaceViewBottomOverlap1Px(),
-                update = { view -> view.updateDensityDpi(densityDpi) },
+                update = { view ->
+                    view.updateDensityDpi(densityDpi)
+                    view.setResizeSuspended(splitResizeInProgress)
+                },
             )
         } else {
             AndroidView(
                 factory = { ctx -> VirtualDisplayTextureView(ctx, slot, densityDpi) },
                 modifier = modifier,
-                update = { view -> view.updateDensityDpi(densityDpi) },
+                update = { view ->
+                    view.updateDensityDpi(densityDpi)
+                    view.setResizeSuspended(splitResizeInProgress)
+                },
             )
         }
     }
@@ -353,6 +361,7 @@ private class VirtualDisplayTextureView(
 ) : TextureView(context), TextureView.SurfaceTextureListener {
 
     private var boundSurface: Surface? = null
+    private var resizeSuspended = false
 
     init {
         isOpaque = true
@@ -371,17 +380,28 @@ private class VirtualDisplayTextureView(
     }
 
     override fun onSurfaceTextureSizeChanged(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-        val w = normalizeVirtualDisplayDimension(width)
-        val h = normalizeVirtualDisplayDimension(height)
-        surfaceTexture.setDefaultBufferSize(w, h)
-        LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)
+        if (!resizeSuspended) resizeToViewSize()
     }
 
     fun updateDensityDpi(dpi: Int) {
         if (densityDpi == dpi) return
         densityDpi = dpi
+        if (!resizeSuspended) resizeToViewSize()
+    }
+
+    fun setResizeSuspended(suspended: Boolean) {
+        if (resizeSuspended == suspended) return
+        resizeSuspended = suspended
+        if (!suspended) resizeToViewSize()
+    }
+
+    private fun resizeToViewSize() {
+        val texture = surfaceTexture ?: return
         if (boundSurface == null || width <= 0 || height <= 0) return
-        LauncherVirtualDisplayManager.resizeSurface(context, slot, width, height)
+        val w = normalizeVirtualDisplayDimension(width)
+        val h = normalizeVirtualDisplayDimension(height)
+        texture.setDefaultBufferSize(w, h)
+        LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)
     }
 
     override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
@@ -415,6 +435,7 @@ private class VirtualDisplaySurfaceView(
     private var boundSurface: Surface? = null
     private var bufferWidth = 0
     private var bufferHeight = 0
+    private var resizeSuspended = false
 
     init {
         holder.setFormat(PixelFormat.OPAQUE)
@@ -426,7 +447,7 @@ private class VirtualDisplaySurfaceView(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w != oldw || h != oldh) {
+        if (!resizeSuspended && (w != oldw || h != oldh)) {
             updateSurface(holder, w, h)
         }
     }
@@ -436,7 +457,7 @@ private class VirtualDisplaySurfaceView(
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        updateSurface(holder, width, height)
+        if (!resizeSuspended) updateSurface(holder, width, height)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -452,8 +473,14 @@ private class VirtualDisplaySurfaceView(
     fun updateDensityDpi(dpi: Int) {
         if (densityDpi == dpi) return
         densityDpi = dpi
-        if (boundSurface == null || bufferWidth <= 0 || bufferHeight <= 0) return
+        if (resizeSuspended || boundSurface == null || bufferWidth <= 0 || bufferHeight <= 0) return
         LauncherVirtualDisplayManager.resizeSurface(context, slot, bufferWidth, bufferHeight)
+    }
+
+    fun setResizeSuspended(suspended: Boolean) {
+        if (resizeSuspended == suspended) return
+        resizeSuspended = suspended
+        if (!suspended) updateSurface(holder, width, height)
     }
 
     private fun updateSurface(holder: SurfaceHolder, surfaceWidth: Int, surfaceHeight: Int) {

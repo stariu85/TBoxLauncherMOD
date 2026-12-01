@@ -178,6 +178,8 @@ internal object LauncherVirtualDisplayManager {
 
     private val _uiState = MutableStateFlow(VirtualDisplayUiState())
     val uiState: StateFlow<VirtualDisplayUiState> = _uiState.asStateFlow()
+    private val _visibleSplitResizeInProgress = MutableStateFlow(false)
+    val visibleSplitResizeInProgressFlow: StateFlow<Boolean> = _visibleSplitResizeInProgress.asStateFlow()
 
     fun hasVisibleDisplays(): Boolean = _uiState.value.hasAnyVisible
 
@@ -236,6 +238,22 @@ internal object LauncherVirtualDisplayManager {
         appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
     }
 
+    fun beginVisibleSplitResize(): Boolean {
+        val current = _uiState.value
+        if (current.mode != VirtualDisplayLayoutMode.SPLIT || current.splitPickerVisible ||
+            current.secondaryPackage.isNullOrBlank()
+        ) {
+            return false
+        }
+        _visibleSplitResizeInProgress.value = true
+        return true
+    }
+
+    fun cancelVisibleSplitResize(ratio: Float) {
+        _visibleSplitResizeInProgress.value = false
+        updateVisibleSplitRatio(ratio)
+    }
+
     fun updateVisibleSplitRatio(ratio: Float) {
         val current = _uiState.value
         if (current.mode != VirtualDisplayLayoutMode.SPLIT || current.splitPickerVisible ||
@@ -246,6 +264,48 @@ internal object LauncherVirtualDisplayManager {
         _uiState.value = current.copy(
             splitLeftRatio = ratio.coerceIn(0.2f, 0.8f),
             revision = seqGen.incrementAndGet(),
+        )
+    }
+
+    fun finishVisibleSplitResize(ratio: Float) {
+        val current = _uiState.value
+        if (current.mode != VirtualDisplayLayoutMode.SPLIT || current.splitPickerVisible ||
+            current.secondaryPackage.isNullOrBlank()
+        ) {
+            return
+        }
+        _visibleSplitResizeInProgress.value = false
+        when (resolveVirtualDisplaySplitCollapse(ratio)) {
+            VirtualDisplaySplitCollapse.NONE -> updateVisibleSplitRatio(ratio)
+            VirtualDisplaySplitCollapse.PRIMARY -> collapseVisibleSplit(current, keepPrimary = false)
+            VirtualDisplaySplitCollapse.SECONDARY -> collapseVisibleSplit(current, keepPrimary = true)
+        }
+    }
+
+    private fun collapseVisibleSplit(state: VirtualDisplayUiState, keepPrimary: Boolean) {
+        val survivorSlot = if (keepPrimary) state.primarySlot else state.secondarySlot
+        val hiddenSlot = if (keepPrimary) state.secondarySlot else state.primarySlot
+        val survivorPackage = (if (keepPrimary) state.primaryPackage else state.secondaryPackage) ?: return
+        interactiveSplitOriginalState = null
+        lastTouchedSlot = survivorSlot
+        _uiState.value = VirtualDisplayUiState(
+            mode = VirtualDisplayLayoutMode.EMBEDDED,
+            primaryPackage = survivorPackage,
+            primarySlot = survivorSlot,
+            secondarySlot = hiddenSlot,
+            revision = seqGen.incrementAndGet(),
+        )
+        hideInactiveSurfaces(setOf(survivorSlot))
+        LauncherActiveAppTracker.onAppLaunched(
+            packageName = survivorPackage,
+            topActivityClass = null,
+            isFullscreen = false,
+            launchMode = LauncherAppLaunchMode.EMBEDDED,
+        )
+        appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+        DclLogRecorder.log(
+            "VD",
+            "splitCollapse survivorSlot=$survivorSlot hiddenSlot=$hiddenSlot pkg=$survivorPackage",
         )
     }
 
@@ -590,6 +650,7 @@ internal object LauncherVirtualDisplayManager {
      */
     fun hideAll(source: String = "home") {
         interactiveSplitOriginalState = null
+        _visibleSplitResizeInProgress.value = false
         val hadVisible = _uiState.value.hasAnyVisible
         val surfacesToRelease = mutableListOf<Surface>()
         synchronized(lock) {
@@ -796,6 +857,7 @@ internal object LauncherVirtualDisplayManager {
      * Fully releases all virtual displays and closes the input client (e.g. when disabling the mode).
      */
     fun releaseAll() {
+        _visibleSplitResizeInProgress.value = false
         stateBeforeAvm = null
         interactiveSplitOriginalState = null
         val surfacesToRelease = mutableListOf<Surface>()
@@ -1529,6 +1591,18 @@ internal object LauncherVirtualDisplayManager {
     }
 
     private fun normalizeDimension(px: Int): Int = normalizeVirtualDisplayDimension(px)
+}
+
+internal enum class VirtualDisplaySplitCollapse {
+    NONE,
+    PRIMARY,
+    SECONDARY,
+}
+
+internal fun resolveVirtualDisplaySplitCollapse(ratio: Float): VirtualDisplaySplitCollapse = when {
+    ratio < 0.2f -> VirtualDisplaySplitCollapse.PRIMARY
+    ratio > 0.8f -> VirtualDisplaySplitCollapse.SECONDARY
+    else -> VirtualDisplaySplitCollapse.NONE
 }
 
 internal fun normalizeInteractiveSplitRatio(ratio: Float): Float = ratio.coerceIn(0.35f, 0.95f)

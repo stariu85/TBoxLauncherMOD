@@ -218,6 +218,14 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
+    fun splitResizeBeyondMinimum_collapsesTheSmallerDisplay() {
+        assertEquals(VirtualDisplaySplitCollapse.PRIMARY, resolveVirtualDisplaySplitCollapse(0.19f))
+        assertEquals(VirtualDisplaySplitCollapse.NONE, resolveVirtualDisplaySplitCollapse(0.2f))
+        assertEquals(VirtualDisplaySplitCollapse.NONE, resolveVirtualDisplaySplitCollapse(0.8f))
+        assertEquals(VirtualDisplaySplitCollapse.SECONDARY, resolveVirtualDisplaySplitCollapse(0.81f))
+    }
+
+    @Test
     fun virtualDisplayPickerPackages_sortByFrequencyThenRecency() {
         val sorted = sortVirtualDisplayPickerPackages(
             packages = listOf("com.example.a", "com.example.b", "com.example.c", "com.example.d"),

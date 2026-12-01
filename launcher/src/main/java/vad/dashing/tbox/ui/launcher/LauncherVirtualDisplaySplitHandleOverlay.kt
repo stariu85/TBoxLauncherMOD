@@ -10,15 +10,21 @@ import android.view.WindowManager
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.MutableStateFlow
 import vad.dashing.tbox.LauncherHomeActivity
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.ui.theme.TboxAppTheme
@@ -41,6 +47,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
     }
 
     private val handles = HandleKind.values().associateWith { HandleState(it) }
+    private val gestureInProgress = MutableStateFlow(false)
 
     fun update(context: Context, state: VirtualDisplayUiState, hostBounds: Rect?) {
         if (handles.values.any { it.dragging }) {
@@ -92,6 +99,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
     }
 
     fun hide() {
+        gestureInProgress.value = false
         handles.values.forEach { handle ->
             handle.dragging = false
             handle.window.hide()
@@ -181,6 +189,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
     @Composable
     private fun SplitHandleContent(handle: HandleState, context: Context, availableWidthPx: Float) {
         val kind = handle.kind
+        val gestureActive by gestureInProgress.collectAsStateWithLifecycle()
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -200,13 +209,11 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                                     context,
                                     pickerOnLeft = false,
                                 )
-                                HandleKind.CENTER_LEFT, HandleKind.CENTER_RIGHT -> {
-                                    val state = LauncherVirtualDisplayManager.uiState.value
-                                    state.mode == VirtualDisplayLayoutMode.SPLIT &&
-                                        !state.splitPickerVisible && !state.secondaryPackage.isNullOrBlank()
-                                }
+                                HandleKind.CENTER_LEFT, HandleKind.CENTER_RIGHT ->
+                                    LauncherVirtualDisplayManager.beginVisibleSplitResize()
                             }
                             handle.dragging = started && handles.values.none { it !== handle && it.dragging }
+                            gestureInProgress.value = handle.dragging
                             accumulatedDx = 0f
                             dragStartRatio = LauncherVirtualDisplayManager.uiState.value.splitLeftRatio
                             ratio = if (kind == HandleKind.LEFT || kind == HandleKind.RIGHT) 1f else dragStartRatio
@@ -214,13 +221,16 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                         },
                         onDragEnd = {
                             if (!handle.dragging) return@detectHorizontalDragGestures
-                            applyRatio(kind, ratio)
                             if (kind == HandleKind.LEFT || kind == HandleKind.RIGHT) {
+                                applyRatio(kind, ratio)
                                 LauncherVirtualDisplayManager.finishInteractiveSplit(
                                     commit = shouldCommitInteractiveSplit(ratio),
                                 )
+                            } else {
+                                LauncherVirtualDisplayManager.finishVisibleSplitResize(ratio)
                             }
                             handle.dragging = false
+                            gestureInProgress.value = false
                             handle.window.hide()
                         },
                         onDragCancel = {
@@ -228,10 +238,11 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                                 if (kind == HandleKind.LEFT || kind == HandleKind.RIGHT) {
                                     LauncherVirtualDisplayManager.cancelInteractiveSplit()
                                 } else {
-                                    LauncherVirtualDisplayManager.updateVisibleSplitRatio(dragStartRatio)
+                                    LauncherVirtualDisplayManager.cancelVisibleSplitResize(dragStartRatio)
                                 }
                             }
                             handle.dragging = false
+                            gestureInProgress.value = false
                             handle.window.hide()
                         },
                         onHorizontalDrag = { change, dragAmount ->
@@ -242,7 +253,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                                 HandleKind.LEFT -> normalizeInteractiveSplitRatio(1f - accumulatedDx / availableWidthPx)
                                 HandleKind.RIGHT -> normalizeInteractiveSplitRatio(1f + accumulatedDx / availableWidthPx)
                                 HandleKind.CENTER_LEFT, HandleKind.CENTER_RIGHT ->
-                                    (dragStartRatio + accumulatedDx / availableWidthPx).coerceIn(0.2f, 0.8f)
+                                    dragStartRatio + accumulatedDx / availableWidthPx
                             }
                             val now = SystemClock.uptimeMillis()
                             if (now - lastUpdateAtMs >= DRAG_UPDATE_INTERVAL_MS) {
@@ -257,15 +268,19 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                 HandleKind.RIGHT, HandleKind.CENTER_LEFT -> Alignment.CenterEnd
             },
         ) {
-            Icon(
-                imageVector = when (kind) {
-                    HandleKind.LEFT, HandleKind.CENTER_RIGHT -> Icons.AutoMirrored.Filled.KeyboardArrowRight
-                    HandleKind.RIGHT, HandleKind.CENTER_LEFT -> Icons.AutoMirrored.Filled.KeyboardArrowLeft
-                },
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                tint = Color.White.copy(alpha = 0.5f),
-            )
+            if (!gestureActive) {
+                Icon(
+                    imageVector = when (kind) {
+                        HandleKind.LEFT, HandleKind.CENTER_RIGHT -> Icons.AutoMirrored.Filled.KeyboardArrowRight
+                        HandleKind.RIGHT, HandleKind.CENTER_LEFT -> Icons.AutoMirrored.Filled.KeyboardArrowLeft
+                    },
+                    contentDescription = null,
+                    modifier = Modifier
+                        .width(32.dp)
+                        .height(160.dp),
+                    tint = Color.White.copy(alpha = 0.5f),
+                )
+            }
         }
     }
 
