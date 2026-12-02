@@ -241,6 +241,7 @@ internal object LauncherVirtualDisplayManager {
         var width: Int = 0
         var height: Int = 0
         var densityDpi: Int = 0
+        var appliedDensityDpi: Int = 0
         val packages = linkedMapOf<String, PackageTaskState>()
         var currentPackage: String? = null
         var pendingLaunch: PendingLaunch? = null
@@ -1024,6 +1025,7 @@ internal object LauncherVirtualDisplayManager {
             holder.width = 0
             holder.height = 0
             holder.densityDpi = 0
+            holder.appliedDensityDpi = 0
             holder.packages.clear()
             holder.currentPackage = null
             if (holder.slot == lastTouchedSlot) {
@@ -1183,6 +1185,7 @@ internal object LauncherVirtualDisplayManager {
                 holder.width = 0
                 holder.height = 0
                 holder.densityDpi = 0
+                holder.appliedDensityDpi = 0
                 holder.packages.clear()
                 holder.currentPackage = null
             }
@@ -1273,6 +1276,7 @@ internal object LauncherVirtualDisplayManager {
                 if (holder.surfaceSeq == mySeq && holder.currentSurface === surface && displayId > 0) {
                     holder.displayId = displayId
                     holder.attachedToAgent = true
+                    holder.appliedDensityDpi = densityDpi
                     pending = holder.pendingLaunch
                 } else {
                     staleAfterAttach = true
@@ -1345,8 +1349,15 @@ internal object LauncherVirtualDisplayManager {
             }
             if (!shouldResize) return@execute
             activeVdBinder()?.let { binder ->
-                transactResize(binder, slot.ordinal, width, height, densityDpi)
-                Log.w(TAG, "resizeSurface slot=$slot -> ${width}x${height}@$densityDpi")
+                if (transactResize(binder, slot.ordinal, width, height, densityDpi)) {
+                    synchronized(lock) {
+                        val holder = slots.getValue(slot)
+                        if (holder.surfaceSeq == mySeq) {
+                            holder.appliedDensityDpi = densityDpi
+                        }
+                    }
+                    Log.w(TAG, "resizeSurface slot=$slot -> ${width}x${height}@$densityDpi")
+                }
             }
         }
     }
@@ -1568,6 +1579,8 @@ internal object LauncherVirtualDisplayManager {
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val result = runCatching {
                 ensureDclwmReady(appCtx)
+                ensureSlotDensityDpiBeforeLaunch(appCtx, request.leftSlot, request.left.packageName)
+                ensureSlotDensityDpiBeforeLaunch(appCtx, request.rightSlot, request.right.packageName)
                 DclwmClient().launchSplitOnDisplays(
                     request.leftDisplayId,
                     request.left.packageName,
@@ -1583,6 +1596,8 @@ internal object LauncherVirtualDisplayManager {
                         "right=${request.right.packageName}: ${firstErr.message}, retrying after Starter.ensure",
                 )
                 DclwmStarter.ensure(appCtx)
+                ensureSlotDensityDpiBeforeLaunch(appCtx, request.leftSlot, request.left.packageName)
+                ensureSlotDensityDpiBeforeLaunch(appCtx, request.rightSlot, request.right.packageName)
                 DclwmClient().launchSplitOnDisplays(
                     request.leftDisplayId,
                     request.left.packageName,
@@ -1701,6 +1716,7 @@ internal object LauncherVirtualDisplayManager {
         val job = scope.launch {
             val ok = runCatching {
                 ensureDclwmReady(appCtx)
+                ensureSlotDensityDpiBeforeLaunch(appCtx, slot, launch.packageName)
                 DclwmClient().launchOnDisplay(displayId, launch.packageName, launch.componentName)
                 true
             }.recoverCatching { firstErr ->
@@ -1709,6 +1725,7 @@ internal object LauncherVirtualDisplayManager {
                     "launchOnDisplay initial failed slot=$slot displayId=$displayId pkg=${launch.packageName}: ${firstErr.message}, retrying after Starter.ensure",
                 )
                 DclwmStarter.ensure(appCtx)
+                ensureSlotDensityDpiBeforeLaunch(appCtx, slot, launch.packageName)
                 DclwmClient().launchOnDisplay(displayId, launch.packageName, launch.componentName)
                 true
             }.onFailure { err ->
@@ -1875,16 +1892,63 @@ internal object LauncherVirtualDisplayManager {
         }
     }
 
+    private fun ensureSlotDensityDpiBeforeLaunch(
+        appCtx: Context,
+        slot: VirtualDisplaySlot,
+        packageName: String,
+    ) {
+        val targetDpi = if (packageName.isBlank()) {
+            LauncherAppConfigStore.experimentalVirtualDisplayDpi(appCtx)
+        } else {
+            LauncherAppConfigStore.experimentalVirtualDisplayDpi(appCtx, packageName)
+        }
+        val width: Int
+        val height: Int
+        val mySeq: Long
+        val needsResize: Boolean
+        synchronized(lock) {
+            val holder = slots.getValue(slot)
+            if (holder.currentPackage != packageName) return
+            width = holder.width
+            height = holder.height
+            mySeq = holder.surfaceSeq
+            needsResize = holder.attachedToAgent &&
+                holder.displayId > 0 &&
+                width > 0 &&
+                height > 0 &&
+                holder.appliedDensityDpi != targetDpi
+        }
+        if (!needsResize) return
+        val binder = runCatching { ensureVdAgentReady(appCtx) }.getOrNull() ?: return
+        val stillCurrent = synchronized(lock) {
+            val holder = slots.getValue(slot)
+            holder.surfaceSeq == mySeq &&
+                holder.attachedToAgent &&
+                holder.currentPackage == packageName
+        }
+        if (!stillCurrent) return
+        if (transactResize(binder, slot.ordinal, width, height, targetDpi)) {
+            synchronized(lock) {
+                val holder = slots.getValue(slot)
+                if (holder.surfaceSeq == mySeq) {
+                    holder.densityDpi = targetDpi
+                    holder.appliedDensityDpi = targetDpi
+                }
+            }
+            Log.w(TAG, "syncDensityBeforeLaunch slot=$slot pkg=$packageName -> ${width}x${height}@$targetDpi")
+        }
+    }
+
     private fun transactResize(
         binder: IBinder,
         slotIndex: Int,
         width: Int,
         height: Int,
         densityDpi: Int,
-    ) {
+    ): Boolean {
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
-        try {
+        return try {
             data.writeInterfaceToken(Protocol.VD_BINDER_DESCRIPTOR)
             data.writeInt(slotIndex)
             data.writeInt(width)
@@ -1892,9 +1956,13 @@ internal object LauncherVirtualDisplayManager {
             data.writeInt(densityDpi)
             if (binder.transact(Protocol.VD_TX_RESIZE, data, reply, 0)) {
                 reply.readException()
+                true
+            } else {
+                false
             }
         } catch (err: Exception) {
             Log.w(TAG, "transactResize failed slot=$slotIndex: ${err.message}")
+            false
         } finally {
             reply.recycle()
             data.recycle()
