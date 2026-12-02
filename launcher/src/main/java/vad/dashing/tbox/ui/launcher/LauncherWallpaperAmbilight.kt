@@ -97,6 +97,8 @@ internal class LauncherAmbilightUiState {
     internal val leftPanelFractionState: MutableFloatState = mutableFloatStateOf(0.30f)
     internal val alphaState: MutableFloatState = mutableFloatStateOf(0f)
     internal val floatingBackdropAlphaState: MutableFloatState = mutableFloatStateOf(0f)
+    internal val floatingSurfaceAlphaState: MutableFloatState =
+        mutableFloatStateOf(FLOATING_GLASS_SURFACE_ALPHA)
     internal val topEdgeColorStates: List<MutableState<Color>> = List(EDGE_SEGMENTS) { mutableStateOf(Color.Transparent) }
     internal val bottomEdgeColorStates: List<MutableState<Color>> = List(EDGE_SEGMENTS) { mutableStateOf(Color.Transparent) }
     internal val leftEdgeColorStates: List<MutableState<Color>> = List(EDGE_SEGMENTS) { mutableStateOf(Color.Transparent) }
@@ -220,23 +222,20 @@ internal fun resolveAmbilightComputeMode(
 ): WallpaperAmbilightMode =
     if (floatingUiEnabled) WallpaperAmbilightMode.BLURRED_WALLPAPER else userMode
 
+/**
+ * In Floating UI mode, panels (top status bar, ADAS card, and bottom dock) retain their
+ * configured transparency even when third-party or virtual-display apps are launched,
+ * unlike regular Ambilight which turns off while an app is open.
+ */
+@Suppress("UNUSED_PARAMETER")
 internal fun shouldShowFloatingAdasBackdrop(
     floatingUiEnabled: Boolean,
-    isActivityStarted: Boolean,
-    hiddenForExternalApp: Boolean,
-    activeAppPackage: String?,
-    isActiveAppFullscreen: Boolean,
-    isWindowFocused: Boolean,
-): Boolean {
-    if (!floatingUiEnabled) return false
-    if (!isActivityStarted) return false
-    if (hiddenForExternalApp) return false
-    if (!activeAppPackage.isNullOrBlank()) {
-        val recoveredFromFullscreen = isActiveAppFullscreen && isWindowFocused
-        if (!recoveredFromFullscreen) return false
-    }
-    return true
-}
+    isActivityStarted: Boolean = true,
+    hiddenForExternalApp: Boolean = false,
+    activeAppPackage: String? = null,
+    isActiveAppFullscreen: Boolean = false,
+    isWindowFocused: Boolean = true,
+): Boolean = floatingUiEnabled
 
 internal fun shouldShowWallpaperAmbilight(
     mode: WallpaperAmbilightMode,
@@ -1467,7 +1466,7 @@ internal class AmbilightSyncedAnimator(
         if (!active && uiState.alphaState.floatValue != alphaDriver.currentValue) {
             uiState.alphaState.floatValue = alphaDriver.currentValue
         }
-        val targetBackdropAlpha = if (shouldShowFloatingBackdrop && uiState.hasDataState.value) 1f else 0f
+        val targetBackdropAlpha = if (shouldShowFloatingBackdrop) 1f else 0f
         val backdropActive = backdropAlphaDriver.retarget(targetBackdropAlpha, durationMillis, easing)
         if (!backdropActive && uiState.floatingBackdropAlphaState.floatValue != backdropAlphaDriver.currentValue) {
             uiState.floatingBackdropAlphaState.floatValue = backdropAlphaDriver.currentValue
@@ -1523,6 +1522,8 @@ internal fun LauncherAmbilightController(
         .collectAsStateWithLifecycle()
     val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
         .collectAsStateWithLifecycle()
+    val floatingUiTransparencyRevision by LauncherAppConfigStore.floatingUiPanelTransparencyRevisionFlow
+        .collectAsStateWithLifecycle()
     val mode = remember(context, ambilightRevision) {
         LauncherAppConfigStore.wallpaperAmbilightMode(context)
     }
@@ -1532,9 +1533,14 @@ internal fun LauncherAmbilightController(
     val floatingUiEnabled = remember(context, floatingUiRevision) {
         LauncherAppConfigStore.experimentalFloatingUi(context)
     }
+    val isDarkTheme = LauncherThemeState.darkTheme
+    val floatingSurfaceAlpha = remember(context, isDarkTheme, floatingUiTransparencyRevision) {
+        resolveFloatingPanelSurfaceAlpha(
+            LauncherAppConfigStore.floatingUiPanelTransparency(context, isDarkTheme),
+        )
+    }
     val computeMode = resolveAmbilightComputeMode(mode, floatingUiEnabled)
 
-    val isDarkTheme = LauncherThemeState.darkTheme
     val leftPanelFraction = if (adasPanelVisible && screenWidthPx > 1f && sidebarWidthPx > 1f) {
         (sidebarWidthPx / screenWidthPx).coerceIn(0f, 0.55f)
     } else {
@@ -1551,6 +1557,7 @@ internal fun LauncherAmbilightController(
     SideEffect {
         state.modeState.value = mode
         state.floatingUiEnabledState.value = floatingUiEnabled
+        state.floatingSurfaceAlphaState.floatValue = floatingSurfaceAlpha
         state.isDarkThemeState.value = isDarkTheme
         state.leftPanelFractionState.floatValue = leftPanelFraction
         if (computeMode == WallpaperAmbilightMode.OFF) {
@@ -1673,7 +1680,6 @@ internal fun LauncherAmbilightController(
                 baseData
             } else if (
                 floatingUiEnabled &&
-                virtualDisplayState.hasAnyVisible &&
                 state.fullScreenBlurBitmapState.value == null &&
                 activeWallpaperUri.isNotBlank() &&
                 detectWallpaperMediaTypeFromPath(activeWallpaperUri) == WallpaperMediaType.VIDEO
@@ -1776,6 +1782,7 @@ internal fun Modifier.launcherTopBarAmbilight(
             isDarkTheme = state.isDarkTheme,
             panelBounds = state.topBarBoundsState.value,
             screenBounds = state.screenBoundsState.value,
+            targetSurfaceAlpha = state.floatingSurfaceAlphaState.floatValue,
         )
         return@drawBehind
     }
@@ -1844,6 +1851,7 @@ internal fun Modifier.launcherBottomBarAmbilight(
             isDarkTheme = state.isDarkTheme,
             panelBounds = state.bottomBarBoundsState.value,
             screenBounds = state.screenBoundsState.value,
+            targetSurfaceAlpha = state.floatingSurfaceAlphaState.floatValue,
         )
         return@drawBehind
     }
@@ -1912,6 +1920,7 @@ internal fun Modifier.launcherLeftPanelAmbilight(
             isDarkTheme = state.isDarkTheme,
             panelBounds = state.leftCardBoundsState.value,
             screenBounds = state.screenBoundsState.value,
+            targetSurfaceAlpha = state.floatingSurfaceAlphaState.floatValue,
         )
         return@drawBehind
     }
@@ -1968,12 +1977,15 @@ internal fun resolveLeftPanelHorizonHaze(
 ): Pair<Color, Float> {
     if (state.floatingUiEnabledState.value) {
         val alpha = state.floatingBackdropAlphaState.floatValue
+        val surfaceScale = (state.floatingSurfaceAlphaState.floatValue / FLOATING_GLASS_SURFACE_ALPHA)
+            .coerceIn(0.10f, 1.125f)
         if (alpha <= 0.005f || !state.hasDataState.value) {
-            return baseLeftPanelBg to 1f
+            return baseLeftPanelBg to state.floatingSurfaceAlphaState.floatValue.coerceIn(0.10f, 1f)
         }
         val horizonColor = state.leftHorizonColorState.value
         val blend = (if (state.isDarkTheme) 0.50f else 0.56f) * alpha
-        return lerp(baseLeftPanelBg, horizonColor, blend) to (1f - 0.60f * alpha)
+        val hazeAlpha = ((1f - 0.60f * alpha) * surfaceScale).coerceIn(0.05f, 1f)
+        return lerp(baseLeftPanelBg, horizonColor, blend) to hazeAlpha
     }
     if (!state.isVisuallyActive) {
         return baseLeftPanelBg to 1f

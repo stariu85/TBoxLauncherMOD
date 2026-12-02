@@ -17,16 +17,50 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-internal val FLOATING_CARD_OUTER_MARGIN = 10.dp
-internal val FLOATING_CARD_GAP = 10.dp
-internal val FLOATING_CARD_HALF_GAP = 5.dp
+internal val FLOATING_CARD_OUTER_MARGIN = 12.dp
+internal val FLOATING_CARD_GAP = 12.dp
+internal val FLOATING_CARD_HALF_GAP = 6.dp
 internal val FLOATING_CARD_BORDER_WIDTH = 1.dp
+internal const val FLOATING_PANEL_TRANSPARENCY_DEFAULT = 20
+internal const val FLOATING_PANEL_TRANSPARENCY_MIN = 10
+internal const val FLOATING_PANEL_TRANSPARENCY_MAX = 90
 internal const val FLOATING_GLASS_SURFACE_ALPHA = 0.80f
+
+internal fun normalizeFloatingPanelTransparency(percent: Int): Int =
+    percent.coerceIn(FLOATING_PANEL_TRANSPARENCY_MIN, FLOATING_PANEL_TRANSPARENCY_MAX)
+
+internal fun resolveFloatingPanelTransparencyValue(
+    themeSpecificValue: Int?,
+    legacyValue: Int?,
+): Int = normalizeFloatingPanelTransparency(
+    themeSpecificValue ?: legacyValue ?: FLOATING_PANEL_TRANSPARENCY_DEFAULT,
+)
+
+internal fun resolveFloatingPanelSurfaceAlpha(transparencyPercent: Int): Float =
+    (100 - normalizeFloatingPanelTransparency(transparencyPercent)) / 100f
 
 internal fun resolveEffectiveWallpaperScaleMode(
     userScaleMode: WallpaperScaleMode,
     floatingUiEnabled: Boolean,
 ): WallpaperScaleMode = if (floatingUiEnabled) WallpaperScaleMode.FILL_CROP else userScaleMode
+
+internal fun resolveFloatingWallpaperScaleModeForDimensions(
+    videoWidth: Int,
+    videoHeight: Int,
+    screenWidth: Int,
+    screenHeight: Int,
+): WallpaperScaleMode {
+    if (videoWidth <= 0 || videoHeight <= 0 || screenWidth <= 0 || screenHeight <= 0) {
+        return WallpaperScaleMode.FILL_CROP
+    }
+    val videoAspect = videoWidth.toFloat() / videoHeight.toFloat()
+    val screenAspect = screenWidth.toFloat() / screenHeight.toFloat()
+    return if (videoAspect >= screenAspect) {
+        WallpaperScaleMode.FILL_HEIGHT
+    } else {
+        WallpaperScaleMode.FILL_WIDTH
+    }
+}
 
 internal data class FloatingVdPadding(
     val startDp: Dp,
@@ -302,14 +336,15 @@ internal fun computeFloatingCenterHandlePosition(
 internal fun Modifier.floatingCardDecoration(
     isDarkTheme: Boolean,
     cardBackgroundColor: Color = Color.Transparent,
+    borderEnabled: Boolean = true,
 ): Modifier = drawBehind {
     if (size.width <= 0f || size.height <= 0f) return@drawBehind
 
-    val borderPx = FLOATING_CARD_BORDER_WIDTH.toPx()
+    val borderPx = if (borderEnabled) FLOATING_CARD_BORDER_WIDTH.toPx() else 0f
     val halfBorder = borderPx / 2f
     val spreadPx = 6.dp.toPx()
     val shadowColor = if (isDarkTheme) Color.Black else Color(0xFF0F172A)
-    val peakAlpha = if (isDarkTheme) 0.56f else 0.30f
+    val peakAlpha = if (isDarkTheme) 0.30f else 0.16f
 
     val outerLeft = -borderPx
     val outerTop = -borderPx
@@ -359,17 +394,19 @@ internal fun Modifier.floatingCardDecoration(
         drawRect(color = cardBackgroundColor)
     }
 
-    val borderColor = if (isDarkTheme) {
-        Color.White.copy(alpha = 0.20f)
-    } else {
-        Color(0xFF0F172A).copy(alpha = 0.16f)
+    if (borderEnabled && borderPx > 0f) {
+        val borderColor = if (isDarkTheme) {
+            Color.White.copy(alpha = 0.20f)
+        } else {
+            Color(0xFF0F172A).copy(alpha = 0.16f)
+        }
+        drawRect(
+            color = borderColor,
+            topLeft = Offset(-halfBorder, -halfBorder),
+            size = Size(size.width + borderPx, size.height + borderPx),
+            style = Stroke(width = borderPx),
+        )
     }
-    drawRect(
-        color = borderColor,
-        topLeft = Offset(-halfBorder, -halfBorder),
-        size = Size(size.width + borderPx, size.height + borderPx),
-        style = Stroke(width = borderPx),
-    )
 }
 
 /**
@@ -458,10 +495,18 @@ internal fun DrawScope.drawFloatingFrostedGlassBackground(
     isDarkTheme: Boolean,
     panelBounds: androidx.compose.ui.geometry.Rect?,
     screenBounds: androidx.compose.ui.geometry.Rect?,
+    targetSurfaceAlpha: Float = FLOATING_GLASS_SURFACE_ALPHA,
 ) {
+    if (size.width <= 0f || size.height <= 0f) return
     val clampedAlpha = backdropAlpha.coerceIn(0f, 1f)
-    if (blurBitmap == null || clampedAlpha <= 0.005f || size.width <= 0f || size.height <= 0f) {
+    val clampedSurfaceAlpha = targetSurfaceAlpha.coerceIn(0.10f, 0.90f)
+    if (clampedAlpha <= 0.005f) {
         drawRect(color = baseColor)
+        return
+    }
+    val surfaceAlpha = 1f - (1f - clampedSurfaceAlpha) * clampedAlpha
+    if (blurBitmap == null) {
+        drawRect(color = baseColor.copy(alpha = surfaceAlpha))
         return
     }
     val slice = if (panelBounds != null && screenBounds != null) {
@@ -492,9 +537,8 @@ internal fun DrawScope.drawFloatingFrostedGlassBackground(
         alpha = clampedAlpha,
         filterQuality = FilterQuality.High,
     )
-    // 20% transparency (80% opaque panel surface tint) + subtle matte frost veil
-    val surfaceAlpha = 1f - (1f - FLOATING_GLASS_SURFACE_ALPHA) * clampedAlpha
     drawRect(color = baseColor.copy(alpha = surfaceAlpha))
-    val frostAlpha = (if (isDarkTheme) 0.04f else 0.08f) * clampedAlpha
+    val frostScale = (clampedSurfaceAlpha / FLOATING_GLASS_SURFACE_ALPHA).coerceAtMost(1f)
+    val frostAlpha = (if (isDarkTheme) 0.04f else 0.08f) * clampedAlpha * frostScale
     drawRect(color = Color.White.copy(alpha = frostAlpha))
 }

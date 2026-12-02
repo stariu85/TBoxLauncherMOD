@@ -229,13 +229,19 @@ internal fun computeVideoTransformScale(
             scaleX = 1f,
             scaleY = viewAspect / videoAspect,
         )
-        WallpaperScaleMode.FILL_CROP -> if (videoAspect >= viewAspect) {
-            VideoTransformScale(
+        WallpaperScaleMode.FILL_CROP -> when (
+            resolveFloatingWallpaperScaleModeForDimensions(
+                videoWidth = videoWidth,
+                videoHeight = videoHeight,
+                screenWidth = viewWidth,
+                screenHeight = viewHeight,
+            )
+        ) {
+            WallpaperScaleMode.FILL_HEIGHT -> VideoTransformScale(
                 scaleX = videoAspect / viewAspect,
                 scaleY = 1f,
             )
-        } else {
-            VideoTransformScale(
+            else -> VideoTransformScale(
                 scaleX = 1f,
                 scaleY = viewAspect / videoAspect,
             )
@@ -845,7 +851,7 @@ internal fun LauncherDesktopWallpaperLayer(
     }
 }
 
-private const val LIVE_AMBILIGHT_SAMPLE_INTERVAL_MS = 280L
+private const val LIVE_AMBILIGHT_SAMPLE_INTERVAL_MS = 125L
 
 @Composable
 private fun LiveVideoWallpaperLayer(

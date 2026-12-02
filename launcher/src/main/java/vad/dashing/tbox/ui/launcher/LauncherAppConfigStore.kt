@@ -45,11 +45,62 @@ private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_UNFOCUS_IME = "exp_virtual_di
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = "exp_virtual_display_dpi"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX = "exp_virtual_display_app_dpi_"
 private const val KEY_EXPERIMENTAL_FLOATING_UI = "exp_floating_ui"
+private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY = "floating_ui_panel_transparency"
+private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY_LIGHT = "floating_ui_panel_transparency_light"
+private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY_DARK = "floating_ui_panel_transparency_dark"
+private const val KEY_FLOATING_UI_CARD_BORDER = "floating_ui_card_border"
 internal const val DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = 160
 internal val EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS = listOf(120, 160, 200, 240)
 
 internal fun normalizeExperimentalVirtualDisplayDpi(dpi: Int): Int =
     if (dpi in EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS) dpi else DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI
+
+internal enum class WindowManagerMode {
+    OVERLAY_LAYERS,
+    VIRTUAL_DISPLAYS,
+}
+
+internal enum class VirtualDisplayDpiScaleLabel {
+    SMALL,
+    MEDIUM,
+    LARGE,
+    EXTRA_LARGE,
+}
+
+internal fun resolveVirtualDisplayDpiScaleLabel(dpi: Int): VirtualDisplayDpiScaleLabel =
+    when (normalizeExperimentalVirtualDisplayDpi(dpi)) {
+        120 -> VirtualDisplayDpiScaleLabel.SMALL
+        200 -> VirtualDisplayDpiScaleLabel.LARGE
+        240 -> VirtualDisplayDpiScaleLabel.EXTRA_LARGE
+        else -> VirtualDisplayDpiScaleLabel.MEDIUM
+    }
+
+internal fun resolveWindowManagerMode(virtualDisplayMode: Boolean): WindowManagerMode =
+    if (virtualDisplayMode) {
+        WindowManagerMode.VIRTUAL_DISPLAYS
+    } else {
+        WindowManagerMode.OVERLAY_LAYERS
+    }
+
+internal fun applyWindowManagerModePrefs(
+    mode: WindowManagerMode,
+    putBoolean: (key: String, value: Boolean) -> Unit,
+) {
+    when (mode) {
+        WindowManagerMode.OVERLAY_LAYERS -> {
+            putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE, false)
+            putBoolean(KEY_EXPERIMENTAL_HIDE_APPS_ON_HOME, true)
+            putBoolean(KEY_EXPERIMENTAL_HOME_MOVE_TASK_TO_BACK, false)
+            putBoolean(KEY_EXPERIMENTAL_HOME_WINDOWING_MODE, false)
+        }
+        WindowManagerMode.VIRTUAL_DISPLAYS -> {
+            putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE, true)
+            putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW, true)
+            putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY, true)
+            putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_UNFOCUS_IME, true)
+        }
+    }
+}
 
 internal fun resolveExperimentalVirtualDisplayDpi(
     globalDpi: Int,
@@ -70,7 +121,6 @@ private const val KEY_TOP_BAR_LEFT_INDICATORS_VISIBLE = "top_bar_left_indicators
 private const val KEY_IGNORE_IDLE_FUEL = "ignore_idle_fuel"
 private const val KEY_TOP_BAR_ITEMS = "top_bar_items"
 private const val KEY_TOP_BAR_RIGHT_ITEMS = "top_bar_right_items"
-private const val KEY_TOP_BAR_CPU_AVERAGE_BY_CORES = "top_bar_cpu_average_by_cores"
 internal val DEFAULT_TOP_BAR_ITEMS = listOf(
     "headlights", "trunk", "mirrors", "rear_fog", "hdc", "pdc", "avm",
     "spacer_small_1794639492605", "gps", "combined_temp", "air_quality",
@@ -674,6 +724,12 @@ internal object LauncherAppConfigStore {
     private val experimentalFloatingUiRevision = registeredRevisionFlow()
     internal val experimentalFloatingUiRevisionFlow: StateFlow<Int> =
         experimentalFloatingUiRevision
+    private val floatingUiPanelTransparencyRevision = registeredRevisionFlow()
+    internal val floatingUiPanelTransparencyRevisionFlow: StateFlow<Int> =
+        floatingUiPanelTransparencyRevision
+    private val floatingUiCardBorderRevision = registeredRevisionFlow()
+    internal val floatingUiCardBorderRevisionFlow: StateFlow<Int> =
+        floatingUiCardBorderRevision
     private val useNewSettingsViewRevision = registeredRevisionFlow()
     internal val useNewSettingsViewRevisionFlow: StateFlow<Int> = useNewSettingsViewRevision
     private val bootLogRevision = registeredRevisionFlow()
@@ -698,8 +754,6 @@ internal object LauncherAppConfigStore {
     internal val topBarTimeSignalBorderRevisionFlow: StateFlow<Int> = topBarTimeSignalBorderRevision
     private val topBarCellularNetworkTypeVisibleRevision = registeredRevisionFlow()
     internal val topBarCellularNetworkTypeVisibleRevisionFlow: StateFlow<Int> = topBarCellularNetworkTypeVisibleRevision
-    private val topBarCpuAverageByCoresRevision = registeredRevisionFlow()
-    internal val topBarCpuAverageByCoresRevisionFlow: StateFlow<Int> = topBarCpuAverageByCoresRevision
     private val bottomBarHeightRevision = registeredRevisionFlow()
     internal val bottomBarHeightRevisionFlow: StateFlow<Int> = bottomBarHeightRevision
     private val floatingHomeSizeRevision = registeredRevisionFlow()
@@ -1347,8 +1401,54 @@ internal object LauncherAppConfigStore {
         experimentalHomeWindowingModeRevision.update { it + 1 }
     }
 
+    fun windowManagerMode(context: Context): WindowManagerMode =
+        resolveWindowManagerMode(experimentalVirtualDisplayMode(context))
+
+    fun setWindowManagerMode(context: Context, mode: WindowManagerMode) {
+        val wasVd = experimentalVirtualDisplayMode(context)
+        val wasOneAppPerDisplay = experimentalVirtualDisplayOneAppPerDisplay(context)
+        if (mode == WindowManagerMode.VIRTUAL_DISPLAYS) {
+            LauncherAccessibilityHelper.ensureNavBackServiceEnabled(context)
+            LauncherVirtualDisplayManager.resetFreeformFallback()
+        }
+        val editor = prefs(context).edit()
+        applyWindowManagerModePrefs(mode) { key, value ->
+            editor.putBoolean(key, value)
+        }
+        editor.apply()
+        when (mode) {
+            WindowManagerMode.OVERLAY_LAYERS -> {
+                experimentalVirtualDisplayModeRevision.update { it + 1 }
+                experimentalHideAppsOnHomeRevision.update { it + 1 }
+                experimentalHomeMoveTaskToBackRevision.update { it + 1 }
+                experimentalHomeWindowingModeRevision.update { it + 1 }
+                if (wasVd) {
+                    LauncherVirtualDisplayManager.releaseAll()
+                }
+                LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+                    context,
+                    reason = "window_manager_overlay",
+                )
+            }
+            WindowManagerMode.VIRTUAL_DISPLAYS -> {
+                experimentalVirtualDisplayModeRevision.update { it + 1 }
+                experimentalVirtualDisplaySurfaceViewRevision.update { it + 1 }
+                experimentalVirtualDisplayOneAppPerDisplayRevision.update { it + 1 }
+                experimentalVirtualDisplayUnfocusImeRevision.update { it + 1 }
+                if (!wasOneAppPerDisplay) {
+                    LauncherVirtualDisplayManager.releaseAll()
+                }
+                LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+                    context,
+                    reason = "window_manager_virtual_displays",
+                )
+            }
+        }
+        startDclwmStorageWatcher(context.applicationContext)
+    }
+
     fun experimentalVirtualDisplayMode(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE, false)
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE, true)
 
     fun setExperimentalVirtualDisplayMode(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE, enabled).apply()
@@ -1356,7 +1456,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun experimentalVirtualDisplayOneAppPerDisplay(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY, false)
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY, true)
 
     fun setExperimentalVirtualDisplayOneAppPerDisplay(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY, enabled).apply()
@@ -1364,7 +1464,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun experimentalVirtualDisplaySurfaceView(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW, false)
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW, true)
 
     fun setExperimentalVirtualDisplaySurfaceView(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW, enabled).apply()
@@ -1372,7 +1472,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun experimentalVirtualDisplayUnfocusIme(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_UNFOCUS_IME, false)
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_UNFOCUS_IME, true)
 
     fun setExperimentalVirtualDisplayUnfocusIme(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_UNFOCUS_IME, enabled).apply()
@@ -1423,6 +1523,60 @@ internal object LauncherAppConfigStore {
     fun setExperimentalFloatingUi(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_FLOATING_UI, enabled).apply()
         experimentalFloatingUiRevision.update { it + 1 }
+    }
+
+    private fun readFloatingPanelTransparency(context: Context, key: String): Int {
+        val sharedPrefs = prefs(context)
+        val themeSpecific = if (sharedPrefs.contains(key)) {
+            sharedPrefs.getInt(key, FLOATING_PANEL_TRANSPARENCY_DEFAULT)
+        } else {
+            null
+        }
+        val legacy = if (sharedPrefs.contains(KEY_FLOATING_UI_PANEL_TRANSPARENCY)) {
+            sharedPrefs.getInt(
+                KEY_FLOATING_UI_PANEL_TRANSPARENCY,
+                FLOATING_PANEL_TRANSPARENCY_DEFAULT,
+            )
+        } else {
+            null
+        }
+        return resolveFloatingPanelTransparencyValue(
+            themeSpecificValue = themeSpecific,
+            legacyValue = legacy,
+        )
+    }
+
+    fun floatingUiPanelTransparencyLight(context: Context): Int =
+        readFloatingPanelTransparency(context, KEY_FLOATING_UI_PANEL_TRANSPARENCY_LIGHT)
+
+    fun setFloatingUiPanelTransparencyLight(context: Context, percent: Int) {
+        val clamped = normalizeFloatingPanelTransparency(percent)
+        prefs(context).edit().putInt(KEY_FLOATING_UI_PANEL_TRANSPARENCY_LIGHT, clamped).apply()
+        floatingUiPanelTransparencyRevision.update { it + 1 }
+    }
+
+    fun floatingUiPanelTransparencyDark(context: Context): Int =
+        readFloatingPanelTransparency(context, KEY_FLOATING_UI_PANEL_TRANSPARENCY_DARK)
+
+    fun setFloatingUiPanelTransparencyDark(context: Context, percent: Int) {
+        val clamped = normalizeFloatingPanelTransparency(percent)
+        prefs(context).edit().putInt(KEY_FLOATING_UI_PANEL_TRANSPARENCY_DARK, clamped).apply()
+        floatingUiPanelTransparencyRevision.update { it + 1 }
+    }
+
+    fun floatingUiPanelTransparency(context: Context, isDarkTheme: Boolean): Int =
+        if (isDarkTheme) {
+            floatingUiPanelTransparencyDark(context)
+        } else {
+            floatingUiPanelTransparencyLight(context)
+        }
+
+    fun floatingUiCardBorder(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_FLOATING_UI_CARD_BORDER, true)
+
+    fun setFloatingUiCardBorder(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_FLOATING_UI_CARD_BORDER, enabled).apply()
+        floatingUiCardBorderRevision.update { it + 1 }
     }
 
     fun isAnyDclwmRequired(context: Context): Boolean =
@@ -1509,14 +1663,6 @@ internal object LauncherAppConfigStore {
     fun setTopBarIndicatorsBorderEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("top_bar_indicators_border_enabled", enabled).apply()
         topBarIndicatorsBorderRevision.value++
-    }
-
-    fun topBarCpuAverageByCoresEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_TOP_BAR_CPU_AVERAGE_BY_CORES, false)
-
-    fun setTopBarCpuAverageByCoresEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_TOP_BAR_CPU_AVERAGE_BY_CORES, enabled).apply()
-        topBarCpuAverageByCoresRevision.value++
     }
 
     fun topBarTimeSignalBorderEnabled(context: Context): Boolean =

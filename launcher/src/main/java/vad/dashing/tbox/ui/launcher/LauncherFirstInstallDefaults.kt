@@ -28,6 +28,13 @@ object LauncherFirstInstallDefaults {
     internal const val KEY_EXP_HIDE_APPS_ON_HOME = "exp_hide_apps_on_home"
     internal const val KEY_EXP_HOME_MOVE_TASK_TO_BACK = "exp_home_move_task_to_back"
     internal const val KEY_EXP_HOME_WINDOWING_MODE = "exp_home_windowing_mode"
+    internal const val KEY_MIGRATION_ENABLE_VIRTUAL_DISPLAY_DEFAULT =
+        "exp_virtual_display_enable_default_v1"
+    internal const val KEY_EXP_VIRTUAL_DISPLAY_MODE = "exp_virtual_display_mode"
+    internal const val KEY_EXP_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY =
+        "exp_virtual_display_one_app_per_display"
+    internal const val KEY_EXP_VIRTUAL_DISPLAY_SURFACE_VIEW = "exp_virtual_display_surface_view"
+    internal const val KEY_EXP_VIRTUAL_DISPLAY_UNFOCUS_IME = "exp_virtual_display_unfocus_ime"
 
     internal fun applyExpCpuAffinityReset084Migration(
         getBoolean: (key: String, defaultValue: Boolean) -> Boolean,
@@ -68,6 +75,21 @@ object LauncherFirstInstallDefaults {
             putBoolean(KEY_EXP_HOME_WINDOWING_MODE, false)
         }
         putBoolean(KEY_MIGRATION_ENABLE_HIDE_APPS_ON_HOME, true)
+        return true
+    }
+
+    internal fun applyVirtualDisplayDefaultEnableMigration(
+        getBoolean: (key: String, defaultValue: Boolean) -> Boolean,
+        putBoolean: (key: String, value: Boolean) -> Unit,
+    ): Boolean {
+        if (getBoolean(KEY_MIGRATION_ENABLE_VIRTUAL_DISPLAY_DEFAULT, false)) {
+            return false
+        }
+        putBoolean(KEY_EXP_VIRTUAL_DISPLAY_MODE, true)
+        putBoolean(KEY_EXP_VIRTUAL_DISPLAY_SURFACE_VIEW, true)
+        putBoolean(KEY_EXP_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY, true)
+        putBoolean(KEY_EXP_VIRTUAL_DISPLAY_UNFOCUS_IME, true)
+        putBoolean(KEY_MIGRATION_ENABLE_VIRTUAL_DISPLAY_DEFAULT, true)
         return true
     }
 
@@ -263,10 +285,15 @@ object LauncherFirstInstallDefaults {
         putIfMissing("exp_pin_light_pollers_cpu05", false)
         putIfMissing("exp_enable_api28_render_node_compat", true)
         putIfMissing("exp_never_hide_left_car_model", false)
-        putIfMissing("exp_virtual_display_one_app_per_display", false)
-        putIfMissing("exp_virtual_display_surface_view", false)
-        putIfMissing("exp_virtual_display_unfocus_ime", false)
+        putIfMissing("exp_virtual_display_mode", true)
+        putIfMissing("exp_virtual_display_one_app_per_display", true)
+        putIfMissing("exp_virtual_display_surface_view", true)
+        putIfMissing("exp_virtual_display_unfocus_ime", true)
         putIfMissing("exp_virtual_display_dpi", 160)
+        putIfMissing("exp_floating_ui", false)
+        putIfMissing("floating_ui_panel_transparency_light", FLOATING_PANEL_TRANSPARENCY_DEFAULT)
+        putIfMissing("floating_ui_panel_transparency_dark", FLOATING_PANEL_TRANSPARENCY_DEFAULT)
+        putIfMissing("floating_ui_card_border", true)
         putIfMissing("dock_icon_scale", 1.0f)
         putIfMissing("top_bar_cellular_network_type_visible", true)
         putIfMissing("top_bar_time_signal_border_enabled", true)
@@ -359,6 +386,16 @@ object LauncherFirstInstallDefaults {
         // while clearing the two mutually exclusive experimental Home modes and preserving
         // any later manual changes by the user.
         if (applyHideAppsOnHomeEnableMigration(
+                getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },
+                putBoolean = { key, value -> appEditor.putBoolean(key, value) },
+            )
+        ) {
+            appChanged = true
+        }
+
+        // One-time migration to enable Virtual Display mode (SurfaceView, 2+4 layout, IME focus tracking)
+        // by default while preserving any subsequent user choice (e.g., switching to Overlay layers).
+        if (applyVirtualDisplayDefaultEnableMigration(
                 getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },
                 putBoolean = { key, value -> appEditor.putBoolean(key, value) },
             )

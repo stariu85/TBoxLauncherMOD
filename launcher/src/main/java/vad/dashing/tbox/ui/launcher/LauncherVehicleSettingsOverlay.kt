@@ -938,8 +938,6 @@ internal fun LauncherVehicleSettingsContent(
             )
             Spacer(modifier = Modifier.height(8.dp))
             LauncherExpVirtualDisplaySettings()
-            Spacer(modifier = Modifier.height(8.dp))
-            LauncherExpFloatingUiSettings()
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = stringResource(R.string.launcher_vs_exp_player_launch_title),

@@ -131,8 +131,148 @@ fun ThemeSettingsContent() {
             fontSize = 12.sp,
         )
         WallpaperAmbilightSettings()
+        LauncherFloatingUiSettings()
         AdasWeatherSettings()
         UiClickSoundsSettingToggle()
+    }
+}
+
+@Composable
+private fun LauncherFloatingUiSettings() {
+    val context = LocalContext.current
+    val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val floatingUiEnabled = remember(context, floatingUiRevision) {
+        LauncherAppConfigStore.experimentalFloatingUi(context)
+    }
+    val transparencyRevision by LauncherAppConfigStore.floatingUiPanelTransparencyRevisionFlow
+        .collectAsStateWithLifecycle()
+    var lightTransparency by remember(context, transparencyRevision) {
+        mutableFloatStateOf(
+            LauncherAppConfigStore.floatingUiPanelTransparencyLight(context).toFloat(),
+        )
+    }
+    var darkTransparency by remember(context, transparencyRevision) {
+        mutableFloatStateOf(
+            LauncherAppConfigStore.floatingUiPanelTransparencyDark(context).toFloat(),
+        )
+    }
+    val cardBorderRevision by LauncherAppConfigStore.floatingUiCardBorderRevisionFlow
+        .collectAsStateWithLifecycle()
+    val cardBorderEnabled = remember(context, cardBorderRevision) {
+        LauncherAppConfigStore.floatingUiCardBorder(context)
+    }
+
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_vs_exp_floating_ui_title),
+        active = floatingUiEnabled,
+        onClick = {
+            LauncherAppConfigStore.setExperimentalFloatingUi(
+                context,
+                !floatingUiEnabled,
+            )
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_floating_ui_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+    FloatingPanelTransparencySlider(
+        title = stringResource(R.string.launcher_floating_ui_panel_transparency_light_title),
+        value = lightTransparency,
+        enabled = floatingUiEnabled,
+        onValueChange = { snapped ->
+            lightTransparency = snapped.toFloat()
+            LauncherAppConfigStore.setFloatingUiPanelTransparencyLight(context, snapped)
+        },
+        onValueChangeFinished = {
+            LauncherAppConfigStore.setFloatingUiPanelTransparencyLight(
+                context,
+                normalizeFloatingPanelTransparency(lightTransparency.roundToInt()),
+            )
+        },
+    )
+    FloatingPanelTransparencySlider(
+        title = stringResource(R.string.launcher_floating_ui_panel_transparency_dark_title),
+        value = darkTransparency,
+        enabled = floatingUiEnabled,
+        onValueChange = { snapped ->
+            darkTransparency = snapped.toFloat()
+            LauncherAppConfigStore.setFloatingUiPanelTransparencyDark(context, snapped)
+        },
+        onValueChangeFinished = {
+            LauncherAppConfigStore.setFloatingUiPanelTransparencyDark(
+                context,
+                normalizeFloatingPanelTransparency(darkTransparency.roundToInt()),
+            )
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_floating_ui_panel_transparency_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_floating_ui_card_border_title),
+        active = cardBorderEnabled,
+        enabled = floatingUiEnabled,
+        onClick = {
+            LauncherAppConfigStore.setFloatingUiCardBorder(
+                context,
+                !cardBorderEnabled,
+            )
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_floating_ui_card_border_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+}
+
+@Composable
+private fun FloatingPanelTransparencySlider(
+    title: String,
+    value: Float,
+    enabled: Boolean,
+    onValueChange: (Int) -> Unit,
+    onValueChangeFinished: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                color = if (enabled) LauncherColors.TextPrimary else LauncherColors.TextMuted,
+                fontSize = 16.sp,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "${value.roundToInt()}%",
+                color = if (enabled) LauncherColors.TextSecondary else LauncherColors.TextMuted,
+                fontSize = 16.sp,
+            )
+        }
+        Slider(
+            value = value,
+            enabled = enabled,
+            onValueChange = { next ->
+                onValueChange(normalizeFloatingPanelTransparency(next.roundToInt()))
+            },
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = FLOATING_PANEL_TRANSPARENCY_MIN.toFloat()..
+                FLOATING_PANEL_TRANSPARENCY_MAX.toFloat(),
+            steps = FLOATING_PANEL_TRANSPARENCY_MAX - FLOATING_PANEL_TRANSPARENCY_MIN - 1,
+            colors = SliderDefaults.colors(
+                thumbColor = LauncherColors.AccentCyan,
+                activeTrackColor = LauncherColors.AccentCyan,
+                inactiveTrackColor = LauncherColors.TextMuted,
+            ),
+        )
     }
 }
 
@@ -649,32 +789,6 @@ internal fun LauncherExpNeverHideLeftCarModelSettings() {
 }
 
 @Composable
-internal fun LauncherExpFloatingUiSettings() {
-    val context = LocalContext.current
-    val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
-        .collectAsStateWithLifecycle()
-    val floatingUiEnabled = remember(context, floatingUiRevision) {
-        LauncherAppConfigStore.experimentalFloatingUi(context)
-    }
-
-    LauncherSettingsToggleRow(
-        label = stringResource(R.string.launcher_vs_exp_floating_ui_title),
-        active = floatingUiEnabled,
-        onClick = {
-            LauncherAppConfigStore.setExperimentalFloatingUi(
-                context,
-                !floatingUiEnabled,
-            )
-        },
-    )
-    Text(
-        text = stringResource(R.string.launcher_vs_exp_floating_ui_desc),
-        color = LauncherColors.TextMuted,
-        fontSize = 12.sp,
-    )
-}
-
-@Composable
 internal fun LauncherHomeSettingsContent() {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -697,29 +811,7 @@ internal fun LauncherHomeSettingsContent() {
         fontSize = 12.sp,
     )
 
-    val expHideAppsOnHomeRevision by LauncherAppConfigStore.experimentalHideAppsOnHomeRevisionFlow
-        .collectAsStateWithLifecycle()
-    val isExpHideAppsOnHome = remember(context, expHideAppsOnHomeRevision) {
-        LauncherAppConfigStore.experimentalHideAppsOnHome(context)
-    }
-    LauncherSettingsToggleRow(
-        label = stringResource(R.string.launcher_vs_exp_hide_apps_on_home_title),
-        active = isExpHideAppsOnHome,
-        onClick = {
-            val next = !isExpHideAppsOnHome
-            LauncherAppConfigStore.setExperimentalHideAppsOnHome(context, next)
-            if (next) {
-                startDclwmStorageWatcher(context.applicationContext)
-            } else {
-                stopDclwmStorageWatcherIfUnused(context.applicationContext)
-            }
-        },
-    )
-    Text(
-        text = stringResource(R.string.launcher_vs_exp_hide_apps_on_home_desc),
-        color = LauncherColors.TextMuted,
-        fontSize = 12.sp,
-    )
+    WindowManagerModeSelector()
 
     val miniPlayerRevision by LauncherAppConfigStore.mediaMiniPlayerRevisionFlow
         .collectAsStateWithLifecycle()
@@ -1296,6 +1388,144 @@ internal fun LauncherSettingsOptionButton(
         )
     }
 }
+
+@Composable
+private fun WindowManagerModeSelector() {
+    val context = LocalContext.current
+    val vdRevision by LauncherAppConfigStore.experimentalVirtualDisplayModeRevisionFlow
+        .collectAsStateWithLifecycle()
+    val mode = remember(context, vdRevision) {
+        LauncherAppConfigStore.windowManagerMode(context)
+    }
+    val fallbackActive by LauncherVirtualDisplayManager.freeformFallbackActiveFlow
+        .collectAsStateWithLifecycle()
+    val dpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayDpiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val densityDpi = remember(context, dpiRevision) {
+        LauncherAppConfigStore.experimentalVirtualDisplayDpi(context)
+    }
+    val dpiOptions = EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS
+    var dpiPosition by remember(context, dpiRevision) {
+        mutableFloatStateOf(dpiOptions.indexOf(densityDpi).coerceAtLeast(0).toFloat())
+    }
+    val selectedDpi = dpiOptions[dpiPosition.roundToInt().coerceIn(dpiOptions.indices)]
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = stringResource(R.string.launcher_window_manager_title),
+            color = LauncherColors.TextPrimary,
+            fontSize = 16.sp,
+        )
+        Text(
+            text = stringResource(R.string.launcher_window_manager_desc),
+            color = LauncherColors.TextMuted,
+            fontSize = 12.sp,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LauncherSettingsOptionButton(
+                text = stringResource(R.string.launcher_window_manager_overlay),
+                selected = mode == WindowManagerMode.OVERLAY_LAYERS,
+                onClick = {
+                    LauncherAppConfigStore.setWindowManagerMode(
+                        context,
+                        WindowManagerMode.OVERLAY_LAYERS,
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            )
+            LauncherSettingsOptionButton(
+                text = stringResource(R.string.launcher_window_manager_virtual_displays),
+                selected = mode == WindowManagerMode.VIRTUAL_DISPLAYS,
+                onClick = {
+                    LauncherAppConfigStore.setWindowManagerMode(
+                        context,
+                        WindowManagerMode.VIRTUAL_DISPLAYS,
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (mode == WindowManagerMode.VIRTUAL_DISPLAYS) {
+            if (fallbackActive) {
+                Text(
+                    text = stringResource(R.string.launcher_vd_root_unavailable_warning),
+                    color = LauncherColors.WarningAmber,
+                    fontSize = 12.sp,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.launcher_vd_default_ui_scale_title),
+                        color = LauncherColors.TextPrimary,
+                        fontSize = 16.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = virtualDisplayDpiScaleWord(selectedDpi),
+                        color = LauncherColors.TextSecondary,
+                        fontSize = 16.sp,
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.launcher_vd_default_ui_scale_desc),
+                    color = LauncherColors.TextMuted,
+                    fontSize = 12.sp,
+                )
+                Slider(
+                    value = dpiPosition,
+                    onValueChange = { dpiPosition = it.roundToInt().toFloat() },
+                    onValueChangeFinished = {
+                        val index = dpiPosition.roundToInt().coerceIn(dpiOptions.indices)
+                        LauncherAppConfigStore.setExperimentalVirtualDisplayDpi(
+                            context,
+                            dpiOptions[index],
+                        )
+                    },
+                    valueRange = 0f..dpiOptions.lastIndex.toFloat(),
+                    steps = dpiOptions.size - 2,
+                    colors = SliderDefaults.colors(
+                        thumbColor = LauncherColors.AccentCyan,
+                        activeTrackColor = LauncherColors.AccentCyan,
+                        inactiveTrackColor = LauncherColors.TextMuted,
+                    ),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    dpiOptions.forEach { optionDpi ->
+                        val isSelected = optionDpi == selectedDpi
+                        Text(
+                            text = virtualDisplayDpiScaleWord(optionDpi),
+                            color = if (isSelected) LauncherColors.AccentCyan else LauncherColors.TextMuted,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun virtualDisplayDpiScaleWord(dpi: Int): String =
+    when (resolveVirtualDisplayDpiScaleLabel(dpi)) {
+        VirtualDisplayDpiScaleLabel.SMALL -> stringResource(R.string.launcher_vd_ui_scale_small)
+        VirtualDisplayDpiScaleLabel.MEDIUM -> stringResource(R.string.launcher_vd_ui_scale_medium)
+        VirtualDisplayDpiScaleLabel.LARGE -> stringResource(R.string.launcher_vd_ui_scale_large)
+        VirtualDisplayDpiScaleLabel.EXTRA_LARGE -> stringResource(R.string.launcher_vd_ui_scale_extra_large)
+    }
 
 @Composable
 private fun CameraSwitchModeSelector() {

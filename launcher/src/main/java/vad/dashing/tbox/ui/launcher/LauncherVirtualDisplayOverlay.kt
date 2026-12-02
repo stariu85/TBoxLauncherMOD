@@ -79,6 +79,11 @@ internal fun LauncherVirtualDisplayOverlay(
     val context = LocalContext.current
     val density = LocalDensity.current
     val isDarkTheme = LauncherThemeState.darkTheme
+    val cardBorderRevision by LauncherAppConfigStore.floatingUiCardBorderRevisionFlow
+        .collectAsStateWithLifecycle()
+    val cardBorderEnabled = remember(context, cardBorderRevision) {
+        LauncherAppConfigStore.floatingUiCardBorder(context)
+    }
     val state by LauncherVirtualDisplayManager.uiState.collectAsStateWithLifecycle()
     var hostBounds by remember { mutableStateOf<Rect?>(null) }
     val startPadding = when {
@@ -196,6 +201,7 @@ internal fun LauncherVirtualDisplayOverlay(
                 VirtualDisplaySplitPicker(
                     currentPackage = state.primaryPackage.orEmpty(),
                     floatingUiEnabled = floatingUiEnabled,
+                    cardBorderEnabled = cardBorderEnabled,
                     isDarkTheme = isDarkTheme,
                     modifier = Modifier
                         .weight(otherWeight)
@@ -209,6 +215,7 @@ internal fun LauncherVirtualDisplayOverlay(
                     slot = state.primarySlot,
                     packageName = state.primaryPackage,
                     floatingUiEnabled = floatingUiEnabled,
+                    cardBorderEnabled = cardBorderEnabled,
                     isDarkTheme = isDarkTheme,
                     modifier = Modifier
                         .weight(existingWeight)
@@ -221,6 +228,7 @@ internal fun LauncherVirtualDisplayOverlay(
                         VirtualDisplaySplitPicker(
                             currentPackage = state.primaryPackage.orEmpty(),
                             floatingUiEnabled = floatingUiEnabled,
+                            cardBorderEnabled = cardBorderEnabled,
                             isDarkTheme = isDarkTheme,
                             modifier = Modifier
                                 .weight(otherWeight)
@@ -235,6 +243,7 @@ internal fun LauncherVirtualDisplayOverlay(
                             slot = state.secondarySlot,
                             packageName = state.secondaryPackage,
                             floatingUiEnabled = floatingUiEnabled,
+                            cardBorderEnabled = cardBorderEnabled,
                             isDarkTheme = isDarkTheme,
                             modifier = Modifier
                                 .weight(otherWeight)
@@ -251,6 +260,7 @@ internal fun LauncherVirtualDisplayOverlay(
 private fun VirtualDisplaySplitPicker(
     currentPackage: String,
     floatingUiEnabled: Boolean,
+    cardBorderEnabled: Boolean,
     isDarkTheme: Boolean,
     onAppSelected: (LaunchableAppEntry) -> Unit,
     onCancel: () -> Unit,
@@ -281,6 +291,7 @@ private fun VirtualDisplaySplitPicker(
                         .floatingCardDecoration(
                             isDarkTheme = isDarkTheme,
                             cardBackgroundColor = LauncherColors.SurfaceDark,
+                            borderEnabled = cardBorderEnabled,
                         )
                         .padding(10.dp)
                 } else {
@@ -352,6 +363,7 @@ private fun VirtualDisplaySurfaceHost(
     slot: VirtualDisplaySlot,
     packageName: String?,
     floatingUiEnabled: Boolean,
+    cardBorderEnabled: Boolean,
     isDarkTheme: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -387,6 +399,7 @@ private fun VirtualDisplaySurfaceHost(
             .floatingCardDecoration(
                 isDarkTheme = isDarkTheme,
                 cardBackgroundColor = Color.Transparent,
+                borderEnabled = cardBorderEnabled,
             )
     } else {
         modifier

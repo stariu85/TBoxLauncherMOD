@@ -776,10 +776,10 @@ class LauncherVirtualDisplayPolicyTest {
             mode = VirtualDisplayLayoutMode.EMBEDDED,
             adasPanelVisible = true,
         )
-        assertEquals(5f, embeddedWithAdas.startDp.value, 0.001f)
-        assertEquals(10f, embeddedWithAdas.topDp.value, 0.001f)
-        assertEquals(10f, embeddedWithAdas.endDp.value, 0.001f)
-        assertEquals(10f, embeddedWithAdas.bottomDp.value, 0.001f)
+        assertEquals(6f, embeddedWithAdas.startDp.value, 0.001f)
+        assertEquals(12f, embeddedWithAdas.topDp.value, 0.001f)
+        assertEquals(12f, embeddedWithAdas.endDp.value, 0.001f)
+        assertEquals(12f, embeddedWithAdas.bottomDp.value, 0.001f)
         assertEquals(0f, embeddedWithAdas.splitGapDp.value, 0.001f)
 
         val splitWithAdas = resolveFloatingVdPadding(
@@ -787,15 +787,15 @@ class LauncherVirtualDisplayPolicyTest {
             mode = VirtualDisplayLayoutMode.SPLIT,
             adasPanelVisible = true,
         )
-        assertEquals(5f, splitWithAdas.startDp.value, 0.001f)
-        assertEquals(10f, splitWithAdas.splitGapDp.value, 0.001f)
+        assertEquals(6f, splitWithAdas.startDp.value, 0.001f)
+        assertEquals(12f, splitWithAdas.splitGapDp.value, 0.001f)
 
         val fullWidth = resolveFloatingVdPadding(
             floatingUiEnabled = true,
             mode = VirtualDisplayLayoutMode.FULL_WIDTH,
             adasPanelVisible = true,
         )
-        assertEquals(10f, fullWidth.startDp.value, 0.001f)
+        assertEquals(12f, fullWidth.startDp.value, 0.001f)
         assertEquals(0f, fullWidth.splitGapDp.value, 0.001f)
 
         val embeddedNoAdas = resolveFloatingVdPadding(
@@ -803,7 +803,7 @@ class LauncherVirtualDisplayPolicyTest {
             mode = VirtualDisplayLayoutMode.EMBEDDED,
             adasPanelVisible = false,
         )
-        assertEquals(10f, embeddedNoAdas.startDp.value, 0.001f)
+        assertEquals(12f, embeddedNoAdas.startDp.value, 0.001f)
     }
 
     @Test
@@ -880,5 +880,39 @@ class LauncherVirtualDisplayPolicyTest {
         assertEquals(16f, centerBar.barCenterInWindowPx, 0.01f)
         assertEquals(430, centerBar.y)
         assertEquals(1335f, centerBar.availableWidthPx, 0.01f)
+    }
+
+    @Test
+    fun resolveVirtualDisplayDpiScaleLabel_mapsSupportedDpisToWordLabels() {
+        assertEquals(VirtualDisplayDpiScaleLabel.SMALL, resolveVirtualDisplayDpiScaleLabel(120))
+        assertEquals(VirtualDisplayDpiScaleLabel.MEDIUM, resolveVirtualDisplayDpiScaleLabel(160))
+        assertEquals(VirtualDisplayDpiScaleLabel.LARGE, resolveVirtualDisplayDpiScaleLabel(200))
+        assertEquals(VirtualDisplayDpiScaleLabel.EXTRA_LARGE, resolveVirtualDisplayDpiScaleLabel(240))
+        assertEquals(VirtualDisplayDpiScaleLabel.MEDIUM, resolveVirtualDisplayDpiScaleLabel(999))
+    }
+
+    @Test
+    fun windowManagerModePrefs_switchesBetweenOverlayLayersAndVirtualDisplays() {
+        assertEquals(WindowManagerMode.VIRTUAL_DISPLAYS, resolveWindowManagerMode(true))
+        assertEquals(WindowManagerMode.OVERLAY_LAYERS, resolveWindowManagerMode(false))
+
+        val prefs = mutableMapOf<String, Boolean>()
+        applyWindowManagerModePrefs(WindowManagerMode.VIRTUAL_DISPLAYS) { key, value ->
+            prefs[key] = value
+        }
+        assertEquals(true, prefs["exp_virtual_display_mode"])
+        assertEquals(true, prefs["exp_virtual_display_surface_view"])
+        assertEquals(true, prefs["exp_virtual_display_one_app_per_display"])
+        assertEquals(true, prefs["exp_virtual_display_unfocus_ime"])
+
+        prefs["exp_home_move_task_to_back"] = true
+        prefs["exp_home_windowing_mode"] = true
+        applyWindowManagerModePrefs(WindowManagerMode.OVERLAY_LAYERS) { key, value ->
+            prefs[key] = value
+        }
+        assertEquals(false, prefs["exp_virtual_display_mode"])
+        assertEquals(true, prefs["exp_hide_apps_on_home"])
+        assertEquals(false, prefs["exp_home_move_task_to_back"])
+        assertEquals(false, prefs["exp_home_windowing_mode"])
     }
 }

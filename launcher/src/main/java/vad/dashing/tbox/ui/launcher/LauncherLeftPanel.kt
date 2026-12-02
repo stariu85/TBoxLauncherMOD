@@ -855,6 +855,11 @@ fun LauncherLeftPanel(
                 base.launcherLeftPanelAmbilight(ambilightState, baseLeftPanelBg)
             }
         }
+    val cardBorderRevision by LauncherAppConfigStore.floatingUiCardBorderRevisionFlow
+        .collectAsStateWithLifecycle()
+    val cardBorderEnabled = remember(context, cardBorderRevision) {
+        LauncherAppConfigStore.floatingUiCardBorder(context)
+    }
     Box(modifier = outerModifier) {
     val innerCardModifier = if (floatingUiEnabled) {
         Modifier
@@ -868,6 +873,7 @@ fun LauncherLeftPanel(
             .floatingCardDecoration(
                 isDarkTheme = isDarkTheme,
                 cardBackgroundColor = Color.Transparent,
+                borderEnabled = cardBorderEnabled,
             )
             .clipToBounds()
             .launcherLeftPanelAmbilight(ambilightState, baseLeftPanelBg)

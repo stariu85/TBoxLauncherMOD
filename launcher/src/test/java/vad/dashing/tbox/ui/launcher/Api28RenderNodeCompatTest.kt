@@ -162,4 +162,37 @@ class Api28RenderNodeCompatTest {
         assertFalse(prefs[LauncherFirstInstallDefaults.KEY_EXP_HIDE_APPS_ON_HOME]!!)
         assertTrue(prefs[LauncherFirstInstallDefaults.KEY_EXP_HOME_MOVE_TASK_TO_BACK]!!)
     }
+
+    @Test
+    fun virtualDisplayDefaultEnableMigration_enablesOnceAndPreservesManualSwitchToOverlayLayers() {
+        val prefs = mutableMapOf(
+            LauncherFirstInstallDefaults.KEY_EXP_VIRTUAL_DISPLAY_MODE to false,
+            LauncherFirstInstallDefaults.KEY_EXP_VIRTUAL_DISPLAY_SURFACE_VIEW to false,
+            LauncherFirstInstallDefaults.KEY_EXP_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY to false,
+            LauncherFirstInstallDefaults.KEY_EXP_VIRTUAL_DISPLAY_UNFOCUS_IME to false,
+        )
+
+        val firstRunChanged = LauncherFirstInstallDefaults.applyVirtualDisplayDefaultEnableMigration(
+            getBoolean = { key, defaultValue -> prefs[key] ?: defaultValue },
+            putBoolean = { key, value -> prefs[key] = value },
+        )
+
+        assertTrue(firstRunChanged)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_EXP_VIRTUAL_DISPLAY_MODE]!!)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_EXP_VIRTUAL_DISPLAY_SURFACE_VIEW]!!)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_EXP_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY]!!)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_EXP_VIRTUAL_DISPLAY_UNFOCUS_IME]!!)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_MIGRATION_ENABLE_VIRTUAL_DISPLAY_DEFAULT]!!)
+
+        // User manually switches Window Manager back to Overlay layers
+        prefs[LauncherFirstInstallDefaults.KEY_EXP_VIRTUAL_DISPLAY_MODE] = false
+
+        val secondRunChanged = LauncherFirstInstallDefaults.applyVirtualDisplayDefaultEnableMigration(
+            getBoolean = { key, defaultValue -> prefs[key] ?: defaultValue },
+            putBoolean = { key, value -> prefs[key] = value },
+        )
+
+        assertFalse(secondRunChanged)
+        assertFalse(prefs[LauncherFirstInstallDefaults.KEY_EXP_VIRTUAL_DISPLAY_MODE]!!)
+    }
 }

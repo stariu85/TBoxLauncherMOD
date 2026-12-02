@@ -2385,13 +2385,7 @@ private fun readBluetoothConnected(context: Context): Boolean {
 
 @Composable
 private fun rememberCpuUsagePercentage(): Int {
-    val context = LocalContext.current
     var cpuUsage by remember { mutableIntStateOf(0) }
-    val averageByCoresRevision by LauncherAppConfigStore.topBarCpuAverageByCoresRevisionFlow
-        .collectAsStateWithLifecycle()
-    val averageByCores = remember(context, averageByCoresRevision) {
-        LauncherAppConfigStore.topBarCpuAverageByCoresEnabled(context)
-    }
     val sampler = remember { LauncherCpuUsageSampler() }
     LaunchedEffect(sampler) {
         var primed = false
@@ -2405,7 +2399,7 @@ private fun rememberCpuUsagePercentage(): Int {
             primed = true
         }
     }
-    return topBarCpuDisplayPercent(cpuUsage, averageByCores)
+    return cpuUsage
 }
 
 @Composable

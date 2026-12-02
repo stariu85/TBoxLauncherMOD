@@ -2651,7 +2651,8 @@ internal fun LauncherDockIcon(
         when {
             ambilightState.floatingUiEnabledState.value -> {
                 val backdropAlpha = ambilightState.floatingBackdropAlphaState.floatValue
-                val alpha = 1f - (1f - FLOATING_GLASS_SURFACE_ALPHA) * backdropAlpha
+                val targetSurfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue
+                val alpha = 1f - (1f - targetSurfaceAlpha) * backdropAlpha
                 LauncherColors.CardDark.copy(alpha = alpha)
             }
             ambilightState.isVisuallyActive -> {

@@ -438,26 +438,49 @@ class LauncherWallpaperAmbilightTest {
                 isWindowFocused = true,
             ),
         )
-        assertFalse(
-            shouldShowFloatingAdasBackdrop(
-                floatingUiEnabled = true,
-                isActivityStarted = true,
-                hiddenForExternalApp = true,
-                activeAppPackage = null,
-                isActiveAppFullscreen = false,
-                isWindowFocused = false,
-            ),
-        )
+        // Embedded / freeform / virtual-display app launch keeps panel transparency active
         assertTrue(
             shouldShowFloatingAdasBackdrop(
                 floatingUiEnabled = true,
                 isActivityStarted = true,
                 hiddenForExternalApp = false,
-                activeAppPackage = "com.example.video",
-                isActiveAppFullscreen = true,
-                isWindowFocused = true,
+                activeAppPackage = "ru.yandex.yandexnavi",
+                isActiveAppFullscreen = false,
+                isWindowFocused = false,
             ),
         )
+        // Fullscreen external app also keeps floating backdrop enabled so panels never flash opaque
+        assertTrue(
+            shouldShowFloatingAdasBackdrop(
+                floatingUiEnabled = true,
+                isActivityStarted = true,
+                hiddenForExternalApp = true,
+                activeAppPackage = "com.example.video",
+                isActiveAppFullscreen = true,
+                isWindowFocused = false,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveFloatingPanelSurfaceAlpha_maps10To90PercentTransparencyAndClamps() {
+        assertEquals(0.80f, resolveFloatingPanelSurfaceAlpha(20), 0.001f)
+        assertEquals(0.90f, resolveFloatingPanelSurfaceAlpha(10), 0.001f)
+        assertEquals(0.10f, resolveFloatingPanelSurfaceAlpha(90), 0.001f)
+        assertEquals(0.90f, resolveFloatingPanelSurfaceAlpha(0), 0.001f)
+        assertEquals(0.10f, resolveFloatingPanelSurfaceAlpha(100), 0.001f)
+    }
+
+    @Test
+    fun resolveFloatingPanelTransparencyValue_usesThemeSpecificThenLegacyThenDefaultAndClamps() {
+        assertEquals(35, resolveFloatingPanelTransparencyValue(themeSpecificValue = 35, legacyValue = 60))
+        assertEquals(60, resolveFloatingPanelTransparencyValue(themeSpecificValue = null, legacyValue = 60))
+        assertEquals(
+            FLOATING_PANEL_TRANSPARENCY_DEFAULT,
+            resolveFloatingPanelTransparencyValue(themeSpecificValue = null, legacyValue = null),
+        )
+        assertEquals(90, resolveFloatingPanelTransparencyValue(themeSpecificValue = 120, legacyValue = 20))
+        assertEquals(10, resolveFloatingPanelTransparencyValue(themeSpecificValue = null, legacyValue = 0))
     }
 
     @Test

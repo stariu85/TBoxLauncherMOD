@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +48,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.R
 import vad.dashing.tbox.toOwnedImageBitmap
 import java.io.File
@@ -93,8 +95,8 @@ fun LauncherWallpaperDialog(
     var scaleMode by remember(visible) {
         mutableStateOf(LauncherAppConfigStore.wallpaperScaleMode(context))
     }
-    var targetThemeForPicker by remember { mutableStateOf<Boolean?>(null) } // true = dark, false = light
-    var expectVideoForPicker by remember { mutableStateOf(false) }
+    var targetThemeForPicker by rememberSaveable { mutableStateOf<Boolean?>(null) } // true = dark, false = light
+    var expectVideoForPicker by rememberSaveable { mutableStateOf(false) }
     var isCopying by remember(visible) { mutableStateOf(false) }
     var transcodeProgress by remember(visible) { mutableStateOf<Int?>(null) }
     var dialogError by remember(visible) { mutableStateOf<WallpaperDialogError?>(null) }
@@ -577,16 +579,24 @@ private fun queryUriSizeBytes(context: Context, uri: Uri): Long? {
 private fun validateSavedWallpaperFile(file: File, isVideo: Boolean): Boolean {
     if (!file.isFile || file.length() <= 0L) return false
     if (isVideo) {
+        if (probeWallpaperVideoSourceInfo(file) != null) {
+            return true
+        }
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
             val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
             val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
             val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            if (!hasVideo.equals("yes", ignoreCase = true) && (width <= 0 || height <= 0)) {
+            if (width > 0 && height > 0) {
+                return true
+            }
+            if (!hasVideo.equals("yes", ignoreCase = true)) {
                 return false
             }
-            val frame = retriever.getFrameAtTime(0L) ?: return false
+            val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.frameAtTime
+                ?: return false
             frame.recycle()
             true
         } catch (_: Exception) {
@@ -797,18 +807,33 @@ internal suspend fun importWallpaperMediaToInternalStorage(
         "${media.basePrefix}.transcoded.${UUID.randomUUID()}.mp4",
     )
     return try {
-        val targetHeightPx = resolveWallpaperVideoTargetHeight(context)
+        val sourceInfo = withContext(Dispatchers.IO) {
+            probeWallpaperVideoSourceInfo(media.sourceFile)
+        }
+        val transcodeSpec = resolveWallpaperVideoTranscodeSpec(context, sourceInfo)
+        DclLogRecorder.log(
+            "WallpaperTranscoder",
+            "import dark=$isDark ext=${media.extension} size=${media.sourceFile.length()}B " +
+                "src=${sourceInfo?.width}x${sourceInfo?.height}@${sourceInfo?.frameRate} hdr=${sourceInfo?.isHdr} " +
+                "spec=${transcodeSpec.targetWidthPx ?: "auto"}x${transcodeSpec.targetHeightPx} keep=${transcodeSpec.keepSourceResolution}",
+        )
         val exportSucceeded = transcodeWallpaperVideo(
             context = context,
             inputFile = media.sourceFile,
             outputFile = transcodedFile,
-            targetHeightPx = targetHeightPx,
+            spec = transcodeSpec,
+            sourceInfo = sourceInfo,
             onProgress = { onProgress(it) },
         )
         val outputValid = exportSucceeded && withContext(Dispatchers.IO) {
             validateTranscodedWallpaperVideo(transcodedFile)
         }
-        when (selectWallpaperVideoCandidate(exportSucceeded, outputValid)) {
+        val candidate = selectWallpaperVideoCandidate(exportSucceeded, outputValid)
+        DclLogRecorder.log(
+            "WallpaperTranscoder",
+            "result exportSucceeded=$exportSucceeded outputValid=$outputValid candidate=$candidate",
+        )
+        when (candidate) {
             WallpaperVideoCandidate.TRANSCODED -> {
                 val result = withContext(Dispatchers.IO) {
                     commitStagedWallpaper(

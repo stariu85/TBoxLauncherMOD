@@ -334,39 +334,6 @@ internal fun LauncherTopBarPickerContent(
             var timeSignalBorderEnabled by remember {
                 mutableStateOf(LauncherAppConfigStore.topBarTimeSignalBorderEnabled(context))
             }
-            var cpuAverageByCoresEnabled by remember {
-                mutableStateOf(LauncherAppConfigStore.topBarCpuAverageByCoresEnabled(context))
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(cardBg)
-                    .clickable {
-                        val next = !cpuAverageByCoresEnabled
-                        cpuAverageByCoresEnabled = next
-                        LauncherAppConfigStore.setTopBarCpuAverageByCoresEnabled(context, next)
-                    }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Средняя загрузка по ядрам",
-                    color = LauncherColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Switch(
-                    checked = cpuAverageByCoresEnabled,
-                    onCheckedChange = { checked ->
-                        cpuAverageByCoresEnabled = checked
-                        LauncherAppConfigStore.setTopBarCpuAverageByCoresEnabled(context, checked)
-                    },
-                    colors = launcherSwitchColors(),
-                )
-            }
 
             // Toggle for 4G network indicator TBox
             Row(
