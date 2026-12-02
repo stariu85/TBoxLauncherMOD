@@ -77,6 +77,9 @@ fun TeslaLauncherScreen(
     var appDrawerVisible by remember { mutableStateOf(false) }
     var drawerEditMode by remember { mutableStateOf(false) }
     var configRevision by remember { mutableIntStateOf(0) }
+    var initialVehicleSetupPending by remember {
+        mutableStateOf(LauncherAppConfigStore.initialVehicleSetupRequired(context))
+    }
     val carPaintRevision by LauncherAppConfigStore.carPaintRevisionFlow.collectAsStateWithLifecycle()
     val carPaintId = remember(context, carPaintRevision) {
         LauncherAppConfigStore.carPaintId(context)
@@ -91,6 +94,7 @@ fun TeslaLauncherScreen(
             LauncherAdasRepository.stop()
             LauncherVehicleAlertsRepository.stop()
             LauncherOverlayElevator.setHoldSource("vehicle_settings", false)
+            LauncherVirtualDisplayFocusController.clearInHomeOverlaySources()
         }
     }
 
@@ -147,6 +151,14 @@ fun TeslaLauncherScreen(
             closeVehicleSettings()
         }
         LauncherOverlayElevator.setHoldSource("main_overlay", appDrawerVisible)
+    }
+
+    LaunchedEffect(colorPickerVisible) {
+        LauncherVirtualDisplayFocusController.setInHomeOverlaySource(
+            source = "car_color_picker",
+            active = colorPickerVisible,
+            context = context,
+        )
     }
 
     LaunchedEffect(context) {
@@ -450,7 +462,15 @@ fun TeslaLauncherScreen(
             settingsManager = settingsManager,
             currentVersionCode = currentVersionCode,
         )
-        LauncherInitialVehicleSetupDialog(onCompleted = onConfigChanged)
+        LauncherInitialVehicleSetupDialog(
+            onCompleted = {
+                initialVehicleSetupPending = false
+                onConfigChanged()
+            },
+        )
+        LauncherStartupPermissionsDialog(
+            initialVehicleSetupPending = initialVehicleSetupPending,
+        )
     }
 }
 }

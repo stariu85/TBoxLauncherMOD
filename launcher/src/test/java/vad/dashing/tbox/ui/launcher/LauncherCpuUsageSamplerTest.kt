@@ -76,6 +76,12 @@ class LauncherCpuUsageSamplerTest {
     }
 
     @Test
+    fun topBarCpuDisplayPercent_optionallyDividesByEight() {
+        assertEquals(84, topBarCpuDisplayPercent(84, averageByCores = false))
+        assertEquals(10, topBarCpuDisplayPercent(84, averageByCores = true))
+    }
+
+    @Test
     fun sampler_firstCallIsBaseline_thenUsesTotalCoreCount() {
         var lines = listOf("cpu0 0 0 0 0", "cpu1 0 0 0 0")
         val sampler = LauncherCpuUsageSampler(

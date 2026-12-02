@@ -139,6 +139,7 @@ internal object LauncherDockSlotPickerOverlayWindow {
             view.requestFocus()
             LauncherOverlayBar.bringToFront()
             LauncherEdgeGestureOverlay.bringToFront()
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(activity, reason = "dock_picker_overlay_shown")
             Log.w(TAG, "dock slot picker overlay shown for slot=$slotIndex")
             true
         }.onFailure {
@@ -165,6 +166,7 @@ internal object LauncherDockSlotPickerOverlayWindow {
         }
         lifecycleOwner = null
         cb?.invoke()
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "dock_picker_overlay_hidden")
         Log.w(TAG, "dock slot picker overlay hidden")
     }
 }

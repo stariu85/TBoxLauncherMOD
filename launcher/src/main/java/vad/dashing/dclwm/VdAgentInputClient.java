@@ -23,6 +23,10 @@ public final class VdAgentInputClient {
         IBinder getBinder();
     }
 
+    public interface FocusResultListener {
+        void onFocusResult(int displayId, boolean ok, String details);
+    }
+
     private static final class Packet {
         final int txCode;
         final int displayId;
@@ -139,9 +143,14 @@ public final class VdAgentInputClient {
     private final ArrayDeque<Packet> queue = new ArrayDeque<Packet>();
     private Thread writerThread;
     private volatile boolean started = false;
+    private volatile FocusResultListener focusResultListener;
 
     public VdAgentInputClient(BinderSupplier binderSupplier) {
         this.binderSupplier = binderSupplier;
+    }
+
+    public void setFocusResultListener(FocusResultListener listener) {
+        this.focusResultListener = listener;
     }
 
     public void sendMotionEvent(int displayId, MotionEvent ev, float scaleX, float scaleY) {
@@ -237,6 +246,9 @@ public final class VdAgentInputClient {
     private void dispatchPacket(Packet p) {
         IBinder binder = binderSupplier.getBinder();
         if (binder == null || !binder.isBinderAlive()) {
+            if (p.txCode == Protocol.VD_TX_FOCUS_DISPLAY) {
+                notifyFocusResult(p.displayId, false, "binder_unavailable binderNull=" + (binder == null));
+            }
             if (p.txCode == Protocol.VD_TX_FORWARD_KEY
                     || p.txCode == Protocol.VD_TX_FOCUS_DISPLAY
                     || (p.action & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_DOWN) {
@@ -272,19 +284,39 @@ public final class VdAgentInputClient {
             if (transacted) {
                 reply.readException();
                 boolean ok = reply.readInt() != 0;
+                if (p.txCode == Protocol.VD_TX_FOCUS_DISPLAY) {
+                    String details = reply.dataAvail() > 0 ? reply.readString() : "";
+                    notifyFocusResult(p.displayId, ok, details != null ? details : "");
+                }
                 if (!ok && (p.txCode == Protocol.VD_TX_FORWARD_KEY
                         || p.txCode == Protocol.VD_TX_FOCUS_DISPLAY
                         || (p.action & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_DOWN)) {
                     Log.w(TAG, "VdAgent rejected input tx=" + p.txCode + " displayId=" + p.displayId);
                 }
             } else {
+                if (p.txCode == Protocol.VD_TX_FOCUS_DISPLAY) {
+                    notifyFocusResult(p.displayId, false, "transact_returned_false");
+                }
                 Log.w(TAG, "VdAgent transact returned false tx=" + p.txCode + " displayId=" + p.displayId);
             }
         } catch (Exception err) {
+            if (p.txCode == Protocol.VD_TX_FOCUS_DISPLAY) {
+                notifyFocusResult(
+                        p.displayId,
+                        false,
+                        "transact_exception:" + err.getClass().getSimpleName() + ":" + err.getMessage());
+            }
             Log.w(TAG, "VdAgent transact failed tx=" + p.txCode + " displayId=" + p.displayId + ": " + err.getMessage());
         } finally {
             reply.recycle();
             data.recycle();
+        }
+    }
+
+    private void notifyFocusResult(int displayId, boolean ok, String details) {
+        FocusResultListener listener = focusResultListener;
+        if (listener != null) {
+            listener.onFocusResult(displayId, ok, details);
         }
     }
 }

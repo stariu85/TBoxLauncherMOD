@@ -117,4 +117,26 @@ class LauncherPanelAnimationPolicyTest {
         assertFalse(evalLeft(avm = true))
         assertFalse(evalLeft(camd = true))
     }
+
+    @Test
+    fun rightPanelPausesWhenVirtualDisplayIsVisibleEvenWithLauncherFocus() {
+        assertFalse(
+            shouldAnimateRightPanel(
+                isFirstDrawComplete = true,
+                isActivityStarted = true,
+                isWindowFocused = true,
+                hiddenForExternalApp = false,
+                hasVisibleVirtualDisplays = true,
+                activeAppPackage = null,
+                isActiveAppFullscreen = false,
+                isTopShadeOpen = false,
+                isVehicleSettingsOpen = false,
+                isVehicleSettingsOverlayShowing = false,
+                isVehicleSettingsActivityOpen = false,
+                isQuickSettingsOpen = false,
+                isAvmActive = false,
+                isCamdCameraActive = false,
+            ),
+        )
+    }
 }

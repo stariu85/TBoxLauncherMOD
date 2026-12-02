@@ -155,6 +155,7 @@ internal object LauncherAppDrawerWindow {
         overlayWindow.composeView?.requestFocus()
         LauncherOverlayBar.bringToFront()
         LauncherEdgeGestureOverlay.bringToFront()
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(activity, reason = "app_drawer_shown")
         return true
     }
 
@@ -162,5 +163,6 @@ internal object LauncherAppDrawerWindow {
         if (!overlayWindow.hide()) return
         onConfigChanged = null
         LauncherDropTargetState.clearDrag()
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "app_drawer_hidden")
     }
 }

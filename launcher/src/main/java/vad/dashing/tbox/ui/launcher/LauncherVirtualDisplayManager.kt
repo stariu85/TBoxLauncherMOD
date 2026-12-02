@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -28,12 +29,14 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import vad.dashing.dclwm.Client as DclwmClient
 import vad.dashing.dclwm.Protocol
-import vad.dashing.dclwm.Starter as DclwmStarter
 import vad.dashing.dclwm.VdAgentInputClient
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.LastAppTracker
+import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherWindowState
+import vad.dashing.tbox.R
 import vad.dashing.tbox.api.DclUiStateNotifier
+import vad.dashing.tbox.ui.LaunchableAppEntry
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -61,85 +64,6 @@ private val VIRTUAL_DISPLAY_NAVIGATION_PACKAGES = setOf(
     "com.alk.copilot.mapviewer",
     "cityguide.probki.net",
     "com.probki.cityguide",
-)
-
-private val VIRTUAL_DISPLAY_MEDIA_PACKAGES = setOf(
-    // OEM / radio / local players
-    "com.wt.multimedia.platform3",
-    "com.wt.multimedia.local",
-    "com.tencent.wecarflow",
-    "com.wt.autopai.radio",
-    "com.wt.multimedia",
-    "com.android.bluetooth",
-    // Audio / music / radio
-    "ru.yandex.music",
-    "ru.yandex.mobile.fmradio",
-    "ru.yandex.radio",
-    "com.spotify.music",
-    "com.maxmpz.audioplayer",
-    "com.aimp.player",
-    "com.uma.musicvk",
-    "com.vk.music",
-    "com.mts.music.android",
-    "ru.mts.music",
-    "ru.beeline.music",
-    "com.zvuk.app",
-    "com.sber.zvuk",
-    "com.apple.android.music",
-    "deezer.android.app",
-    "com.aspiro.tidal",
-    "com.soundcloud.android",
-    "tunein.player",
-    "com.pcradio",
-    "com.foobar2000.foobar2000",
-    "com.neutroncode.mp",
-    "com.hiby.music",
-    "com.fiio.music",
-    "com.jetappfactory.jetaudio",
-    "com.frolo.musp",
-    "com.android.music",
-    "com.google.android.music",
-    "com.google.android.apps.youtube.music",
-    "app.revanced.android.apps.youtube.music",
-    // Video / cinema / TV
-    "com.vk.vkvideo",
-    "free.zona",
-    "com.google.android.youtube",
-    "app.revanced.android.youtube",
-    "org.schabi.newpipe",
-    "com.liskovsoft.smarttubetv.beta",
-    "com.liskovsoft.smarttubetv",
-    "com.teamsmart.videomanager.tv",
-    "ru.rutube.app",
-    "ru.kinopoisk",
-    "ru.ivi.client",
-    "ru.rt.video.app.mobile",
-    "ru.mts.mtstv",
-    "ru.more.play",
-    "ru.ctcmedia.videomore",
-    "tv.okko.androidtv",
-    "com.okko.tv",
-    "ru.tnt_premier",
-    "ru.start.android",
-    "tv.wink.android",
-    "org.videolan.vlc",
-    "com.mxtech.videoplayer.ad",
-    "com.mxtech.videoplayer.pro",
-    "com.jrzheng.supervideoplayer",
-    "com.kmplayer",
-    "is.xyz.mpv",
-    "nova.android.video.player",
-    "com.netflix.mediaclient",
-    "com.amazon.avod.thirdpartyclient",
-    "com.disney.disneyplus",
-    "tv.twitch.android.app",
-    "com.plexapp.android",
-    "org.xbmc.kodi",
-    "top.lampa.app",
-    "ru.yourok.torrserve",
-    "ru.televizo.app",
-    "com.iptvextreme.app",
-    "ru.ottplay.foss",
 )
 
 internal enum class VirtualDisplaySlot(val displayName: String) {
@@ -192,11 +116,11 @@ internal fun resolveVirtualDisplayStateAfterAvm(
  * Experimental Virtual Display host controller backed by root {@code dclwm} + uid=1000 {@code VdAgent}.
  *
  * In the default mode PRIMARY hosts single apps and the left split pane, while SECONDARY hosts
- * the right split pane. The one-app-per-display mode splits the 6 virtual displays into 3 pairs:
- * NAVIGATION (PRIMARY, SECONDARY), MEDIA (APP_2, APP_3), and OTHER (APP_4, APP_5). New apps in a
- * group alternate across that group's two screens without closing existing background apps on the
- * target screen; splitting two apps currently sharing one screen moves the second app to the
- * neighboring screen in its group.
+ * the right split pane. The one-app-per-display mode splits the 6 virtual displays into 2 groups:
+ * NAVIGATION (2 displays: PRIMARY, SECONDARY) and OTHER (4 displays: APP_2, APP_3, APP_4, APP_5)
+ * for all remaining apps without category splitting. New apps in a group cycle across that group's
+ * screens without closing existing background apps on the target screen; splitting two apps
+ * currently sharing one screen moves the second app to another screen in its group.
  *
  * Pressing Home hides all displays via {@code virtualDisplay.setSurface(null)} without destroying
  * them, keeping their tasks alive while returning focus to the launcher.
@@ -218,6 +142,26 @@ internal object LauncherVirtualDisplayManager {
         val right: PendingLaunch,
     )
 
+    private sealed interface PendingFallbackLaunch {
+        val token: Long
+
+        data class Single(
+            override val token: Long,
+            val packageName: String,
+            val componentName: String?,
+            val fullWidth: Boolean,
+        ) : PendingFallbackLaunch
+
+        data class Split(
+            override val token: Long,
+            val leftPackage: String,
+            val leftComponent: String?,
+            val rightPackage: String,
+            val rightComponent: String?,
+            val leftRatio: Float,
+        ) : PendingFallbackLaunch
+    }
+
     private data class PackageTaskState(
         val packageName: String,
         var launchOrder: Long,
@@ -229,8 +173,6 @@ internal object LauncherVirtualDisplayManager {
     private data class PackageGroupHints(
         val appCategory: Int,
         val hasMapsIntent: Boolean,
-        val hasMusicIntent: Boolean,
-        val hasMediaBrowserService: Boolean,
     )
 
     private class SlotHolder(val slot: VirtualDisplaySlot) {
@@ -268,8 +210,58 @@ internal object LauncherVirtualDisplayManager {
     @Volatile
     private var vdBinderVersion: Int = 0
 
+    private val focusFallbackInFlight = ConcurrentHashMap.newKeySet<Int>()
+
     private val vdInputClient = VdAgentInputClient {
         vdBinder?.takeIf { it.isBinderAlive && vdBinderVersion == Protocol.VERSION }
+    }.apply {
+        setFocusResultListener { displayId, ok, details ->
+            val msg = "focusResult displayId=$displayId ok=$ok $details"
+            if (ok) {
+                Log.i(TAG, msg)
+                DclLogRecorder.log("VD_FOCUS", msg)
+            } else {
+                if (lastFocusedDisplayId == displayId) {
+                    lastFocusedDisplayId = -1
+                }
+                Log.w(TAG, msg)
+                DclLogRecorder.log("VD_FOCUS", msg)
+                val shouldFallbackToHelper = details.startsWith("infos_null") ||
+                    details.startsWith("infos_empty") ||
+                    details.startsWith("no_task_on_display") ||
+                    details.startsWith("binder_unavailable") ||
+                    details.startsWith("transact_")
+                if (shouldFallbackToHelper && displayId > 0 && focusFallbackInFlight.add(displayId)) {
+                    scope.launch {
+                        try {
+                            val fallbackRes = runCatching {
+                                DclwmClient().focusDisplay(displayId)
+                            }
+                            if (fallbackRes.isSuccess) {
+                                val currentTargetDisplayId = synchronized(lock) {
+                                    slots.getValue(lastTouchedSlot).displayId
+                                }
+                                if (currentTargetDisplayId == displayId) {
+                                    lastFocusedDisplayId = displayId
+                                }
+                                DclLogRecorder.log(
+                                    "VD_FOCUS",
+                                    "focusFallbackDclwm displayId=$displayId ok=true",
+                                )
+                            } else {
+                                val err = fallbackRes.exceptionOrNull()
+                                DclLogRecorder.log(
+                                    "VD_FOCUS",
+                                    "focusFallbackDclwm displayId=$displayId ok=false err=${err?.javaClass?.simpleName}:${err?.message}",
+                                )
+                            }
+                        } finally {
+                            focusFallbackInFlight.remove(displayId)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private val slots = VirtualDisplaySlot.values().associateWith { SlotHolder(it) }
@@ -300,10 +292,107 @@ internal object LauncherVirtualDisplayManager {
     @Volatile
     private var interactiveSplitPickerOnLeft: Boolean = false
 
+    @Volatile
+    private var freeformFallbackActive: Boolean = false
+
+    @Volatile
+    private var passiveWarningShownAtMs: Long = 0L
+
+    @Volatile
+    private var launchWarningShown: Boolean = false
+
+    private var pendingFallbackLaunch: PendingFallbackLaunch? = null
+
+    private val _freeformFallbackActiveFlow = MutableStateFlow(false)
+    val freeformFallbackActiveFlow: StateFlow<Boolean> = _freeformFallbackActiveFlow.asStateFlow()
+
     private val _uiState = MutableStateFlow(VirtualDisplayUiState())
     val uiState: StateFlow<VirtualDisplayUiState> = _uiState.asStateFlow()
     private val _visibleSplitResizeInProgress = MutableStateFlow(false)
     val visibleSplitResizeInProgressFlow: StateFlow<Boolean> = _visibleSplitResizeInProgress.asStateFlow()
+
+    fun isFreeformFallbackActive(): Boolean = freeformFallbackActive
+
+    fun isVirtualDisplayModeEffective(context: Context): Boolean =
+        resolveEffectiveVirtualDisplayMode(
+            settingEnabled = LauncherAppConfigStore.experimentalVirtualDisplayMode(context),
+            freeformFallbackActive = freeformFallbackActive,
+        )
+
+    fun resetFreeformFallback() {
+        val wasFallback = freeformFallbackActive
+        freeformFallbackActive = false
+        _freeformFallbackActiveFlow.value = false
+        passiveWarningShownAtMs = 0L
+        launchWarningShown = false
+        if (wasFallback) {
+            Log.i(TAG, "resetFreeformFallback: VD mode re-armed")
+            DclLogRecorder.log("VD", "resetFreeformFallback: VD mode re-armed")
+        }
+    }
+
+    fun onDclwmAvailable() {
+        resetFreeformFallback()
+    }
+
+    fun onDclwmUnavailable(context: Context, reason: String) {
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        val alreadyFallback = freeformFallbackActive
+        freeformFallbackActive = true
+        _freeformFallbackActiveFlow.value = true
+        Log.w(TAG, "onDclwmUnavailable reason=$reason alreadyFallback=$alreadyFallback")
+        DclLogRecorder.log("VD", "onDclwmUnavailable reason=$reason alreadyFallback=$alreadyFallback")
+        LauncherNavLogger.logNavError(
+            action = "VD_FALLBACK_FREEFORM",
+            source = "dclwm_unavailable",
+            reason = reason,
+        )
+        if (!alreadyFallback) {
+            mainHandler.post {
+                showRootUnavailableWarning(appCtx, fromLaunch = false)
+            }
+        }
+    }
+
+    fun notifyLimitedModeWarningOnLaunchIfFallback(context: Context) {
+        if (!freeformFallbackActive) return
+        val appCtx = context.applicationContext
+        val showRunnable = Runnable {
+            showRootUnavailableWarning(appCtx, fromLaunch = true)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            showRunnable.run()
+        } else {
+            mainHandler.post(showRunnable)
+        }
+    }
+
+    private fun showRootUnavailableWarning(context: Context, fromLaunch: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (!shouldShowLimitedModeWarning(
+                fromLaunch = fromLaunch,
+                launchWarningShown = launchWarningShown,
+                passiveWarningShownAtMs = passiveWarningShownAtMs,
+                nowMs = now,
+            )
+        ) {
+            return
+        }
+        if (fromLaunch) {
+            launchWarningShown = true
+        } else {
+            passiveWarningShownAtMs = now
+        }
+        val toastContext = LauncherHomeActivityHolder.instance
+            ?.takeUnless { it.isFinishing || it.isDestroyed }
+            ?: context.applicationContext
+        Toast.makeText(
+            toastContext,
+            toastContext.getString(R.string.launcher_vd_root_unavailable_warning),
+            Toast.LENGTH_LONG,
+        ).show()
+    }
 
     fun hasVisibleDisplays(): Boolean = _uiState.value.hasAnyVisible
 
@@ -321,6 +410,7 @@ internal object LauncherVirtualDisplayManager {
         appContext = context.applicationContext
         interactiveSplitOriginalState = current
         interactiveSplitPickerOnLeft = pickerOnLeft
+        _visibleSplitResizeInProgress.value = true
         return true
     }
 
@@ -341,6 +431,8 @@ internal object LauncherVirtualDisplayManager {
             cancelInteractiveSplit()
             return
         }
+        _visibleSplitResizeInProgress.value = false
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(appContext, reason = "interactive_split_picker")
         appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
         DclLogRecorder.log("VD", "interactiveSplit picker shown ratio=${_uiState.value.splitLeftRatio}")
     }
@@ -359,6 +451,8 @@ internal object LauncherVirtualDisplayManager {
                 revision = seqGen.incrementAndGet(),
             )
         }
+        _visibleSplitResizeInProgress.value = false
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(appContext, reason = "interactive_split_cancel")
         appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
     }
 
@@ -443,7 +537,7 @@ internal object LauncherVirtualDisplayManager {
     fun activePackagesSnapshot(): List<String> = packagesOnVirtualDisplays.toList()
 
     fun isOneAppPerDisplayEnabled(context: Context): Boolean =
-        LauncherAppConfigStore.experimentalVirtualDisplayMode(context) &&
+        isVirtualDisplayModeEffective(context) &&
             LauncherAppConfigStore.experimentalVirtualDisplayOneAppPerDisplay(context)
 
     fun visibleTarget(): LaunchedTarget? {
@@ -490,8 +584,46 @@ internal object LauncherVirtualDisplayManager {
         lastTouchedSlot = slot
     }
 
-    fun onHostWindowFocusGained() {
-        lastFocusedDisplayId = -1
+    fun onHostWindowFocusGained(preserveDisplayFocus: Boolean = false) {
+        val prevDisplayId = lastFocusedDisplayId
+        if (!preserveDisplayFocus) {
+            lastFocusedDisplayId = -1
+        }
+        if (_uiState.value.hasAnyVisible) {
+            DclLogRecorder.log(
+                "VD_FOCUS",
+                "onHostWindowFocusGained preserve=$preserveDisplayFocus prevFocusedDisplayId=$prevDisplayId lastTouchedSlot=$lastTouchedSlot",
+            )
+        }
+    }
+
+    fun reFocusActiveDisplay(reason: String = "manual") {
+        val state = _uiState.value
+        if (!state.hasAnyVisible || state.splitPickerVisible) return
+        val targetSlot = if (lastTouchedSlot == state.secondarySlot && state.isSecondaryVisible) {
+            state.secondarySlot
+        } else {
+            state.primarySlot
+        }
+        val displayId = synchronized(lock) { slots.getValue(targetSlot).displayId }
+        if (displayId <= 0) {
+            DclLogRecorder.log(
+                "VD_FOCUS",
+                "reFocusActiveDisplay skipped reason=$reason slot=$targetSlot displayId=$displayId",
+            )
+            return
+        }
+        requestDisplayFocus(displayId = displayId, slot = targetSlot, reason = reason)
+    }
+
+    private fun requestDisplayFocus(displayId: Int, slot: VirtualDisplaySlot, reason: String) {
+        val prevFocused = lastFocusedDisplayId
+        lastFocusedDisplayId = displayId
+        DclLogRecorder.log(
+            "VD_FOCUS",
+            "focusRequest reason=$reason slot=$slot displayId=$displayId prevFocusedDisplayId=$prevFocused lastTouchedSlot=$lastTouchedSlot",
+        )
+        vdInputClient.focusDisplay(displayId)
     }
 
     fun onVdBinderRegistered(binder: IBinder, version: Int) {
@@ -521,6 +653,7 @@ internal object LauncherVirtualDisplayManager {
             vdBinderVersion = version
             vdBinderLock.notifyAll()
         }
+        resetFreeformFallback()
         Log.w(TAG, "Registered VdAgent binder version=$version alive=${binder.isBinderAlive}")
         DclLogRecorder.log("VD", "Registered VdAgent binder version=$version")
     }
@@ -602,6 +735,12 @@ internal object LauncherVirtualDisplayManager {
                 )
                 holder.currentPackage = packageName
                 holder.pendingLaunch = launch
+                pendingFallbackLaunch = PendingFallbackLaunch.Single(
+                    token = token,
+                    packageName = packageName,
+                    componentName = componentName,
+                    fullWidth = fullWidth,
+                )
                 lastTouchedSlot = targetSlot
                 lastFocusedDisplayId = -1
                 if (holder.currentSurface != null && holder.attachedToAgent && holder.displayId > 0) {
@@ -647,6 +786,7 @@ internal object LauncherVirtualDisplayManager {
             revision = token,
         )
         DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(appCtx, reason = "launch_single:$packageName")
         if (oneAppPerDisplay) {
             hideInactiveSurfaces(setOf(targetSlot))
             ensureTaskMonitor(appCtx)
@@ -773,6 +913,14 @@ internal object LauncherVirtualDisplayManager {
                 primary.pendingLaunch = leftLaunch
                 secondary.currentPackage = rightPackage
                 secondary.pendingLaunch = rightLaunch
+                pendingFallbackLaunch = PendingFallbackLaunch.Split(
+                    token = rightToken,
+                    leftPackage = leftPackage,
+                    leftComponent = leftComponent,
+                    rightPackage = rightPackage,
+                    rightComponent = rightComponent,
+                    leftRatio = ratio,
+                )
                 lastTouchedSlot = primarySlot
                 lastFocusedDisplayId = -1
                 if (primary.currentSurface != null && primary.attachedToAgent && primary.displayId > 0) {
@@ -812,6 +960,7 @@ internal object LauncherVirtualDisplayManager {
             revision = rightToken,
         )
         DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(appCtx, reason = "launch_split:$leftPackage+$rightPackage")
         if (oneAppPerDisplay) {
             hideInactiveSurfaces(setOf(primarySlot, secondarySlot))
             ensureTaskMonitor(appCtx)
@@ -847,6 +996,7 @@ internal object LauncherVirtualDisplayManager {
         val slotsToDetach = mutableListOf<VirtualDisplaySlot>()
         val surfacesToRelease = mutableListOf<Surface>()
         synchronized(lock) {
+            pendingFallbackLaunch = null
             slots.values.forEach { holder ->
                 val pendingPkg = holder.pendingLaunch?.packageName
                 val hadCancelled = holder.pendingLaunch != null || holder.activeLaunchJob != null
@@ -888,7 +1038,10 @@ internal object LauncherVirtualDisplayManager {
                 splitPickerOnLeft = false,
                 revision = seqGen.incrementAndGet(),
             )
-            appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+            appContext?.let {
+                DclUiStateNotifier.notifyUiStateChanged(it, immediate = true)
+                LauncherVirtualDisplayFocusController.syncHostWindowFocus(it, reason = "hide_all:$source")
+            } ?: LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "hide_all:$source")
         }
         if (slotsToDetach.isNotEmpty() || surfacesToRelease.isNotEmpty()) {
             vdExecutor.execute {
@@ -900,6 +1053,9 @@ internal object LauncherVirtualDisplayManager {
         }
         Log.w(TAG, "hideAll source=$source hadVisible=$hadVisible")
         DclLogRecorder.log("VD", "hideAll source=$source hadVisible=$hadVisible")
+        if (hadVisible) {
+            DclLogRecorder.log("VD_FOCUS", "hideAll source=$source cleared lastFocusedDisplayId")
+        }
     }
 
     private fun hideInactiveSurfaces(visibleSlots: Set<VirtualDisplaySlot>) {
@@ -952,9 +1108,24 @@ internal object LauncherVirtualDisplayManager {
             return
         }
         _uiState.value = restored
-        appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
-        Log.w(TAG, "restoreAfterAvm restoredMode=${restored.mode}")
-        DclLogRecorder.log("VD", "restoreAfterAvm restoredMode=${restored.mode}")
+        restored.primaryPackage?.let { primaryPkg ->
+            LauncherActiveAppTracker.onAppLaunched(
+                packageName = primaryPkg,
+                topActivityClass = null,
+                isFullscreen = false,
+                launchMode = if (restored.mode == VirtualDisplayLayoutMode.FULL_WIDTH) {
+                    LauncherAppLaunchMode.FULL_WIDTH
+                } else {
+                    LauncherAppLaunchMode.EMBEDDED
+                },
+            )
+        }
+        appContext?.let {
+            DclUiStateNotifier.notifyUiStateChanged(it, immediate = true)
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(it, reason = "restore_after_avm")
+        } ?: LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "restore_after_avm")
+        Log.w(TAG, "restoreAfterAvm restoredMode=${restored.mode} pkg=${restored.primaryPackage}")
+        DclLogRecorder.log("VD", "restoreAfterAvm restoredMode=${restored.mode} pkg=${restored.primaryPackage}")
     }
 
     /**
@@ -1058,7 +1229,10 @@ internal object LauncherVirtualDisplayManager {
             }
         }
 
-        appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+        appContext?.let {
+            DclUiStateNotifier.notifyUiStateChanged(it, immediate = true)
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(it, reason = "release_slot:$slot")
+        } ?: LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "release_slot:$slot")
         if (oldState.hasAnyVisible && !newState.hasAnyVisible) {
             mainHandler.post { LauncherActiveAppTracker.onHomePressed() }
         } else if (oldState.primaryPackage != newState.primaryPackage && newState.primaryPackage != null) {
@@ -1173,6 +1347,7 @@ internal object LauncherVirtualDisplayManager {
         lastFocusedDisplayId = -1
         val surfacesToRelease = mutableListOf<Surface>()
         synchronized(lock) {
+            pendingFallbackLaunch = null
             slots.values.forEach { holder ->
                 holder.pendingLaunch = null
                 holder.activeLaunchJob?.cancel()
@@ -1196,6 +1371,7 @@ internal object LauncherVirtualDisplayManager {
         packagesOnVirtualDisplays.clear()
         vdInputClient.close()
         _uiState.value = VirtualDisplayUiState(mode = VirtualDisplayLayoutMode.HIDDEN, revision = seqGen.incrementAndGet())
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(appContext, reason = "release_all")
         vdExecutor.execute {
             activeVdBinder()?.let { binder -> transactReleaseAll(binder) }
             surfacesToRelease.forEach { surf -> runCatching { surf.release() } }
@@ -1246,18 +1422,28 @@ internal object LauncherVirtualDisplayManager {
                 return@execute
             }
 
+            var agentError: Throwable? = null
             val binder = runCatching { ensureVdAgentReady(appCtx) }.getOrElse { err ->
+                agentError = err
                 Log.e(TAG, "ensureVdAgentReady failed slot=$slot: ${err.message}", err)
                 DclLogRecorder.log("VD", "ERROR ensureVdAgentReady failed slot=$slot: ${err.message}")
-                mainHandler.post {
-                    Toast.makeText(
-                        appCtx,
-                        "VD: не удалось запустить VdAgent (${err.message ?: "dclwm"})",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
                 null
-            } ?: return@execute
+            }
+            if (binder == null) {
+                val shouldFallback = synchronized(lock) {
+                    val holder = slots.getValue(slot)
+                    holder.surfaceSeq == mySeq &&
+                        holder.currentSurface === surface &&
+                        (holder.pendingLaunch != null || holder.currentPackage != null)
+                }
+                if (shouldFallback) {
+                    triggerFreeformFallback(
+                        appCtx = appCtx,
+                        reason = "ensure_vd_agent_failed:${agentError?.message ?: "unknown"}",
+                    )
+                }
+                return@execute
+            }
 
             val displayId = transactAttachSurface(
                 binder = binder,
@@ -1271,16 +1457,32 @@ internal object LauncherVirtualDisplayManager {
 
             var pending: PendingLaunch? = null
             var staleAfterAttach = false
+            var shouldFallbackAfterAttachFailure = false
             synchronized(lock) {
                 val holder = slots.getValue(slot)
-                if (holder.surfaceSeq == mySeq && holder.currentSurface === surface && displayId > 0) {
-                    holder.displayId = displayId
-                    holder.attachedToAgent = true
-                    holder.appliedDensityDpi = densityDpi
-                    pending = holder.pendingLaunch
+                if (holder.surfaceSeq == mySeq && holder.currentSurface === surface) {
+                    if (displayId > 0) {
+                        holder.displayId = displayId
+                        holder.attachedToAgent = true
+                        holder.appliedDensityDpi = densityDpi
+                        pending = holder.pendingLaunch
+                    } else {
+                        staleAfterAttach = true
+                        shouldFallbackAfterAttachFailure =
+                            holder.pendingLaunch != null || holder.currentPackage != null
+                    }
                 } else {
                     staleAfterAttach = true
                 }
+            }
+
+            if (shouldFallbackAfterAttachFailure) {
+                DclLogRecorder.log("VD", "ERROR attachSurface failed slot=$slot displayId=$displayId")
+                triggerFreeformFallback(
+                    appCtx = appCtx,
+                    reason = "attach_surface_failed:slot=$slot,displayId=$displayId",
+                )
+                return@execute
             }
 
             if (staleAfterAttach) {
@@ -1407,11 +1609,15 @@ internal object LauncherVirtualDisplayManager {
             val slotChanged = lastTouchedSlot != slot
             lastTouchedSlot = slot
             if (slotChanged || lastFocusedDisplayId != displayId) {
-                lastFocusedDisplayId = displayId
-                vdInputClient.focusDisplay(displayId)
-                Log.d(
-                    TAG,
-                    "dispatchTouch focus switch slot=$slot displayId=$displayId slotChanged=$slotChanged",
+                requestDisplayFocus(
+                    displayId = displayId,
+                    slot = slot,
+                    reason = if (slotChanged) "touch_slot_changed" else "touch_display_unfocused",
+                )
+            } else {
+                DclLogRecorder.log(
+                    "VD_FOCUS",
+                    "touchDown alreadyFocused slot=$slot displayId=$displayId",
                 )
             }
             Log.d(
@@ -1435,8 +1641,18 @@ internal object LauncherVirtualDisplayManager {
             state.primarySlot
         }
         val displayId = synchronized(lock) { slots.getValue(targetSlot).displayId }
-        if (displayId <= 0) return false
+        if (displayId <= 0) {
+            DclLogRecorder.log(
+                "VD_FOCUS",
+                "sendBack skipped slot=$targetSlot displayId=$displayId mode=${state.mode}",
+            )
+            return false
+        }
         Log.w(TAG, "sendBackToActiveDisplay slot=$targetSlot displayId=$displayId")
+        DclLogRecorder.log(
+            "VD_FOCUS",
+            "sendBackToActiveDisplay slot=$targetSlot displayId=$displayId lastTouchedSlot=$lastTouchedSlot lastFocusedDisplayId=$lastFocusedDisplayId mode=${state.mode}",
+        )
         vdInputClient.sendKeyClick(displayId, KeyEvent.KEYCODE_BACK)
         return true
     }
@@ -1510,43 +1726,25 @@ internal object LauncherVirtualDisplayManager {
             }.getOrDefault(ApplicationInfo.CATEGORY_UNDEFINED)
             PackageGroupHints(
                 appCategory = appCategory,
-                hasMapsIntent = resolveIntentActivityForPackage(pm, Intent.CATEGORY_APP_MAPS, packageName),
-                hasMusicIntent = resolveIntentActivityForPackage(pm, Intent.CATEGORY_APP_MUSIC, packageName),
-                hasMediaBrowserService = resolveMediaBrowserServiceForPackage(pm, packageName),
+                hasMapsIntent = resolveMapsIntentActivityForPackage(pm, packageName),
             )
         }
-        val configuredMedia = packageName in LauncherAppConfigStore.selectedMediaPackages(context) ||
-            packageName == LauncherAppConfigStore.defaultMediaPackage(context)
         return resolveVirtualDisplayGroup(
             packageName = packageName,
             appCategory = hints.appCategory,
             hasMapsCategoryIntent = hints.hasMapsIntent,
-            hasMusicCategoryIntent = hints.hasMusicIntent,
-            hasMediaBrowserService = hints.hasMediaBrowserService,
-            isConfiguredMediaPackage = configuredMedia,
         )
     }
 
-    private fun resolveIntentActivityForPackage(
+    private fun resolveMapsIntentActivityForPackage(
         pm: PackageManager,
-        category: String,
         packageName: String,
     ): Boolean = runCatching {
         val intent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(category)
+            addCategory(Intent.CATEGORY_APP_MAPS)
             setPackage(packageName)
         }
         pm.queryIntentActivities(intent, 0).isNotEmpty()
-    }.getOrDefault(false)
-
-    private fun resolveMediaBrowserServiceForPackage(
-        pm: PackageManager,
-        packageName: String,
-    ): Boolean = runCatching {
-        val intent = Intent("android.media.browse.MediaBrowserService").apply {
-            setPackage(packageName)
-        }
-        pm.queryIntentServices(intent, 0).isNotEmpty()
     }.getOrDefault(false)
 
     private fun dispatchSplitWhenReady(appCtx: Context) {
@@ -1577,8 +1775,11 @@ internal object LauncherVirtualDisplayManager {
         }
 
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            val result = runCatching {
+            var ensureSucceeded = false
+            var failureError: Throwable? = null
+            val initialResult = runCatching {
                 ensureDclwmReady(appCtx)
+                ensureSucceeded = true
                 ensureSlotDensityDpiBeforeLaunch(appCtx, request.leftSlot, request.left.packageName)
                 ensureSlotDensityDpiBeforeLaunch(appCtx, request.rightSlot, request.right.packageName)
                 DclwmClient().launchSplitOnDisplays(
@@ -1589,24 +1790,31 @@ internal object LauncherVirtualDisplayManager {
                     request.right.packageName,
                     request.right.componentName,
                 )
-            }.recoverCatching { firstErr ->
+            }
+            val result = if (initialResult.isSuccess || !ensureSucceeded) {
+                initialResult
+            } else {
+                val firstErr = initialResult.exceptionOrNull()
                 Log.w(
                     TAG,
                     "launchSplitOnDisplays initial failed left=${request.left.packageName} " +
-                        "right=${request.right.packageName}: ${firstErr.message}, retrying after Starter.ensure",
+                        "right=${request.right.packageName}: ${firstErr?.message}, retrying after ensureDclwmReady",
                 )
-                DclwmStarter.ensure(appCtx)
-                ensureSlotDensityDpiBeforeLaunch(appCtx, request.leftSlot, request.left.packageName)
-                ensureSlotDensityDpiBeforeLaunch(appCtx, request.rightSlot, request.right.packageName)
-                DclwmClient().launchSplitOnDisplays(
-                    request.leftDisplayId,
-                    request.left.packageName,
-                    request.left.componentName,
-                    request.rightDisplayId,
-                    request.right.packageName,
-                    request.right.componentName,
-                )
+                runCatching {
+                    ensureDclwmReady(appCtx, respectCooldown = false)
+                    ensureSlotDensityDpiBeforeLaunch(appCtx, request.leftSlot, request.left.packageName)
+                    ensureSlotDensityDpiBeforeLaunch(appCtx, request.rightSlot, request.right.packageName)
+                    DclwmClient().launchSplitOnDisplays(
+                        request.leftDisplayId,
+                        request.left.packageName,
+                        request.left.componentName,
+                        request.rightDisplayId,
+                        request.right.packageName,
+                        request.right.componentName,
+                    )
+                }
             }.onFailure { err ->
+                failureError = err
                 Log.e(
                     TAG,
                     "launchSplitOnDisplays FAILED left=${request.left.packageName} " +
@@ -1618,31 +1826,29 @@ internal object LauncherVirtualDisplayManager {
                     "ERROR launchSplitOnDisplays FAILED left=${request.left.packageName} " +
                         "right=${request.right.packageName}: ${err.message}",
                 )
-                mainHandler.post {
-                    Toast.makeText(
-                        appCtx,
-                        "VD: не удалось запустить сплит (${err.message ?: "dclwm"})",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
             }.getOrNull()
 
-            var rollbackLeft = false
-            var rollbackRight = false
+            var triggerFallback = false
             synchronized(lock) {
                 val now = SystemClock.elapsedRealtime()
                 val primary = slots.getValue(request.leftSlot)
                 val secondary = slots.getValue(request.rightSlot)
                 val leftCurrent = primary.pendingLaunch?.token == request.left.token
                 val rightCurrent = secondary.pendingLaunch?.token == request.right.token
+                if (result != null && pendingFallbackLaunch?.token == request.right.token) {
+                    pendingFallbackLaunch = null
+                }
+                if (result == null &&
+                    (leftCurrent || rightCurrent || pendingFallbackLaunch?.token == request.right.token)
+                ) {
+                    triggerFallback = true
+                }
                 if (leftCurrent) {
                     primary.pendingLaunch = null
                     val leftState = primary.packages[request.left.packageName]
                     if (result != null) {
                         leftState?.launchFinishedAtMs = now
                         leftState?.missingTaskPolls = 0
-                    } else if (leftState != null && leftState.launchFinishedAtMs == 0L && !leftState.taskObserved) {
-                        rollbackLeft = true
                     }
                 }
                 if (rightCurrent) {
@@ -1651,13 +1857,18 @@ internal object LauncherVirtualDisplayManager {
                     if (result != null) {
                         rightState?.launchFinishedAtMs = now
                         rightState?.missingTaskPolls = 0
-                    } else if (rightState != null && rightState.launchFinishedAtMs == 0L && !rightState.taskObserved) {
-                        rollbackRight = true
                     }
                 }
             }
             if (result != null) {
                 lastFocusedDisplayId = -1
+                if (LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(appCtx)) {
+                    requestDisplayFocus(
+                        displayId = request.leftDisplayId,
+                        slot = request.leftSlot,
+                        reason = "split_launch_complete",
+                    )
+                }
                 Log.w(
                     TAG,
                     "launchSplitOnDisplays $result left=${request.left.packageName} " +
@@ -1668,23 +1879,11 @@ internal object LauncherVirtualDisplayManager {
                     "launchSplitOnDisplays $result left=${request.left.packageName} " +
                         "right=${request.right.packageName}",
                 )
-            } else {
-                if (rollbackLeft) {
-                    removePackageFromSlot(
-                        slot = request.leftSlot,
-                        packageName = request.left.packageName,
-                        reason = "split_launch_failed",
-                        onlyIfUnstarted = true,
-                    )
-                }
-                if (rollbackRight) {
-                    removePackageFromSlot(
-                        slot = request.rightSlot,
-                        packageName = request.right.packageName,
-                        reason = "split_launch_failed",
-                        onlyIfUnstarted = true,
-                    )
-                }
+            } else if (triggerFallback) {
+                triggerFreeformFallback(
+                    appCtx = appCtx,
+                    reason = "launch_split_failed:${failureError?.message ?: "dclwm"}",
+                )
             }
         }
         val shouldStart = synchronized(lock) {
@@ -1714,21 +1913,31 @@ internal object LauncherVirtualDisplayManager {
         launch: PendingLaunch,
     ) {
         val job = scope.launch {
-            val ok = runCatching {
+            var ensureSucceeded = false
+            var failureError: Throwable? = null
+            val initialOk = runCatching {
                 ensureDclwmReady(appCtx)
+                ensureSucceeded = true
                 ensureSlotDensityDpiBeforeLaunch(appCtx, slot, launch.packageName)
                 DclwmClient().launchOnDisplay(displayId, launch.packageName, launch.componentName)
                 true
-            }.recoverCatching { firstErr ->
+            }
+            val ok = if (initialOk.isSuccess || !ensureSucceeded) {
+                initialOk
+            } else {
+                val firstErr = initialOk.exceptionOrNull()
                 Log.w(
                     TAG,
-                    "launchOnDisplay initial failed slot=$slot displayId=$displayId pkg=${launch.packageName}: ${firstErr.message}, retrying after Starter.ensure",
+                    "launchOnDisplay initial failed slot=$slot displayId=$displayId pkg=${launch.packageName}: ${firstErr?.message}, retrying after ensureDclwmReady",
                 )
-                DclwmStarter.ensure(appCtx)
-                ensureSlotDensityDpiBeforeLaunch(appCtx, slot, launch.packageName)
-                DclwmClient().launchOnDisplay(displayId, launch.packageName, launch.componentName)
-                true
+                runCatching {
+                    ensureDclwmReady(appCtx, respectCooldown = false)
+                    ensureSlotDensityDpiBeforeLaunch(appCtx, slot, launch.packageName)
+                    DclwmClient().launchOnDisplay(displayId, launch.packageName, launch.componentName)
+                    true
+                }
             }.onFailure { err ->
+                failureError = err
                 Log.e(
                     TAG,
                     "launchOnDisplay FAILED slot=$slot displayId=$displayId pkg=${launch.packageName}: ${err.message}",
@@ -1738,39 +1947,42 @@ internal object LauncherVirtualDisplayManager {
                     "VD",
                     "ERROR launchOnDisplay FAILED slot=$slot displayId=$displayId pkg=${launch.packageName}: ${err.message}",
                 )
-                mainHandler.post {
-                    Toast.makeText(
-                        appCtx,
-                        "VD: не удалось запустить ${launch.packageName.substringAfterLast('.')} (${err.message ?: "dclwm"})",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
             }.getOrDefault(false)
 
-            var shouldRollbackFailed = false
+            var triggerFallback = false
             synchronized(lock) {
                 val holder = slots.getValue(slot)
-                if (holder.pendingLaunch?.token == launch.token) {
+                val isCurrent = holder.pendingLaunch?.token == launch.token
+                if (ok && pendingFallbackLaunch?.token == launch.token) {
+                    pendingFallbackLaunch = null
+                }
+                if (!ok && (isCurrent || pendingFallbackLaunch?.token == launch.token)) {
+                    triggerFallback = true
+                }
+                if (isCurrent) {
                     holder.pendingLaunch = null
                     val pkgState = holder.packages[launch.packageName]
                     if (ok) {
                         pkgState?.launchFinishedAtMs = SystemClock.elapsedRealtime()
                         pkgState?.missingTaskPolls = 0
-                    } else if (pkgState != null && pkgState.launchFinishedAtMs == 0L && !pkgState.taskObserved) {
-                        shouldRollbackFailed = true
                     }
                 }
             }
             if (ok) {
                 lastFocusedDisplayId = -1
+                if (LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(appCtx)) {
+                    requestDisplayFocus(
+                        displayId = displayId,
+                        slot = slot,
+                        reason = "single_launch_complete",
+                    )
+                }
                 Log.w(TAG, "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName}")
                 DclLogRecorder.log("VD", "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName}")
-            } else if (shouldRollbackFailed) {
-                removePackageFromSlot(
-                    slot = slot,
-                    packageName = launch.packageName,
-                    reason = "launch_failed",
-                    onlyIfUnstarted = true,
+            } else if (triggerFallback) {
+                triggerFreeformFallback(
+                    appCtx = appCtx,
+                    reason = "launch_single_failed:${launch.packageName}:${failureError?.message ?: "dclwm"}",
                 )
             }
         }
@@ -1781,10 +1993,139 @@ internal object LauncherVirtualDisplayManager {
         }
     }
 
-    private fun ensureDclwmReady(appCtx: Context) {
-        if (!DclwmStarter.isCurrentVersionRunning()) {
-            DclwmStarter.ensure(appCtx)
+    private fun triggerFreeformFallback(
+        appCtx: Context,
+        reason: String,
+    ) {
+        val prevUiState = _uiState.value
+        val surfacesToRelease = mutableListOf<Surface>()
+        val fallbackAction: PendingFallbackLaunch?
+        synchronized(lock) {
+            fallbackAction = pendingFallbackLaunch ?: when {
+                prevUiState.mode == VirtualDisplayLayoutMode.SPLIT &&
+                    !prevUiState.primaryPackage.isNullOrBlank() &&
+                    !prevUiState.secondaryPackage.isNullOrBlank() ->
+                    PendingFallbackLaunch.Split(
+                        token = 0L,
+                        leftPackage = prevUiState.primaryPackage,
+                        leftComponent = null,
+                        rightPackage = prevUiState.secondaryPackage,
+                        rightComponent = null,
+                        leftRatio = prevUiState.splitLeftRatio,
+                    )
+                prevUiState.hasAnyVisible && !prevUiState.primaryPackage.isNullOrBlank() ->
+                    PendingFallbackLaunch.Single(
+                        token = 0L,
+                        packageName = prevUiState.primaryPackage,
+                        componentName = null,
+                        fullWidth = prevUiState.mode == VirtualDisplayLayoutMode.FULL_WIDTH,
+                    )
+                else -> null
+            }
+            pendingFallbackLaunch = null
+            freeformFallbackActive = true
+            _freeformFallbackActiveFlow.value = true
+            slots.values.forEach { holder ->
+                holder.pendingLaunch = null
+                holder.activeLaunchJob?.cancel()
+                holder.activeLaunchJob = null
+                holder.surfaceSeq++
+                holder.currentSurface?.let { surfacesToRelease += it }
+                holder.currentSurface = null
+                holder.attachedToAgent = false
+                holder.displayId = -1
+                holder.width = 0
+                holder.height = 0
+                holder.densityDpi = 0
+                holder.appliedDensityDpi = 0
+                holder.packages.clear()
+                holder.currentPackage = null
+            }
+            groupLastAllocatedSlot.clear()
         }
+
+        stateBeforeAvm = null
+        interactiveSplitOriginalState = null
+        _visibleSplitResizeInProgress.value = false
+        lastFocusedDisplayId = -1
+        taskMonitorJob?.cancel()
+        taskMonitorJob = null
+        packagesOnVirtualDisplays.clear()
+        vdInputClient.close()
+
+        _uiState.value = VirtualDisplayUiState(
+            mode = VirtualDisplayLayoutMode.HIDDEN,
+            revision = seqGen.incrementAndGet(),
+        )
+        DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+            appCtx,
+            reason = "freeform_fallback:$reason",
+        )
+        vdExecutor.execute {
+            activeVdBinder()?.let { binder -> transactReleaseAll(binder) }
+            surfacesToRelease.forEach { surf -> runCatching { surf.release() } }
+        }
+
+        Log.w(TAG, "triggerFreeformFallback reason=$reason action=$fallbackAction")
+        DclLogRecorder.log("VD", "triggerFreeformFallback reason=$reason action=$fallbackAction")
+        LauncherNavLogger.logNavError(
+            action = "VD_FALLBACK_FREEFORM",
+            source = "LauncherVirtualDisplayManager",
+            reason = "Falling back to freeform: $reason action=$fallbackAction",
+        )
+
+        mainHandler.post {
+            LauncherVirtualDisplaySplitHandleOverlay.hide()
+            showRootUnavailableWarning(appCtx, fromLaunch = fallbackAction != null)
+            val launchContext: Context = LauncherHomeActivityHolder.instance
+                ?.takeUnless { it.isFinishing || it.isDestroyed }
+                ?: appCtx
+            when (fallbackAction) {
+                is PendingFallbackLaunch.Single -> {
+                    launchSingleAppInClassicFreeform(
+                        context = launchContext,
+                        packageName = fallbackAction.packageName,
+                        componentName = fallbackAction.componentName,
+                        fullWidth = fallbackAction.fullWidth,
+                    )
+                }
+                is PendingFallbackLaunch.Split -> {
+                    val leftApp = LaunchableAppEntry(
+                        packageName = fallbackAction.leftPackage,
+                        label = fallbackAction.leftPackage,
+                        icon = null,
+                        activityName = fallbackAction.leftComponent
+                            ?.let { ComponentName.unflattenFromString(it)?.className },
+                    )
+                    val rightApp = LaunchableAppEntry(
+                        packageName = fallbackAction.rightPackage,
+                        label = fallbackAction.rightPackage,
+                        icon = null,
+                        activityName = fallbackAction.rightComponent
+                            ?.let { ComponentName.unflattenFromString(it)?.className },
+                    )
+                    launchSplitApps(
+                        context = launchContext,
+                        left = leftApp,
+                        right = rightApp,
+                        leftRatio = fallbackAction.leftRatio,
+                        recordHistory = false,
+                    )
+                }
+                null -> Unit
+            }
+        }
+    }
+
+    private fun ensureDclwmReady(
+        appCtx: Context,
+        respectCooldown: Boolean = true,
+    ) {
+        ensureDclwmStartedWithCooldown(
+            context = appCtx,
+            respectCooldown = respectCooldown,
+        )
     }
 
     private fun activeVdBinder(): IBinder? =
@@ -1800,7 +2141,7 @@ internal object LauncherVirtualDisplayManager {
         runCatching {
             DclwmClient().registerVdAgent()
         }.recoverCatching {
-            DclwmStarter.ensure(appCtx)
+            ensureDclwmReady(appCtx, respectCooldown = false)
             DclwmClient().registerVdAgent()
         }.getOrThrow()
 
@@ -2031,20 +2372,27 @@ internal fun normalizeInteractiveSplitRatio(ratio: Float): Float = ratio.coerceI
 internal fun shouldCommitInteractiveSplit(ratio: Float): Boolean = ratio <= 0.75f
 
 internal enum class VirtualDisplayGroup(
-    val firstSlot: VirtualDisplaySlot,
-    val secondSlot: VirtualDisplaySlot,
+    val slots: List<VirtualDisplaySlot>,
 ) {
-    NAVIGATION(VirtualDisplaySlot.PRIMARY, VirtualDisplaySlot.SECONDARY),
-    MEDIA(VirtualDisplaySlot.APP_2, VirtualDisplaySlot.APP_3),
-    OTHER(VirtualDisplaySlot.APP_4, VirtualDisplaySlot.APP_5);
+    NAVIGATION(
+        listOf(
+            VirtualDisplaySlot.PRIMARY,
+            VirtualDisplaySlot.SECONDARY,
+        ),
+    ),
+    OTHER(
+        listOf(
+            VirtualDisplaySlot.APP_2,
+            VirtualDisplaySlot.APP_3,
+            VirtualDisplaySlot.APP_4,
+            VirtualDisplaySlot.APP_5,
+        ),
+    );
 
-    val slots: List<VirtualDisplaySlot>
-        get() = listOf(firstSlot, secondSlot)
-
-    fun contains(slot: VirtualDisplaySlot): Boolean = slot == firstSlot || slot == secondSlot
+    fun contains(slot: VirtualDisplaySlot): Boolean = slot in slots
 
     fun otherSlot(slot: VirtualDisplaySlot): VirtualDisplaySlot =
-        if (slot == firstSlot) secondSlot else firstSlot
+        slots.first { it != slot }
 
     companion object {
         fun forSlot(slot: VirtualDisplaySlot): VirtualDisplayGroup =
@@ -2070,9 +2418,6 @@ internal fun resolveVirtualDisplayGroup(
     packageName: String,
     appCategory: Int = ApplicationInfo.CATEGORY_UNDEFINED,
     hasMapsCategoryIntent: Boolean = false,
-    hasMusicCategoryIntent: Boolean = false,
-    hasMediaBrowserService: Boolean = false,
-    isConfiguredMediaPackage: Boolean = false,
 ): VirtualDisplayGroup {
     val normalized = packageName.trim().lowercase()
     if (isYandexNavigationPackage(normalized) ||
@@ -2083,15 +2428,6 @@ internal fun resolveVirtualDisplayGroup(
         hasMapsCategoryIntent
     ) {
         return VirtualDisplayGroup.NAVIGATION
-    }
-    if (appCategory == ApplicationInfo.CATEGORY_VIDEO ||
-        appCategory == ApplicationInfo.CATEGORY_AUDIO ||
-        hasMusicCategoryIntent ||
-        hasMediaBrowserService ||
-        isConfiguredMediaPackage ||
-        normalized in VIRTUAL_DISPLAY_MEDIA_PACKAGES
-    ) {
-        return VirtualDisplayGroup.MEDIA
     }
     return VirtualDisplayGroup.OTHER
 }
@@ -2120,10 +2456,12 @@ internal fun selectVirtualDisplaySlotForGroupSingleLaunch(
 
     val nextSlot = if (availableGroupSlots.size == 1) {
         availableGroupSlots.first()
-    } else if (lastAllocatedSlot == group.firstSlot) {
-        group.secondSlot
     } else {
-        group.firstSlot
+        val startIndex = lastAllocatedSlot?.let { group.slots.indexOf(it) } ?: -1
+        (1..group.slots.size)
+            .map { offset -> group.slots[(startIndex + offset) % group.slots.size] }
+            .firstOrNull { it in availableGroupSlots }
+            ?: availableGroupSlots.first()
     }
     return VirtualDisplaySlotAllocation(slot = nextSlot, newlyAllocated = true)
 }
@@ -2161,7 +2499,13 @@ internal fun selectVirtualDisplaySlotsForGroupSplit(
         val activeOnShared = activePackagesBySlot[sharedSlot]
         if (activeOnShared == rightPackage && activeOnShared != leftPackage) {
             val neighborGroup = if (leftGroup.contains(sharedSlot)) leftGroup else sharedGroup
-            val neighborSlot = neighborGroup.otherSlot(sharedSlot)
+            val neighborSlot = selectVirtualDisplaySlotForGroupSingleLaunch(
+                slotPackages = slotPackages,
+                lastAllocatedSlot = lastAllocatedByGroup[neighborGroup],
+                packageName = leftPackage,
+                group = neighborGroup,
+                excludedSlots = setOf(sharedSlot),
+            )?.slot ?: neighborGroup.otherSlot(sharedSlot)
             return VirtualDisplaySplitAllocation(
                 leftSlot = neighborSlot,
                 leftNewlyAllocated = true,
@@ -2172,7 +2516,13 @@ internal fun selectVirtualDisplaySlotsForGroupSplit(
             )
         }
         val neighborGroup = if (rightGroup.contains(sharedSlot)) rightGroup else sharedGroup
-        val neighborSlot = neighborGroup.otherSlot(sharedSlot)
+        val neighborSlot = selectVirtualDisplaySlotForGroupSingleLaunch(
+            slotPackages = slotPackages,
+            lastAllocatedSlot = lastAllocatedByGroup[neighborGroup],
+            packageName = rightPackage,
+            group = neighborGroup,
+            excludedSlots = setOf(sharedSlot),
+        )?.slot ?: neighborGroup.otherSlot(sharedSlot)
         return VirtualDisplaySplitAllocation(
             leftSlot = sharedSlot,
             leftNewlyAllocated = false,
@@ -2325,3 +2675,21 @@ internal fun virtualDisplayStateAfterRelease(
 }
 
 internal fun normalizeVirtualDisplayDimension(px: Int): Int = px.coerceAtLeast(200)
+
+internal fun resolveEffectiveVirtualDisplayMode(
+    settingEnabled: Boolean,
+    freeformFallbackActive: Boolean,
+): Boolean = settingEnabled && !freeformFallbackActive
+
+internal fun shouldShowLimitedModeWarning(
+    fromLaunch: Boolean,
+    launchWarningShown: Boolean,
+    passiveWarningShownAtMs: Long,
+    nowMs: Long,
+    cooldownMs: Long = 8_000L,
+): Boolean = if (fromLaunch) {
+    !launchWarningShown &&
+        (passiveWarningShownAtMs <= 0L || nowMs - passiveWarningShownAtMs >= cooldownMs)
+} else {
+    passiveWarningShownAtMs <= 0L
+}

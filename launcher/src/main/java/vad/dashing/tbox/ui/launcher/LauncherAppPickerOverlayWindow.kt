@@ -283,6 +283,7 @@ internal object LauncherAppPickerOverlayWindow {
             view.requestFocus()
             LauncherOverlayBar.bringToFront()
             LauncherEdgeGestureOverlay.bringToFront()
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(activity, reason = "app_picker_overlay_shown")
             Log.w(TAG, "picker overlay shown ${width}x$height apps=${apps.size}")
             true
         }.onFailure {
@@ -307,6 +308,7 @@ internal object LauncherAppPickerOverlayWindow {
             owner.clear()
         }
         lifecycleOwner = null
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "app_picker_overlay_hidden")
         Log.w(TAG, "picker overlay hidden")
     }
 }

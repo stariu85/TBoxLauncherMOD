@@ -139,7 +139,8 @@ object LauncherAvmRepository {
                     cancelPendingSplitRightLaunch()
                     val cameraAction = LauncherAppConfigStore.avmCameraAction(appCtx)
                     val isOverlayFullscreenHome = LauncherAppConfigStore.experimentalHomeWindowingMode(appCtx)
-                    val virtualDisplayMode = LauncherAppConfigStore.experimentalVirtualDisplayMode(appCtx)
+                    val virtualDisplayMode = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(appCtx) ||
+                        LauncherVirtualDisplayManager.hasVisibleDisplays()
                     virtualDisplayAvmSession = virtualDisplayMode
                     vad.dashing.tbox.DclLogRecorder.log("AVM", "avm_state changed raw='$raw' active=$active cameraAction=$cameraAction overlayFullscreen=$isOverlayFullscreenHome virtualDisplayMode=$virtualDisplayMode")
 

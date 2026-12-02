@@ -1,0 +1,190 @@
+package vad.dashing.tbox.ui.launcher
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.View
+import android.view.WindowManager
+import vad.dashing.tbox.DclLogRecorder
+import vad.dashing.tbox.LauncherForegroundHandoff
+import vad.dashing.tbox.LauncherHomeActivity
+import vad.dashing.tbox.LauncherHomeActivityHolder
+import vad.dashing.tbox.LauncherVehicleSettingsActivity
+
+internal data class LauncherWindowFocusInput(
+    val inAppViewOnDefaultDisplay: Boolean,
+    val unfocusInVdModeEnabled: Boolean,
+    val hasVisibleVirtualDisplays: Boolean,
+    val isInteractiveSplitPickerVisible: Boolean,
+    val isImeVisible: Boolean,
+    val isAnyLauncherOverlayOpen: Boolean,
+    val isAvmBlankShowing: Boolean,
+)
+
+internal fun shouldLauncherWindowBeNotFocusable(input: LauncherWindowFocusInput): Boolean {
+    if (input.inAppViewOnDefaultDisplay) return true
+    if (!input.unfocusInVdModeEnabled) return false
+    if (!input.hasVisibleVirtualDisplays) return false
+    if (input.isInteractiveSplitPickerVisible) return false
+    if (input.isImeVisible) return false
+    if (input.isAnyLauncherOverlayOpen) return false
+    if (input.isAvmBlankShowing) return false
+    return true
+}
+
+internal fun shouldPreserveVdFocusOnHostFocusGain(
+    unfocusInVdModeEnabled: Boolean,
+    hasVisibleVirtualDisplays: Boolean,
+    isImeVisible: Boolean,
+    isAnyLauncherOverlayOpen: Boolean,
+): Boolean {
+    if (!unfocusInVdModeEnabled || !hasVisibleVirtualDisplays) return false
+    return isImeVisible || isAnyLauncherOverlayOpen
+}
+
+internal object LauncherVirtualDisplayFocusController {
+    private const val TAG = "VdFocusCtrl"
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val inHomeOverlaySources = mutableSetOf<String>()
+
+    @Volatile
+    private var lastLoggedSummary: String? = null
+
+    fun setInHomeOverlaySource(source: String, active: Boolean, context: Context? = null) {
+        if (source.isBlank()) return
+        val changed = synchronized(inHomeOverlaySources) {
+            if (active) inHomeOverlaySources.add(source) else inHomeOverlaySources.remove(source)
+        }
+        if (changed) {
+            syncHostWindowFocus(context, reason = "in_home_overlay:$source=$active")
+        }
+    }
+
+    fun clearInHomeOverlaySources() {
+        val hadAny = synchronized(inHomeOverlaySources) {
+            val nonEmpty = inHomeOverlaySources.isNotEmpty()
+            inHomeOverlaySources.clear()
+            nonEmpty
+        }
+        if (hadAny) {
+            syncHostWindowFocus(reason = "clear_in_home_overlays")
+        }
+    }
+
+    fun isAnyLauncherOverlayOpen(): Boolean {
+        val hasInHomeOverlay = synchronized(inHomeOverlaySources) {
+            inHomeOverlaySources.isNotEmpty()
+        }
+        return hasInHomeOverlay ||
+            LauncherOverlayElevator.overlayHoldActive ||
+            LauncherVehicleSettingsUiState.open ||
+            LauncherVehicleSettingsOverlayWindow.isShowing() ||
+            LauncherVehicleSettingsActivity.isOpen() ||
+            LauncherAppDrawerWindow.isShowing() ||
+            LauncherAppPickerOverlayWindow.isShowing() ||
+            LauncherDockSlotPickerOverlayWindow.isShowing() ||
+            LauncherTopBarPickerOverlayWindow.isShowing() ||
+            LauncherVehicleStatusOverlayWindow.isShowing() ||
+            LauncherTopShadeWindow.isShowing() ||
+            LauncherAdasQuickSettingsWindow.isShowing() ||
+            PassengerSeatOverlayWindow.isShowing() ||
+            SeatMemorySlot3SaveOverlayWindow.isShowing() ||
+            LauncherRightPanelOverlayWindow.isShowing()
+    }
+
+    fun shouldPreserveVdFocusOnHostFocusGain(context: Context): Boolean =
+        shouldPreserveVdFocusOnHostFocusGain(
+            unfocusInVdModeEnabled = LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(context),
+            hasVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays(),
+            isImeVisible = LauncherNavAccessibilityService.isImeVisible(),
+            isAnyLauncherOverlayOpen = isAnyLauncherOverlayOpen(),
+        )
+
+    fun onImeVisibilityChanged(context: Context?, imeVisible: Boolean, details: String = "") {
+        val hasVd = LauncherVirtualDisplayManager.hasVisibleDisplays()
+        val detailSuffix = if (details.isBlank()) "" else " $details"
+        Log.i(TAG, "IME visibility changed imeVisible=$imeVisible hasVd=$hasVd$detailSuffix")
+        DclLogRecorder.log(
+            "VD_FOCUS",
+            "imeVisibilityChanged imeVisible=$imeVisible hasVd=$hasVd$detailSuffix",
+        )
+        syncHostWindowFocus(
+            context = context,
+            reason = if (imeVisible) "ime_shown" else "ime_hidden",
+        )
+    }
+
+    fun syncHostWindowFocus(context: Context? = null, reason: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { syncHostWindowFocus(context, reason) }
+            return
+        }
+        val home = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity)
+        if (home == null || home.isFinishing || home.isDestroyed) return
+
+        val vdVisible = LauncherVirtualDisplayManager.hasVisibleDisplays()
+        val foreign = findForeignAppTask(home)
+        val inAppView = foreign != null &&
+            !LauncherRightPanelOverlayWindow.isShowing() &&
+            !vdVisible
+        val unfocusImeEnabled = LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(home)
+        val imeVisible = LauncherNavAccessibilityService.isImeVisible()
+        val overlayOpen = isAnyLauncherOverlayOpen()
+        val splitPickerVisible = LauncherVirtualDisplayManager.isInteractiveSplitPickerVisible()
+        val avmShowing = LauncherAvmBlankActivity.isShowing()
+
+        val desiredNotFocusable = shouldLauncherWindowBeNotFocusable(
+            LauncherWindowFocusInput(
+                inAppViewOnDefaultDisplay = inAppView,
+                unfocusInVdModeEnabled = unfocusImeEnabled,
+                hasVisibleVirtualDisplays = vdVisible,
+                isInteractiveSplitPickerVisible = splitPickerVisible,
+                isImeVisible = imeVisible,
+                isAnyLauncherOverlayOpen = overlayOpen,
+                isAvmBlankShowing = avmShowing,
+            ),
+        )
+
+        val flags = home.window.attributes.flags
+        val wasNotFocusable = (flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0
+
+        if (desiredNotFocusable) {
+            if (!wasNotFocusable) {
+                home.window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                home.window.decorView.clearFocus()
+            }
+        } else {
+            if (wasNotFocusable) {
+                home.window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            }
+            if (!inAppView) {
+                val restoreDecorFocus = !vdVisible || overlayOpen || splitPickerVisible
+                if (restoreDecorFocus) {
+                    home.window.decorView.isFocusable = true
+                    home.window.decorView.isFocusableInTouchMode = true
+                    home.window.decorView.requestFocus()
+                }
+                LauncherForegroundHandoff.restoreLauncherWindow()
+                if (home.window.decorView.visibility != View.VISIBLE) {
+                    home.window.decorView.visibility = View.VISIBLE
+                }
+            }
+        }
+
+        val summary = "notFocusable=$wasNotFocusable->$desiredNotFocusable inApp=$inAppView " +
+            "toggle=$unfocusImeEnabled vdVisible=$vdVisible ime=$imeVisible " +
+            "overlay=$overlayOpen splitPicker=$splitPickerVisible avm=$avmShowing " +
+            "a11y=${LauncherNavAccessibilityService.isConnected()}"
+        if (wasNotFocusable != desiredNotFocusable || summary != lastLoggedSummary) {
+            lastLoggedSummary = summary
+            Log.w(TAG, "syncHostWindowFocus reason=$reason $summary")
+            DclLogRecorder.log("VD_FOCUS", "syncHostWindowFocus reason=$reason $summary")
+        }
+
+        if (unfocusImeEnabled && vdVisible && desiredNotFocusable && !wasNotFocusable) {
+            LauncherVirtualDisplayManager.reFocusActiveDisplay("host_unfocused:$reason")
+        }
+    }
+}

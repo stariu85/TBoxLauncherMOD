@@ -525,6 +525,7 @@ class LauncherAvmBlankActivity : Activity() {
 
         fun show(context: Context) {
             shouldBeShowing = true
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(context, reason = "avm_blank_show")
             val act = instance
             if (act != null && !act.isFinishing && !act.isDestroyed) {
                 return
@@ -547,6 +548,7 @@ class LauncherAvmBlankActivity : Activity() {
 
         fun hide() {
             shouldBeShowing = false
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "avm_blank_hide")
             val act = instance
             instance = null
             if (act != null) {

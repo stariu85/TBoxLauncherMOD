@@ -125,6 +125,7 @@ internal object LauncherTopShadeWindow {
             overlayWindow.composeView?.requestFocus()
             LauncherCar3DModelTrigger.setTopShadeOpen(true)
             DclUiStateNotifier.notifyUiStateChanged(activity, immediate = true)
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(activity, reason = "top_shade_shown")
             Log.w(TAG, "Top Shade Window shown successfully: width=$screenWidthPx height=$targetHeightPx")
         }
         return shown
@@ -134,6 +135,7 @@ internal object LauncherTopShadeWindow {
         if (!overlayWindow.hide()) return
         LauncherCar3DModelTrigger.setTopShadeOpen(false)
         context?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(context, reason = "top_shade_hidden")
         Log.w(TAG, "Top Shade Window hidden")
     }
 }

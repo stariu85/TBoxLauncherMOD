@@ -176,4 +176,71 @@ class LauncherCruisePresetControllerTest {
             ),
         )
     }
+
+    @Test
+    fun shouldContinueAccCatchUp_allowsLargeErrorAndStopsWhenReachedOrNoProgress() {
+        // Large shortfall (> 5 km/h) on first verify round still triggers catch-up
+        assertTrue(
+            shouldContinueAccCatchUp(
+                targetKmh = 130,
+                currentKmh = 95,
+                previousCheckKmh = null,
+                remainingBudget = 80,
+            ),
+        )
+        // Large overshoot (> 5 km/h) on first verify round still triggers catch-up
+        assertTrue(
+            shouldContinueAccCatchUp(
+                targetKmh = 60,
+                currentKmh = 82,
+                previousCheckKmh = null,
+                remainingBudget = 80,
+            ),
+        )
+        // Target reached -> stop
+        assertFalse(
+            shouldContinueAccCatchUp(
+                targetKmh = 130,
+                currentKmh = 130,
+                previousCheckKmh = 95,
+                remainingBudget = 40,
+            ),
+        )
+        // Unknown current speed -> stop
+        assertFalse(
+            shouldContinueAccCatchUp(
+                targetKmh = 130,
+                currentKmh = null,
+                previousCheckKmh = null,
+                remainingBudget = 40,
+            ),
+        )
+        // Progress made -> continue
+        assertTrue(
+            shouldContinueAccCatchUp(
+                targetKmh = 130,
+                currentKmh = 124,
+                previousCheckKmh = 95,
+                remainingBudget = 40,
+            ),
+        )
+        // No progress in same direction -> stop
+        assertFalse(
+            shouldContinueAccCatchUp(
+                targetKmh = 130,
+                currentKmh = 95,
+                previousCheckKmh = 95,
+                remainingBudget = 40,
+            ),
+        )
+        // Budget exhausted -> stop
+        assertFalse(
+            shouldContinueAccCatchUp(
+                targetKmh = 130,
+                currentKmh = 124,
+                previousCheckKmh = 95,
+                remainingBudget = 0,
+            ),
+        )
+    }
 }

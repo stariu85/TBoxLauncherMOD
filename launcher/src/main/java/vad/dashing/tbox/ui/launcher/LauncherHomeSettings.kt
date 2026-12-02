@@ -481,6 +481,8 @@ internal fun LauncherExpVirtualDisplaySettings() {
     val virtualDisplayEnabled = remember(context, vdRevision) {
         LauncherAppConfigStore.experimentalVirtualDisplayMode(context)
     }
+    val fallbackActive by LauncherVirtualDisplayManager.freeformFallbackActiveFlow
+        .collectAsStateWithLifecycle()
     val oneAppPerDisplayRevision by LauncherAppConfigStore.experimentalVirtualDisplayOneAppPerDisplayRevisionFlow
         .collectAsStateWithLifecycle()
     val oneAppPerDisplay = remember(context, oneAppPerDisplayRevision) {
@@ -490,6 +492,11 @@ internal fun LauncherExpVirtualDisplaySettings() {
         .collectAsStateWithLifecycle()
     val useSurfaceView = remember(context, surfaceViewRevision) {
         LauncherAppConfigStore.experimentalVirtualDisplaySurfaceView(context)
+    }
+    val unfocusImeRevision by LauncherAppConfigStore.experimentalVirtualDisplayUnfocusImeRevisionFlow
+        .collectAsStateWithLifecycle()
+    val unfocusImeEnabled = remember(context, unfocusImeRevision) {
+        LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(context)
     }
     val dpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayDpiRevisionFlow
         .collectAsStateWithLifecycle()
@@ -506,6 +513,7 @@ internal fun LauncherExpVirtualDisplaySettings() {
         active = virtualDisplayEnabled,
         onClick = {
             val next = !virtualDisplayEnabled
+            LauncherVirtualDisplayManager.resetFreeformFallback()
             LauncherAppConfigStore.setExperimentalVirtualDisplayMode(context, next)
             if (next) {
                 startDclwmStorageWatcher(context.applicationContext)
@@ -520,6 +528,13 @@ internal fun LauncherExpVirtualDisplaySettings() {
         color = LauncherColors.TextMuted,
         fontSize = 12.sp,
     )
+    if (virtualDisplayEnabled && fallbackActive) {
+        Text(
+            text = stringResource(R.string.launcher_vd_root_unavailable_warning),
+            color = LauncherColors.WarningAmber,
+            fontSize = 12.sp,
+        )
+    }
     LauncherSettingsToggleRow(
         label = stringResource(R.string.launcher_vs_exp_virtual_display_one_app_per_display_title),
         active = oneAppPerDisplay,
@@ -548,6 +563,22 @@ internal fun LauncherExpVirtualDisplaySettings() {
     )
     Text(
         text = stringResource(R.string.launcher_vs_exp_virtual_display_surface_view_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_vs_exp_virtual_display_unfocus_ime_title),
+        active = unfocusImeEnabled,
+        onClick = {
+            val next = !unfocusImeEnabled
+            if (next) {
+                LauncherAccessibilityHelper.ensureNavBackServiceEnabled(context)
+            }
+            LauncherAppConfigStore.setExperimentalVirtualDisplayUnfocusIme(context, next)
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_virtual_display_unfocus_ime_desc),
         color = LauncherColors.TextMuted,
         fontSize = 12.sp,
     )

@@ -92,6 +92,19 @@ class LauncherWallpaperAmbilightTest {
                 isWindowFocused = true,
             ),
         )
+
+        // Visible Virtual Display keeps Ambilight off even when launcher has focus and tracker is null
+        assertFalse(
+            shouldShowWallpaperAmbilight(
+                mode = WallpaperAmbilightMode.EDGE_GRADIENT,
+                isActivityStarted = true,
+                hiddenForExternalApp = false,
+                hasVisibleVirtualDisplays = true,
+                activeAppPackage = null,
+                isActiveAppFullscreen = false,
+                isWindowFocused = true,
+            ),
+        )
     }
 
     @Test

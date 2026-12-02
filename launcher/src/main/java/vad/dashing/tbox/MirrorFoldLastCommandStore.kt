@@ -1,6 +1,9 @@
 package vad.dashing.tbox
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Stock [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_MIRROR_FOLD_SWITCH]: fold. */
 const val MIRROR_FOLD_SWITCH_VALUE_FOLD = 1
@@ -24,6 +27,9 @@ object MirrorFoldLastCommandStore {
     @Volatile
     private var isLoaded = false
 
+    private val _revision = MutableStateFlow(0)
+    val revisionFlow: StateFlow<Int> = _revision.asStateFlow()
+
     fun readLastValue(): Int {
         if (!isLoaded) {
             val context = AppContextHolder.appContextOrNull
@@ -41,6 +47,7 @@ object MirrorFoldLastCommandStore {
     fun rememberSent(value: Int) {
         val normalized = MirrorFoldToggleLogic.normalizeStoredValue(value)
         lastValue = normalized
+        _revision.value++
         val context = AppContextHolder.appContextOrNull ?: return
         runCatching {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

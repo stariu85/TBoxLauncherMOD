@@ -41,6 +41,7 @@ private const val KEY_EXPERIMENTAL_NEVER_HIDE_LEFT_CAR_MODEL = "exp_never_hide_l
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE = "exp_virtual_display_mode"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY = "exp_virtual_display_one_app_per_display"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW = "exp_virtual_display_surface_view"
+private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_UNFOCUS_IME = "exp_virtual_display_unfocus_ime"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = "exp_virtual_display_dpi"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX = "exp_virtual_display_app_dpi_"
 internal const val DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = 160
@@ -68,6 +69,7 @@ private const val KEY_TOP_BAR_LEFT_INDICATORS_VISIBLE = "top_bar_left_indicators
 private const val KEY_IGNORE_IDLE_FUEL = "ignore_idle_fuel"
 private const val KEY_TOP_BAR_ITEMS = "top_bar_items"
 private const val KEY_TOP_BAR_RIGHT_ITEMS = "top_bar_right_items"
+private const val KEY_TOP_BAR_CPU_AVERAGE_BY_CORES = "top_bar_cpu_average_by_cores"
 internal val DEFAULT_TOP_BAR_ITEMS = listOf(
     "headlights", "trunk", "mirrors", "rear_fog", "hdc", "pdc", "avm",
     "spacer_small_1794639492605", "gps", "combined_temp", "air_quality",
@@ -657,6 +659,9 @@ internal object LauncherAppConfigStore {
     private val experimentalVirtualDisplaySurfaceViewRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplaySurfaceViewRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplaySurfaceViewRevision
+    private val experimentalVirtualDisplayUnfocusImeRevision = registeredRevisionFlow()
+    internal val experimentalVirtualDisplayUnfocusImeRevisionFlow: StateFlow<Int> =
+        experimentalVirtualDisplayUnfocusImeRevision
     private val experimentalVirtualDisplayDpiRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplayDpiRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplayDpiRevision
@@ -687,6 +692,8 @@ internal object LauncherAppConfigStore {
     internal val topBarTimeSignalBorderRevisionFlow: StateFlow<Int> = topBarTimeSignalBorderRevision
     private val topBarCellularNetworkTypeVisibleRevision = registeredRevisionFlow()
     internal val topBarCellularNetworkTypeVisibleRevisionFlow: StateFlow<Int> = topBarCellularNetworkTypeVisibleRevision
+    private val topBarCpuAverageByCoresRevision = registeredRevisionFlow()
+    internal val topBarCpuAverageByCoresRevisionFlow: StateFlow<Int> = topBarCpuAverageByCoresRevision
     private val bottomBarHeightRevision = registeredRevisionFlow()
     internal val bottomBarHeightRevisionFlow: StateFlow<Int> = bottomBarHeightRevision
     private val floatingHomeSizeRevision = registeredRevisionFlow()
@@ -1358,6 +1365,15 @@ internal object LauncherAppConfigStore {
         experimentalVirtualDisplaySurfaceViewRevision.update { it + 1 }
     }
 
+    fun experimentalVirtualDisplayUnfocusIme(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_UNFOCUS_IME, false)
+
+    fun setExperimentalVirtualDisplayUnfocusIme(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_UNFOCUS_IME, enabled).apply()
+        experimentalVirtualDisplayUnfocusImeRevision.update { it + 1 }
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(context, reason = "setting_changed:$enabled")
+    }
+
     fun experimentalVirtualDisplayDpi(context: Context): Int {
         val value = prefs(context).getInt(
             KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI,
@@ -1479,6 +1495,14 @@ internal object LauncherAppConfigStore {
     fun setTopBarIndicatorsBorderEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("top_bar_indicators_border_enabled", enabled).apply()
         topBarIndicatorsBorderRevision.value++
+    }
+
+    fun topBarCpuAverageByCoresEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_TOP_BAR_CPU_AVERAGE_BY_CORES, false)
+
+    fun setTopBarCpuAverageByCoresEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_TOP_BAR_CPU_AVERAGE_BY_CORES, enabled).apply()
+        topBarCpuAverageByCoresRevision.value++
     }
 
     fun topBarTimeSignalBorderEnabled(context: Context): Boolean =

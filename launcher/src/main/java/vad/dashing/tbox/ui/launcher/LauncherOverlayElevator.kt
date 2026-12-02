@@ -45,12 +45,18 @@ internal object LauncherOverlayElevator {
         }
         val shouldHold = newHoldState ?: return
         runOnMain {
-            val home = LauncherHomeActivityHolder.instance ?: return@runOnMain
-            if (shouldHold) {
-                bringLauncherToFront(home)
-            } else {
-                releaseOverlayElevation()
+            val home = LauncherHomeActivityHolder.instance
+            if (home != null) {
+                if (shouldHold) {
+                    bringLauncherToFront(home)
+                } else {
+                    releaseOverlayElevation()
+                }
             }
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+                context = home,
+                reason = "overlay_elevator:$source=$active",
+            )
         }
     }
 
@@ -65,6 +71,7 @@ internal object LauncherOverlayElevator {
             _overlayHoldActive = false
         }
         releaseOverlayElevation()
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "overlay_elevator_reset")
     }
 
     fun clearHoldWithoutRestore() {

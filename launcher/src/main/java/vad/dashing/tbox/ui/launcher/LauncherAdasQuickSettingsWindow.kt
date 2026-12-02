@@ -210,6 +210,7 @@ internal object LauncherAdasQuickSettingsWindow {
         overlayWindow.composeView?.requestFocus()
         LauncherOverlayBar.bringToFront()
         LauncherEdgeGestureOverlay.bringToFront()
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(activity, reason = "adas_quick_settings_shown")
         return true
     }
 
@@ -217,6 +218,7 @@ internal object LauncherAdasQuickSettingsWindow {
         if (!overlayWindow.hide()) return
         _isShowingFlow.value = false
         LauncherCar3DModelTrigger.notifyQuickSettingsClosed()
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "adas_quick_settings_hidden")
     }
 }
 

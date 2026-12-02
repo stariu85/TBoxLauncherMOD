@@ -72,6 +72,25 @@ internal fun evaluateConventionalCatchUp(
     return CcsCatchUpDecision.CatchUp(actualKmh = actualKmh, errorKmh = error)
 }
 
+internal fun shouldContinueAccCatchUp(
+    targetKmh: Int,
+    currentKmh: Int?,
+    previousCheckKmh: Int?,
+    remainingBudget: Int,
+): Boolean {
+    if (remainingBudget <= 0) return false
+    if (currentKmh == null || currentKmh == targetKmh) return false
+    if (previousCheckKmh != null) {
+        val prevError = targetKmh - previousCheckKmh
+        val curError = targetKmh - currentKmh
+        val sameDirection = (prevError > 0 && curError > 0) || (prevError < 0 && curError < 0)
+        if (sameDirection && abs(curError) >= abs(prevError)) {
+            return false
+        }
+    }
+    return true
+}
+
 internal enum class CcsStandbyEngageAction {
     ResPlusCaptureCurrent,
     ResPlusResumeRemembered,
@@ -111,8 +130,9 @@ internal object LauncherCruisePresetController {
     private const val TAG = "CruisePreset"
     private const val PULSE_HOLD_MS = 80L
     private const val POST_CONVERGE_VERIFY_MS = 1000L
-    private const val MAX_PULSES = 50
-    private const val MAX_CONVENTIONAL_TOTAL_PULSES = 60
+    private const val MAX_PULSES = 160
+    private const val MAX_CONVENTIONAL_TOTAL_PULSES = 160
+    private const val ACC_VERIFY_MAX_ROUNDS = 3
     private const val SMART_ACC_DEACTIVATE_DELAY_MS = 3000L
     private const val CCS_ENGAGE_TIMEOUT_MS = 4000L
     private const val CCS_STATE_POLL_MS = 50L
@@ -643,26 +663,37 @@ internal object LauncherCruisePresetController {
                     )
                 } else {
                     // Post-converge verify & catch-up (ACC only)
-                    delay(POST_CONVERGE_VERIFY_MS)
-                    val postCheck = currentSetSpeedKmh()
-                    if (postCheck != null && postCheck != target && abs(postCheck - target) <= 5) {
-                        DiagFileLog.i(TAG, "Post-converge catch-up: current=$postCheck, target=$target")
-                        var catchUpPulses = 0
-                        var catchCurrent: Int = postCheck
-                        while (catchCurrent != target && catchUpPulses < 5) {
-                            val cs = currentAccCruiseState()
-                            if (cs != AccCruiseState.Active && cs != AccCruiseState.Override) break
-                            if (catchCurrent < target) {
-                                pulse(MbCanKnownVehiclePropertyId.MFS_RES_PLUS)
-                                delay(increaseIntervalMs)
-                            } else {
-                                pulse(MbCanKnownVehiclePropertyId.MFS_SET_MINUS)
-                                delay(decreaseIntervalMs)
-                            }
-                            val fresh = currentSetSpeedKmh()
-                            catchCurrent = fresh ?: (catchCurrent + if (catchCurrent < target) 1 else -1)
-                            catchUpPulses++
+                    var usedPulses = totalPulses
+                    var previousCheck: Int? = null
+                    for (round in 1..ACC_VERIFY_MAX_ROUNDS) {
+                        delay(POST_CONVERGE_VERIFY_MS)
+                        val cs = currentAccCruiseState()
+                        if (cs != AccCruiseState.Active && cs != AccCruiseState.Override) break
+                        val postCheck = currentSetSpeedKmh()
+                        val remainingBudget = (MAX_PULSES - usedPulses).coerceAtLeast(0)
+                        if (!shouldContinueAccCatchUp(
+                                targetKmh = target,
+                                currentKmh = postCheck,
+                                previousCheckKmh = previousCheck,
+                                remainingBudget = remainingBudget,
+                            )
+                        ) {
+                            break
                         }
+                        DiagFileLog.i(
+                            TAG,
+                            "Post-converge catch-up round=$round: current=$postCheck, target=$target, budget=$remainingBudget",
+                        )
+                        val sent = stepToTarget(
+                            target = target,
+                            conventional = false,
+                            increaseDelayMs = effectiveIncDelay,
+                            decreaseDelayMs = effectiveDecDelay,
+                            maxPulses = remainingBudget,
+                        )
+                        usedPulses += sent
+                        if (sent == 0) break
+                        previousCheck = postCheck
                     }
                 }
             } finally {

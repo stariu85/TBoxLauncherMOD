@@ -142,6 +142,7 @@
         <package android:name="com.google.android.wallpaper" />
         <package android:name="com.android.settings" />
         <package android:name="vad.dashing.tbox" />
+        <package android:name="vad.dashing.dclinstall" />
         <package android:name="android.car.usb.handler" />
         <package android:name="plus.monjaro" />
         <provider android:authorities="vad.dashing.tbox.localaccess" />
@@ -273,6 +274,15 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <receiver
+            android:name="vad.dashing.tbox.update.PackageReplacedReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name="vad.dashing.tbox.usbmount.UsbMountReceiver"

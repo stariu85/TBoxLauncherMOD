@@ -124,6 +124,9 @@ internal fun parseCpuRangeCount(spec: String): Int {
     return count
 }
 
+internal fun topBarCpuDisplayPercent(usagePercent: Int, averageByCores: Boolean): Int =
+    if (averageByCores) usagePercent / 8 else usagePercent
+
 private fun readProcStatCpuLines(): List<String>? {
     val file = File("/proc/stat")
     if (!file.canRead()) return null

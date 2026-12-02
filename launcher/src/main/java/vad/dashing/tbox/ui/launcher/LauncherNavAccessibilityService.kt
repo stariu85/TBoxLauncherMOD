@@ -1,11 +1,25 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+internal fun isImeWindowBoundsVisible(
+    type: Int,
+    left: Int,
+    top: Int,
+    right: Int,
+    bottom: Int,
+): Boolean = type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && right > left && bottom > top
 
 /**
- * Accessibility service for dock Back ([GLOBAL_ACTION_BACK]) and for noticing
- * when a GPU-heavy overlay (AVM) covers the home 3D surface.
+ * Accessibility service for dock Back ([GLOBAL_ACTION_BACK]), tracking stock IME
+ * visibility in Virtual Display mode, and noticing when a GPU-heavy overlay (AVM)
+ * covers the home 3D surface.
  *
  * Freeform Back is handled in [goLauncherBack] (dock) — do not filter KEYCODE_BACK here:
  * consuming it broke overlay close and in-app navigation on single-activity apps.
@@ -15,6 +29,11 @@ class LauncherNavAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         private var instance: LauncherNavAccessibilityService? = null
+
+        private val _imeVisibleFlow = MutableStateFlow(false)
+        val imeVisibleFlow: StateFlow<Boolean> = _imeVisibleFlow.asStateFlow()
+
+        fun isImeVisible(): Boolean = _imeVisibleFlow.value
 
         /**
          * Hardware-like Back via the accessibility global action. Works without INJECT_EVENTS,
@@ -59,6 +78,7 @@ class LauncherNavAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
         super.onServiceConnected()
+        updateImeWindowState("service_connected")
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
@@ -66,6 +86,7 @@ class LauncherNavAccessibilityService : AccessibilityService() {
             instance = null
         }
         lastWindowPackage = null
+        clearImeStateOnDisconnect()
         return super.onUnbind(intent)
     }
 
@@ -74,12 +95,78 @@ class LauncherNavAccessibilityService : AccessibilityService() {
             instance = null
         }
         lastWindowPackage = null
+        clearImeStateOnDisconnect()
         super.onDestroy()
+    }
+
+    private fun clearImeStateOnDisconnect() {
+        if (_imeVisibleFlow.value) {
+            _imeVisibleFlow.value = false
+            LauncherVirtualDisplayFocusController.onImeVisibilityChanged(
+                context = applicationContext,
+                imeVisible = false,
+                details = "service_disconnected",
+            )
+        }
+    }
+
+    private fun updateImeWindowState(trigger: String) {
+        val (visible, details) = runCatching {
+            val winList = windows ?: emptyList()
+            val rect = Rect()
+            var imeVisible = false
+            val imeDesc = StringBuilder()
+            for (w in winList) {
+                if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                    w.getBoundsInScreen(rect)
+                    val boundsOk = isImeWindowBoundsVisible(
+                        type = w.type,
+                        left = rect.left,
+                        top = rect.top,
+                        right = rect.right,
+                        bottom = rect.bottom,
+                    )
+                    if (boundsOk) {
+                        imeVisible = true
+                    }
+                    if (imeDesc.isNotEmpty()) imeDesc.append("; ")
+                    imeDesc.append("id=").append(w.id)
+                        .append(" bounds=[").append(rect.left).append(',').append(rect.top)
+                        .append(',').append(rect.right).append(',').append(rect.bottom).append(']')
+                        .append(" active=").append(w.isActive)
+                        .append(" focused=").append(w.isFocused)
+                        .append(" title=").append(w.title)
+                }
+            }
+            imeVisible to "trigger=$trigger winCount=${winList.size} ime=[$imeDesc]"
+        }.getOrElse { err ->
+            false to "trigger=$trigger err=${err.javaClass.simpleName}:${err.message}"
+        }
+        val previous = _imeVisibleFlow.value
+        if (previous != visible) {
+            _imeVisibleFlow.value = visible
+            LauncherVirtualDisplayFocusController.onImeVisibilityChanged(
+                context = applicationContext,
+                imeVisible = visible,
+                details = details,
+            )
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val eventType = event.eventType
+        if (eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        ) {
+            val trigger = if (eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+                "windows_changed"
+            } else {
+                "window_state_changed"
+            }
+            updateImeWindowState(trigger)
+        }
+        if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString().orEmpty()
         if (pkg.isNotEmpty()) {
             val ownPackage = applicationContext.packageName

@@ -46,4 +46,10 @@ adb shell settings put secure enabled_accessibility_services ras.dashing.tbox.la
 adb shell settings put secure accessibility_enabled 1
 ```
 
+При запуске лаунчер проверяет основные и дополнительные доступы, включая
+геолокацию, уведомления и хранилище. Если чего-то не хватает, после окна
+первоначальной настройки появляется список недостающих прав и кнопка для
+скачивания/открытия **DCLinstall**, через который их можно выдать.
+Подробности: [docs/ADB_PERMISSIONS_RU.md](docs/ADB_PERMISSIONS_RU.md).
+
 Контекст по реализации: [docs/LAUNCHER_IMPLEMENTATION_CONTEXT_RU.md](docs/LAUNCHER_IMPLEMENTATION_CONTEXT_RU.md).

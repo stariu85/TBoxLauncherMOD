@@ -16,6 +16,7 @@ internal data class RightPanelAnimationSnapshot(
     val isActivityStarted: Boolean,
     val isWindowFocused: Boolean,
     val hiddenForExternalApp: Boolean,
+    val hasVisibleVirtualDisplays: Boolean = false,
     val activeAppPackage: String?,
     val isActiveAppFullscreen: Boolean,
     val isTopShadeOpen: Boolean,
@@ -32,6 +33,7 @@ internal data class RightPanelAnimationSnapshot(
             isActivityStarted = isActivityStarted,
             isWindowFocused = isWindowFocused,
             hiddenForExternalApp = hiddenForExternalApp,
+            hasVisibleVirtualDisplays = hasVisibleVirtualDisplays,
             activeAppPackage = activeAppPackage,
             isActiveAppFullscreen = isActiveAppFullscreen,
             isTopShadeOpen = isTopShadeOpen,
@@ -70,14 +72,16 @@ internal data class RightPanelAnimationSnapshot(
  * to 2000,2000), fullscreen windowing-mode switching, and moveTaskToBack, where a background
  * freeform stack may keep HOME in STARTED instead of RESUMED.
  *
- * Returns `false` whenever an external app is open in the working area, the home window is hidden
- * or stopped, or a shade/settings/overlay/camera (AVM or Camd) is covering the screen.
+ * Returns `false` whenever an external app or visible virtual display is open in the working area,
+ * the home window is hidden or stopped, or a shade/settings/overlay/camera (AVM or Camd) is
+ * covering the screen.
  */
 internal fun shouldAnimateRightPanel(
     isFirstDrawComplete: Boolean,
     isActivityStarted: Boolean,
     isWindowFocused: Boolean,
     hiddenForExternalApp: Boolean,
+    hasVisibleVirtualDisplays: Boolean = false,
     activeAppPackage: String?,
     isActiveAppFullscreen: Boolean,
     isTopShadeOpen: Boolean,
@@ -91,6 +95,7 @@ internal fun shouldAnimateRightPanel(
     if (!isFirstDrawComplete) return false
     if (!isActivityStarted) return false
     if (hiddenForExternalApp) return false
+    if (hasVisibleVirtualDisplays) return false
     if (isTopShadeOpen) return false
     if (isVehicleSettingsOpen || isVehicleSettingsOverlayShowing || isVehicleSettingsActivityOpen) return false
     if (isQuickSettingsOpen) return false
@@ -151,6 +156,8 @@ internal fun rememberRightPanelAnimationSnapshot(): RightPanelAnimationSnapshot 
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val hiddenForExternalApp by LauncherWindowState.hiddenForExternalAppFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val virtualDisplayState by LauncherVirtualDisplayManager.uiState
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val activeAppPackage by LauncherActiveAppTracker.activeAppPackageFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isActiveAppFullscreen by LauncherActiveAppTracker.isFullscreenFlow
@@ -192,6 +199,7 @@ internal fun rememberRightPanelAnimationSnapshot(): RightPanelAnimationSnapshot 
         isActivityStarted = isActivityStarted,
         isWindowFocused = isWindowFocused,
         hiddenForExternalApp = hiddenForExternalApp,
+        hasVisibleVirtualDisplays = virtualDisplayState.hasAnyVisible,
         activeAppPackage = activeAppPackage,
         isActiveAppFullscreen = isActiveAppFullscreen,
         isTopShadeOpen = isTopShadeOpen,

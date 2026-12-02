@@ -21,6 +21,7 @@ internal object LauncherVehicleSettingsUiState {
     fun markOpen(context: Context? = null) {
         open = true
         context?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(context, reason = "vehicle_settings_ui_open")
     }
 
     fun markClosed(context: Context? = null) {
@@ -28,5 +29,6 @@ internal object LauncherVehicleSettingsUiState {
         revealProgress = 0f
         context?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
         LauncherHomeSnapshotHolder.onDesktopOverlaysClosed()
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(context, reason = "vehicle_settings_ui_closed")
     }
 }

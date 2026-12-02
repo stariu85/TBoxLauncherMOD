@@ -906,11 +906,13 @@ public final class VdAgent {
                 case Protocol.VD_TX_FOCUS_DISPLAY: {
                     data.enforceInterface(Protocol.VD_BINDER_DESCRIPTOR);
                     int displayId = data.readInt();
-                    boolean ok = Session.focusDisplay(displayId);
-                    System.err.println("vdagent focusDisplay display=" + displayId + " ok=" + ok);
+                    Session.FocusResult res = Session.focusDisplayWithDetails(displayId);
+                    System.err.println("vdagent focusDisplay display=" + displayId
+                            + " ok=" + res.ok + " " + res.details);
                     if ((flags & IBinder.FLAG_ONEWAY) == 0 && reply != null) {
                         reply.writeNoException();
-                        reply.writeInt(ok ? 1 : 0);
+                        reply.writeInt(res.ok ? 1 : 0);
+                        reply.writeString(res.details);
                     }
                     return true;
                 }

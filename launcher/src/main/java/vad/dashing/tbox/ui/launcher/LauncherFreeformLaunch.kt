@@ -994,8 +994,46 @@ private fun isPackageSafeToStop(context: Context, pkg: String): Boolean {
 }
 
 @Volatile private var dclwmWatcherJob: Job? = null
+@Volatile private var lastDclwmEnsureFailedAtMs: Long = 0L
 private val dclwmWatcherScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private const val MAX_DCLWM_ATTEMPTS = 15
+private const val MAX_DCLWM_ENSURE_ATTEMPTS = 2
+private const val DCLWM_ENSURE_FAILURE_COOLDOWN_MS = 5_000L
+
+internal fun ensureDclwmStartedWithCooldown(
+    context: Context,
+    cooldownMs: Long = DCLWM_ENSURE_FAILURE_COOLDOWN_MS,
+    respectCooldown: Boolean = true,
+) {
+    if (DclwmStarter.isCurrentVersionRunning()) {
+        lastDclwmEnsureFailedAtMs = 0L
+        return
+    }
+    if (!DclwmStarter.isStorageMounted()) {
+        throw IllegalStateException("External storage is not mounted")
+    }
+    synchronized(vad.dashing.tbox.usbmount.RootOrchestrator.ROOT_LOCK) {
+        if (DclwmStarter.isCurrentVersionRunning()) {
+            lastDclwmEnsureFailedAtMs = 0L
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val failedAt = lastDclwmEnsureFailedAtMs
+        if (respectCooldown && failedAt > 0L && now - failedAt < cooldownMs) {
+            throw IllegalStateException("dclwm ensure recently failed (${now - failedAt}ms ago)")
+        }
+        try {
+            DclwmStarter.ensure(context.applicationContext)
+            if (!DclwmStarter.isCurrentVersionRunning()) {
+                throw IllegalStateException("dclwm is not running after Starter.ensure")
+            }
+            lastDclwmEnsureFailedAtMs = 0L
+        } catch (t: Throwable) {
+            lastDclwmEnsureFailedAtMs = SystemClock.elapsedRealtime()
+            throw t
+        }
+    }
+}
 
 /**
  * Periodically checks if external storage is mounted (every 1s) and starts the dclwm daemon
@@ -1010,6 +1048,7 @@ internal fun startDclwmStorageWatcher(context: Context) {
     dclwmWatcherJob = dclwmWatcherScope.launch {
         Log.i("LauncherAppLaunch", "Starting dclwm storage watcher (check every 1s, max $MAX_DCLWM_ATTEMPTS attempts)")
         var attempt = 0
+        var ensureAttempts = 0
         while (isActive) {
             attempt++
             if (!LauncherAppConfigStore.isAnyDclwmRequired(appCtx)) {
@@ -1019,24 +1058,36 @@ internal fun startDclwmStorageWatcher(context: Context) {
 
             if (DclwmStarter.isCurrentVersionRunning()) {
                 Log.i("LauncherAppLaunch", "dclwm v${vad.dashing.dclwm.Protocol.VERSION} is already running, storage watcher finished")
+                LauncherVirtualDisplayManager.onDclwmAvailable()
                 break
             }
 
             if (DclwmStarter.isStorageMounted()) {
+                ensureAttempts++
                 vad.dashing.tbox.DclLogRecorder.tryFlushMemoryBuffer(appCtx)
-                vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: storage mounted (attempt $attempt/$MAX_DCLWM_ATTEMPTS), starting dclwm...")
-                Log.i("LauncherAppLaunch", "dclwm watcher: external storage is ready (attempt $attempt/$MAX_DCLWM_ATTEMPTS), starting dclwm...")
+                vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: storage mounted (attempt $attempt/$MAX_DCLWM_ATTEMPTS, ensure $ensureAttempts/$MAX_DCLWM_ENSURE_ATTEMPTS), starting dclwm...")
+                Log.i("LauncherAppLaunch", "dclwm watcher: external storage is ready (attempt $attempt/$MAX_DCLWM_ATTEMPTS, ensure $ensureAttempts/$MAX_DCLWM_ENSURE_ATTEMPTS), starting dclwm...")
                 val started = runCatching {
-                    DclwmStarter.ensure(appCtx)
+                    ensureDclwmStartedWithCooldown(appCtx, respectCooldown = false)
                     DclwmStarter.isCurrentVersionRunning()
                 }.onFailure { err ->
-                    Log.w("LauncherAppLaunch", "dclwm watcher Starter.ensure failed (attempt $attempt/$MAX_DCLWM_ATTEMPTS): ${err.message}")
+                    Log.w("LauncherAppLaunch", "dclwm watcher Starter.ensure failed (ensure $ensureAttempts/$MAX_DCLWM_ENSURE_ATTEMPTS): ${err.message}")
                     vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: Starter.ensure failed: ${err.message}")
                 }.getOrDefault(false)
 
                 if (started) {
                     Log.i("LauncherAppLaunch", "dclwm daemon successfully started by storage watcher (attempt $attempt/$MAX_DCLWM_ATTEMPTS)")
                     vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: dclwm daemon successfully started (attempt $attempt/$MAX_DCLWM_ATTEMPTS)")
+                    LauncherVirtualDisplayManager.onDclwmAvailable()
+                    break
+                }
+
+                if (ensureAttempts >= MAX_DCLWM_ENSURE_ATTEMPTS) {
+                    Log.w("LauncherAppLaunch", "dclwm watcher reached maximum ensure attempts ($MAX_DCLWM_ENSURE_ATTEMPTS), stopping watcher")
+                    vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: reached max ensure attempts ($MAX_DCLWM_ENSURE_ATTEMPTS), stopped")
+                    if (LauncherAppConfigStore.experimentalVirtualDisplayMode(appCtx)) {
+                        LauncherVirtualDisplayManager.onDclwmUnavailable(appCtx, reason = "watcher_ensure_failed")
+                    }
                     break
                 }
             } else {
@@ -1046,6 +1097,9 @@ internal fun startDclwmStorageWatcher(context: Context) {
             if (attempt >= MAX_DCLWM_ATTEMPTS) {
                 Log.w("LauncherAppLaunch", "dclwm watcher reached maximum attempts ($MAX_DCLWM_ATTEMPTS), stopping watcher")
                 vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: reached max attempts ($MAX_DCLWM_ATTEMPTS), stopped")
+                if (LauncherAppConfigStore.experimentalVirtualDisplayMode(appCtx)) {
+                    LauncherVirtualDisplayManager.onDclwmUnavailable(appCtx, reason = "watcher_max_attempts")
+                }
                 break
             }
 

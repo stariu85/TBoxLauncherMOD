@@ -132,7 +132,8 @@ internal fun goLauncherHome(
 
 
 
-    val virtualDisplayMode = LauncherAppConfigStore.experimentalVirtualDisplayMode(context)
+    val virtualDisplayMode = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context) ||
+        LauncherVirtualDisplayManager.hasVisibleDisplays()
     val hadVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays()
     if (hadVisibleVirtualDisplays || virtualDisplayMode) {
         LauncherVirtualDisplayManager.hideAll(source = source)
@@ -160,6 +161,7 @@ internal fun goLauncherHome(
                 home.window.decorView.isFocusableInTouchMode = true
                 home.window.decorView.requestFocus()
             }
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(home, reason = "go_home:$source")
             LauncherRightPanelOverlayWindow.hide()
             LauncherNavLogger.logNavAction(
                 action = "HOME",

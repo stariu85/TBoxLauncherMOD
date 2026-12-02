@@ -176,6 +176,7 @@ internal object PassengerSeatOverlayWindow {
             view.requestFocus()
             LauncherOverlayBar.bringToFront()
             LauncherEdgeGestureOverlay.bringToFront()
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(activity, reason = "passenger_seat_overlay_shown")
             Log.w(TAG, "passenger seat overlay shown")
             true
         }.onFailure {
@@ -205,6 +206,7 @@ internal object PassengerSeatOverlayWindow {
         }
         lifecycleOwner = null
         cb?.invoke()
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "passenger_seat_overlay_hidden")
         Log.w(TAG, "passenger seat overlay hidden")
     }
 }

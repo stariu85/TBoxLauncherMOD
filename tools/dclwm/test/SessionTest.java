@@ -432,7 +432,11 @@ public final class SessionTest {
         });
         String badResp = s.handle("FOCUS_DISPLAY 0", 10098, 10098);
         String missingResp = s.handle("FOCUS_DISPLAY 9", 10098, 10098);
-        return "ERR bad_args\n".equals(badResp) && "ERR not_found\n".equals(missingResp);
+        Session.FocusResult invalidRes = Session.focusDisplayWithDetails(0);
+        return "ERR bad_args\n".equals(badResp)
+                && "ERR not_found\n".equals(missingResp)
+                && !invalidRes.ok
+                && invalidRes.details.contains("invalid_displayId=0");
     }
 
     private static boolean registerVdAgentTest() {

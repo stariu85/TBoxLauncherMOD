@@ -31,6 +31,9 @@ class LauncherVehicleSettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         instanceRef = WeakReference(this)
         _isOpenFlow.value = true
+        vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+            reason = "vehicle_settings_activity_open",
+        )
         LauncherVehicleBodyRepository.ensurePolling()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -62,6 +65,9 @@ class LauncherVehicleSettingsActivity : ComponentActivity() {
         if (instanceRef?.get() === this) {
             instanceRef = null
             _isOpenFlow.value = false
+            vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+                reason = "vehicle_settings_activity_closed",
+            )
         }
         super.onDestroy()
     }

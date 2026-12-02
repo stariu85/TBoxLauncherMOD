@@ -126,18 +126,23 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
-    fun resolveVirtualDisplayGroup_splitsIntoNavigationMediaAndOtherPairs() {
+    fun resolveVirtualDisplayGroup_splitsIntoNavigationPairAndFourOtherSlots() {
         assertEquals(
-            Pair(VirtualDisplaySlot.PRIMARY, VirtualDisplaySlot.SECONDARY),
-            VirtualDisplayGroup.NAVIGATION.firstSlot to VirtualDisplayGroup.NAVIGATION.secondSlot,
+            listOf(VirtualDisplayGroup.NAVIGATION, VirtualDisplayGroup.OTHER),
+            VirtualDisplayGroup.entries,
         )
         assertEquals(
-            Pair(VirtualDisplaySlot.APP_2, VirtualDisplaySlot.APP_3),
-            VirtualDisplayGroup.MEDIA.firstSlot to VirtualDisplayGroup.MEDIA.secondSlot,
+            listOf(VirtualDisplaySlot.PRIMARY, VirtualDisplaySlot.SECONDARY),
+            VirtualDisplayGroup.NAVIGATION.slots,
         )
         assertEquals(
-            Pair(VirtualDisplaySlot.APP_4, VirtualDisplaySlot.APP_5),
-            VirtualDisplayGroup.OTHER.firstSlot to VirtualDisplayGroup.OTHER.secondSlot,
+            listOf(
+                VirtualDisplaySlot.APP_2,
+                VirtualDisplaySlot.APP_3,
+                VirtualDisplaySlot.APP_4,
+                VirtualDisplaySlot.APP_5,
+            ),
+            VirtualDisplayGroup.OTHER.slots,
         )
 
         assertEquals(VirtualDisplayGroup.NAVIGATION, resolveVirtualDisplayGroup("ru.yandex.yandexnavi"))
@@ -152,36 +157,23 @@ class LauncherVirtualDisplayPolicyTest {
             resolveVirtualDisplayGroup("com.custom.nav", hasMapsCategoryIntent = true),
         )
 
-        assertEquals(VirtualDisplayGroup.MEDIA, resolveVirtualDisplayGroup("ru.yandex.music"))
-        assertEquals(VirtualDisplayGroup.MEDIA, resolveVirtualDisplayGroup("com.vk.vkvideo"))
-        assertEquals(VirtualDisplayGroup.MEDIA, resolveVirtualDisplayGroup("com.google.android.youtube"))
+        assertEquals(VirtualDisplayGroup.OTHER, resolveVirtualDisplayGroup("ru.yandex.music"))
+        assertEquals(VirtualDisplayGroup.OTHER, resolveVirtualDisplayGroup("com.vk.vkvideo"))
+        assertEquals(VirtualDisplayGroup.OTHER, resolveVirtualDisplayGroup("com.google.android.youtube"))
         assertEquals(
-            VirtualDisplayGroup.MEDIA,
+            VirtualDisplayGroup.OTHER,
             resolveVirtualDisplayGroup("com.custom.audio", appCategory = ApplicationInfo.CATEGORY_AUDIO),
         )
         assertEquals(
-            VirtualDisplayGroup.MEDIA,
+            VirtualDisplayGroup.OTHER,
             resolveVirtualDisplayGroup("com.custom.video", appCategory = ApplicationInfo.CATEGORY_VIDEO),
         )
-        assertEquals(
-            VirtualDisplayGroup.MEDIA,
-            resolveVirtualDisplayGroup("com.custom.player", hasMusicCategoryIntent = true),
-        )
-        assertEquals(
-            VirtualDisplayGroup.MEDIA,
-            resolveVirtualDisplayGroup("com.custom.radio", hasMediaBrowserService = true),
-        )
-        assertEquals(
-            VirtualDisplayGroup.MEDIA,
-            resolveVirtualDisplayGroup("com.custom.picked", isConfiguredMediaPackage = true),
-        )
-
         assertEquals(VirtualDisplayGroup.OTHER, resolveVirtualDisplayGroup("org.telegram.messenger"))
         assertEquals(VirtualDisplayGroup.OTHER, resolveVirtualDisplayGroup("com.android.settings"))
     }
 
     @Test
-    fun groupSingleLaunch_alternatesScreensAndKeepsThirdAppWithFirst() {
+    fun groupSingleLaunch_alternatesScreensAndCyclesFourOtherDisplays() {
         val slotPackages = mutableMapOf<VirtualDisplaySlot, List<String>>()
         val lastAllocated = mutableMapOf<VirtualDisplayGroup, VirtualDisplaySlot>()
 
@@ -239,22 +231,57 @@ class LauncherVirtualDisplayPolicyTest {
         assertEquals(VirtualDisplaySlot.SECONDARY, nav4.slot)
         assertTrue(nav4.newlyAllocated)
 
-        // Media & Other groups allocate independently in their own pairs
-        val media1 = selectVirtualDisplaySlotForGroupSingleLaunch(
-            slotPackages = slotPackages,
-            lastAllocatedSlot = lastAllocated[VirtualDisplayGroup.MEDIA],
-            packageName = "ru.yandex.music",
-            group = VirtualDisplayGroup.MEDIA,
-        )!!
-        assertEquals(VirtualDisplaySlot.APP_2, media1.slot)
+        // Non-navigation apps allocate across all 4 OTHER displays (APP_2..APP_5) and then wrap to APP_2
+        val otherApps = listOf(
+            "ru.yandex.music" to VirtualDisplaySlot.APP_2,
+            "org.telegram.messenger" to VirtualDisplaySlot.APP_3,
+            "com.vk.vkvideo" to VirtualDisplaySlot.APP_4,
+            "com.android.settings" to VirtualDisplaySlot.APP_5,
+        )
+        otherApps.forEach { (pkg, expectedSlot) ->
+            val alloc = selectVirtualDisplaySlotForGroupSingleLaunch(
+                slotPackages = slotPackages,
+                lastAllocatedSlot = lastAllocated[VirtualDisplayGroup.OTHER],
+                packageName = pkg,
+                group = VirtualDisplayGroup.OTHER,
+            )!!
+            assertEquals(expectedSlot, alloc.slot)
+            assertTrue(alloc.newlyAllocated)
+            slotPackages[alloc.slot] = listOf(pkg)
+            lastAllocated[VirtualDisplayGroup.OTHER] = alloc.slot
+        }
 
-        val other1 = selectVirtualDisplaySlotForGroupSingleLaunch(
+        // 5th non-navigation app wraps back to APP_2 without closing ru.yandex.music
+        val other5 = selectVirtualDisplaySlotForGroupSingleLaunch(
+            slotPackages = slotPackages,
+            lastAllocatedSlot = lastAllocated[VirtualDisplayGroup.OTHER],
+            packageName = "com.google.android.youtube",
+            group = VirtualDisplayGroup.OTHER,
+        )!!
+        assertEquals(VirtualDisplaySlot.APP_2, other5.slot)
+        assertTrue(other5.newlyAllocated)
+        slotPackages[other5.slot] = listOf("ru.yandex.music", "com.google.android.youtube")
+        lastAllocated[VirtualDisplayGroup.OTHER] = other5.slot
+
+        // Re-opening telegram reuses APP_3 without advancing OTHER cycle
+        val otherReopen = selectVirtualDisplaySlotForGroupSingleLaunch(
             slotPackages = slotPackages,
             lastAllocatedSlot = lastAllocated[VirtualDisplayGroup.OTHER],
             packageName = "org.telegram.messenger",
             group = VirtualDisplayGroup.OTHER,
         )!!
-        assertEquals(VirtualDisplaySlot.APP_4, other1.slot)
+        assertEquals(VirtualDisplaySlot.APP_3, otherReopen.slot)
+        assertFalse(otherReopen.newlyAllocated)
+
+        // 6th non-navigation app advances to APP_3
+        val other6 = selectVirtualDisplaySlotForGroupSingleLaunch(
+            slotPackages = slotPackages,
+            lastAllocatedSlot = lastAllocated[VirtualDisplayGroup.OTHER],
+            packageName = "ru.kinopoisk",
+            group = VirtualDisplayGroup.OTHER,
+        )!!
+        assertEquals(VirtualDisplaySlot.APP_3, other6.slot)
+        assertTrue(other6.newlyAllocated)
     }
 
     @Test
@@ -262,11 +289,12 @@ class LauncherVirtualDisplayPolicyTest {
         val slotPackages = mapOf(
             VirtualDisplaySlot.PRIMARY to listOf("ru.yandex.yandexnavi", "com.google.android.apps.maps"),
             VirtualDisplaySlot.SECONDARY to listOf("ru.dublgis.dgismobile"),
-            VirtualDisplaySlot.APP_2 to listOf("com.vk.vkvideo"),
+            VirtualDisplaySlot.APP_2 to listOf("com.vk.vkvideo", "org.telegram.messenger"),
+            VirtualDisplaySlot.APP_3 to listOf("ru.yandex.music"),
         )
         val lastAllocated = mapOf(
             VirtualDisplayGroup.NAVIGATION to VirtualDisplaySlot.PRIMARY,
-            VirtualDisplayGroup.MEDIA to VirtualDisplaySlot.APP_2,
+            VirtualDisplayGroup.OTHER to VirtualDisplaySlot.APP_3,
         )
 
         // Splitting two apps currently sharing PRIMARY (right picker / preset): second moves to SECONDARY
@@ -299,6 +327,21 @@ class LauncherVirtualDisplayPolicyTest {
         assertEquals(VirtualDisplaySlot.PRIMARY, leftPickerSplit.movedPackageFromSlot)
         assertEquals("ru.yandex.yandexnavi", leftPickerSplit.movedPackage)
 
+        // Splitting two OTHER apps sharing APP_2 moves the second app to an empty OTHER slot (APP_4)
+        val otherSharedSplit = selectVirtualDisplaySlotsForGroupSplit(
+            slotPackages = slotPackages,
+            lastAllocatedByGroup = lastAllocated,
+            activePackagesBySlot = mapOf(VirtualDisplaySlot.APP_2 to "com.vk.vkvideo"),
+            leftPackage = "com.vk.vkvideo",
+            rightPackage = "org.telegram.messenger",
+            leftGroup = VirtualDisplayGroup.OTHER,
+            rightGroup = VirtualDisplayGroup.OTHER,
+        )!!
+        assertEquals(VirtualDisplaySlot.APP_2, otherSharedSplit.leftSlot)
+        assertEquals(VirtualDisplaySlot.APP_4, otherSharedSplit.rightSlot)
+        assertEquals(VirtualDisplaySlot.APP_2, otherSharedSplit.movedPackageFromSlot)
+        assertEquals("org.telegram.messenger", otherSharedSplit.movedPackage)
+
         // Cross-group split keeps each app in its own group's displays without moving across groups
         val crossGroupSplit = selectVirtualDisplaySlotsForGroupSplit(
             slotPackages = slotPackages,
@@ -310,7 +353,7 @@ class LauncherVirtualDisplayPolicyTest {
             leftPackage = "com.google.android.apps.maps",
             rightPackage = "com.vk.vkvideo",
             leftGroup = VirtualDisplayGroup.NAVIGATION,
-            rightGroup = VirtualDisplayGroup.MEDIA,
+            rightGroup = VirtualDisplayGroup.OTHER,
         )!!
         assertEquals(VirtualDisplaySlot.PRIMARY, crossGroupSplit.leftSlot)
         assertEquals(VirtualDisplaySlot.APP_2, crossGroupSplit.rightSlot)
@@ -438,7 +481,7 @@ class LauncherVirtualDisplayPolicyTest {
 
     @Test
     fun dclwmProtocolAndWindowTask_supportVirtualDisplayIds() {
-        assertEquals(13, Protocol.VERSION)
+        assertEquals(15, Protocol.VERSION)
         assertEquals(8, Protocol.VD_TX_RELEASE_SLOT)
         assertEquals(9, Protocol.VD_TX_FOCUS_DISPLAY)
 
@@ -454,5 +497,264 @@ class LauncherVirtualDisplayPolicyTest {
         )
         assertEquals(7, vdTask.displayId)
         assertTrue(vdTask.format().contains("display=7"))
+    }
+
+    @Test
+    fun shouldLauncherWindowBeNotFocusable_respectsInAppToggleImeAndOverlays() {
+        assertTrue(
+            shouldLauncherWindowBeNotFocusable(
+                LauncherWindowFocusInput(
+                    inAppViewOnDefaultDisplay = true,
+                    unfocusInVdModeEnabled = false,
+                    hasVisibleVirtualDisplays = false,
+                    isInteractiveSplitPickerVisible = true,
+                    isImeVisible = true,
+                    isAnyLauncherOverlayOpen = true,
+                    isAvmBlankShowing = true,
+                ),
+            ),
+        )
+
+        assertFalse(
+            shouldLauncherWindowBeNotFocusable(
+                LauncherWindowFocusInput(
+                    inAppViewOnDefaultDisplay = false,
+                    unfocusInVdModeEnabled = false,
+                    hasVisibleVirtualDisplays = true,
+                    isInteractiveSplitPickerVisible = false,
+                    isImeVisible = false,
+                    isAnyLauncherOverlayOpen = false,
+                    isAvmBlankShowing = false,
+                ),
+            ),
+        )
+
+        assertFalse(
+            shouldLauncherWindowBeNotFocusable(
+                LauncherWindowFocusInput(
+                    inAppViewOnDefaultDisplay = false,
+                    unfocusInVdModeEnabled = true,
+                    hasVisibleVirtualDisplays = false,
+                    isInteractiveSplitPickerVisible = false,
+                    isImeVisible = false,
+                    isAnyLauncherOverlayOpen = false,
+                    isAvmBlankShowing = false,
+                ),
+            ),
+        )
+
+        assertTrue(
+            shouldLauncherWindowBeNotFocusable(
+                LauncherWindowFocusInput(
+                    inAppViewOnDefaultDisplay = false,
+                    unfocusInVdModeEnabled = true,
+                    hasVisibleVirtualDisplays = true,
+                    isInteractiveSplitPickerVisible = false,
+                    isImeVisible = false,
+                    isAnyLauncherOverlayOpen = false,
+                    isAvmBlankShowing = false,
+                ),
+            ),
+        )
+
+        assertFalse(
+            shouldLauncherWindowBeNotFocusable(
+                LauncherWindowFocusInput(
+                    inAppViewOnDefaultDisplay = false,
+                    unfocusInVdModeEnabled = true,
+                    hasVisibleVirtualDisplays = true,
+                    isInteractiveSplitPickerVisible = false,
+                    isImeVisible = true,
+                    isAnyLauncherOverlayOpen = false,
+                    isAvmBlankShowing = false,
+                ),
+            ),
+        )
+
+        assertFalse(
+            shouldLauncherWindowBeNotFocusable(
+                LauncherWindowFocusInput(
+                    inAppViewOnDefaultDisplay = false,
+                    unfocusInVdModeEnabled = true,
+                    hasVisibleVirtualDisplays = true,
+                    isInteractiveSplitPickerVisible = false,
+                    isImeVisible = false,
+                    isAnyLauncherOverlayOpen = true,
+                    isAvmBlankShowing = false,
+                ),
+            ),
+        )
+
+        assertFalse(
+            shouldLauncherWindowBeNotFocusable(
+                LauncherWindowFocusInput(
+                    inAppViewOnDefaultDisplay = false,
+                    unfocusInVdModeEnabled = true,
+                    hasVisibleVirtualDisplays = true,
+                    isInteractiveSplitPickerVisible = true,
+                    isImeVisible = false,
+                    isAnyLauncherOverlayOpen = false,
+                    isAvmBlankShowing = false,
+                ),
+            ),
+        )
+
+        assertFalse(
+            shouldLauncherWindowBeNotFocusable(
+                LauncherWindowFocusInput(
+                    inAppViewOnDefaultDisplay = false,
+                    unfocusInVdModeEnabled = true,
+                    hasVisibleVirtualDisplays = true,
+                    isInteractiveSplitPickerVisible = false,
+                    isImeVisible = false,
+                    isAnyLauncherOverlayOpen = false,
+                    isAvmBlankShowing = true,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun shouldPreserveVdFocusOnHostFocusGain_onlyWhenToggleVdAndImeOrOverlayActive() {
+        assertFalse(
+            shouldPreserveVdFocusOnHostFocusGain(
+                unfocusInVdModeEnabled = false,
+                hasVisibleVirtualDisplays = true,
+                isImeVisible = true,
+                isAnyLauncherOverlayOpen = true,
+            ),
+        )
+        assertFalse(
+            shouldPreserveVdFocusOnHostFocusGain(
+                unfocusInVdModeEnabled = true,
+                hasVisibleVirtualDisplays = false,
+                isImeVisible = true,
+                isAnyLauncherOverlayOpen = false,
+            ),
+        )
+        assertFalse(
+            shouldPreserveVdFocusOnHostFocusGain(
+                unfocusInVdModeEnabled = true,
+                hasVisibleVirtualDisplays = true,
+                isImeVisible = false,
+                isAnyLauncherOverlayOpen = false,
+            ),
+        )
+        assertTrue(
+            shouldPreserveVdFocusOnHostFocusGain(
+                unfocusInVdModeEnabled = true,
+                hasVisibleVirtualDisplays = true,
+                isImeVisible = true,
+                isAnyLauncherOverlayOpen = false,
+            ),
+        )
+        assertTrue(
+            shouldPreserveVdFocusOnHostFocusGain(
+                unfocusInVdModeEnabled = true,
+                hasVisibleVirtualDisplays = true,
+                isImeVisible = false,
+                isAnyLauncherOverlayOpen = true,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveEffectiveVirtualDisplayMode_respectsFallbackState() {
+        assertFalse(resolveEffectiveVirtualDisplayMode(settingEnabled = false, freeformFallbackActive = false))
+        assertFalse(resolveEffectiveVirtualDisplayMode(settingEnabled = false, freeformFallbackActive = true))
+        assertTrue(resolveEffectiveVirtualDisplayMode(settingEnabled = true, freeformFallbackActive = false))
+        assertFalse(resolveEffectiveVirtualDisplayMode(settingEnabled = true, freeformFallbackActive = true))
+    }
+
+    @Test
+    fun shouldShowLimitedModeWarning_deduplicatesPassiveAndLaunchToasts() {
+        assertTrue(
+            shouldShowLimitedModeWarning(
+                fromLaunch = false,
+                launchWarningShown = false,
+                passiveWarningShownAtMs = 0L,
+                nowMs = 1_000L,
+            ),
+        )
+        assertFalse(
+            shouldShowLimitedModeWarning(
+                fromLaunch = false,
+                launchWarningShown = false,
+                passiveWarningShownAtMs = 1_000L,
+                nowMs = 12_000L,
+            ),
+        )
+        assertFalse(
+            shouldShowLimitedModeWarning(
+                fromLaunch = true,
+                launchWarningShown = false,
+                passiveWarningShownAtMs = 1_000L,
+                nowMs = 5_000L,
+            ),
+        )
+        assertTrue(
+            shouldShowLimitedModeWarning(
+                fromLaunch = true,
+                launchWarningShown = false,
+                passiveWarningShownAtMs = 1_000L,
+                nowMs = 9_500L,
+            ),
+        )
+        assertFalse(
+            shouldShowLimitedModeWarning(
+                fromLaunch = true,
+                launchWarningShown = true,
+                passiveWarningShownAtMs = 0L,
+                nowMs = 20_000L,
+            ),
+        )
+        assertTrue(
+            shouldShowLimitedModeWarning(
+                fromLaunch = true,
+                launchWarningShown = false,
+                passiveWarningShownAtMs = 0L,
+                nowMs = 2_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun splitHandleInactivityTimer_resetsOnTapAndThrottlesMove() {
+        assertEquals(5_000L, SPLIT_HANDLE_INACTIVITY_HIDE_DELAY_MS)
+        assertTrue(
+            shouldResetSplitHandleInactivityTimer(
+                actionMasked = android.view.MotionEvent.ACTION_DOWN,
+                currentlyVisible = false,
+                elapsedSinceLastInteractionMs = 0L,
+            ),
+        )
+        assertTrue(
+            shouldResetSplitHandleInactivityTimer(
+                actionMasked = android.view.MotionEvent.ACTION_UP,
+                currentlyVisible = true,
+                elapsedSinceLastInteractionMs = 10L,
+            ),
+        )
+        assertTrue(
+            shouldResetSplitHandleInactivityTimer(
+                actionMasked = android.view.MotionEvent.ACTION_MOVE,
+                currentlyVisible = false,
+                elapsedSinceLastInteractionMs = 10L,
+            ),
+        )
+        assertFalse(
+            shouldResetSplitHandleInactivityTimer(
+                actionMasked = android.view.MotionEvent.ACTION_MOVE,
+                currentlyVisible = true,
+                elapsedSinceLastInteractionMs = 100L,
+            ),
+        )
+        assertTrue(
+            shouldResetSplitHandleInactivityTimer(
+                actionMasked = android.view.MotionEvent.ACTION_MOVE,
+                currentlyVisible = true,
+                elapsedSinceLastInteractionMs = 600L,
+            ),
+        )
     }
 }

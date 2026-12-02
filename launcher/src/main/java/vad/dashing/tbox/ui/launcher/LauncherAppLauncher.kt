@@ -17,6 +17,7 @@ import android.widget.Toast
 import vad.dashing.tbox.BackgroundService
 import vad.dashing.tbox.LastAppTracker
 import vad.dashing.tbox.LauncherHomeActivity
+import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.orderedMediaPlayerPackages
 
 private const val TAG = "LauncherAppLaunch"
@@ -74,7 +75,7 @@ internal fun launchLauncherAppFullWidth(
         return
     }
     LauncherRightPanelOverlayWindow.hide()
-    if (LauncherAppConfigStore.experimentalVirtualDisplayMode(context)) {
+    if (LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
         cancelPendingMinimizeTasks()
         LauncherHistoryTracker.recordLaunch(
             context,
@@ -88,12 +89,53 @@ internal fun launchLauncherAppFullWidth(
         )
         return
     }
+    if (LauncherAppConfigStore.experimentalVirtualDisplayMode(context)) {
+        LauncherVirtualDisplayManager.notifyLimitedModeWarningOnLaunchIfFallback(context)
+    }
     val bounds = LauncherEmbeddedBoundsState.fullWidthBounds()
     tryLaunchIntentInBounds(
         context = context,
         packageName = packageName,
         intent = intent,
         bounds = bounds ?: Rect(0, 51, 1920, 998),
+    )
+}
+
+internal fun launchSingleAppInClassicFreeform(
+    context: Context,
+    packageName: String,
+    componentName: String?,
+    fullWidth: Boolean,
+) {
+    if (packageName.isBlank()) return
+    val launchContext: Context = LauncherHomeActivityHolder.instance
+        ?.takeUnless { it.isFinishing || it.isDestroyed }
+        ?: context
+    val component = componentName?.takeIf { it.isNotBlank() }?.let { ComponentName.unflattenFromString(it) }
+    val intent = component?.let {
+        Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            setComponent(it)
+        }
+    } ?: resolveLaunchIntent(launchContext, packageName)
+    if (intent == null) {
+        Toast.makeText(launchContext, "Не удалось найти запуск для $packageName", Toast.LENGTH_SHORT).show()
+        return
+    }
+    LauncherRightPanelOverlayWindow.hide()
+    if (fullWidth) {
+        val bounds = LauncherEmbeddedBoundsState.fullWidthBounds() ?: Rect(0, 51, 1920, 998)
+        if (tryLaunchIntentInBounds(launchContext, packageName, intent, bounds)) {
+            return
+        }
+    }
+    startResolved(
+        context = launchContext,
+        packageName = packageName,
+        intent = intent,
+        preferEmbedded = !fullWidth,
+        forceFullscreen = false,
+        recordHistory = false,
     )
 }
 
@@ -481,6 +523,7 @@ private fun startResolved(
     intent: Intent,
     preferEmbedded: Boolean = true,
     forceFullscreen: Boolean = false,
+    recordHistory: Boolean = true,
 ) {
     cancelPendingMinimizeTasks()
     val activity = context.findLauncherActivity()
@@ -533,12 +576,14 @@ private fun startResolved(
     )
 
     LauncherRightPanelOverlayWindow.hide()
-    LauncherHistoryTracker.recordLaunch(
-        context,
-        LaunchedTarget.SingleApp(packageName, component?.className),
-    )
+    if (recordHistory) {
+        LauncherHistoryTracker.recordLaunch(
+            context,
+            LaunchedTarget.SingleApp(packageName, component?.className),
+        )
+    }
 
-    if (LauncherAppConfigStore.experimentalVirtualDisplayMode(context)) {
+    if (LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
         if (!forceFullscreen) {
             LauncherVirtualDisplayManager.launchSingleApp(
                 context = context,
@@ -561,26 +606,19 @@ private fun startResolved(
         }
         return
     }
+    if (LauncherAppConfigStore.experimentalVirtualDisplayMode(context)) {
+        LauncherVirtualDisplayManager.notifyLimitedModeWarningOnLaunchIfFallback(context)
+    }
 
     // Default: freeform in the right-panel zone. Optional per-app fullscreen.
     if (activity != null && isFreeformEnabled(context)) {
-        when {
-            forceFullscreen -> {
-                val bounds = LauncherEmbeddedBoundsState.fullScreenBounds()
-                if (bounds != null &&
-                    tryLaunchIntentInBounds(activity, packageName, launchIntent, bounds)
-                ) {
-                    return
-                }
-            }
-            preferEmbedded -> {
-                val bounds = LauncherEmbeddedBoundsState.embeddedBounds()
-                if (bounds != null &&
-                    tryLaunchIntentInBounds(activity, packageName, launchIntent, bounds)
-                ) {
-                    return
-                }
-            }
+        val bounds = when {
+            forceFullscreen -> LauncherEmbeddedBoundsState.fullScreenBounds()
+            preferEmbedded -> LauncherEmbeddedBoundsState.embeddedBounds()
+            else -> LauncherEmbeddedBoundsState.fullWidthBounds()
+        }
+        if (bounds != null && tryLaunchIntentInBounds(activity, packageName, launchIntent, bounds)) {
+            return
         }
     }
 
@@ -599,15 +637,14 @@ private fun startResolved(
         return
     }
 
-    if (forceFullscreen) {
-        val bounds = LauncherEmbeddedBoundsState.fullScreenBounds()
-        if (bounds != null && isFreeformEnabled(context)) {
-            if (tryLaunchIntentInBounds(context, packageName, launchIntent, bounds)) return
+    if (isFreeformEnabled(context)) {
+        val bounds = when {
+            forceFullscreen -> LauncherEmbeddedBoundsState.fullScreenBounds()
+            preferEmbedded -> LauncherEmbeddedBoundsState.embeddedBounds()
+            else -> LauncherEmbeddedBoundsState.fullWidthBounds()
         }
-    } else if (preferEmbedded) {
-        val bounds = LauncherEmbeddedBoundsState.embeddedBounds()
-        if (bounds != null && isFreeformEnabled(context)) {
-            if (tryLaunchIntentInBounds(context, packageName, launchIntent, bounds)) return
+        if (bounds != null && tryLaunchIntentInBounds(context, packageName, launchIntent, bounds)) {
+            return
         }
     }
 

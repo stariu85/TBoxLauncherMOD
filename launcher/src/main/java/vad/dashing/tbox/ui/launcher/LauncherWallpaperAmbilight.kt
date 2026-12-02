@@ -208,6 +208,7 @@ internal fun shouldShowWallpaperAmbilight(
     mode: WallpaperAmbilightMode,
     isActivityStarted: Boolean,
     hiddenForExternalApp: Boolean,
+    hasVisibleVirtualDisplays: Boolean = false,
     activeAppPackage: String?,
     isActiveAppFullscreen: Boolean,
     isWindowFocused: Boolean,
@@ -215,6 +216,7 @@ internal fun shouldShowWallpaperAmbilight(
     if (mode == WallpaperAmbilightMode.OFF) return false
     if (!isActivityStarted) return false
     if (hiddenForExternalApp) return false
+    if (hasVisibleVirtualDisplays) return false
     if (!activeAppPackage.isNullOrBlank()) {
         val recoveredFromFullscreen = isActiveAppFullscreen && isWindowFocused
         if (!recoveredFromFullscreen) return false
@@ -1488,6 +1490,8 @@ internal fun LauncherAmbilightController(
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val hiddenForExternalApp by LauncherWindowState.hiddenForExternalAppFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val virtualDisplayState by LauncherVirtualDisplayManager.uiState
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val activeAppPackage by LauncherActiveAppTracker.activeAppPackageFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isActiveAppFullscreen by LauncherActiveAppTracker.isFullscreenFlow
@@ -1499,6 +1503,7 @@ internal fun LauncherAmbilightController(
         mode = mode,
         isActivityStarted = isActivityStarted,
         hiddenForExternalApp = hiddenForExternalApp,
+        hasVisibleVirtualDisplays = virtualDisplayState.hasAnyVisible,
         activeAppPackage = activeAppPackage,
         isActiveAppFullscreen = isActiveAppFullscreen,
         isWindowFocused = isWindowFocused,

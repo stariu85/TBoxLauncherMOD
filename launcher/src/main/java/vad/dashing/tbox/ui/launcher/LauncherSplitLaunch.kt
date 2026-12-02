@@ -56,7 +56,7 @@ internal fun launchSplitApps(
     LauncherRightPanelOverlayWindow.hide()
     val ratio = leftRatio.coerceIn(0.2f, 0.8f)
 
-    if (LauncherAppConfigStore.experimentalVirtualDisplayMode(context)) {
+    if (LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
         val leftIntent = resolveLaunchIntent(context, left.packageName)
             ?: left.activityName?.let { activity ->
                 Intent(Intent.ACTION_MAIN).apply {
@@ -106,6 +106,9 @@ internal fun launchSplitApps(
             leftRatio = ratio,
         )
         return
+    }
+    if (LauncherAppConfigStore.experimentalVirtualDisplayMode(context)) {
+        LauncherVirtualDisplayManager.notifyLimitedModeWarningOnLaunchIfFallback(context)
     }
 
     if (!isFreeformEnabled(context)) {

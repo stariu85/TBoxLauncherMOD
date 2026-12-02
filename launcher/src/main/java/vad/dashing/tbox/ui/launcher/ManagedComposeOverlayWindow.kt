@@ -7,7 +7,9 @@ import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStoreOwner
@@ -79,7 +81,20 @@ internal class ManagedComposeOverlayWindow(private val tag: String) {
             setViewTreeSavedStateRegistryOwner(owner)
             setViewTreeViewModelStoreOwner(viewModelStoreOwner ?: owner)
             configureView?.invoke(this)
-            setContent(content)
+            val touchableOverlay =
+                (params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0
+            setContent {
+                if (touchableOverlay) {
+                    Box(
+                        modifier = Modifier.notifySplitHandleInteraction(),
+                        propagateMinConstraints = true,
+                    ) {
+                        content()
+                    }
+                } else {
+                    content()
+                }
+            }
         }
 
         val added = runCatching {

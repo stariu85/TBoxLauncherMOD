@@ -147,6 +147,7 @@ internal object SeatMemorySlot3SaveOverlayWindow {
             composeView = view
             lifecycleOwner = owner
             windowManager = wm
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(activity, reason = "seat_memory_overlay_shown")
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to add SeatMemorySaveOverlay view", e)
@@ -166,6 +167,7 @@ internal object SeatMemorySlot3SaveOverlayWindow {
         } catch (e: Exception) {
             Log.w(TAG, "Failed to remove SeatMemorySaveOverlay view", e)
         }
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "seat_memory_overlay_hidden")
     }
 
     private fun saveSlot3Position(context: Context) {

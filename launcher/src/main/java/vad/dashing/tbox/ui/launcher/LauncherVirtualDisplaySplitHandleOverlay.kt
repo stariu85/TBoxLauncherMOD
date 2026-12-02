@@ -4,23 +4,29 @@ import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.WindowManager
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -30,8 +36,46 @@ import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.ui.theme.TboxAppTheme
 import kotlin.math.roundToInt
 
+internal const val SPLIT_HANDLE_INACTIVITY_HIDE_DELAY_MS = 5_000L
+
+internal fun shouldResetSplitHandleInactivityTimer(
+    actionMasked: Int,
+    currentlyVisible: Boolean,
+    elapsedSinceLastInteractionMs: Long,
+    moveThrottleMs: Long = 500L,
+): Boolean = when (actionMasked) {
+    MotionEvent.ACTION_DOWN,
+    MotionEvent.ACTION_POINTER_DOWN,
+    MotionEvent.ACTION_UP,
+    -> true
+    MotionEvent.ACTION_MOVE -> !currentlyVisible || elapsedSinceLastInteractionMs >= moveThrottleMs
+    else -> false
+}
+
+internal fun Modifier.notifySplitHandleInteraction(): Modifier =
+    pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                when {
+                    event.changes.any { it.changedToDownIgnoreConsumed() } -> {
+                        LauncherVirtualDisplaySplitHandleOverlay.onUserInteraction(MotionEvent.ACTION_DOWN)
+                    }
+                    event.changes.any { it.changedToUpIgnoreConsumed() } -> {
+                        LauncherVirtualDisplaySplitHandleOverlay.onUserInteraction(MotionEvent.ACTION_UP)
+                    }
+                    event.changes.any { it.pressed } -> {
+                        LauncherVirtualDisplaySplitHandleOverlay.onUserInteraction(MotionEvent.ACTION_MOVE)
+                    }
+                }
+            }
+        }
+    }
+
 internal object LauncherVirtualDisplaySplitHandleOverlay {
     private const val DRAG_UPDATE_INTERVAL_MS = 33L
+    private const val CHEVRON_FADE_IN_DURATION_MS = 250
+    private const val CHEVRON_FADE_OUT_DURATION_MS = 350
 
     private enum class HandleKind {
         LEFT,
@@ -48,6 +92,46 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
 
     private val handles = HandleKind.values().associateWith { HandleState(it) }
     private val gestureInProgress = MutableStateFlow(false)
+    private val chevronsVisible = MutableStateFlow(true)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var lastInteractionAtMs = 0L
+    private val hideChevronsRunnable = Runnable {
+        if (handles.values.none { it.dragging }) {
+            chevronsVisible.value = false
+        }
+    }
+
+    fun onUserInteraction(actionMasked: Int = MotionEvent.ACTION_DOWN) {
+        if (!isAnyHandleShowing()) return
+        val now = SystemClock.uptimeMillis()
+        if (!shouldResetSplitHandleInactivityTimer(
+                actionMasked = actionMasked,
+                currentlyVisible = chevronsVisible.value,
+                elapsedSinceLastInteractionMs = now - lastInteractionAtMs,
+            )
+        ) {
+            return
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            revealAndScheduleHide(now)
+        } else {
+            mainHandler.post {
+                if (isAnyHandleShowing()) {
+                    revealAndScheduleHide(SystemClock.uptimeMillis())
+                }
+            }
+        }
+    }
+
+    private fun isAnyHandleShowing(): Boolean = handles.values.any { it.window.isShowing }
+
+    private fun revealAndScheduleHide(nowMs: Long = SystemClock.uptimeMillis()) {
+        lastInteractionAtMs = nowMs
+        mainHandler.removeCallbacks(hideChevronsRunnable)
+        chevronsVisible.value = true
+        mainHandler.postDelayed(hideChevronsRunnable, SPLIT_HANDLE_INACTIVITY_HIDE_DELAY_MS)
+    }
 
     fun update(context: Context, state: VirtualDisplayUiState, hostBounds: Rect?) {
         if (handles.values.any { it.dragging }) {
@@ -67,6 +151,14 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
         if (!singleVisible && !splitVisible) {
             hide()
             return
+        }
+
+        val hadSingle = handles.getValue(HandleKind.LEFT).window.isShowing ||
+            handles.getValue(HandleKind.RIGHT).window.isShowing
+        val hadSplit = handles.getValue(HandleKind.CENTER_LEFT).window.isShowing ||
+            handles.getValue(HandleKind.CENTER_RIGHT).window.isShowing
+        if ((singleVisible && !hadSingle) || (splitVisible && !hadSplit)) {
+            revealAndScheduleHide()
         }
 
         val density = activity.resources.displayMetrics.density
@@ -99,7 +191,10 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
     }
 
     fun hide() {
+        mainHandler.removeCallbacks(hideChevronsRunnable)
         gestureInProgress.value = false
+        chevronsVisible.value = true
+        lastInteractionAtMs = 0L
         handles.values.forEach { handle ->
             handle.dragging = false
             handle.window.hide()
@@ -155,7 +250,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
             params = createParams(widthPx, heightPx, x, y),
             viewModelStoreOwner = activity,
             content = {
-                TboxAppTheme(theme = 2) {
+                TboxAppTheme(theme = if (LauncherThemeState.darkTheme) 2 else 1) {
                     SplitHandleContent(handle, activity, hostBounds.width().toFloat())
                 }
             },
@@ -190,9 +285,18 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
     private fun SplitHandleContent(handle: HandleState, context: Context, availableWidthPx: Float) {
         val kind = handle.kind
         val gestureActive by gestureInProgress.collectAsStateWithLifecycle()
+        val chevronsShown by chevronsVisible.collectAsStateWithLifecycle()
+        val chevronAlpha by animateFloatAsState(
+            targetValue = if (chevronsShown) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = if (chevronsShown) CHEVRON_FADE_IN_DURATION_MS else CHEVRON_FADE_OUT_DURATION_MS,
+            ),
+            label = "split_handle_chevron_alpha",
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .notifySplitHandleInteraction()
                 .pointerInput(availableWidthPx, kind) {
                     var accumulatedDx = 0f
                     var ratio = 1f
@@ -214,6 +318,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                             }
                             handle.dragging = started && handles.values.none { it !== handle && it.dragging }
                             gestureInProgress.value = handle.dragging
+                            onUserInteraction(MotionEvent.ACTION_DOWN)
                             accumulatedDx = 0f
                             dragStartRatio = LauncherVirtualDisplayManager.uiState.value.splitLeftRatio
                             ratio = if (kind == HandleKind.LEFT || kind == HandleKind.RIGHT) 1f else dragStartRatio
@@ -232,6 +337,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                             handle.dragging = false
                             gestureInProgress.value = false
                             handle.window.hide()
+                            onUserInteraction(MotionEvent.ACTION_UP)
                         },
                         onDragCancel = {
                             if (handle.dragging) {
@@ -244,6 +350,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                             handle.dragging = false
                             gestureInProgress.value = false
                             handle.window.hide()
+                            onUserInteraction(MotionEvent.ACTION_UP)
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             if (!handle.dragging) return@detectHorizontalDragGestures
@@ -263,24 +370,57 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                         },
                     )
                 },
-            contentAlignment = when (kind) {
-                HandleKind.LEFT, HandleKind.CENTER_RIGHT -> Alignment.CenterStart
-                HandleKind.RIGHT, HandleKind.CENTER_LEFT -> Alignment.CenterEnd
-            },
         ) {
-            if (!gestureActive) {
-                Icon(
-                    imageVector = when (kind) {
-                        HandleKind.LEFT, HandleKind.CENTER_RIGHT -> Icons.AutoMirrored.Filled.KeyboardArrowRight
-                        HandleKind.RIGHT, HandleKind.CENTER_LEFT -> Icons.AutoMirrored.Filled.KeyboardArrowLeft
-                    },
-                    contentDescription = null,
-                    modifier = Modifier
-                        .width(32.dp)
-                        .height(160.dp),
-                    tint = Color.White.copy(alpha = 0.5f),
+            if (!gestureActive && chevronAlpha > 0.005f) {
+                val baseColor = splitHandleChevronColor(LauncherThemeState.darkTheme)
+                val chevronColor = baseColor.copy(alpha = baseColor.alpha * chevronAlpha)
+                val pointsRight = kind == HandleKind.LEFT || kind == HandleKind.CENTER_RIGHT
+                SplitHandleChevron(
+                    pointsRight = pointsRight,
+                    color = chevronColor,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
+        }
+    }
+
+    @Composable
+    private fun SplitHandleChevron(
+        pointsRight: Boolean,
+        color: Color,
+        modifier: Modifier = Modifier,
+    ) {
+        Canvas(modifier = modifier) {
+            val strokePx = 3.dp.toPx()
+            val halfStroke = strokePx / 2f
+            val bottomY = (size.height - halfStroke).coerceAtLeast(halfStroke)
+            val centerY = size.height / 2f
+            val halfSpanX = 4.5.dp.toPx().coerceAtMost((size.width - strokePx).coerceAtLeast(0f) / 2f)
+            val centerX = size.width / 2f
+            val startX = if (pointsRight) centerX - halfSpanX else centerX + halfSpanX
+            val tipX = if (pointsRight) centerX + halfSpanX else centerX - halfSpanX
+            val path = Path().apply {
+                moveTo(startX, halfStroke)
+                lineTo(tipX, centerY)
+                lineTo(startX, bottomY)
+            }
+            drawPath(
+                path = path,
+                color = color,
+                style = Stroke(
+                    width = strokePx,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+        }
+    }
+
+    private fun splitHandleChevronColor(darkTheme: Boolean): Color {
+        return if (darkTheme) {
+            Color(0xFFD1D5DB).copy(alpha = 0.8f)
+        } else {
+            Color(0xFF00BCD4).copy(alpha = 0.85f)
         }
     }
 

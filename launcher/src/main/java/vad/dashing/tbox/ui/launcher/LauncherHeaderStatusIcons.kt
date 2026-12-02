@@ -1454,7 +1454,10 @@ private fun RenderTopBarItemContent(
             }
         }
         itemId == "mirrors" -> {
-            val mirrorsFolded = MirrorFoldLastCommandStore.readLastValue() == MIRROR_FOLD_SWITCH_VALUE_FOLD
+            val mirrorFoldRevision by MirrorFoldLastCommandStore.revisionFlow.collectAsStateWithLifecycle()
+            val mirrorsFolded = remember(mirrorFoldRevision) {
+                MirrorFoldLastCommandStore.readLastValue() == MIRROR_FOLD_SWITCH_VALUE_FOLD
+            }
             val buttonCircleBg = if (mirrorsFolded) {
                 if (isDark) Color(0xFF0369A1) else Color(0xFF38BDF8)
             } else {
@@ -2382,7 +2385,13 @@ private fun readBluetoothConnected(context: Context): Boolean {
 
 @Composable
 private fun rememberCpuUsagePercentage(): Int {
+    val context = LocalContext.current
     var cpuUsage by remember { mutableIntStateOf(0) }
+    val averageByCoresRevision by LauncherAppConfigStore.topBarCpuAverageByCoresRevisionFlow
+        .collectAsStateWithLifecycle()
+    val averageByCores = remember(context, averageByCoresRevision) {
+        LauncherAppConfigStore.topBarCpuAverageByCoresEnabled(context)
+    }
     val sampler = remember { LauncherCpuUsageSampler() }
     LaunchedEffect(sampler) {
         var primed = false
@@ -2396,7 +2405,7 @@ private fun rememberCpuUsagePercentage(): Int {
             primed = true
         }
     }
-    return cpuUsage
+    return topBarCpuDisplayPercent(cpuUsage, averageByCores)
 }
 
 @Composable

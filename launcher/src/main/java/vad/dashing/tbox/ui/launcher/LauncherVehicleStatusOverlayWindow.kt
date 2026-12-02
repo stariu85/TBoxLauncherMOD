@@ -105,6 +105,7 @@ internal object LauncherVehicleStatusOverlayWindow {
             view.requestFocus()
             LauncherOverlayBar.bringToFront()
             LauncherEdgeGestureOverlay.bringToFront()
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(activity, reason = "vehicle_status_overlay_shown")
             Log.w(TAG, "vehicle status overlay shown")
             true
         }.onFailure {
@@ -127,6 +128,7 @@ internal object LauncherVehicleStatusOverlayWindow {
             owner.clear()
         }
         lifecycleOwner = null
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "vehicle_status_overlay_hidden")
         Log.w(TAG, "vehicle status overlay hidden")
     }
 }

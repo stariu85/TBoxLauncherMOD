@@ -36,6 +36,15 @@ class MirrorFoldLastCommandStoreTest {
     }
 
     @Test
+    fun rememberSentNotifiesUiAboutStateChange() {
+        val initialRevision = MirrorFoldLastCommandStore.revisionFlow.value
+
+        MirrorFoldLastCommandStore.rememberSent(MIRROR_FOLD_SWITCH_VALUE_FOLD)
+
+        assertEquals(initialRevision + 1, MirrorFoldLastCommandStore.revisionFlow.value)
+    }
+
+    @Test
     fun toggleLogicNormalizesUnknownValues() {
         assertEquals(MIRROR_FOLD_SWITCH_VALUE_UNFOLD, MirrorFoldToggleLogic.normalizeStoredValue(0))
         assertEquals(MIRROR_FOLD_SWITCH_VALUE_UNFOLD, MirrorFoldToggleLogic.normalizeStoredValue(99))

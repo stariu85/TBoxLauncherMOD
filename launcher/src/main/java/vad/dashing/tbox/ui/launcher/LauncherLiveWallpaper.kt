@@ -176,6 +176,7 @@ internal fun shouldPauseLiveWallpaper(
     isActivityStarted: Boolean,
     isWindowFocused: Boolean,
     hiddenForExternalApp: Boolean,
+    hasVisibleVirtualDisplays: Boolean = false,
     activeAppPackage: String?,
     isActiveAppFullscreen: Boolean,
     isTopShadeOpen: Boolean,
@@ -190,6 +191,7 @@ internal fun shouldPauseLiveWallpaper(
     isActivityStarted = isActivityStarted,
     isWindowFocused = isWindowFocused,
     hiddenForExternalApp = hiddenForExternalApp,
+    hasVisibleVirtualDisplays = hasVisibleVirtualDisplays,
     activeAppPackage = activeAppPackage,
     isActiveAppFullscreen = isActiveAppFullscreen,
     isTopShadeOpen = isTopShadeOpen,
@@ -786,7 +788,8 @@ internal fun LauncherDesktopWallpaperLayer(
         Log.d(
             TAG,
             "Live wallpaper state: type=$mediaType paused=$shouldPause " +
-                "(started=${animState.isActivityStarted}, app=${animState.activeAppPackage}, " +
+                "(started=${animState.isActivityStarted}, vd=${animState.hasVisibleVirtualDisplays}, " +
+                "app=${animState.activeAppPackage}, " +
                 "shade=${animState.isTopShadeOpen}, " +
                 "settings=${animState.isVehicleSettingsOpen || animState.isVehicleSettingsOverlayShowing || animState.isVehicleSettingsActivityOpen}, " +
                 "avm=${animState.isAvmActive}, camd=${animState.isCamdCameraActive})",

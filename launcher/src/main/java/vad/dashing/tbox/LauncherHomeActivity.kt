@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
-import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -38,6 +37,7 @@ import vad.dashing.tbox.ui.launcher.LauncherVehicleSettingsOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherVehicleStatusOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayManager
 import vad.dashing.tbox.ui.launcher.LauncherWifiApRepository
+import android.view.MotionEvent
 import android.view.ViewTreeObserver
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.ui.launcher.TeslaLauncherScreen
@@ -240,19 +240,10 @@ class LauncherHomeActivity : ComponentActivity() {
                 topTaskPackage = topTaskPackage,
             )
             val foreign = findForeignAppTask(this)
-            val inAppView = foreign != null &&
-                !LauncherRightPanelOverlayWindow.isShowing() &&
-                !LauncherVirtualDisplayManager.hasVisibleDisplays()
-            if (inAppView) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-                window.decorView.isFocusable = true
-                window.decorView.isFocusableInTouchMode = true
-                window.decorView.requestFocus()
-                LauncherForegroundHandoff.restoreLauncherWindow()
-                window.decorView.visibility = View.VISIBLE
-            }
+            vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+                context = this,
+                reason = "home_on_resume",
+            )
             if (foreign == null) {
                 LauncherRightPanelOverlayWindow.ensureShowing(this)
                 vad.dashing.tbox.ui.launcher.LauncherHomeSnapshotHolder.onHomeResumed(this)
@@ -322,7 +313,9 @@ class LauncherHomeActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         LauncherHomeActivityHolder.isWindowFocused = hasFocus
         if (hasFocus && firstDrawComplete) {
-            LauncherVirtualDisplayManager.onHostWindowFocusGained()
+            val preserveVdFocus = vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayFocusController
+                .shouldPreserveVdFocusOnHostFocusGain(this)
+            LauncherVirtualDisplayManager.onHostWindowFocusGained(preserveDisplayFocus = preserveVdFocus)
             if (vad.dashing.tbox.ui.launcher.shouldClearFullscreenOnWindowFocus(
                     hasFocus = true,
                     isTrackedFullscreen = vad.dashing.tbox.ui.launcher.LauncherActiveAppTracker.isFullscreen(),
@@ -353,6 +346,14 @@ class LauncherHomeActivity : ComponentActivity() {
         if (DclLogRecorder.isLoggingActive()) {
             val tasks = getTopTasksInfo(this)
             DclLogRecorder.logUiFocus(hasFocus, "topTasks=$tasks")
+            if (LauncherVirtualDisplayManager.hasVisibleDisplays()) {
+                val flags = window.attributes.flags
+                val notFocusable = (flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0
+                DclLogRecorder.log(
+                    "VD_FOCUS",
+                    "hostWindowFocusChanged hasFocus=$hasFocus notFocusable=$notFocusable ime=${vad.dashing.tbox.ui.launcher.LauncherNavAccessibilityService.isImeVisible()} overlay=${vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayFocusController.isAnyLauncherOverlayOpen()}",
+                )
+            }
             Log.i(TAG, "onWindowFocusChanged hasFocus=$hasFocus topTasks=$tasks")
         } else {
             Log.i(TAG, "onWindowFocusChanged hasFocus=$hasFocus")
@@ -391,6 +392,11 @@ class LauncherHomeActivity : ComponentActivity() {
             LauncherForegroundHandoff.restoreLauncherWindow()
             goLauncherHome(this, fromHomeIntent = true, source = "onNewIntent")
         }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        vad.dashing.tbox.ui.launcher.LauncherVirtualDisplaySplitHandleOverlay.onUserInteraction(ev.actionMasked)
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onDestroy() {

@@ -376,6 +376,7 @@ private fun EdgeStripContent(context: Context, side: Int) {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .notifySplitHandleInteraction()
             .pointerInput(side, actionKey, thresholdPx) {
                 var accum = 0f
                 when (side) {

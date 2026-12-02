@@ -158,6 +158,45 @@ class LauncherLiveWallpaperTest {
     }
 
     @Test
+    fun smartPause_pausesWhenVirtualDisplayIsVisibleEvenWithLauncherFocus() {
+        val pausedWithTrackedApp = shouldPauseLiveWallpaper(
+            isFirstDrawComplete = true,
+            isActivityStarted = true,
+            isWindowFocused = true,
+            hiddenForExternalApp = false,
+            hasVisibleVirtualDisplays = true,
+            activeAppPackage = "ru.yandex.yandexnavi",
+            isActiveAppFullscreen = false,
+            isTopShadeOpen = false,
+            isVehicleSettingsOpen = false,
+            isVehicleSettingsOverlayShowing = false,
+            isVehicleSettingsActivityOpen = false,
+            isQuickSettingsOpen = false,
+            isAvmActive = false,
+            isCamdCameraActive = false,
+        )
+        assertTrue(pausedWithTrackedApp)
+
+        val pausedWithoutTrackedApp = shouldPauseLiveWallpaper(
+            isFirstDrawComplete = true,
+            isActivityStarted = true,
+            isWindowFocused = true,
+            hiddenForExternalApp = false,
+            hasVisibleVirtualDisplays = true,
+            activeAppPackage = null,
+            isActiveAppFullscreen = false,
+            isTopShadeOpen = false,
+            isVehicleSettingsOpen = false,
+            isVehicleSettingsOverlayShowing = false,
+            isVehicleSettingsActivityOpen = false,
+            isQuickSettingsOpen = false,
+            isAvmActive = false,
+            isCamdCameraActive = false,
+        )
+        assertTrue(pausedWithoutTrackedApp)
+    }
+
+    @Test
     fun frameRateLimiter_caps60FpsAt30() {
         val limiter = VideoRenderFrameLimiter()
         val renderedFrames = (0 until 120).filter { frame ->
