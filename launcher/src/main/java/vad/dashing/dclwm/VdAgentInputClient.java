@@ -114,6 +114,24 @@ public final class VdAgentInputClient {
                     null,
                     null);
         }
+
+        static Packet focusDisplay(int displayId) {
+            long now = SystemClock.uptimeMillis();
+            return new Packet(
+                    Protocol.VD_TX_FOCUS_DISPLAY,
+                    displayId,
+                    0,
+                    0,
+                    now,
+                    now,
+                    0,
+                    0,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null);
+        }
     }
 
     private final BinderSupplier binderSupplier;
@@ -139,6 +157,13 @@ public final class VdAgentInputClient {
             return;
         }
         enqueue(Packet.key(displayId, keyCode), false);
+    }
+
+    public void focusDisplay(int displayId) {
+        if (displayId <= 0) {
+            return;
+        }
+        enqueue(Packet.focusDisplay(displayId), false);
     }
 
     public void close() {
@@ -213,6 +238,7 @@ public final class VdAgentInputClient {
         IBinder binder = binderSupplier.getBinder();
         if (binder == null || !binder.isBinderAlive()) {
             if (p.txCode == Protocol.VD_TX_FORWARD_KEY
+                    || p.txCode == Protocol.VD_TX_FOCUS_DISPLAY
                     || (p.action & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_DOWN) {
                 Log.w(TAG, "Cannot dispatch input: VdAgent binder unavailable");
             }
@@ -239,12 +265,15 @@ public final class VdAgentInputClient {
             } else if (p.txCode == Protocol.VD_TX_FORWARD_KEY) {
                 data.writeInt(p.displayId);
                 data.writeInt(p.keyCode);
+            } else if (p.txCode == Protocol.VD_TX_FOCUS_DISPLAY) {
+                data.writeInt(p.displayId);
             }
             boolean transacted = binder.transact(p.txCode, data, reply, 0);
             if (transacted) {
                 reply.readException();
                 boolean ok = reply.readInt() != 0;
                 if (!ok && (p.txCode == Protocol.VD_TX_FORWARD_KEY
+                        || p.txCode == Protocol.VD_TX_FOCUS_DISPLAY
                         || (p.action & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_DOWN)) {
                     Log.w(TAG, "VdAgent rejected input tx=" + p.txCode + " displayId=" + p.displayId);
                 }

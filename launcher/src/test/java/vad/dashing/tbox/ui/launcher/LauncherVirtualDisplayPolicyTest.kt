@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.content.pm.ApplicationInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -125,86 +126,195 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
-    fun perAppSlotAllocation_reusesPackageAndAllocatesDistinctDisplays() {
-        val empty = VirtualDisplaySlot.values().associateWith { null as String? }
-        assertEquals(VirtualDisplaySlot.PRIMARY, selectVirtualDisplaySlotForPackage(empty, "com.example.a"))
-
-        val assigned = empty + mapOf(
-            VirtualDisplaySlot.PRIMARY to "com.example.a",
-            VirtualDisplaySlot.SECONDARY to "com.example.b",
-        )
-        assertEquals(VirtualDisplaySlot.PRIMARY, selectVirtualDisplaySlotForPackage(assigned, "com.example.a"))
-        assertEquals(VirtualDisplaySlot.APP_2, selectVirtualDisplaySlotForPackage(assigned, "com.example.c"))
+    fun resolveVirtualDisplayGroup_splitsIntoNavigationMediaAndOtherPairs() {
         assertEquals(
-            VirtualDisplaySlot.APP_2,
-            selectVirtualDisplaySlotForPackage(
-                assignments = assigned,
-                packageName = "com.example.c",
-                excludedSlots = setOf(VirtualDisplaySlot.PRIMARY),
-            ),
+            Pair(VirtualDisplaySlot.PRIMARY, VirtualDisplaySlot.SECONDARY),
+            VirtualDisplayGroup.NAVIGATION.firstSlot to VirtualDisplayGroup.NAVIGATION.secondSlot,
+        )
+        assertEquals(
+            Pair(VirtualDisplaySlot.APP_2, VirtualDisplaySlot.APP_3),
+            VirtualDisplayGroup.MEDIA.firstSlot to VirtualDisplayGroup.MEDIA.secondSlot,
+        )
+        assertEquals(
+            Pair(VirtualDisplaySlot.APP_4, VirtualDisplaySlot.APP_5),
+            VirtualDisplayGroup.OTHER.firstSlot to VirtualDisplayGroup.OTHER.secondSlot,
         )
 
-        val full = VirtualDisplaySlot.values().associateWith { "com.example.${it.ordinal}" }
-        assertNull(selectVirtualDisplaySlotForPackage(full, "com.example.new"))
+        assertEquals(VirtualDisplayGroup.NAVIGATION, resolveVirtualDisplayGroup("ru.yandex.yandexnavi"))
+        assertEquals(VirtualDisplayGroup.NAVIGATION, resolveVirtualDisplayGroup("ru.dublgis.dgismobile"))
+        assertEquals(VirtualDisplayGroup.NAVIGATION, resolveVirtualDisplayGroup("com.tencent.wecarnavi"))
+        assertEquals(
+            VirtualDisplayGroup.NAVIGATION,
+            resolveVirtualDisplayGroup("com.custom.maps", appCategory = ApplicationInfo.CATEGORY_MAPS),
+        )
+        assertEquals(
+            VirtualDisplayGroup.NAVIGATION,
+            resolveVirtualDisplayGroup("com.custom.nav", hasMapsCategoryIntent = true),
+        )
+
+        assertEquals(VirtualDisplayGroup.MEDIA, resolveVirtualDisplayGroup("ru.yandex.music"))
+        assertEquals(VirtualDisplayGroup.MEDIA, resolveVirtualDisplayGroup("com.vk.vkvideo"))
+        assertEquals(VirtualDisplayGroup.MEDIA, resolveVirtualDisplayGroup("com.google.android.youtube"))
+        assertEquals(
+            VirtualDisplayGroup.MEDIA,
+            resolveVirtualDisplayGroup("com.custom.audio", appCategory = ApplicationInfo.CATEGORY_AUDIO),
+        )
+        assertEquals(
+            VirtualDisplayGroup.MEDIA,
+            resolveVirtualDisplayGroup("com.custom.video", appCategory = ApplicationInfo.CATEGORY_VIDEO),
+        )
+        assertEquals(
+            VirtualDisplayGroup.MEDIA,
+            resolveVirtualDisplayGroup("com.custom.player", hasMusicCategoryIntent = true),
+        )
+        assertEquals(
+            VirtualDisplayGroup.MEDIA,
+            resolveVirtualDisplayGroup("com.custom.radio", hasMediaBrowserService = true),
+        )
+        assertEquals(
+            VirtualDisplayGroup.MEDIA,
+            resolveVirtualDisplayGroup("com.custom.picked", isConfiguredMediaPackage = true),
+        )
+
+        assertEquals(VirtualDisplayGroup.OTHER, resolveVirtualDisplayGroup("org.telegram.messenger"))
+        assertEquals(VirtualDisplayGroup.OTHER, resolveVirtualDisplayGroup("com.android.settings"))
     }
 
     @Test
-    fun oneAppPerDisplay_limitIsSixAndEvictionPrefersOldestRegularApp() {
-        assertEquals(6, VirtualDisplaySlot.values().size)
-        val assignments = mapOf(
-            VirtualDisplaySlot.PRIMARY to "ru.yandex.yandexnavi",
-            VirtualDisplaySlot.SECONDARY to "com.example.first_regular",
-            VirtualDisplaySlot.APP_2 to "com.vk.vkvideo",
-            VirtualDisplaySlot.APP_3 to "com.example.second_regular",
-            VirtualDisplaySlot.APP_4 to "com.example.third_regular",
-            VirtualDisplaySlot.APP_5 to "com.example.new",
-        )
-        val launchOrders = VirtualDisplaySlot.values().associateWith { it.ordinal + 1L }
-        val protectedPackages = setOf("ru.yandex.yandexnavi", "com.vk.vkvideo")
+    fun groupSingleLaunch_alternatesScreensAndKeepsThirdAppWithFirst() {
+        val slotPackages = mutableMapOf<VirtualDisplaySlot, List<String>>()
+        val lastAllocated = mutableMapOf<VirtualDisplayGroup, VirtualDisplaySlot>()
 
-        assertEquals(
-            VirtualDisplaySlot.SECONDARY,
-            selectVirtualDisplaySlotForEviction(
-                assignments = assignments,
-                launchOrders = launchOrders,
-                launchedSlot = VirtualDisplaySlot.APP_5,
-                protectedPackages = protectedPackages,
-            ),
-        )
+        val nav1 = selectVirtualDisplaySlotForGroupSingleLaunch(
+            slotPackages = slotPackages,
+            lastAllocatedSlot = lastAllocated[VirtualDisplayGroup.NAVIGATION],
+            packageName = "ru.yandex.yandexnavi",
+            group = VirtualDisplayGroup.NAVIGATION,
+        )!!
+        assertEquals(VirtualDisplaySlot.PRIMARY, nav1.slot)
+        assertTrue(nav1.newlyAllocated)
+        slotPackages[nav1.slot] = listOf("ru.yandex.yandexnavi")
+        lastAllocated[VirtualDisplayGroup.NAVIGATION] = nav1.slot
 
-        assertEquals(
-            VirtualDisplaySlot.APP_3,
-            selectVirtualDisplaySlotForEviction(
-                assignments = assignments + (VirtualDisplaySlot.SECONDARY to "com.example.next"),
-                launchOrders = launchOrders + (VirtualDisplaySlot.SECONDARY to 7L),
-                launchedSlot = VirtualDisplaySlot.SECONDARY,
-                protectedPackages = protectedPackages,
-            ),
-        )
-        assertNull(
-            selectVirtualDisplaySlotForEviction(
-                assignments = assignments + (VirtualDisplaySlot.APP_5 to null),
-                launchOrders = launchOrders,
-                launchedSlot = VirtualDisplaySlot.APP_4,
-                protectedPackages = protectedPackages,
-            ),
-        )
+        val nav2 = selectVirtualDisplaySlotForGroupSingleLaunch(
+            slotPackages = slotPackages,
+            lastAllocatedSlot = lastAllocated[VirtualDisplayGroup.NAVIGATION],
+            packageName = "ru.dublgis.dgismobile",
+            group = VirtualDisplayGroup.NAVIGATION,
+        )!!
+        assertEquals(VirtualDisplaySlot.SECONDARY, nav2.slot)
+        assertTrue(nav2.newlyAllocated)
+        slotPackages[nav2.slot] = listOf("ru.dublgis.dgismobile")
+        lastAllocated[VirtualDisplayGroup.NAVIGATION] = nav2.slot
+
+        // 3rd app in same group launches on first display without closing nav1
+        val nav3 = selectVirtualDisplaySlotForGroupSingleLaunch(
+            slotPackages = slotPackages,
+            lastAllocatedSlot = lastAllocated[VirtualDisplayGroup.NAVIGATION],
+            packageName = "com.google.android.apps.maps",
+            group = VirtualDisplayGroup.NAVIGATION,
+        )!!
+        assertEquals(VirtualDisplaySlot.PRIMARY, nav3.slot)
+        assertTrue(nav3.newlyAllocated)
+        slotPackages[nav3.slot] = listOf("ru.yandex.yandexnavi", "com.google.android.apps.maps")
+        lastAllocated[VirtualDisplayGroup.NAVIGATION] = nav3.slot
+
+        // Re-launching nav1 reuses PRIMARY without advancing group alternation
+        val nav1Reopen = selectVirtualDisplaySlotForGroupSingleLaunch(
+            slotPackages = slotPackages,
+            lastAllocatedSlot = lastAllocated[VirtualDisplayGroup.NAVIGATION],
+            packageName = "ru.yandex.yandexnavi",
+            group = VirtualDisplayGroup.NAVIGATION,
+        )!!
+        assertEquals(VirtualDisplaySlot.PRIMARY, nav1Reopen.slot)
+        assertFalse(nav1Reopen.newlyAllocated)
+
+        // 4th app in same group alternates to SECONDARY
+        val nav4 = selectVirtualDisplaySlotForGroupSingleLaunch(
+            slotPackages = slotPackages,
+            lastAllocatedSlot = lastAllocated[VirtualDisplayGroup.NAVIGATION],
+            packageName = "com.waze",
+            group = VirtualDisplayGroup.NAVIGATION,
+        )!!
+        assertEquals(VirtualDisplaySlot.SECONDARY, nav4.slot)
+        assertTrue(nav4.newlyAllocated)
+
+        // Media & Other groups allocate independently in their own pairs
+        val media1 = selectVirtualDisplaySlotForGroupSingleLaunch(
+            slotPackages = slotPackages,
+            lastAllocatedSlot = lastAllocated[VirtualDisplayGroup.MEDIA],
+            packageName = "ru.yandex.music",
+            group = VirtualDisplayGroup.MEDIA,
+        )!!
+        assertEquals(VirtualDisplaySlot.APP_2, media1.slot)
+
+        val other1 = selectVirtualDisplaySlotForGroupSingleLaunch(
+            slotPackages = slotPackages,
+            lastAllocatedSlot = lastAllocated[VirtualDisplayGroup.OTHER],
+            packageName = "org.telegram.messenger",
+            group = VirtualDisplayGroup.OTHER,
+        )!!
+        assertEquals(VirtualDisplaySlot.APP_4, other1.slot)
     }
 
     @Test
-    fun oneAppPerDisplay_evictsOldestProtectedAppWhenNoRegularCandidatesRemain() {
-        val assignments = VirtualDisplaySlot.values().associateWith { "com.example.protected_${it.ordinal}" }
-        val launchOrders = VirtualDisplaySlot.values().associateWith { 10L - it.ordinal }
-
-        assertEquals(
-            VirtualDisplaySlot.APP_4,
-            selectVirtualDisplaySlotForEviction(
-                assignments = assignments,
-                launchOrders = launchOrders,
-                launchedSlot = VirtualDisplaySlot.APP_5,
-                protectedPackages = assignments.values.toSet(),
-            ),
+    fun groupSplit_movesSecondAppFromSharedDisplayToNeighborInSameGroup() {
+        val slotPackages = mapOf(
+            VirtualDisplaySlot.PRIMARY to listOf("ru.yandex.yandexnavi", "com.google.android.apps.maps"),
+            VirtualDisplaySlot.SECONDARY to listOf("ru.dublgis.dgismobile"),
+            VirtualDisplaySlot.APP_2 to listOf("com.vk.vkvideo"),
         )
+        val lastAllocated = mapOf(
+            VirtualDisplayGroup.NAVIGATION to VirtualDisplaySlot.PRIMARY,
+            VirtualDisplayGroup.MEDIA to VirtualDisplaySlot.APP_2,
+        )
+
+        // Splitting two apps currently sharing PRIMARY (right picker / preset): second moves to SECONDARY
+        val rightSplit = selectVirtualDisplaySlotsForGroupSplit(
+            slotPackages = slotPackages,
+            lastAllocatedByGroup = lastAllocated,
+            activePackagesBySlot = mapOf(VirtualDisplaySlot.PRIMARY to "com.google.android.apps.maps"),
+            leftPackage = "com.google.android.apps.maps",
+            rightPackage = "ru.yandex.yandexnavi",
+            leftGroup = VirtualDisplayGroup.NAVIGATION,
+            rightGroup = VirtualDisplayGroup.NAVIGATION,
+        )!!
+        assertEquals(VirtualDisplaySlot.PRIMARY, rightSplit.leftSlot)
+        assertEquals(VirtualDisplaySlot.SECONDARY, rightSplit.rightSlot)
+        assertEquals(VirtualDisplaySlot.PRIMARY, rightSplit.movedPackageFromSlot)
+        assertEquals("ru.yandex.yandexnavi", rightSplit.movedPackage)
+
+        // Splitting from left picker while Maps is active on PRIMARY: picked background app (Navi) moves to SECONDARY
+        val leftPickerSplit = selectVirtualDisplaySlotsForGroupSplit(
+            slotPackages = slotPackages,
+            lastAllocatedByGroup = lastAllocated,
+            activePackagesBySlot = mapOf(VirtualDisplaySlot.PRIMARY to "com.google.android.apps.maps"),
+            leftPackage = "ru.yandex.yandexnavi",
+            rightPackage = "com.google.android.apps.maps",
+            leftGroup = VirtualDisplayGroup.NAVIGATION,
+            rightGroup = VirtualDisplayGroup.NAVIGATION,
+        )!!
+        assertEquals(VirtualDisplaySlot.SECONDARY, leftPickerSplit.leftSlot)
+        assertEquals(VirtualDisplaySlot.PRIMARY, leftPickerSplit.rightSlot)
+        assertEquals(VirtualDisplaySlot.PRIMARY, leftPickerSplit.movedPackageFromSlot)
+        assertEquals("ru.yandex.yandexnavi", leftPickerSplit.movedPackage)
+
+        // Cross-group split keeps each app in its own group's displays without moving across groups
+        val crossGroupSplit = selectVirtualDisplaySlotsForGroupSplit(
+            slotPackages = slotPackages,
+            lastAllocatedByGroup = lastAllocated,
+            activePackagesBySlot = mapOf(
+                VirtualDisplaySlot.PRIMARY to "com.google.android.apps.maps",
+                VirtualDisplaySlot.APP_2 to "com.vk.vkvideo",
+            ),
+            leftPackage = "com.google.android.apps.maps",
+            rightPackage = "com.vk.vkvideo",
+            leftGroup = VirtualDisplayGroup.NAVIGATION,
+            rightGroup = VirtualDisplayGroup.MEDIA,
+        )!!
+        assertEquals(VirtualDisplaySlot.PRIMARY, crossGroupSplit.leftSlot)
+        assertEquals(VirtualDisplaySlot.APP_2, crossGroupSplit.rightSlot)
+        assertNull(crossGroupSplit.movedPackage)
     }
 
     @Test
@@ -241,6 +351,43 @@ class LauncherVirtualDisplayPolicyTest {
             listOf("com.example.c", "com.example.b", "com.example.a", "com.example.d"),
             sorted,
         )
+    }
+
+    @Test
+    fun removePackageFromMultiAppSlot_promotesFallbackWithoutClosingDisplay() {
+        val embedded = VirtualDisplayUiState(
+            mode = VirtualDisplayLayoutMode.EMBEDDED,
+            primaryPackage = "com.example.top",
+            primarySlot = VirtualDisplaySlot.PRIMARY,
+        )
+        val promoted = virtualDisplayStateAfterPackageRemoved(
+            state = embedded,
+            slot = VirtualDisplaySlot.PRIMARY,
+            removedPackage = "com.example.top",
+            fallbackPackage = "com.example.under",
+            revision = 4L,
+        )
+        assertEquals(VirtualDisplayLayoutMode.EMBEDDED, promoted.mode)
+        assertEquals(VirtualDisplaySlot.PRIMARY, promoted.primarySlot)
+        assertEquals("com.example.under", promoted.primaryPackage)
+
+        val split = VirtualDisplayUiState(
+            mode = VirtualDisplayLayoutMode.SPLIT,
+            primaryPackage = "com.example.a",
+            secondaryPackage = "com.example.b",
+            primarySlot = VirtualDisplaySlot.PRIMARY,
+            secondarySlot = VirtualDisplaySlot.APP_2,
+        )
+        val splitPromoted = virtualDisplayStateAfterPackageRemoved(
+            state = split,
+            slot = VirtualDisplaySlot.APP_2,
+            removedPackage = "com.example.b",
+            fallbackPackage = "com.example.b_under",
+            revision = 5L,
+        )
+        assertEquals(VirtualDisplayLayoutMode.SPLIT, splitPromoted.mode)
+        assertEquals("com.example.a", splitPromoted.primaryPackage)
+        assertEquals("com.example.b_under", splitPromoted.secondaryPackage)
     }
 
     @Test
@@ -291,8 +438,9 @@ class LauncherVirtualDisplayPolicyTest {
 
     @Test
     fun dclwmProtocolAndWindowTask_supportVirtualDisplayIds() {
-        assertEquals(9, Protocol.VERSION)
+        assertEquals(13, Protocol.VERSION)
         assertEquals(8, Protocol.VD_TX_RELEASE_SLOT)
+        assertEquals(9, Protocol.VD_TX_FOCUS_DISPLAY)
 
         val defaultTask = WindowTask(
             1, 2, "com.example.a", "Main", "fullscreen",

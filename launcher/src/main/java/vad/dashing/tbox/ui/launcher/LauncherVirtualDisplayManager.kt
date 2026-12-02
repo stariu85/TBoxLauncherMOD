@@ -1,7 +1,9 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
@@ -32,13 +34,112 @@ import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.LastAppTracker
 import vad.dashing.tbox.LauncherWindowState
 import vad.dashing.tbox.api.DclUiStateNotifier
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "LauncherVirtualDisplay"
-private val VIRTUAL_DISPLAY_VIDEO_PACKAGE_FALLBACKS = setOf(
+
+private val VIRTUAL_DISPLAY_NAVIGATION_PACKAGES = setOf(
+    "ru.dublgis.dgismobile",
+    "com.google.android.apps.maps",
+    "com.waze",
+    "com.navitel",
+    "net.osmand",
+    "net.osmand.plus",
+    "app.organicmaps",
+    "com.mapswithme.maps.pro",
+    "com.huawei.maps.app",
+    "com.sygic.aura",
+    "com.here.app.maps",
+    "com.tencent.wecarnavi",
+    "com.autonavi.amapauto",
+    "com.autonavi.minimap",
+    "com.baidu.baidumap",
+    "com.baidu.naviauto",
+    "com.tomtom.gplay.navapp",
+    "com.alk.copilot.mapviewer",
+    "cityguide.probki.net",
+    "com.probki.cityguide",
+)
+
+private val VIRTUAL_DISPLAY_MEDIA_PACKAGES = setOf(
+    // OEM / radio / local players
+    "com.wt.multimedia.platform3",
+    "com.wt.multimedia.local",
+    "com.tencent.wecarflow",
+    "com.wt.autopai.radio",
+    "com.wt.multimedia",
+    "com.android.bluetooth",
+    // Audio / music / radio
+    "ru.yandex.music",
+    "ru.yandex.mobile.fmradio",
+    "ru.yandex.radio",
+    "com.spotify.music",
+    "com.maxmpz.audioplayer",
+    "com.aimp.player",
+    "com.uma.musicvk",
+    "com.vk.music",
+    "com.mts.music.android",
+    "ru.mts.music",
+    "ru.beeline.music",
+    "com.zvuk.app",
+    "com.sber.zvuk",
+    "com.apple.android.music",
+    "deezer.android.app",
+    "com.aspiro.tidal",
+    "com.soundcloud.android",
+    "tunein.player",
+    "com.pcradio",
+    "com.foobar2000.foobar2000",
+    "com.neutroncode.mp",
+    "com.hiby.music",
+    "com.fiio.music",
+    "com.jetappfactory.jetaudio",
+    "com.frolo.musp",
+    "com.android.music",
+    "com.google.android.music",
+    "com.google.android.apps.youtube.music",
+    "app.revanced.android.apps.youtube.music",
+    // Video / cinema / TV
     "com.vk.vkvideo",
     "free.zona",
+    "com.google.android.youtube",
+    "app.revanced.android.youtube",
+    "org.schabi.newpipe",
+    "com.liskovsoft.smarttubetv.beta",
+    "com.liskovsoft.smarttubetv",
+    "com.teamsmart.videomanager.tv",
+    "ru.rutube.app",
+    "ru.kinopoisk",
+    "ru.ivi.client",
+    "ru.rt.video.app.mobile",
+    "ru.mts.mtstv",
+    "ru.more.play",
+    "ru.ctcmedia.videomore",
+    "tv.okko.androidtv",
+    "com.okko.tv",
+    "ru.tnt_premier",
+    "ru.start.android",
+    "tv.wink.android",
+    "org.videolan.vlc",
+    "com.mxtech.videoplayer.ad",
+    "com.mxtech.videoplayer.pro",
+    "com.jrzheng.supervideoplayer",
+    "com.kmplayer",
+    "is.xyz.mpv",
+    "nova.android.video.player",
+    "com.netflix.mediaclient",
+    "com.amazon.avod.thirdpartyclient",
+    "com.disney.disneyplus",
+    "tv.twitch.android.app",
+    "com.plexapp.android",
+    "org.xbmc.kodi",
+    "top.lampa.app",
+    "ru.yourok.torrserve",
+    "ru.televizo.app",
+    "com.iptvextreme.app",
+    "ru.ottplay.foss",
 )
 
 internal enum class VirtualDisplaySlot(val displayName: String) {
@@ -91,9 +192,11 @@ internal fun resolveVirtualDisplayStateAfterAvm(
  * Experimental Virtual Display host controller backed by root {@code dclwm} + uid=1000 {@code VdAgent}.
  *
  * In the default mode PRIMARY hosts single apps and the left split pane, while SECONDARY hosts
- * the right split pane. The one-app-per-display mode allocates any of the 6 slots to a package
- * and releases that slot when the package has no tasks left on any display. A sixth distinct app
- * evicts the oldest regular app after launch, preferring to keep navigators and video players alive.
+ * the right split pane. The one-app-per-display mode splits the 6 virtual displays into 3 pairs:
+ * NAVIGATION (PRIMARY, SECONDARY), MEDIA (APP_2, APP_3), and OTHER (APP_4, APP_5). New apps in a
+ * group alternate across that group's two screens without closing existing background apps on the
+ * target screen; splitting two apps currently sharing one screen moves the second app to the
+ * neighboring screen in its group.
  *
  * Pressing Home hides all displays via {@code virtualDisplay.setSurface(null)} without destroying
  * them, keeping their tasks alive while returning focus to the launcher.
@@ -104,7 +207,6 @@ internal object LauncherVirtualDisplayManager {
         val token: Long,
         val packageName: String,
         val componentName: String?,
-        val evictAfterLaunch: Boolean = false,
     )
 
     private data class SplitLaunchRequest(
@@ -116,6 +218,21 @@ internal object LauncherVirtualDisplayManager {
         val right: PendingLaunch,
     )
 
+    private data class PackageTaskState(
+        val packageName: String,
+        var launchOrder: Long,
+        var launchFinishedAtMs: Long = 0L,
+        var taskObserved: Boolean = false,
+        var missingTaskPolls: Int = 0,
+    )
+
+    private data class PackageGroupHints(
+        val appCategory: Int,
+        val hasMapsIntent: Boolean,
+        val hasMusicIntent: Boolean,
+        val hasMediaBrowserService: Boolean,
+    )
+
     private class SlotHolder(val slot: VirtualDisplaySlot) {
         var surfaceSeq: Long = 0L
         var currentSurface: Surface? = null
@@ -124,13 +241,14 @@ internal object LauncherVirtualDisplayManager {
         var width: Int = 0
         var height: Int = 0
         var densityDpi: Int = 0
+        val packages = linkedMapOf<String, PackageTaskState>()
         var currentPackage: String? = null
         var pendingLaunch: PendingLaunch? = null
         var activeLaunchJob: Job? = null
-        var launchOrder: Long = 0L
-        var launchFinishedAtMs: Long = 0L
-        var taskObserved: Boolean = false
-        var missingTaskPolls: Int = 0
+
+        fun hasPackage(packageName: String): Boolean = packageName in packages
+
+        fun packageNames(): List<String> = packages.keys.toList()
     }
 
     private val lock = Any()
@@ -154,15 +272,20 @@ internal object LauncherVirtualDisplayManager {
     }
 
     private val slots = VirtualDisplaySlot.values().associateWith { SlotHolder(it) }
+    private val groupLastAllocatedSlot = mutableMapOf<VirtualDisplayGroup, VirtualDisplaySlot>()
+    private val packageGroupHintsCache = ConcurrentHashMap<String, PackageGroupHints>()
 
     @Volatile
     private var taskMonitorJob: Job? = null
 
     /** Packages known to have been launched into one of our virtual displays. */
-    private val packagesOnVirtualDisplays = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val packagesOnVirtualDisplays = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var lastTouchedSlot: VirtualDisplaySlot = VirtualDisplaySlot.PRIMARY
+
+    @Volatile
+    private var lastFocusedDisplayId: Int = -1
 
     @Volatile
     private var appContext: Context? = null
@@ -288,6 +411,7 @@ internal object LauncherVirtualDisplayManager {
         val survivorPackage = (if (keepPrimary) state.primaryPackage else state.secondaryPackage) ?: return
         interactiveSplitOriginalState = null
         lastTouchedSlot = survivorSlot
+        lastFocusedDisplayId = -1
         _uiState.value = VirtualDisplayUiState(
             mode = VirtualDisplayLayoutMode.EMBEDDED,
             primaryPackage = survivorPackage,
@@ -344,12 +468,12 @@ internal object LauncherVirtualDisplayManager {
         when (target) {
             is LaunchedTarget.SingleApp -> target.takeIf { hasPackageSlotLocked(it.packageName) }
             is LaunchedTarget.SplitPreset -> {
-                val left = slots.values.firstOrNull { it.currentPackage == target.leftPackage }
-                val right = slots.values.firstOrNull { it.currentPackage == target.rightPackage }
+                val hasLeft = hasPackageSlotLocked(target.leftPackage)
+                val hasRight = hasPackageSlotLocked(target.rightPackage)
                 when {
-                    left != null && right != null && left.slot != right.slot -> target
-                    left != null -> LaunchedTarget.SingleApp(target.leftPackage)
-                    right != null -> LaunchedTarget.SingleApp(target.rightPackage)
+                    hasLeft && hasRight && target.leftPackage != target.rightPackage -> target
+                    hasLeft -> LaunchedTarget.SingleApp(target.leftPackage)
+                    hasRight -> LaunchedTarget.SingleApp(target.rightPackage)
                     else -> null
                 }
             }
@@ -357,12 +481,16 @@ internal object LauncherVirtualDisplayManager {
     }
 
     private fun hasPackageSlotLocked(packageName: String): Boolean =
-        slots.values.any { it.currentPackage == packageName } ||
+        slots.values.any { it.hasPackage(packageName) } ||
             (packageName in LAUNCHER_CLIMATE_PACKAGES &&
-                slots.values.any { it.currentPackage in LAUNCHER_CLIMATE_PACKAGES })
+                slots.values.any { holder -> holder.packages.keys.any { it in LAUNCHER_CLIMATE_PACKAGES } })
 
     fun onSlotTouched(slot: VirtualDisplaySlot) {
         lastTouchedSlot = slot
+    }
+
+    fun onHostWindowFocusGained() {
+        lastFocusedDisplayId = -1
     }
 
     fun onVdBinderRegistered(binder: IBinder, version: Int) {
@@ -412,13 +540,14 @@ internal object LauncherVirtualDisplayManager {
         val appCtx = context.applicationContext
         appContext = appCtx
         val oneAppPerDisplay = isOneAppPerDisplayEnabled(appCtx)
+        val packageGroup = if (oneAppPerDisplay) resolvePackageGroup(appCtx, packageName) else VirtualDisplayGroup.OTHER
         val targetMode = if (fullWidth) {
             VirtualDisplayLayoutMode.FULL_WIDTH
         } else {
             VirtualDisplayLayoutMode.EMBEDDED
         }
         val token = seqGen.incrementAndGet()
-        var launch = PendingLaunch(token, packageName, componentName)
+        val launch = PendingLaunch(token, packageName, componentName)
 
         var targetSlot = VirtualDisplaySlot.PRIMARY
         var allocationFailed = false
@@ -427,15 +556,27 @@ internal object LauncherVirtualDisplayManager {
         var needDetachSecondary = false
         synchronized(lock) {
             if (oneAppPerDisplay) {
-                targetSlot = findSlotForPackageLocked(packageName) ?: run {
+                val alloc = selectVirtualDisplaySlotForGroupSingleLaunch(
+                    slotPackages = slots.mapValues { it.value.packageNames() },
+                    lastAllocatedSlot = groupLastAllocatedSlot[packageGroup],
+                    packageName = packageName,
+                    group = packageGroup,
+                )
+                if (alloc == null) {
                     allocationFailed = true
-                    VirtualDisplaySlot.PRIMARY
+                } else {
+                    targetSlot = alloc.slot
+                    if (alloc.newlyAllocated) {
+                        groupLastAllocatedSlot[packageGroup] = targetSlot
+                    }
                 }
             } else {
                 val secondary = slots.getValue(VirtualDisplaySlot.SECONDARY)
                 secondary.pendingLaunch = null
                 secondary.activeLaunchJob?.cancel()
                 secondary.activeLaunchJob = null
+                secondary.packages.clear()
+                secondary.currentPackage = null
                 secondary.surfaceSeq++
                 secondarySurfaceToRelease = secondary.currentSurface
                 needDetachSecondary = secondary.attachedToAgent || secondary.currentSurface != null
@@ -447,20 +588,21 @@ internal object LauncherVirtualDisplayManager {
                 val holder = slots.getValue(targetSlot)
                 holder.activeLaunchJob?.cancel()
                 holder.activeLaunchJob = null
-                if (holder.currentPackage != packageName) {
-                    holder.launchOrder = token
-                    holder.launchFinishedAtMs = 0L
-                    holder.taskObserved = false
-                    holder.missingTaskPolls = 0
+                if (!oneAppPerDisplay) {
+                    holder.packages.clear()
                 }
+                val existingState = holder.packages.remove(packageName)
+                holder.packages[packageName] = existingState?.apply {
+                    launchOrder = token
+                    missingTaskPolls = 0
+                } ?: PackageTaskState(
+                    packageName = packageName,
+                    launchOrder = token,
+                )
                 holder.currentPackage = packageName
-                if (oneAppPerDisplay && holder.launchOrder == token &&
-                    slots.values.count { it.currentPackage != null } == VirtualDisplaySlot.values().size
-                ) {
-                    launch = launch.copy(evictAfterLaunch = true)
-                }
                 holder.pendingLaunch = launch
                 lastTouchedSlot = targetSlot
+                lastFocusedDisplayId = -1
                 if (holder.currentSurface != null && holder.attachedToAgent && holder.displayId > 0) {
                     readyDisplayId = holder.displayId
                 }
@@ -468,7 +610,7 @@ internal object LauncherVirtualDisplayManager {
         }
 
         if (allocationFailed) {
-            Toast.makeText(appCtx, "VD: уже открыто максимум ${VirtualDisplaySlot.values().size} приложений", Toast.LENGTH_SHORT).show()
+            Toast.makeText(appCtx, "VD: нет доступного виртуального экрана", Toast.LENGTH_SHORT).show()
             return false
         }
 
@@ -511,11 +653,11 @@ internal object LauncherVirtualDisplayManager {
 
         Log.w(
             TAG,
-            "launchSingleApp pkg=$packageName component=$componentName slot=$targetSlot mode=$targetMode readyDisplayId=$readyDisplayId",
+            "launchSingleApp pkg=$packageName component=$componentName group=$packageGroup slot=$targetSlot mode=$targetMode readyDisplayId=$readyDisplayId",
         )
         DclLogRecorder.log(
             "VD",
-            "launchSingleApp pkg=$packageName component=$componentName slot=$targetSlot mode=$targetMode readyDisplayId=$readyDisplayId",
+            "launchSingleApp pkg=$packageName component=$componentName group=$packageGroup slot=$targetSlot mode=$targetMode readyDisplayId=$readyDisplayId",
         )
 
         if (readyDisplayId > 0) {
@@ -543,6 +685,8 @@ internal object LauncherVirtualDisplayManager {
             Toast.makeText(appCtx, "VD: для сплита нужны два разных приложения", Toast.LENGTH_SHORT).show()
             return false
         }
+        val leftGroup = if (oneAppPerDisplay) resolvePackageGroup(appCtx, leftPackage) else VirtualDisplayGroup.NAVIGATION
+        val rightGroup = if (oneAppPerDisplay) resolvePackageGroup(appCtx, rightPackage) else VirtualDisplayGroup.NAVIGATION
         val ratio = leftRatio.coerceIn(0.2f, 0.8f)
 
         val leftToken = seqGen.incrementAndGet()
@@ -555,18 +699,48 @@ internal object LauncherVirtualDisplayManager {
         var allocationFailed = false
         var readyPrimaryId = -1
         var readySecondaryId = -1
+        var movedSplitInfo: String? = null
         synchronized(lock) {
             if (oneAppPerDisplay) {
-                val left = findSlotForPackageLocked(leftPackage)
-                val right = left?.let {
-                    findSlotForPackageLocked(rightPackage, excludedSlots = setOf(it))
-                }
-                if (left == null || right == null) {
+                val splitAlloc = selectVirtualDisplaySlotsForGroupSplit(
+                    slotPackages = slots.mapValues { it.value.packageNames() },
+                    lastAllocatedByGroup = groupLastAllocatedSlot,
+                    activePackagesBySlot = slots.mapValues { it.value.currentPackage },
+                    leftPackage = leftPackage,
+                    rightPackage = rightPackage,
+                    leftGroup = leftGroup,
+                    rightGroup = rightGroup,
+                )
+                if (splitAlloc == null) {
                     allocationFailed = true
                 } else {
-                    primarySlot = left
-                    secondarySlot = right
+                    primarySlot = splitAlloc.leftSlot
+                    secondarySlot = splitAlloc.rightSlot
+                    splitAlloc.movedPackageFromSlot?.let { fromSlot ->
+                        val movedPkg = splitAlloc.movedPackage
+                        if (movedPkg != null) {
+                            val fromHolder = slots.getValue(fromSlot)
+                            fromHolder.packages.remove(movedPkg)
+                            if (fromHolder.currentPackage == movedPkg) {
+                                fromHolder.currentPackage = fromHolder.packages.keys.lastOrNull()
+                            }
+                            if (fromHolder.pendingLaunch?.packageName == movedPkg) {
+                                fromHolder.pendingLaunch = null
+                            }
+                            val toSlot = if (movedPkg == leftPackage) primarySlot else secondarySlot
+                            movedSplitInfo = "$movedPkg:$fromSlot->$toSlot"
+                        }
+                    }
+                    if (splitAlloc.leftNewlyAllocated) {
+                        groupLastAllocatedSlot[leftGroup] = primarySlot
+                    }
+                    if (splitAlloc.rightNewlyAllocated) {
+                        groupLastAllocatedSlot[rightGroup] = secondarySlot
+                    }
                 }
+            } else {
+                slots.getValue(primarySlot).packages.clear()
+                slots.getValue(secondarySlot).packages.clear()
             }
             if (!allocationFailed) {
                 val primary = slots.getValue(primarySlot)
@@ -575,21 +749,31 @@ internal object LauncherVirtualDisplayManager {
                 secondary.activeLaunchJob?.cancel()
                 primary.activeLaunchJob = null
                 secondary.activeLaunchJob = null
-                if (primary.currentPackage != leftPackage) {
-                    primary.launchFinishedAtMs = 0L
-                    primary.taskObserved = false
-                    primary.missingTaskPolls = 0
-                }
-                if (secondary.currentPackage != rightPackage) {
-                    secondary.launchFinishedAtMs = 0L
-                    secondary.taskObserved = false
-                    secondary.missingTaskPolls = 0
-                }
+
+                val existingLeftState = primary.packages.remove(leftPackage)
+                primary.packages[leftPackage] = existingLeftState?.apply {
+                    launchOrder = leftToken
+                    missingTaskPolls = 0
+                } ?: PackageTaskState(
+                    packageName = leftPackage,
+                    launchOrder = leftToken,
+                )
+
+                val existingRightState = secondary.packages.remove(rightPackage)
+                secondary.packages[rightPackage] = existingRightState?.apply {
+                    launchOrder = rightToken
+                    missingTaskPolls = 0
+                } ?: PackageTaskState(
+                    packageName = rightPackage,
+                    launchOrder = rightToken,
+                )
+
                 primary.currentPackage = leftPackage
                 primary.pendingLaunch = leftLaunch
                 secondary.currentPackage = rightPackage
                 secondary.pendingLaunch = rightLaunch
                 lastTouchedSlot = primarySlot
+                lastFocusedDisplayId = -1
                 if (primary.currentSurface != null && primary.attachedToAgent && primary.displayId > 0) {
                     readyPrimaryId = primary.displayId
                 }
@@ -634,11 +818,15 @@ internal object LauncherVirtualDisplayManager {
 
         Log.w(
             TAG,
-            "launchSplitApps left=$leftPackage(slot=$primarySlot,id=$readyPrimaryId) right=$rightPackage(slot=$secondarySlot,id=$readySecondaryId) ratio=$ratio",
+            "launchSplitApps left=$leftPackage(group=$leftGroup,slot=$primarySlot,id=$readyPrimaryId) " +
+                "right=$rightPackage(group=$rightGroup,slot=$secondarySlot,id=$readySecondaryId) " +
+                "moved=${movedSplitInfo ?: "none"} ratio=$ratio",
         )
         DclLogRecorder.log(
             "VD",
-            "launchSplitApps left=$leftPackage(slot=$primarySlot,id=$readyPrimaryId) right=$rightPackage(slot=$secondarySlot,id=$readySecondaryId) ratio=$ratio",
+            "launchSplitApps left=$leftPackage(group=$leftGroup,slot=$primarySlot,id=$readyPrimaryId) " +
+                "right=$rightPackage(group=$rightGroup,slot=$secondarySlot,id=$readySecondaryId) " +
+                "moved=${movedSplitInfo ?: "none"} ratio=$ratio",
         )
 
         dispatchSplitWhenReady(appCtx)
@@ -651,21 +839,49 @@ internal object LauncherVirtualDisplayManager {
     fun hideAll(source: String = "home") {
         interactiveSplitOriginalState = null
         _visibleSplitResizeInProgress.value = false
+        lastFocusedDisplayId = -1
         val hadVisible = _uiState.value.hasAnyVisible
+        val oldState = _uiState.value
+        var updatedState = oldState
+        val slotsToDetach = mutableListOf<VirtualDisplaySlot>()
         val surfacesToRelease = mutableListOf<Surface>()
         synchronized(lock) {
             slots.values.forEach { holder ->
+                val pendingPkg = holder.pendingLaunch?.packageName
+                val hadCancelled = holder.pendingLaunch != null || holder.activeLaunchJob != null
                 holder.pendingLaunch = null
                 holder.activeLaunchJob?.cancel()
                 holder.activeLaunchJob = null
+                if (hadCancelled) {
+                    val rollbackPkg = pendingPkg ?: holder.currentPackage
+                    val rollbackState = rollbackPkg?.let { holder.packages[it] }
+                    if (rollbackState != null && rollbackState.launchFinishedAtMs == 0L && !rollbackState.taskObserved) {
+                        holder.packages.remove(rollbackPkg)
+                        val remainingCurrent = holder.packages.keys.lastOrNull()
+                        holder.currentPackage = remainingCurrent
+                        if (slots.values.none { it.slot != holder.slot && it.hasPackage(rollbackPkg) }) {
+                            packagesOnVirtualDisplays.remove(rollbackPkg)
+                        }
+                        updatedState = virtualDisplayStateAfterPackageRemoved(
+                            state = updatedState,
+                            slot = holder.slot,
+                            removedPackage = rollbackPkg,
+                            fallbackPackage = remainingCurrent,
+                            revision = updatedState.revision,
+                        )
+                    }
+                }
+                if (holder.attachedToAgent || holder.currentSurface != null) {
+                    slotsToDetach += holder.slot
+                }
                 holder.surfaceSeq++
                 holder.currentSurface?.let { surfacesToRelease += it }
                 holder.currentSurface = null
                 holder.attachedToAgent = false
             }
         }
-        if (hadVisible || _uiState.value.mode != VirtualDisplayLayoutMode.HIDDEN) {
-            _uiState.value = _uiState.value.copy(
+        if (hadVisible || updatedState.mode != VirtualDisplayLayoutMode.HIDDEN || updatedState != oldState) {
+            _uiState.value = updatedState.copy(
                 mode = VirtualDisplayLayoutMode.HIDDEN,
                 splitPickerVisible = false,
                 splitPickerOnLeft = false,
@@ -673,12 +889,13 @@ internal object LauncherVirtualDisplayManager {
             )
             appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
         }
-        vdExecutor.execute {
-            activeVdBinder()?.let { binder ->
-                transactSetSurfaceNull(binder, VirtualDisplaySlot.PRIMARY.ordinal)
-                transactSetSurfaceNull(binder, VirtualDisplaySlot.SECONDARY.ordinal)
+        if (slotsToDetach.isNotEmpty() || surfacesToRelease.isNotEmpty()) {
+            vdExecutor.execute {
+                activeVdBinder()?.let { binder ->
+                    slotsToDetach.forEach { slot -> transactSetSurfaceNull(binder, slot.ordinal) }
+                }
+                surfacesToRelease.forEach { surf -> runCatching { surf.release() } }
             }
-            surfacesToRelease.forEach { surf -> runCatching { surf.release() } }
         }
         Log.w(TAG, "hideAll source=$source hadVisible=$hadVisible")
         DclLogRecorder.log("VD", "hideAll source=$source hadVisible=$hadVisible")
@@ -785,9 +1002,17 @@ internal object LauncherVirtualDisplayManager {
         val newState: VirtualDisplayUiState
         synchronized(lock) {
             val holder = slots.getValue(slot)
-            if (expectedPackage != null && holder.currentPackage != expectedPackage) return
-            releasedPackage = holder.currentPackage
-            if (releasedPackage == null && holder.displayId <= 0 && holder.currentSurface == null) return
+            if (expectedPackage != null &&
+                holder.currentPackage != expectedPackage &&
+                !holder.hasPackage(expectedPackage)
+            ) {
+                return
+            }
+            releasedPackage = holder.currentPackage ?: holder.packages.keys.lastOrNull()
+            if (releasedPackage == null && holder.packages.isEmpty() && holder.displayId <= 0 && holder.currentSurface == null) {
+                return
+            }
+            val removedPackages = holder.packages.keys.toList()
             holder.pendingLaunch = null
             holder.activeLaunchJob?.cancel()
             holder.activeLaunchJob = null
@@ -799,13 +1024,20 @@ internal object LauncherVirtualDisplayManager {
             holder.width = 0
             holder.height = 0
             holder.densityDpi = 0
+            holder.packages.clear()
             holder.currentPackage = null
-            holder.launchOrder = 0L
-            holder.launchFinishedAtMs = 0L
-            holder.taskObserved = false
-            holder.missingTaskPolls = 0
-            if (slots.values.none { it.slot != slot && it.currentPackage == releasedPackage }) {
-                releasedPackage?.let(packagesOnVirtualDisplays::remove)
+            if (holder.slot == lastTouchedSlot) {
+                lastFocusedDisplayId = -1
+            }
+            removedPackages.forEach { pkg ->
+                if (slots.values.none { it.slot != slot && it.hasPackage(pkg) }) {
+                    packagesOnVirtualDisplays.remove(pkg)
+                }
+            }
+            releasedPackage?.let { pkg ->
+                if (slots.values.none { it.slot != slot && it.hasPackage(pkg) }) {
+                    packagesOnVirtualDisplays.remove(pkg)
+                }
             }
             newState = virtualDisplayStateAfterRelease(
                 state = oldState,
@@ -853,6 +1085,82 @@ internal object LauncherVirtualDisplayManager {
         DclLogRecorder.log("VD", "releaseSlot slot=$slot pkg=$releasedPackage reason=$reason")
     }
 
+    private fun removePackageFromSlot(
+        slot: VirtualDisplaySlot,
+        packageName: String,
+        reason: String,
+        onlyIfUnstarted: Boolean = false,
+    ) {
+        val shouldReleaseSlot: Boolean
+        val oldState = _uiState.value
+        val newState: VirtualDisplayUiState?
+        synchronized(lock) {
+            val holder = slots.getValue(slot)
+            val pkgState = holder.packages[packageName] ?: return
+            if (onlyIfUnstarted && (pkgState.launchFinishedAtMs > 0L || pkgState.taskObserved)) {
+                return
+            }
+            if (holder.pendingLaunch?.packageName == packageName) {
+                holder.pendingLaunch = null
+                holder.activeLaunchJob?.cancel()
+                holder.activeLaunchJob = null
+            }
+            if (holder.packages.size <= 1) {
+                shouldReleaseSlot = true
+                newState = null
+            } else {
+                shouldReleaseSlot = false
+                holder.packages.remove(packageName)
+                val remainingCurrent = holder.currentPackage?.takeIf { it != packageName && it in holder.packages }
+                    ?: holder.packages.keys.lastOrNull()
+                holder.currentPackage = remainingCurrent
+                if (slots.values.none { it.slot != slot && it.hasPackage(packageName) }) {
+                    packagesOnVirtualDisplays.remove(packageName)
+                }
+                interactiveSplitOriginalState = null
+                val updated = virtualDisplayStateAfterPackageRemoved(
+                    state = oldState,
+                    slot = slot,
+                    removedPackage = packageName,
+                    fallbackPackage = remainingCurrent,
+                    revision = seqGen.incrementAndGet(),
+                )
+                _uiState.value = updated
+                stateBeforeAvm = stateBeforeAvm?.let {
+                    virtualDisplayStateAfterPackageRemoved(
+                        state = it,
+                        slot = slot,
+                        removedPackage = packageName,
+                        fallbackPackage = remainingCurrent,
+                        revision = updated.revision,
+                    )
+                }
+                newState = updated
+            }
+        }
+        if (shouldReleaseSlot) {
+            releaseSlot(slot = slot, reason = reason, expectedPackage = packageName)
+            return
+        }
+        appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+        if (newState != null && oldState.primaryPackage != newState.primaryPackage && newState.primaryPackage != null) {
+            mainHandler.post {
+                LauncherActiveAppTracker.onAppLaunched(
+                    packageName = newState.primaryPackage,
+                    topActivityClass = null,
+                    isFullscreen = false,
+                    launchMode = if (newState.mode == VirtualDisplayLayoutMode.FULL_WIDTH) {
+                        LauncherAppLaunchMode.FULL_WIDTH
+                    } else {
+                        LauncherAppLaunchMode.EMBEDDED
+                    },
+                )
+            }
+        }
+        Log.w(TAG, "removePackageFromSlot slot=$slot pkg=$packageName reason=$reason")
+        DclLogRecorder.log("VD", "removePackageFromSlot slot=$slot pkg=$packageName reason=$reason")
+    }
+
     /**
      * Fully releases all virtual displays and closes the input client (e.g. when disabling the mode).
      */
@@ -860,6 +1168,7 @@ internal object LauncherVirtualDisplayManager {
         _visibleSplitResizeInProgress.value = false
         stateBeforeAvm = null
         interactiveSplitOriginalState = null
+        lastFocusedDisplayId = -1
         val surfacesToRelease = mutableListOf<Surface>()
         synchronized(lock) {
             slots.values.forEach { holder ->
@@ -874,12 +1183,10 @@ internal object LauncherVirtualDisplayManager {
                 holder.width = 0
                 holder.height = 0
                 holder.densityDpi = 0
+                holder.packages.clear()
                 holder.currentPackage = null
-                holder.launchOrder = 0L
-                holder.launchFinishedAtMs = 0L
-                holder.taskObserved = false
-                holder.missingTaskPolls = 0
             }
+            groupLastAllocatedSlot.clear()
         }
         taskMonitorJob?.cancel()
         taskMonitorJob = null
@@ -1086,7 +1393,16 @@ internal object LauncherVirtualDisplayManager {
         val scaleX = vdWidth.toFloat() / viewWidth.toFloat()
         val scaleY = vdHeight.toFloat() / viewHeight.toFloat()
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val slotChanged = lastTouchedSlot != slot
             lastTouchedSlot = slot
+            if (slotChanged || lastFocusedDisplayId != displayId) {
+                lastFocusedDisplayId = displayId
+                vdInputClient.focusDisplay(displayId)
+                Log.d(
+                    TAG,
+                    "dispatchTouch focus switch slot=$slot displayId=$displayId slotChanged=$slotChanged",
+                )
+            }
             Log.d(
                 TAG,
                 "dispatchTouch DOWN slot=$slot displayId=$displayId x=${event.x * scaleX} y=${event.y * scaleY} view=${viewWidth}x${viewHeight} vd=${vdWidth}x${vdHeight}",
@@ -1127,6 +1443,9 @@ internal object LauncherVirtualDisplayManager {
 
     private fun reconcileClosedDisplays(appCtx: Context) {
         val tasks = runCatching {
+            DclwmClient().list()
+        }.recoverCatching { firstErr ->
+            Log.w(TAG, "VD task reconciliation list failed (${firstErr.message}), checking dclwm")
             ensureDclwmReady(appCtx)
             DclwmClient().list()
         }.onFailure { err ->
@@ -1134,48 +1453,90 @@ internal object LauncherVirtualDisplayManager {
         }.getOrNull() ?: return
 
         val now = SystemClock.elapsedRealtime()
-        val slotsToRelease = mutableListOf<VirtualDisplaySlot>()
+        val packagesToRemove = mutableListOf<Pair<VirtualDisplaySlot, String>>()
         synchronized(lock) {
             slots.values.forEach { holder ->
-                if (holder.currentPackage == null || holder.pendingLaunch != null ||
-                    holder.displayId <= 0 || holder.launchFinishedAtMs <= 0L
-                ) {
+                if (holder.displayId <= 0 || holder.packages.isEmpty()) {
                     return@forEach
                 }
-                val packageTasks = tasks.filter { it.packageName == holder.currentPackage }
-                if (packageTasks.any { it.displayId == holder.displayId }) {
-                    holder.taskObserved = true
-                    holder.missingTaskPolls = 0
-                    return@forEach
-                }
-                if (packageTasks.isNotEmpty()) {
-                    holder.missingTaskPolls = 0
-                    return@forEach
-                }
-                val graceMs = if (holder.taskObserved) 3_000L else 10_000L
-                if (now - holder.launchFinishedAtMs < graceMs) {
-                    holder.missingTaskPolls = 0
-                    return@forEach
-                }
-                holder.missingTaskPolls++
-                if (holder.missingTaskPolls >= 2) {
-                    slotsToRelease += holder.slot
+                val pendingPkg = holder.pendingLaunch?.packageName
+                holder.packages.values.forEach pkgLoop@{ pkgState ->
+                    if (pkgState.packageName == pendingPkg || pkgState.launchFinishedAtMs <= 0L) {
+                        return@pkgLoop
+                    }
+                    val packageTasks = tasks.filter { it.packageName == pkgState.packageName }
+                    if (packageTasks.any { it.displayId == holder.displayId }) {
+                        pkgState.taskObserved = true
+                        pkgState.missingTaskPolls = 0
+                        return@pkgLoop
+                    }
+                    if (packageTasks.isNotEmpty()) {
+                        pkgState.missingTaskPolls = 0
+                        return@pkgLoop
+                    }
+                    val graceMs = if (pkgState.taskObserved) 3_000L else 10_000L
+                    if (now - pkgState.launchFinishedAtMs < graceMs) {
+                        pkgState.missingTaskPolls = 0
+                        return@pkgLoop
+                    }
+                    pkgState.missingTaskPolls++
+                    if (pkgState.missingTaskPolls >= 2) {
+                        packagesToRemove += holder.slot to pkgState.packageName
+                    }
                 }
             }
         }
-        slotsToRelease.forEach { slot ->
-            releaseSlot(slot, reason = "no_tasks_for_package")
+        packagesToRemove.forEach { (slot, pkg) ->
+            removePackageFromSlot(slot, pkg, reason = "no_tasks_for_package")
         }
     }
 
-    private fun findSlotForPackageLocked(
+    private fun resolvePackageGroup(context: Context, packageName: String): VirtualDisplayGroup {
+        val hints = packageGroupHintsCache.getOrPut(packageName) {
+            val pm = context.packageManager
+            val appCategory = runCatching {
+                pm.getApplicationInfo(packageName, 0).category
+            }.getOrDefault(ApplicationInfo.CATEGORY_UNDEFINED)
+            PackageGroupHints(
+                appCategory = appCategory,
+                hasMapsIntent = resolveIntentActivityForPackage(pm, Intent.CATEGORY_APP_MAPS, packageName),
+                hasMusicIntent = resolveIntentActivityForPackage(pm, Intent.CATEGORY_APP_MUSIC, packageName),
+                hasMediaBrowserService = resolveMediaBrowserServiceForPackage(pm, packageName),
+            )
+        }
+        val configuredMedia = packageName in LauncherAppConfigStore.selectedMediaPackages(context) ||
+            packageName == LauncherAppConfigStore.defaultMediaPackage(context)
+        return resolveVirtualDisplayGroup(
+            packageName = packageName,
+            appCategory = hints.appCategory,
+            hasMapsCategoryIntent = hints.hasMapsIntent,
+            hasMusicCategoryIntent = hints.hasMusicIntent,
+            hasMediaBrowserService = hints.hasMediaBrowserService,
+            isConfiguredMediaPackage = configuredMedia,
+        )
+    }
+
+    private fun resolveIntentActivityForPackage(
+        pm: PackageManager,
+        category: String,
         packageName: String,
-        excludedSlots: Set<VirtualDisplaySlot> = emptySet(),
-    ): VirtualDisplaySlot? = selectVirtualDisplaySlotForPackage(
-        assignments = slots.mapValues { it.value.currentPackage },
-        packageName = packageName,
-        excludedSlots = excludedSlots,
-    )
+    ): Boolean = runCatching {
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(category)
+            setPackage(packageName)
+        }
+        pm.queryIntentActivities(intent, 0).isNotEmpty()
+    }.getOrDefault(false)
+
+    private fun resolveMediaBrowserServiceForPackage(
+        pm: PackageManager,
+        packageName: String,
+    ): Boolean = runCatching {
+        val intent = Intent("android.media.browse.MediaBrowserService").apply {
+            setPackage(packageName)
+        }
+        pm.queryIntentServices(intent, 0).isNotEmpty()
+    }.getOrDefault(false)
 
     private fun dispatchSplitWhenReady(appCtx: Context) {
         val request = synchronized(lock) {
@@ -1251,21 +1612,37 @@ internal object LauncherVirtualDisplayManager {
                 }
             }.getOrNull()
 
+            var rollbackLeft = false
+            var rollbackRight = false
             synchronized(lock) {
+                val now = SystemClock.elapsedRealtime()
                 val primary = slots.getValue(request.leftSlot)
                 val secondary = slots.getValue(request.rightSlot)
-                if (primary.pendingLaunch?.token == request.left.token) {
+                val leftCurrent = primary.pendingLaunch?.token == request.left.token
+                val rightCurrent = secondary.pendingLaunch?.token == request.right.token
+                if (leftCurrent) {
                     primary.pendingLaunch = null
-                    primary.launchFinishedAtMs = SystemClock.elapsedRealtime()
-                    primary.missingTaskPolls = 0
+                    val leftState = primary.packages[request.left.packageName]
+                    if (result != null) {
+                        leftState?.launchFinishedAtMs = now
+                        leftState?.missingTaskPolls = 0
+                    } else if (leftState != null && leftState.launchFinishedAtMs == 0L && !leftState.taskObserved) {
+                        rollbackLeft = true
+                    }
                 }
-                if (secondary.pendingLaunch?.token == request.right.token) {
+                if (rightCurrent) {
                     secondary.pendingLaunch = null
-                    secondary.launchFinishedAtMs = SystemClock.elapsedRealtime()
-                    secondary.missingTaskPolls = 0
+                    val rightState = secondary.packages[request.right.packageName]
+                    if (result != null) {
+                        rightState?.launchFinishedAtMs = now
+                        rightState?.missingTaskPolls = 0
+                    } else if (rightState != null && rightState.launchFinishedAtMs == 0L && !rightState.taskObserved) {
+                        rollbackRight = true
+                    }
                 }
             }
             if (result != null) {
+                lastFocusedDisplayId = -1
                 Log.w(
                     TAG,
                     "launchSplitOnDisplays $result left=${request.left.packageName} " +
@@ -1276,6 +1653,23 @@ internal object LauncherVirtualDisplayManager {
                     "launchSplitOnDisplays $result left=${request.left.packageName} " +
                         "right=${request.right.packageName}",
                 )
+            } else {
+                if (rollbackLeft) {
+                    removePackageFromSlot(
+                        slot = request.leftSlot,
+                        packageName = request.left.packageName,
+                        reason = "split_launch_failed",
+                        onlyIfUnstarted = true,
+                    )
+                }
+                if (rollbackRight) {
+                    removePackageFromSlot(
+                        slot = request.rightSlot,
+                        packageName = request.right.packageName,
+                        reason = "split_launch_failed",
+                        onlyIfUnstarted = true,
+                    )
+                }
             }
         }
         val shouldStart = synchronized(lock) {
@@ -1336,22 +1730,31 @@ internal object LauncherVirtualDisplayManager {
                 }
             }.getOrDefault(false)
 
-            var launchIsCurrent = false
+            var shouldRollbackFailed = false
             synchronized(lock) {
                 val holder = slots.getValue(slot)
                 if (holder.pendingLaunch?.token == launch.token) {
-                    launchIsCurrent = true
                     holder.pendingLaunch = null
-                    holder.launchFinishedAtMs = SystemClock.elapsedRealtime()
-                    holder.missingTaskPolls = 0
+                    val pkgState = holder.packages[launch.packageName]
+                    if (ok) {
+                        pkgState?.launchFinishedAtMs = SystemClock.elapsedRealtime()
+                        pkgState?.missingTaskPolls = 0
+                    } else if (pkgState != null && pkgState.launchFinishedAtMs == 0L && !pkgState.taskObserved) {
+                        shouldRollbackFailed = true
+                    }
                 }
             }
             if (ok) {
+                lastFocusedDisplayId = -1
                 Log.w(TAG, "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName}")
                 DclLogRecorder.log("VD", "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName}")
-                if (launchIsCurrent && launch.evictAfterLaunch) {
-                    evictOldestAppAfterLaunch(appCtx, launchedSlot = slot)
-                }
+            } else if (shouldRollbackFailed) {
+                removePackageFromSlot(
+                    slot = slot,
+                    packageName = launch.packageName,
+                    reason = "launch_failed",
+                    onlyIfUnstarted = true,
+                )
             }
         }
         synchronized(lock) {
@@ -1359,56 +1762,6 @@ internal object LauncherVirtualDisplayManager {
             holder.activeLaunchJob?.cancel()
             holder.activeLaunchJob = job
         }
-    }
-
-    private fun evictOldestAppAfterLaunch(appCtx: Context, launchedSlot: VirtualDisplaySlot) {
-        val assignments: Map<VirtualDisplaySlot, String?>
-        val launchOrders: Map<VirtualDisplaySlot, Long>
-        synchronized(lock) {
-            assignments = slots.mapValues { it.value.currentPackage }
-            launchOrders = slots.mapValues { it.value.launchOrder }
-        }
-        val protectedPackages = assignments.values.filterNotNull()
-            .filterTo(mutableSetOf()) { isNavigationOrVideoPlayerPackage(appCtx, it) }
-        val slotToEvict = selectVirtualDisplaySlotForEviction(
-            assignments = assignments,
-            launchOrders = launchOrders,
-            launchedSlot = launchedSlot,
-            protectedPackages = protectedPackages,
-        ) ?: return
-        val packageToEvict = assignments[slotToEvict] ?: return
-        val isStillCurrent = synchronized(lock) {
-            val holder = slots.getValue(slotToEvict)
-            holder.currentPackage == packageToEvict && holder.launchOrder == launchOrders[slotToEvict]
-        }
-        if (!isStillCurrent) return
-
-        Log.w(
-            TAG,
-            "evictAfterLaunch newSlot=$launchedSlot evictSlot=$slotToEvict pkg=$packageToEvict " +
-                "protected=${packageToEvict in protectedPackages}",
-        )
-        DclLogRecorder.log(
-            "VD",
-            "evictAfterLaunch newSlot=$launchedSlot evictSlot=$slotToEvict pkg=$packageToEvict " +
-                "protected=${packageToEvict in protectedPackages}",
-        )
-        closeAppPackage(appCtx, packageToEvict)
-        releaseSlot(
-            slot = slotToEvict,
-            reason = "display_limit_eviction",
-            expectedPackage = packageToEvict,
-        )
-    }
-
-    private fun isNavigationOrVideoPlayerPackage(context: Context, packageName: String): Boolean {
-        if (packageName in VIRTUAL_DISPLAY_VIDEO_PACKAGE_FALLBACKS || isYandexNavigationPackage(packageName)) {
-            return true
-        }
-        val category = runCatching {
-            context.packageManager.getApplicationInfo(packageName, 0).category
-        }.getOrDefault(ApplicationInfo.CATEGORY_UNDEFINED)
-        return category == ApplicationInfo.CATEGORY_MAPS || category == ApplicationInfo.CATEGORY_VIDEO
     }
 
     private fun ensureDclwmReady(appCtx: Context) {
@@ -1609,42 +1962,258 @@ internal fun normalizeInteractiveSplitRatio(ratio: Float): Float = ratio.coerceI
 
 internal fun shouldCommitInteractiveSplit(ratio: Float): Boolean = ratio <= 0.75f
 
-internal fun selectVirtualDisplaySlotForPackage(
-    assignments: Map<VirtualDisplaySlot, String?>,
-    packageName: String,
-    excludedSlots: Set<VirtualDisplaySlot> = emptySet(),
-): VirtualDisplaySlot? {
-    assignments.entries.firstOrNull {
-        it.key !in excludedSlots && it.value == packageName
-    }?.let { return it.key }
-    return assignments.entries.firstOrNull {
-        it.key !in excludedSlots && it.value == null
-    }?.key
+internal enum class VirtualDisplayGroup(
+    val firstSlot: VirtualDisplaySlot,
+    val secondSlot: VirtualDisplaySlot,
+) {
+    NAVIGATION(VirtualDisplaySlot.PRIMARY, VirtualDisplaySlot.SECONDARY),
+    MEDIA(VirtualDisplaySlot.APP_2, VirtualDisplaySlot.APP_3),
+    OTHER(VirtualDisplaySlot.APP_4, VirtualDisplaySlot.APP_5);
+
+    val slots: List<VirtualDisplaySlot>
+        get() = listOf(firstSlot, secondSlot)
+
+    fun contains(slot: VirtualDisplaySlot): Boolean = slot == firstSlot || slot == secondSlot
+
+    fun otherSlot(slot: VirtualDisplaySlot): VirtualDisplaySlot =
+        if (slot == firstSlot) secondSlot else firstSlot
+
+    companion object {
+        fun forSlot(slot: VirtualDisplaySlot): VirtualDisplayGroup =
+            values().first { it.contains(slot) }
+    }
 }
 
-internal fun selectVirtualDisplaySlotForEviction(
-    assignments: Map<VirtualDisplaySlot, String?>,
-    launchOrders: Map<VirtualDisplaySlot, Long>,
-    launchedSlot: VirtualDisplaySlot,
-    protectedPackages: Set<String>,
-): VirtualDisplaySlot? {
-    if (assignments[launchedSlot] == null ||
-        assignments.values.count { it != null } < VirtualDisplaySlot.values().size
+internal data class VirtualDisplaySlotAllocation(
+    val slot: VirtualDisplaySlot,
+    val newlyAllocated: Boolean,
+)
+
+internal data class VirtualDisplaySplitAllocation(
+    val leftSlot: VirtualDisplaySlot,
+    val leftNewlyAllocated: Boolean,
+    val rightSlot: VirtualDisplaySlot,
+    val rightNewlyAllocated: Boolean,
+    val movedPackageFromSlot: VirtualDisplaySlot? = null,
+    val movedPackage: String? = null,
+)
+
+internal fun resolveVirtualDisplayGroup(
+    packageName: String,
+    appCategory: Int = ApplicationInfo.CATEGORY_UNDEFINED,
+    hasMapsCategoryIntent: Boolean = false,
+    hasMusicCategoryIntent: Boolean = false,
+    hasMediaBrowserService: Boolean = false,
+    isConfiguredMediaPackage: Boolean = false,
+): VirtualDisplayGroup {
+    val normalized = packageName.trim().lowercase()
+    if (isYandexNavigationPackage(normalized) ||
+        normalized in VIRTUAL_DISPLAY_NAVIGATION_PACKAGES ||
+        normalized.startsWith("ru.dublgis.") ||
+        normalized.startsWith("com.autonavi.") ||
+        appCategory == ApplicationInfo.CATEGORY_MAPS ||
+        hasMapsCategoryIntent
     ) {
-        return null
+        return VirtualDisplayGroup.NAVIGATION
     }
-    val candidates = assignments.entries.mapNotNull { entry ->
-        val packageName = entry.value
-        if (entry.key == launchedSlot || packageName == null) {
-            null
-        } else {
-            entry.key to packageName
+    if (appCategory == ApplicationInfo.CATEGORY_VIDEO ||
+        appCategory == ApplicationInfo.CATEGORY_AUDIO ||
+        hasMusicCategoryIntent ||
+        hasMediaBrowserService ||
+        isConfiguredMediaPackage ||
+        normalized in VIRTUAL_DISPLAY_MEDIA_PACKAGES
+    ) {
+        return VirtualDisplayGroup.MEDIA
+    }
+    return VirtualDisplayGroup.OTHER
+}
+
+internal fun selectVirtualDisplaySlotForGroupSingleLaunch(
+    slotPackages: Map<VirtualDisplaySlot, Collection<String>>,
+    lastAllocatedSlot: VirtualDisplaySlot?,
+    packageName: String,
+    group: VirtualDisplayGroup,
+    excludedSlots: Set<VirtualDisplaySlot> = emptySet(),
+): VirtualDisplaySlotAllocation? {
+    group.slots.firstOrNull { slot ->
+        slot !in excludedSlots && packageName in (slotPackages[slot] ?: emptyList())
+    }?.let { return VirtualDisplaySlotAllocation(slot = it, newlyAllocated = false) }
+
+    slotPackages.entries.firstOrNull { (slot, pkgs) ->
+        slot !in excludedSlots && packageName in pkgs
+    }?.let { return VirtualDisplaySlotAllocation(slot = it.key, newlyAllocated = false) }
+
+    val availableGroupSlots = group.slots.filter { it !in excludedSlots }
+    if (availableGroupSlots.isEmpty()) return null
+
+    availableGroupSlots.firstOrNull { slot ->
+        (slotPackages[slot] ?: emptyList()).isEmpty()
+    }?.let { return VirtualDisplaySlotAllocation(slot = it, newlyAllocated = true) }
+
+    val nextSlot = if (availableGroupSlots.size == 1) {
+        availableGroupSlots.first()
+    } else if (lastAllocatedSlot == group.firstSlot) {
+        group.secondSlot
+    } else {
+        group.firstSlot
+    }
+    return VirtualDisplaySlotAllocation(slot = nextSlot, newlyAllocated = true)
+}
+
+internal fun selectVirtualDisplaySlotsForGroupSplit(
+    slotPackages: Map<VirtualDisplaySlot, Collection<String>>,
+    lastAllocatedByGroup: Map<VirtualDisplayGroup, VirtualDisplaySlot>,
+    activePackagesBySlot: Map<VirtualDisplaySlot, String?>,
+    leftPackage: String,
+    rightPackage: String,
+    leftGroup: VirtualDisplayGroup,
+    rightGroup: VirtualDisplayGroup,
+): VirtualDisplaySplitAllocation? {
+    fun findExistingSlot(packageName: String, preferredGroup: VirtualDisplayGroup): VirtualDisplaySlot? {
+        preferredGroup.slots.firstOrNull { slot ->
+            packageName in (slotPackages[slot] ?: emptyList())
+        }?.let { return it }
+        return slotPackages.entries.firstOrNull { (_, pkgs) -> packageName in pkgs }?.key
+    }
+
+    val existingLeft = findExistingSlot(leftPackage, leftGroup)
+    val existingRight = findExistingSlot(rightPackage, rightGroup)
+
+    if (existingLeft != null && existingRight != null) {
+        if (existingLeft != existingRight) {
+            return VirtualDisplaySplitAllocation(
+                leftSlot = existingLeft,
+                leftNewlyAllocated = false,
+                rightSlot = existingRight,
+                rightNewlyAllocated = false,
+            )
         }
+        val sharedSlot = existingLeft
+        val sharedGroup = VirtualDisplayGroup.forSlot(sharedSlot)
+        val activeOnShared = activePackagesBySlot[sharedSlot]
+        if (activeOnShared == rightPackage && activeOnShared != leftPackage) {
+            val neighborGroup = if (leftGroup.contains(sharedSlot)) leftGroup else sharedGroup
+            val neighborSlot = neighborGroup.otherSlot(sharedSlot)
+            return VirtualDisplaySplitAllocation(
+                leftSlot = neighborSlot,
+                leftNewlyAllocated = true,
+                rightSlot = sharedSlot,
+                rightNewlyAllocated = false,
+                movedPackageFromSlot = sharedSlot,
+                movedPackage = leftPackage,
+            )
+        }
+        val neighborGroup = if (rightGroup.contains(sharedSlot)) rightGroup else sharedGroup
+        val neighborSlot = neighborGroup.otherSlot(sharedSlot)
+        return VirtualDisplaySplitAllocation(
+            leftSlot = sharedSlot,
+            leftNewlyAllocated = false,
+            rightSlot = neighborSlot,
+            rightNewlyAllocated = true,
+            movedPackageFromSlot = sharedSlot,
+            movedPackage = rightPackage,
+        )
     }
-    val regularCandidates = candidates.filterNot { it.second in protectedPackages }
-    return (regularCandidates.ifEmpty { candidates })
-        .minByOrNull { launchOrders[it.first] ?: Long.MAX_VALUE }
-        ?.first
+
+    if (existingLeft != null) {
+        val rightAlloc = selectVirtualDisplaySlotForGroupSingleLaunch(
+            slotPackages = slotPackages,
+            lastAllocatedSlot = lastAllocatedByGroup[rightGroup],
+            packageName = rightPackage,
+            group = rightGroup,
+            excludedSlots = setOf(existingLeft),
+        ) ?: return null
+        return VirtualDisplaySplitAllocation(
+            leftSlot = existingLeft,
+            leftNewlyAllocated = false,
+            rightSlot = rightAlloc.slot,
+            rightNewlyAllocated = rightAlloc.newlyAllocated,
+        )
+    }
+
+    if (existingRight != null) {
+        val leftAlloc = selectVirtualDisplaySlotForGroupSingleLaunch(
+            slotPackages = slotPackages,
+            lastAllocatedSlot = lastAllocatedByGroup[leftGroup],
+            packageName = leftPackage,
+            group = leftGroup,
+            excludedSlots = setOf(existingRight),
+        ) ?: return null
+        return VirtualDisplaySplitAllocation(
+            leftSlot = leftAlloc.slot,
+            leftNewlyAllocated = leftAlloc.newlyAllocated,
+            rightSlot = existingRight,
+            rightNewlyAllocated = false,
+        )
+    }
+
+    val leftAlloc = selectVirtualDisplaySlotForGroupSingleLaunch(
+        slotPackages = slotPackages,
+        lastAllocatedSlot = lastAllocatedByGroup[leftGroup],
+        packageName = leftPackage,
+        group = leftGroup,
+    ) ?: return null
+    val rightAlloc = selectVirtualDisplaySlotForGroupSingleLaunch(
+        slotPackages = slotPackages,
+        lastAllocatedSlot = lastAllocatedByGroup[rightGroup],
+        packageName = rightPackage,
+        group = rightGroup,
+        excludedSlots = setOf(leftAlloc.slot),
+    ) ?: return null
+    return VirtualDisplaySplitAllocation(
+        leftSlot = leftAlloc.slot,
+        leftNewlyAllocated = leftAlloc.newlyAllocated,
+        rightSlot = rightAlloc.slot,
+        rightNewlyAllocated = rightAlloc.newlyAllocated,
+    )
+}
+
+internal fun virtualDisplayStateAfterPackageRemoved(
+    state: VirtualDisplayUiState,
+    slot: VirtualDisplaySlot,
+    removedPackage: String,
+    fallbackPackage: String?,
+    revision: Long,
+): VirtualDisplayUiState {
+    if (fallbackPackage == null) {
+        return virtualDisplayStateAfterRelease(
+            state = state,
+            releasedSlot = slot,
+            releasedPackage = removedPackage,
+            revision = revision,
+        )
+    }
+    if (!state.hasAnyVisible) {
+        return state.copy(
+            primaryPackage = if (state.primarySlot == slot && state.primaryPackage == removedPackage) {
+                fallbackPackage
+            } else {
+                state.primaryPackage
+            },
+            secondaryPackage = if (state.secondarySlot == slot && state.secondaryPackage == removedPackage) {
+                fallbackPackage
+            } else {
+                state.secondaryPackage
+            },
+            revision = revision,
+        )
+    }
+    var nextPrimary = state.primaryPackage
+    var nextSecondary = state.secondaryPackage
+    if (state.primarySlot == slot && state.primaryPackage == removedPackage) {
+        nextPrimary = fallbackPackage
+    }
+    if (state.mode == VirtualDisplayLayoutMode.SPLIT &&
+        state.secondarySlot == slot &&
+        state.secondaryPackage == removedPackage
+    ) {
+        nextSecondary = fallbackPackage
+    }
+    return state.copy(
+        primaryPackage = nextPrimary,
+        secondaryPackage = nextSecondary,
+        revision = revision,
+    )
 }
 
 internal fun virtualDisplayStateAfterRelease(

@@ -15,6 +15,8 @@ public final class SessionTest {
         failed += check("minimize", minimize());
         failed += check("resize", resize());
         failed += check("dismiss", dismiss());
+        failed += check("force_stop", forceStop());
+        failed += check("force_stop_launcher_rejected", forceStopLauncherRejected());
         failed += check("launcher", launcherProtected());
         failed += check("arm", arm());
         failed += check("arm_force_restart", armForceRestart());
@@ -33,6 +35,8 @@ public final class SessionTest {
         failed += check("launch_split_recreate_only_misplaced", launchSplitRecreateOnlyMisplacedTest());
         failed += check("move_pkg_to_display", movePackageToDisplayTest());
         failed += check("send_key", sendKeyTest());
+        failed += check("focus_display", focusDisplayTest());
+        failed += check("focus_display_bad_args_and_missing", focusDisplayBadArgsAndMissingTest());
         failed += check("register_vd_agent", registerVdAgentTest());
         if (failed != 0) {
             System.exit(1);
@@ -122,6 +126,22 @@ public final class SessionTest {
         String response = new Session(am).handle("DISMISS 406", 0, 10098);
         return "OK\n".equals(response)
                 && am.calls.get(1).equals(Arrays.asList("am", "stack", "remove", "4"));
+    }
+
+    private static boolean forceStop() {
+        Fake am = new Fake();
+        am.outputs.add("");
+        String response = new Session(am).handle("FORCE_STOP com.example.app", 10098, 10098);
+        return "OK\n".equals(response)
+                && am.calls.equals(java.util.Collections.singletonList(
+                        Arrays.asList("am", "force-stop", "com.example.app")));
+    }
+
+    private static boolean forceStopLauncherRejected() {
+        Fake am = new Fake();
+        String response = new Session(am).handle(
+                "FORCE_STOP " + Protocol.LAUNCHER_PACKAGE, 10098, 10098);
+        return "ERR launcher\n".equals(response) && am.calls.isEmpty();
     }
 
     private static boolean launcherProtected() {
@@ -377,6 +397,42 @@ public final class SessionTest {
         });
         String response = s.handle("SEND_KEY 7 4", 10098, 10098);
         return "OK\n".equals(response) && received[0] == 7 && received[1] == 4;
+    }
+
+    private static boolean focusDisplayTest() {
+        Fake am = new Fake();
+        String stacks = taskOnDisplay(406, 10, 1, "ru.yandex.yandexnavi")
+                + "Stack id=11 bounds=[0,0][800,948] displayId=7 userId=0\n"
+                + " configuration={mWindowingMode=fullscreen mActivityType=standard}\n"
+                + "  taskId=408: com.example.hidden/com.example.hidden.MainActivity bounds=[0,0][800,948] userId=0 visible=false\n"
+                + taskOnDisplay(409, 12, 7, "com.vk.vkvideo")
+                + homeOnly();
+        am.outputs.add(stacks);
+        final int[] focused = new int[2];
+        Session s = new Session(am, new Session.FocusDelegate() {
+            @Override
+            public boolean focus(int taskId, int stackId) {
+                focused[0] = taskId;
+                focused[1] = stackId;
+                return true;
+            }
+        });
+        String response = s.handle("FOCUS_DISPLAY 7", 10098, 10098);
+        return "OK\n".equals(response) && focused[0] == 409 && focused[1] == 12;
+    }
+
+    private static boolean focusDisplayBadArgsAndMissingTest() {
+        Fake am = new Fake();
+        am.outputs.add(taskOnDisplay(406, 10, 1, "ru.yandex.yandexnavi") + homeOnly());
+        Session s = new Session(am, new Session.FocusDelegate() {
+            @Override
+            public boolean focus(int taskId, int stackId) {
+                return true;
+            }
+        });
+        String badResp = s.handle("FOCUS_DISPLAY 0", 10098, 10098);
+        String missingResp = s.handle("FOCUS_DISPLAY 9", 10098, 10098);
+        return "ERR bad_args\n".equals(badResp) && "ERR not_found\n".equals(missingResp);
     }
 
     private static boolean registerVdAgentTest() {

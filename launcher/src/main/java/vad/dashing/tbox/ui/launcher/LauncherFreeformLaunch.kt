@@ -1017,8 +1017,8 @@ internal fun startDclwmStorageWatcher(context: Context) {
                 break
             }
 
-            if (DclwmStarter.isRunning()) {
-                Log.i("LauncherAppLaunch", "dclwm daemon is already running, storage watcher finished")
+            if (DclwmStarter.isCurrentVersionRunning()) {
+                Log.i("LauncherAppLaunch", "dclwm v${vad.dashing.dclwm.Protocol.VERSION} is already running, storage watcher finished")
                 break
             }
 
@@ -1028,7 +1028,7 @@ internal fun startDclwmStorageWatcher(context: Context) {
                 Log.i("LauncherAppLaunch", "dclwm watcher: external storage is ready (attempt $attempt/$MAX_DCLWM_ATTEMPTS), starting dclwm...")
                 val started = runCatching {
                     DclwmStarter.ensure(appCtx)
-                    DclwmStarter.isRunning()
+                    DclwmStarter.isCurrentVersionRunning()
                 }.onFailure { err ->
                     Log.w("LauncherAppLaunch", "dclwm watcher Starter.ensure failed (attempt $attempt/$MAX_DCLWM_ATTEMPTS): ${err.message}")
                     vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: Starter.ensure failed: ${err.message}")

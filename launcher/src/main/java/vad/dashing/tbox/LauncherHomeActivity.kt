@@ -322,6 +322,7 @@ class LauncherHomeActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         LauncherHomeActivityHolder.isWindowFocused = hasFocus
         if (hasFocus && firstDrawComplete) {
+            LauncherVirtualDisplayManager.onHostWindowFocusGained()
             if (vad.dashing.tbox.ui.launcher.shouldClearFullscreenOnWindowFocus(
                     hasFocus = true,
                     isTrackedFullscreen = vad.dashing.tbox.ui.launcher.LauncherActiveAppTracker.isFullscreen(),

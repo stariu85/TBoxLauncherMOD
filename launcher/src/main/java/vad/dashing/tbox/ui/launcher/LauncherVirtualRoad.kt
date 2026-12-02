@@ -671,13 +671,15 @@ private data class LeadObjectSprites(
     val car: ImageBitmap,
     val truck: ImageBitmap,
     val motorcycle: ImageBitmap,
+    val bicycle: ImageBitmap,
     val pedestrian: ImageBitmap,
     val unknown: ImageBitmap,
 ) {
     fun forType(type: LauncherAdasFrontObjectType): ImageBitmap? = when (type) {
         LauncherAdasFrontObjectType.Car -> car
-        LauncherAdasFrontObjectType.Truck -> truck
+        LauncherAdasFrontObjectType.Truck, LauncherAdasFrontObjectType.Bus -> truck
         LauncherAdasFrontObjectType.Motorcycle -> motorcycle
+        LauncherAdasFrontObjectType.Bicycle -> bicycle
         LauncherAdasFrontObjectType.Pedestrian -> pedestrian
         LauncherAdasFrontObjectType.Unknown -> unknown
         else -> null
@@ -765,6 +767,9 @@ private fun rememberLeadObjectSprites(): LeadObjectSprites {
         ),
         motorcycle = rememberRoadSprite(
             if (dark) R.drawable.ic_adas_lead_moto_dark else R.drawable.ic_adas_lead_moto,
+        ),
+        bicycle = rememberRoadSprite(
+            if (dark) R.drawable.ic_adas_lead_bicycle_dark else R.drawable.ic_adas_lead_bicycle,
         ),
         pedestrian = rememberRoadSprite(
             if (dark) R.drawable.ic_adas_lead_pedestrian_dark else R.drawable.ic_adas_lead_pedestrian,

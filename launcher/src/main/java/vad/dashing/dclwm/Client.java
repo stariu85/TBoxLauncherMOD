@@ -17,6 +17,7 @@ public final class Client {
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final int LINE_LIMIT = 400;
     private static final int SOCKET_TIMEOUT_MS = 3000;
+    private static final int LONG_SOCKET_TIMEOUT_MS = 12000;
 
     public void ping() throws Exception {
         String response = command("PING");
@@ -61,7 +62,9 @@ public final class Client {
     }
 
     public void restoreFreeform(int taskId, int left, int top, int right, int bottom) throws Exception {
-        String response = command("RESTORE_FREEFORM " + taskId + " " + left + " " + top + " " + right + " " + bottom);
+        String response = command(
+                "RESTORE_FREEFORM " + taskId + " " + left + " " + top + " " + right + " " + bottom,
+                LONG_SOCKET_TIMEOUT_MS);
         if ("ERR unknown".equals(response.trim())) {
             setWindowingMode(taskId, 5);
             resize(taskId, left, top, right, bottom);
@@ -75,7 +78,11 @@ public final class Client {
     }
 
     public void dismiss(int taskId) throws Exception {
-        ok(command("DISMISS " + taskId));
+        ok(command("DISMISS " + taskId, LONG_SOCKET_TIMEOUT_MS));
+    }
+
+    public void forceStop(String packageName) throws Exception {
+        ok(command("FORCE_STOP " + packageName, LONG_SOCKET_TIMEOUT_MS));
     }
 
     public void moveTaskToBack(int taskId) throws Exception {
@@ -128,7 +135,7 @@ public final class Client {
         String cmd = (component != null && !component.isEmpty())
                 ? ("LAUNCH_ON_DISPLAY " + displayId + " " + packageName + " " + component)
                 : ("LAUNCH_ON_DISPLAY " + displayId + " " + packageName);
-        ok(command(cmd));
+        ok(command(cmd, LONG_SOCKET_TIMEOUT_MS));
     }
 
     public String launchSplitOnDisplays(
@@ -142,7 +149,8 @@ public final class Client {
         String right = rightComponent == null || rightComponent.isEmpty() ? "-" : rightComponent;
         String response = command("LAUNCH_SPLIT_ON_DISPLAYS "
                 + leftDisplayId + " " + leftPackage + " " + left + " "
-                + rightDisplayId + " " + rightPackage + " " + right);
+                + rightDisplayId + " " + rightPackage + " " + right,
+                LONG_SOCKET_TIMEOUT_MS);
         if (!response.startsWith("OK")) {
             throw new IllegalStateException(response.trim());
         }
@@ -150,15 +158,19 @@ public final class Client {
     }
 
     public void movePackageToDisplay(String packageName, int displayId) throws Exception {
-        ok(command("MOVE_PKG_TO_DISPLAY " + packageName + " " + displayId));
+        ok(command("MOVE_PKG_TO_DISPLAY " + packageName + " " + displayId, LONG_SOCKET_TIMEOUT_MS));
     }
 
     public void sendKey(int displayId, int keyCode) throws Exception {
         ok(command("SEND_KEY " + displayId + " " + keyCode));
     }
 
+    public void focusDisplay(int displayId) throws Exception {
+        ok(command("FOCUS_DISPLAY " + displayId));
+    }
+
     public void registerVdAgent() throws Exception {
-        ok(command(Protocol.REGISTER_VD_AGENT_CMD));
+        ok(command(Protocol.REGISTER_VD_AGENT_CMD, LONG_SOCKET_TIMEOUT_MS));
     }
 
     @android.annotation.SuppressLint({"DiscouragedPrivateApi", "BlockedPrivateApi"})
@@ -170,7 +182,7 @@ public final class Client {
             setUid.invoke(null, Integer.parseInt(drop));
         }
         if (args.length == 0) {
-            System.out.println("PING | LIST | MINIMIZE <task> | DISMISS <task> | RESIZE <task> <l> <t> <r> <b>");
+            System.out.println("PING | LIST | MINIMIZE <task> | DISMISS <task> | FORCE_STOP <pkg> | RESIZE <task> <l> <t> <r> <b>");
             return;
         }
         Client client = new Client();
@@ -190,6 +202,9 @@ public final class Client {
             System.out.println("OK");
         } else if ("DISMISS".equals(op) && args.length == 2) {
             client.dismiss(Integer.parseInt(args[1]));
+            System.out.println("OK");
+        } else if ("FORCE_STOP".equals(op) && args.length == 2) {
+            client.forceStop(args[1]);
             System.out.println("OK");
         } else if ("RESIZE".equals(op) && args.length == 6) {
             client.resize(
@@ -235,13 +250,16 @@ public final class Client {
     }
 
     private static String command(String line) throws Exception {
+        return command(line, SOCKET_TIMEOUT_MS);
+    }
+
+    private static String command(String line, int timeoutMs) throws Exception {
         LocalSocket socket = new LocalSocket();
         try {
             socket.connect(new LocalSocketAddress(Protocol.SOCKET, LocalSocketAddress.Namespace.ABSTRACT));
-            socket.setSoTimeout(SOCKET_TIMEOUT_MS);
+            socket.setSoTimeout(timeoutMs);
             OutputStream out = socket.getOutputStream();
             out.write((line + "\n").getBytes(UTF8));
-            out.flush();
             return readMessage(new BufferedInputStream(socket.getInputStream()), line.startsWith("LIST"));
         } finally {
             try {

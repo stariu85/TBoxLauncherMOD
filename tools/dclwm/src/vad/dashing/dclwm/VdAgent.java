@@ -244,7 +244,6 @@ public final class VdAgent {
     private static void writeResponse(LocalSocket client, String resp) throws Exception {
         OutputStream out = client.getOutputStream();
         out.write(resp.getBytes(UTF8));
-        out.flush();
         try {
             client.shutdownOutput();
         } catch (Exception ignored) {
@@ -898,6 +897,17 @@ public final class VdAgent {
                     int keyCode = data.readInt();
                     boolean ok = inputBridge.sendKey(displayId, keyCode);
                     System.err.println("vdagent key display=" + displayId + " code=" + keyCode + " ok=" + ok);
+                    if ((flags & IBinder.FLAG_ONEWAY) == 0 && reply != null) {
+                        reply.writeNoException();
+                        reply.writeInt(ok ? 1 : 0);
+                    }
+                    return true;
+                }
+                case Protocol.VD_TX_FOCUS_DISPLAY: {
+                    data.enforceInterface(Protocol.VD_BINDER_DESCRIPTOR);
+                    int displayId = data.readInt();
+                    boolean ok = Session.focusDisplay(displayId);
+                    System.err.println("vdagent focusDisplay display=" + displayId + " ok=" + ok);
                     if ((flags & IBinder.FLAG_ONEWAY) == 0 && reply != null) {
                         reply.writeNoException();
                         reply.writeInt(ok ? 1 : 0);

@@ -13,6 +13,12 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Root-side window helper. mb_daemon starts it once; the launcher then sends
@@ -24,12 +30,13 @@ public final class Helper {
     private static final int SOCKET_TIMEOUT_MS = 2000;
     private static final long UID_REFRESH_INTERVAL_MS = 5000L;
     private static final long VD_AGENT_START_TIMEOUT_MS = 4000L;
+    private static final Object UID_LOCK = new Object();
 
     public static void main(String[] args) {
-        ProcessAm am = new ProcessAm();
-        InputBridge inputBridge = new InputBridge();
-        VdAgentSupervisor vdSupervisor = new VdAgentSupervisor(am);
-        Session session = new Session(am, inputBridge, vdSupervisor);
+        final ProcessAm am = new ProcessAm();
+        final InputBridge inputBridge = new InputBridge();
+        final VdAgentSupervisor vdSupervisor = new VdAgentSupervisor(am);
+        final Session session = new Session(am, inputBridge, vdSupervisor);
         LocalServerSocket server;
         try {
             server = new LocalServerSocket(Protocol.SOCKET);
@@ -38,26 +45,58 @@ public final class Helper {
             System.exit(1);
             return;
         }
+        final ExecutorService workers = new ThreadPoolExecutor(
+                2,
+                16,
+                60L,
+                TimeUnit.SECONDS,
+                new SynchronousQueue<Runnable>(),
+                new ThreadFactory() {
+                    private final AtomicInteger seq = new AtomicInteger(1);
+
+                    @Override
+                    public Thread newThread(Runnable r) {
+                        Thread t = new Thread(r, "dclwm-worker-" + seq.getAndIncrement());
+                        t.setDaemon(true);
+                        return t;
+                    }
+                },
+                new ThreadPoolExecutor.CallerRunsPolicy());
         writePid();
         System.err.println("listening uid=" + android.os.Process.myUid());
         while (true) {
-            LocalSocket client = null;
-            boolean handedOff = false;
+            final LocalSocket client;
             try {
                 client = server.accept();
-                client.setSoTimeout(SOCKET_TIMEOUT_MS);
-                handedOff = serve(client, session, am, inputBridge);
             } catch (Exception error) {
-                System.err.println("client " + error.getMessage());
-            } finally {
-                if (client != null && !handedOff) {
+                System.err.println("accept " + error.getMessage());
+                try {
+                    Thread.sleep(50L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                continue;
+            }
+            workers.execute(new Runnable() {
+                @Override
+                public void run() {
+                    boolean handedOff = false;
                     try {
-                        client.close();
-                    } catch (Exception ignored) {
-                        // The client already went away.
+                        client.setSoTimeout(SOCKET_TIMEOUT_MS);
+                        handedOff = serve(client, session, am, inputBridge);
+                    } catch (Exception error) {
+                        System.err.println("client " + error.getMessage());
+                    } finally {
+                        if (!handedOff) {
+                            try {
+                                client.close();
+                            } catch (Exception ignored) {
+                                // The client already went away.
+                            }
+                        }
                     }
                 }
-            }
+            });
         }
     }
 
@@ -68,7 +107,6 @@ public final class Helper {
             System.err.println("rejected peer=" + peer + " launcherUid=" + launcherUid);
             OutputStream out = client.getOutputStream();
             out.write("ERR forbidden\n".getBytes(UTF8));
-            out.flush();
             try {
                 client.shutdownOutput();
             } catch (Exception ignored) {
@@ -81,7 +119,6 @@ public final class Helper {
             System.err.println("peer=" + peer + " opened INPUT_STREAM");
             OutputStream out = client.getOutputStream();
             out.write("OK\n".getBytes(UTF8));
-            out.flush();
             client.setSoTimeout(0);
             final LocalSocket streamClient = client;
             Thread inputThread = new Thread(new Runnable() {
@@ -98,7 +135,6 @@ public final class Helper {
         byte[] response = session.handle(line, peer, launcherUid).getBytes(UTF8);
         OutputStream out = client.getOutputStream();
         out.write(response);
-        out.flush();
         try {
             client.shutdownOutput();
         } catch (Exception ignored) {
@@ -131,22 +167,28 @@ public final class Helper {
         if (current >= 0 && peerUid == current) {
             return current;
         }
-        long now = System.currentTimeMillis();
-        if (current >= 0 && (now - lastUidRefreshMs) < UID_REFRESH_INTERVAL_MS) {
-            return current;
-        }
-        lastUidRefreshMs = now;
-        try {
-            String text = am.run("pm", "list", "packages", "-U", Protocol.LAUNCHER_PACKAGE);
-            int uid = LauncherUid.parsePmOutput(text, Protocol.LAUNCHER_PACKAGE);
-            if (uid >= 0) {
-                cachedLauncherUid = uid;
-                return uid;
+        synchronized (UID_LOCK) {
+            current = cachedLauncherUid;
+            if (current >= 0 && peerUid == current) {
+                return current;
             }
-            return cachedLauncherUid;
-        } catch (AmFailure failure) {
-            System.err.println("uid " + failure.getMessage());
-            return cachedLauncherUid;
+            long now = System.currentTimeMillis();
+            if (current >= 0 && (now - lastUidRefreshMs) < UID_REFRESH_INTERVAL_MS) {
+                return current;
+            }
+            lastUidRefreshMs = now;
+            try {
+                String text = am.run("pm", "list", "packages", "-U", Protocol.LAUNCHER_PACKAGE);
+                int uid = LauncherUid.parsePmOutput(text, Protocol.LAUNCHER_PACKAGE);
+                if (uid >= 0) {
+                    cachedLauncherUid = uid;
+                    return uid;
+                }
+                return cachedLauncherUid;
+            } catch (AmFailure failure) {
+                System.err.println("uid " + failure.getMessage());
+                return cachedLauncherUid;
+            }
         }
     }
 
@@ -332,7 +374,6 @@ public final class Helper {
                 s.setSoTimeout(SOCKET_TIMEOUT_MS);
                 OutputStream out = s.getOutputStream();
                 out.write((cmd + "\n").getBytes(UTF8));
-                out.flush();
                 return readLine(new BufferedInputStream(s.getInputStream()));
             } finally {
                 try {

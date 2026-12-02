@@ -5,6 +5,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -20,36 +21,48 @@ public final class Session {
     private static final Map<String, Object> METHOD_CACHE = new HashMap<String, Object>();
     private static volatile Constructor<?> cachedRectCtor;
 
+    interface FocusDelegate {
+        boolean focus(int taskId, int stackId);
+    }
+
     private final Am am;
     private final DisplayInputDelegate inputDelegate;
     private final VdAgentDelegate vdAgentDelegate;
     private final TaskRemoveDelegate taskRemoveDelegate;
+    private final FocusDelegate focusDelegate;
+    private final Object amMutationLock = new Object();
 
     public Session(Am am) {
-        this(am, null, null, null);
+        this(am, null, null, null, null);
     }
 
     public Session(Am am, DisplayInputDelegate inputDelegate) {
-        this(am, inputDelegate, null, null);
+        this(am, inputDelegate, null, null, null);
     }
 
     public Session(Am am, DisplayInputDelegate inputDelegate, VdAgentDelegate vdAgentDelegate) {
-        this(am, inputDelegate, vdAgentDelegate, null);
+        this(am, inputDelegate, vdAgentDelegate, null, null);
     }
 
     Session(Am am, TaskRemoveDelegate taskRemoveDelegate) {
-        this(am, null, null, taskRemoveDelegate);
+        this(am, null, null, taskRemoveDelegate, null);
+    }
+
+    Session(Am am, FocusDelegate focusDelegate) {
+        this(am, null, null, null, focusDelegate);
     }
 
     private Session(
             Am am,
             DisplayInputDelegate inputDelegate,
             VdAgentDelegate vdAgentDelegate,
-            TaskRemoveDelegate taskRemoveDelegate) {
+            TaskRemoveDelegate taskRemoveDelegate,
+            FocusDelegate focusDelegate) {
         this.am = am;
         this.inputDelegate = inputDelegate;
         this.vdAgentDelegate = vdAgentDelegate;
         this.taskRemoveDelegate = taskRemoveDelegate;
+        this.focusDelegate = focusDelegate;
     }
 
     public String handle(String line, int peerUid, int launcherUid) {
@@ -76,71 +89,99 @@ public final class Session {
                 return list();
             }
             if ("RESIZE".equals(op) && parts.length == 6) {
-                return resize(
-                        parseId(parts[1]),
-                        parseCoord(parts[2]),
-                        parseCoord(parts[3]),
-                        parseCoord(parts[4]),
-                        parseCoord(parts[5]));
+                synchronized (amMutationLock) {
+                    return resize(
+                            parseId(parts[1]),
+                            parseCoord(parts[2]),
+                            parseCoord(parts[3]),
+                            parseCoord(parts[4]),
+                            parseCoord(parts[5]));
+                }
             }
             if ("RESTORE_FREEFORM".equals(op) && parts.length == 6) {
-                return restoreFreeform(
-                        parseId(parts[1]),
-                        parseCoord(parts[2]),
-                        parseCoord(parts[3]),
-                        parseCoord(parts[4]),
-                        parseCoord(parts[5]));
+                synchronized (amMutationLock) {
+                    return restoreFreeform(
+                            parseId(parts[1]),
+                            parseCoord(parts[2]),
+                            parseCoord(parts[3]),
+                            parseCoord(parts[4]),
+                            parseCoord(parts[5]));
+                }
             }
             if ("MINIMIZE".equals(op) && parts.length == 2) {
-                return minimize(parseId(parts[1]));
+                synchronized (amMutationLock) {
+                    return minimize(parseId(parts[1]));
+                }
             }
             if ("DISMISS".equals(op) && parts.length == 2) {
-                return dismiss(parseId(parts[1]));
+                synchronized (amMutationLock) {
+                    return dismiss(parseId(parts[1]));
+                }
+            }
+            if ("FORCE_STOP".equals(op) && parts.length == 2) {
+                synchronized (amMutationLock) {
+                    return forceStop(parts[1]);
+                }
             }
             if ("MOVE_TASK_TO_BACK".equals(op) && (parts.length == 1 || parts.length == 2)) {
-                if (parts.length == 2) {
-                    return moveTaskToBack(parseId(parts[1]));
-                } else {
-                    return moveForeignTasksToBack();
+                synchronized (amMutationLock) {
+                    if (parts.length == 2) {
+                        return moveTaskToBack(parseId(parts[1]));
+                    } else {
+                        return moveForeignTasksToBack();
+                    }
                 }
             }
             if ("SET_WINDOWING_MODE".equals(op) && (parts.length == 1 || parts.length == 2 || parts.length == 3)) {
-                int mode = 1; // 1 = WINDOWING_MODE_FULLSCREEN
-                if (parts.length == 3) {
-                    return setTaskWindowingMode(parseId(parts[1]), parseWindowingMode(parts[2]));
-                } else if (parts.length == 2) {
-                    return setTaskWindowingMode(parseId(parts[1]), mode);
-                } else {
-                    return setForeignTasksWindowingMode(mode);
+                synchronized (amMutationLock) {
+                    int mode = 1; // 1 = WINDOWING_MODE_FULLSCREEN
+                    if (parts.length == 3) {
+                        return setTaskWindowingMode(parseId(parts[1]), parseWindowingMode(parts[2]));
+                    } else if (parts.length == 2) {
+                        return setTaskWindowingMode(parseId(parts[1]), mode);
+                    } else {
+                        return setForeignTasksWindowingMode(mode);
+                    }
                 }
             }
             if ("SET_WINDOWING_MODE_BATCH".equals(op) && parts.length >= 3 && parts.length <= 66) {
-                int mode = parseWindowingMode(parts[1]);
-                int[] taskIds = new int[parts.length - 2];
-                for (int i = 0; i < taskIds.length; i++) {
-                    taskIds[i] = parseId(parts[i + 2]);
+                synchronized (amMutationLock) {
+                    int mode = parseWindowingMode(parts[1]);
+                    int[] taskIds = new int[parts.length - 2];
+                    for (int i = 0; i < taskIds.length; i++) {
+                        taskIds[i] = parseId(parts[i + 2]);
+                    }
+                    return setTasksWindowingModeBatch(mode, taskIds);
                 }
-                return setTasksWindowingModeBatch(mode, taskIds);
             }
             if ("DONT_OVERRIDE_DISPLAY".equals(op) && parts.length == 2) {
                 return dontOverrideDisplay(parseDisplayId(parts[1]));
             }
             if ("LAUNCH_ON_DISPLAY".equals(op) && (parts.length == 3 || parts.length == 4)) {
-                int displayId = parseDisplayId(parts[1]);
-                String pkg = parts[2];
-                String component = parts.length == 4 ? parts[3] : null;
-                return launchOnDisplay(displayId, pkg, component);
+                synchronized (amMutationLock) {
+                    int displayId = parseDisplayId(parts[1]);
+                    String pkg = parts[2];
+                    String component = parts.length == 4 ? parts[3] : null;
+                    return launchOnDisplay(displayId, pkg, component);
+                }
             }
             if ("LAUNCH_SPLIT_ON_DISPLAYS".equals(op) && parts.length == 7) {
-                return launchSplitOnDisplays(
-                        parseDisplayId(parts[1]), parts[2], nullableComponent(parts[3]),
-                        parseDisplayId(parts[4]), parts[5], nullableComponent(parts[6]));
+                synchronized (amMutationLock) {
+                    return launchSplitOnDisplays(
+                            parseDisplayId(parts[1]), parts[2], nullableComponent(parts[3]),
+                            parseDisplayId(parts[4]), parts[5], nullableComponent(parts[6]));
+                }
             }
             if ("MOVE_PKG_TO_DISPLAY".equals(op) && parts.length == 3) {
-                return movePackageToDisplay(parts[1], parseDisplayId(parts[2]));
+                synchronized (amMutationLock) {
+                    return movePackageToDisplay(parts[1], parseDisplayId(parts[2]));
+                }
             }
             if ("SEND_KEY".equals(op) && parts.length == 3) {
                 return sendKey(parseDisplayId(parts[1]), parseId(parts[2]));
+            }
+            if ("FOCUS_DISPLAY".equals(op) && parts.length == 2) {
+                return focusDisplayCommand(parseDisplayId(parts[1]));
             }
             if (Protocol.REGISTER_VD_AGENT_CMD.equals(op) && parts.length == 1) {
                 return registerVdAgent();
@@ -320,6 +361,78 @@ public final class Session {
             }
         }
         return "ERR am still_there\n";
+    }
+
+    private String forceStop(String packageName) throws AmFailure {
+        if (!isSafeToken(packageName)) {
+            return "ERR bad_args\n";
+        }
+        if (Protocol.LAUNCHER_PACKAGE.equals(packageName)) {
+            return "ERR launcher\n";
+        }
+        if (invokeForceStopPackage("android.app.ActivityManager", packageName)) {
+            return "OK\n";
+        }
+        am.run("am", "force-stop", packageName);
+        return "OK\n";
+    }
+
+    private static boolean invokeForceStopPackage(String serviceClass, String packageName) {
+        try {
+            Object svc = getService(serviceClass);
+            if (svc == null) {
+                return false;
+            }
+            Method m = findForceStopPackageMethod(svc.getClass());
+            if (m == null) {
+                return false;
+            }
+            Class<?>[] params = m.getParameterTypes();
+            if (params.length == 2) {
+                try {
+                    // UserHandle.USER_ALL = -1 (matches `am force-stop <pkg>` default)
+                    m.invoke(svc, packageName, -1);
+                    return true;
+                } catch (Throwable ignored) {
+                    m.invoke(svc, packageName, 0);
+                    return true;
+                }
+            }
+            if (params.length == 1) {
+                m.invoke(svc, packageName);
+                return true;
+            }
+        } catch (Throwable err) {
+            System.err.println("forceStopPackage failed pkg=" + packageName + ": " + err);
+        }
+        return false;
+    }
+
+    private static Method findForceStopPackageMethod(Class<?> svcClass) {
+        String key = svcClass.getName() + "#forceStopPackage";
+        synchronized (METHOD_CACHE) {
+            if (METHOD_CACHE.containsKey(key)) {
+                Object cached = METHOD_CACHE.get(key);
+                return cached == MISSING_METHOD ? null : (Method) cached;
+            }
+            Method found = null;
+            for (Method m : svcClass.getMethods()) {
+                if (!"forceStopPackage".equals(m.getName())) {
+                    continue;
+                }
+                Class<?>[] p = m.getParameterTypes();
+                if ((p.length == 2 && p[0] == String.class && p[1] == int.class)
+                        || (p.length == 1 && p[0] == String.class)) {
+                    m.setAccessible(true);
+                    found = m;
+                    if (p.length == 2) {
+                        break;
+                    }
+                }
+            }
+            METHOD_CACHE.put(key, found != null ? found : MISSING_METHOD);
+            return found;
+        }
     }
 
     private static void sleepQuietly(long ms) {
@@ -1160,8 +1273,12 @@ public final class Session {
     }
 
     private static List<?> fetchAllStackInfos(String serviceClass) {
+        return fetchAllStackInfos(serviceClass, null);
+    }
+
+    private static List<?> fetchAllStackInfos(String serviceClass, String[] errorOut) {
         try {
-            Object svc = getService(serviceClass);
+            Object svc = getService(serviceClass, errorOut);
             if (svc == null) {
                 return null;
             }
@@ -1171,7 +1288,13 @@ public final class Session {
             if (result instanceof List) {
                 return (List<?>) result;
             }
-        } catch (Throwable ignored) {
+            if (errorOut != null) {
+                errorOut[0] = "unexpected_result=" + (result == null ? "null" : result.getClass().getName());
+            }
+        } catch (Throwable err) {
+            if (errorOut != null) {
+                errorOut[0] = String.valueOf(unwrapErr(err));
+            }
         }
         return null;
     }
@@ -1215,12 +1338,30 @@ public final class Session {
     }
 
     private static Object getService(String serviceClass) {
+        return getService(serviceClass, null);
+    }
+
+    private static Object getService(String serviceClass, String[] errorOut) {
         try {
             Class<?> cls = Class.forName(serviceClass);
-            return cls.getMethod("getService").invoke(null);
-        } catch (Throwable ignored) {
+            Object svc = cls.getMethod("getService").invoke(null);
+            if (svc == null && errorOut != null) {
+                errorOut[0] = "getService_returned_null";
+            }
+            return svc;
+        } catch (Throwable err) {
+            if (errorOut != null) {
+                errorOut[0] = String.valueOf(unwrapErr(err));
+            }
             return null;
         }
+    }
+
+    private static Throwable unwrapErr(Throwable err) {
+        if (err instanceof java.lang.reflect.InvocationTargetException && err.getCause() != null) {
+            return err.getCause();
+        }
+        return err;
     }
 
     private static Object newRect(int left, int top, int right, int bottom) throws Exception {
@@ -1231,6 +1372,304 @@ public final class Session {
             cachedRectCtor = ctor;
         }
         return ctor.newInstance(left, top, right, bottom);
+    }
+
+    private String focusDisplayCommand(int displayId) throws AmFailure {
+        if (displayId <= 0) {
+            return "ERR bad_args\n";
+        }
+        if (focusDelegate != null) {
+            WindowTask target = findTopTaskForDisplay(read(), displayId);
+            if (target == null) {
+                return "ERR not_found\n";
+            }
+            return focusDelegate.focus(target.id, target.stackId) ? "OK\n" : "ERR failed\n";
+        }
+        int[] taskAndStack = findTopTaskAndStackForDisplay(displayId, true);
+        if (taskAndStack == null) {
+            WindowTask target = findTopTaskForDisplay(read(), displayId);
+            if (target == null) {
+                System.err.println("focusDisplayCommand not_found display=" + displayId);
+                return "ERR not_found\n";
+            }
+            boolean ok = focusTaskOrStack(target.id, target.stackId, true);
+            if (!ok) {
+                System.err.println("focusDisplayCommand fallback failed display=" + displayId
+                        + " taskId=" + target.id + " stackId=" + target.stackId);
+            }
+            return ok ? "OK\n" : "ERR failed\n";
+        }
+        boolean ok = focusTaskOrStack(taskAndStack[0], taskAndStack[1], true);
+        if (!ok) {
+            System.err.println("focusDisplayCommand failed display=" + displayId
+                    + " taskId=" + taskAndStack[0] + " stackId=" + taskAndStack[1]);
+        }
+        return ok ? "OK\n" : "ERR failed\n";
+    }
+
+    static boolean focusDisplay(int displayId) {
+        if (displayId <= 0) {
+            System.err.println("focusDisplay invalid displayId=" + displayId);
+            return false;
+        }
+        int[] taskAndStack = findTopTaskAndStackForDisplay(displayId, true);
+        if (taskAndStack == null) {
+            return false;
+        }
+        boolean ok = focusTaskOrStack(taskAndStack[0], taskAndStack[1], true);
+        if (!ok) {
+            System.err.println("focusDisplay failed display=" + displayId
+                    + " taskId=" + taskAndStack[0] + " stackId=" + taskAndStack[1]);
+        }
+        return ok;
+    }
+
+    static WindowTask findTopTaskForDisplay(List<WindowTask> tasks, int targetDisplayId) {
+        WindowTask best = null;
+        for (int i = 0; i < tasks.size(); i++) {
+            WindowTask task = tasks.get(i);
+            if (task.displayId != targetDisplayId || Protocol.LAUNCHER_PACKAGE.equals(task.packageName)) {
+                continue;
+            }
+            if (best == null) {
+                best = task;
+                continue;
+            }
+            if (task.visible != best.visible) {
+                if (task.visible) {
+                    best = task;
+                }
+            } else if (task.stackId == best.stackId) {
+                // Within the same stack, taskIds are bottom-to-top in readViaBinder().
+                best = task;
+            }
+        }
+        return best;
+    }
+
+    private static int[] findTopTaskAndStackForDisplay(int targetDisplayId, boolean logFailures) {
+        if (targetDisplayId <= 0) {
+            return null;
+        }
+        String[] atmErr = new String[1];
+        List<?> infos = fetchAllStackInfos("android.app.ActivityTaskManager", atmErr);
+        String[] amErr = new String[1];
+        if (infos == null) {
+            infos = fetchAllStackInfos("android.app.ActivityManager", amErr);
+        }
+        if (infos == null) {
+            if (logFailures) {
+                System.err.println("focusDisplay findTopTask infos=null display=" + targetDisplayId
+                        + " atm=" + atmErr[0] + " am=" + amErr[0]);
+            }
+            return null;
+        }
+        if (infos.isEmpty()) {
+            if (logFailures) {
+                System.err.println("focusDisplay findTopTask infos=empty display=" + targetDisplayId);
+            }
+            return null;
+        }
+        int bestTaskId = -1;
+        int bestStackId = -1;
+        boolean bestVisible = false;
+        int bestPosition = Integer.MIN_VALUE;
+        int bestIndex = Integer.MAX_VALUE;
+        StringBuilder stackSummary = logFailures ? new StringBuilder() : null;
+
+        for (int i = 0; i < infos.size(); i++) {
+            Object info = infos.get(i);
+            if (info == null) {
+                continue;
+            }
+            try {
+                Class<?> infoClass = info.getClass();
+                int displayId = infoClass.getField("displayId").getInt(info);
+                int stackId = infoClass.getField("stackId").getInt(info);
+                int[] taskIds = (int[]) infoClass.getField("taskIds").get(info);
+                boolean visible = false;
+                try {
+                    visible = infoClass.getField("visible").getBoolean(info);
+                } catch (Throwable ignored) {
+                }
+                if (stackSummary != null) {
+                    if (stackSummary.length() > 0) {
+                        stackSummary.append(", ");
+                    }
+                    stackSummary.append("d=").append(displayId)
+                            .append(" s=").append(stackId)
+                            .append(" n=").append(taskIds == null ? -1 : taskIds.length)
+                            .append(visible ? "V" : "H");
+                }
+                if (displayId != targetDisplayId) {
+                    continue;
+                }
+                if (taskIds == null || taskIds.length == 0) {
+                    continue;
+                }
+                int position = Integer.MIN_VALUE;
+                try {
+                    position = infoClass.getField("position").getInt(info);
+                } catch (Throwable ignored) {
+                }
+                String[] taskNames = null;
+                try {
+                    taskNames = (String[]) infoClass.getField("taskNames").get(info);
+                } catch (Throwable ignored) {
+                }
+                int candidateTaskId = -1;
+                for (int j = taskIds.length - 1; j >= 0; j--) {
+                    String rawName = (taskNames != null && j < taskNames.length) ? taskNames[j] : null;
+                    if (rawName != null && (Protocol.LAUNCHER_PACKAGE.equals(rawName)
+                            || rawName.startsWith(Protocol.LAUNCHER_PACKAGE + "/"))) {
+                        continue;
+                    }
+                    candidateTaskId = taskIds[j];
+                    break;
+                }
+                if (candidateTaskId < 0) {
+                    continue;
+                }
+                boolean better;
+                if (bestTaskId < 0) {
+                    better = true;
+                } else if (visible != bestVisible) {
+                    better = visible;
+                } else if (position != bestPosition) {
+                    better = position > bestPosition;
+                } else {
+                    better = i < bestIndex;
+                }
+                if (better) {
+                    bestTaskId = candidateTaskId;
+                    bestStackId = stackId;
+                    bestVisible = visible;
+                    bestPosition = position;
+                    bestIndex = i;
+                }
+            } catch (Throwable err) {
+                if (logFailures) {
+                    System.err.println("focusDisplay StackInfo read failed index=" + i
+                            + " display=" + targetDisplayId + ": " + unwrapErr(err));
+                }
+            }
+        }
+        if (bestTaskId < 0) {
+            if (logFailures) {
+                System.err.println("focusDisplay no task on display=" + targetDisplayId
+                        + " stacks=[" + stackSummary + "]");
+            }
+            return null;
+        }
+        return new int[]{bestTaskId, bestStackId};
+    }
+
+    private static boolean focusTaskOrStack(int taskId, int stackId, boolean logFailures) {
+        StringBuilder attempts = logFailures ? new StringBuilder() : null;
+        if (taskId >= 0 && (invokeIntFocusMethod("android.app.ActivityTaskManager", "setFocusedTask", taskId, attempts)
+                || invokeIntFocusMethod("android.app.ActivityManager", "setFocusedTask", taskId, attempts))) {
+            return true;
+        }
+        if (stackId >= 0 && (invokeIntFocusMethod("android.app.ActivityTaskManager", "setFocusedStack", stackId, attempts)
+                || invokeIntFocusMethod("android.app.ActivityManager", "setFocusedStack", stackId, attempts)
+                || invokeIntFocusMethod("android.app.ActivityTaskManager", "setFocusedRootTask", stackId, attempts))) {
+            return true;
+        }
+        if (logFailures) {
+            System.err.println("focusDisplay all focus methods failed taskId=" + taskId
+                    + " stackId=" + stackId
+                    + " attempts=[" + attempts + "]"
+                    + " amFocusMethods=[" + describeFocusMethods("android.app.ActivityManager") + "]");
+        }
+        return false;
+    }
+
+    private static boolean invokeIntFocusMethod(
+            String serviceClass,
+            String methodName,
+            int arg,
+            StringBuilder attempts) {
+        try {
+            String[] svcErr = new String[1];
+            Object svc = getService(serviceClass, svcErr);
+            if (svc == null) {
+                appendAttempt(attempts, serviceClass + "#" + methodName + ":svc=" + svcErr[0]);
+                return false;
+            }
+            Method m = findSingleIntMethod(svc.getClass(), methodName);
+            if (m == null) {
+                appendAttempt(attempts, serviceClass + "#" + methodName + "(int):missing");
+                return false;
+            }
+            m.invoke(svc, arg);
+            return true;
+        } catch (Throwable err) {
+            Throwable root = unwrapErr(err);
+            System.err.println("focus " + serviceClass + "#" + methodName + "(" + arg + ") failed: " + root);
+            appendAttempt(attempts, serviceClass + "#" + methodName + "(" + arg + "):err=" + root);
+            return false;
+        }
+    }
+
+    private static void appendAttempt(StringBuilder sb, String entry) {
+        if (sb == null) {
+            return;
+        }
+        if (sb.length() > 0) {
+            sb.append("; ");
+        }
+        sb.append(entry);
+    }
+
+    private static String describeFocusMethods(String serviceClass) {
+        String[] svcErr = new String[1];
+        Object svc = getService(serviceClass, svcErr);
+        if (svc == null) {
+            return "svc=" + svcErr[0];
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Method m : svc.getClass().getMethods()) {
+            String name = m.getName();
+            if (!name.toLowerCase(Locale.ROOT).contains("focus")) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(", ");
+            }
+            sb.append(name).append('(');
+            Class<?>[] params = m.getParameterTypes();
+            for (int i = 0; i < params.length; i++) {
+                if (i > 0) {
+                    sb.append(',');
+                }
+                sb.append(params[i].getSimpleName());
+            }
+            sb.append(')');
+        }
+        return sb.length() == 0 ? "none" : sb.toString();
+    }
+
+    private static Method findSingleIntMethod(Class<?> svcClass, String methodName) {
+        String key = svcClass.getName() + "#" + methodName + "(int)";
+        synchronized (METHOD_CACHE) {
+            if (METHOD_CACHE.containsKey(key)) {
+                Object cached = METHOD_CACHE.get(key);
+                return cached == MISSING_METHOD ? null : (Method) cached;
+            }
+            Method found = null;
+            for (Method m : svcClass.getMethods()) {
+                if (methodName.equals(m.getName())) {
+                    Class<?>[] p = m.getParameterTypes();
+                    if (p.length == 1 && p[0] == int.class) {
+                        m.setAccessible(true);
+                        found = m;
+                        break;
+                    }
+                }
+            }
+            METHOD_CACHE.put(key, found != null ? found : MISSING_METHOD);
+            return found;
+        }
     }
 
     private static int[] readRect(Object rect) throws Exception {
