@@ -649,6 +649,32 @@ internal fun LauncherExpNeverHideLeftCarModelSettings() {
 }
 
 @Composable
+internal fun LauncherExpFloatingUiSettings() {
+    val context = LocalContext.current
+    val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val floatingUiEnabled = remember(context, floatingUiRevision) {
+        LauncherAppConfigStore.experimentalFloatingUi(context)
+    }
+
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_vs_exp_floating_ui_title),
+        active = floatingUiEnabled,
+        onClick = {
+            LauncherAppConfigStore.setExperimentalFloatingUi(
+                context,
+                !floatingUiEnabled,
+            )
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_floating_ui_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+}
+
+@Composable
 internal fun LauncherHomeSettingsContent() {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()

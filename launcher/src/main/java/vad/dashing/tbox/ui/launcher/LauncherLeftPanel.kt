@@ -61,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -153,6 +154,7 @@ fun LauncherLeftPanel(
     carHidden: Boolean = false,
     settingsTransitionProgress: Float = 0f,
     settingsUserYawDeg: Float = 0f,
+    floatingUiEnabled: Boolean = false,
     @Suppress("UNUSED_PARAMETER") onColorPickerOpen: () -> Unit = {},
     onColorPickerDismiss: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -823,25 +825,56 @@ fun LauncherLeftPanel(
     val ambilightState = LocalLauncherAmbilightState.current
 
     CompositionLocalProvider(LocalLauncherSynced30FpsClock provides synced30FpsClock) {
-    Box(
-        modifier = modifier
-            .fillMaxHeight()
-            .onGloballyPositioned { coordinates ->
+    val outerModifier = modifier
+        .fillMaxHeight()
+        .onGloballyPositioned { coordinates ->
+            val rect = coordinates.boundsInWindow()
+            if (!floatingUiEnabled) {
                 leftPanelHeightPx = coordinates.size.height.toFloat()
-                val rect = coordinates.boundsInWindow()
                 leftPanelWindowTopPx = rect.top
-                val boundsRect = android.graphics.Rect(
-                    rect.left.toInt(),
-                    rect.top.toInt(),
-                    rect.right.toInt(),
-                    rect.bottom.toInt(),
-                )
-                LauncherEmbeddedBoundsState.leftPanelBounds = boundsRect
-                vad.dashing.tbox.DclLogRecorder.log("LeftPanel", "onGloballyPositioned leftPanelBounds=$boundsRect carModelScale=$carModelScale")
-                onCarBoundsChanged(rect)
             }
-            .launcherLeftPanelAmbilight(ambilightState, baseLeftPanelBg),
-    ) {
+            val boundsRect = android.graphics.Rect(
+                rect.left.toInt(),
+                rect.top.toInt(),
+                rect.right.toInt(),
+                rect.bottom.toInt(),
+            )
+            LauncherEmbeddedBoundsState.leftPanelBounds = boundsRect
+            vad.dashing.tbox.DclLogRecorder.log("LeftPanel", "onGloballyPositioned leftPanelBounds=$boundsRect carModelScale=$carModelScale")
+            onCarBoundsChanged(rect)
+        }
+        .let { base ->
+            if (floatingUiEnabled) {
+                base.padding(
+                    start = FLOATING_CARD_OUTER_MARGIN,
+                    top = FLOATING_CARD_OUTER_MARGIN,
+                    end = FLOATING_CARD_HALF_GAP,
+                    bottom = FLOATING_CARD_OUTER_MARGIN,
+                )
+            } else {
+                base.launcherLeftPanelAmbilight(ambilightState, baseLeftPanelBg)
+            }
+        }
+    Box(modifier = outerModifier) {
+    val innerCardModifier = if (floatingUiEnabled) {
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coordinates ->
+                val rect = coordinates.boundsInWindow()
+                leftPanelHeightPx = coordinates.size.height.toFloat()
+                leftPanelWindowTopPx = rect.top
+                ambilightState.leftCardBoundsState.value = rect
+            }
+            .floatingCardDecoration(
+                isDarkTheme = isDarkTheme,
+                cardBackgroundColor = Color.Transparent,
+            )
+            .clipToBounds()
+            .launcherLeftPanelAmbilight(ambilightState, baseLeftPanelBg)
+    } else {
+        Modifier.fillMaxSize()
+    }
+    Box(modifier = innerCardModifier) {
         val effectiveRoadVisible = roadVisible && carModelVisible
         if (effectiveRoadVisible) {
             LauncherVirtualRoad(
@@ -1830,6 +1863,7 @@ fun LauncherLeftPanel(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+    }
     }
     }
 }

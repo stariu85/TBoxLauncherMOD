@@ -1599,6 +1599,8 @@
     <string name="launcher_vs_exp_virtual_display_dpi_desc">120 makes the UI larger; 240 makes it smaller. Default is 160. DPI changes only the VD content scale, not the main display; VD resolution still matches the available area. In One app per display mode, DPI can be overridden in the shortcut settings</string>
     <string name="launcher_vs_exp_virtual_display_unfocus_ime_title">Unfocus launcher in VD mode (IME tracking)</string>
     <string name="launcher_vs_exp_virtual_display_unfocus_ime_desc">Experimental: clear launcher window focus (FLAG_NOT_FOCUSABLE) while virtual displays are visible so taps and navigation keys follow the active VD, and restore launcher focus when launcher overlays or the virtual keyboard (via Accessibility) appear</string>
+    <string name="launcher_vs_exp_floating_ui_title">Floating cards (ADAS &amp; virtual displays)</string>
+    <string name="launcher_vs_exp_floating_ui_desc">Experimental: elevate the ADAS panel and virtual display cards above the wallpaper with outer margins, soft shadows, crisp borders, and blurred wallpaper continuation behind the ADAS zone</string>
     <string name="launcher_vs_exp_player_launch_title">Experimental player launch (cold start)</string>
     <string name="launcher_vs_exp_player_launch_desc">Test background launch methods for player audio stream</string>
     <string name="launcher_exp_player_mode_disabled">0. Standard player application launch</string>

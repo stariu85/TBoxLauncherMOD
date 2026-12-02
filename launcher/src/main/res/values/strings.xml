@@ -771,6 +771,8 @@
     <string name="launcher_vs_exp_virtual_display_dpi_desc">120 — крупный интерфейс, 240 — мелкий. По умолчанию — 160. DPI меняет только масштаб содержимого VD и не влияет на основной экран; разрешение VD остаётся равным доступной области. В режиме «Одно приложение — один экран» DPI можно переопределить в настройках ярлыка</string>
     <string name="launcher_vs_exp_virtual_display_unfocus_ime_title">Снимать фокус в режиме VD (клавиатура)</string>
     <string name="launcher_vs_exp_virtual_display_unfocus_ime_desc">Экспериментально: при открытых виртуальных дисплеях снимать фокус с окна лаунчера (FLAG_NOT_FOCUSABLE), чтобы тапы в сплите и приложениях переключали фокус и кнопки навигации; возвращать фокус лаунчеру при открытии оверлеев лаунчера и появлении штатной клавиатуры (через Спец. возможности)</string>
+    <string name="launcher_vs_exp_floating_ui_title">Парящие карточки (ADAS и виртуальные дисплеи)</string>
+    <string name="launcher_vs_exp_floating_ui_desc">Экспериментально: приподнимать панель ADAS и окна виртуальных дисплеев над обоями с отступами от статус-бара, дока и друг друга, добавляя тень, тонкую рамку и размытое продолжение обоев под зоной ADAS</string>
     <string name="launcher_vs_exp_player_launch_desc">Тестовые способы скрытого запуска аудиопотока плеера на ГУ</string>
     <string name="launcher_exp_player_mode_disabled">0. Обычный запуск приложения плеера</string>
     <string name="launcher_exp_player_mode_micro_window">1. Микро-окно за экраном (1x1px)</string>

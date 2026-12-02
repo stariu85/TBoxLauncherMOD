@@ -272,5 +272,17 @@ class LauncherLiveWallpaperTest {
         assertEquals(800f / 1080f, fillBounds.scaleY, 0.0001f)
         assertEquals(0f, fillBounds.translateX, 0.0001f)
         assertEquals(0f, fillBounds.translateY, 0.0001f)
+
+        // View 1200x800 (1.5), Video 1920x1080 (16/9 = 1.7778) -> FILL_CROP picks FILL_HEIGHT
+        val cropVideoWider = computeVideoTransformScale(1200, 800, 1920, 1080, WallpaperScaleMode.FILL_CROP)
+        assertEquals((16f / 9f) / 1.5f, cropVideoWider.scaleX, 0.0001f)
+        assertEquals(1f, cropVideoWider.scaleY, 0.0001f)
+
+        // View 1920x720 (2.6667), Drawable 1920x1080 (1.7778) -> FILL_CROP scales to width (1.0), ty = (720-1080)/2 = -180
+        val cropDrawableTaller = computeDrawableMatrixParams(1920, 720, 1920, 1080, WallpaperScaleMode.FILL_CROP)
+        assertEquals(1f, cropDrawableTaller.scaleX, 0.0001f)
+        assertEquals(1f, cropDrawableTaller.scaleY, 0.0001f)
+        assertEquals(0f, cropDrawableTaller.translateX, 0.0001f)
+        assertEquals(-180f, cropDrawableTaller.translateY, 0.0001f)
     }
 }

@@ -229,6 +229,17 @@ internal fun computeVideoTransformScale(
             scaleX = 1f,
             scaleY = viewAspect / videoAspect,
         )
+        WallpaperScaleMode.FILL_CROP -> if (videoAspect >= viewAspect) {
+            VideoTransformScale(
+                scaleX = videoAspect / viewAspect,
+                scaleY = 1f,
+            )
+        } else {
+            VideoTransformScale(
+                scaleX = 1f,
+                scaleY = viewAspect / videoAspect,
+            )
+        }
     }
 }
 
@@ -269,6 +280,20 @@ internal fun computeDrawableMatrixParams(
                 scaleX = scale,
                 scaleY = scale,
                 translateX = 0f,
+                translateY = (viewHeight - scaledH) / 2f,
+            )
+        }
+        WallpaperScaleMode.FILL_CROP -> {
+            val scale = maxOf(
+                viewWidth.toFloat() / drawableWidth.toFloat(),
+                viewHeight.toFloat() / drawableHeight.toFloat(),
+            )
+            val scaledW = drawableWidth * scale
+            val scaledH = drawableHeight * scale
+            DrawableMatrixParams(
+                scaleX = scale,
+                scaleY = scale,
+                translateX = (viewWidth - scaledW) / 2f,
                 translateY = (viewHeight - scaledH) / 2f,
             )
         }
@@ -721,6 +746,7 @@ private fun WallpaperScaleMode.toComposeContentScale(): ContentScale = when (thi
     WallpaperScaleMode.FILL_HEIGHT -> ContentScale.FillHeight
     WallpaperScaleMode.FILL_WIDTH -> ContentScale.FillWidth
     WallpaperScaleMode.FILL_BOUNDS -> ContentScale.FillBounds
+    WallpaperScaleMode.FILL_CROP -> ContentScale.Crop
 }
 
 /**
@@ -866,9 +892,15 @@ private fun LiveVideoWallpaperLayer(
 
     val ambilightRevision by LauncherAppConfigStore.wallpaperAmbilightRevisionFlow
         .collectAsStateWithLifecycle()
-    val ambilightMode = remember(context, ambilightRevision) {
+    val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val userAmbilightMode = remember(context, ambilightRevision) {
         LauncherAppConfigStore.wallpaperAmbilightMode(context)
     }
+    val floatingUiEnabled = remember(context, floatingUiRevision) {
+        LauncherAppConfigStore.experimentalFloatingUi(context)
+    }
+    val ambilightMode = resolveAmbilightComputeMode(userAmbilightMode, floatingUiEnabled)
     val ambilightAnimateLive = remember(context, ambilightRevision) {
         LauncherAppConfigStore.wallpaperAmbilightAnimateLive(context)
     }
@@ -877,6 +909,7 @@ private fun LiveVideoWallpaperLayer(
         wallpaperRevision = wallpaperRevision,
         isDarkTheme = isDarkTheme,
         mode = ambilightMode,
+        scaleMode = scaleMode,
     )
 
     DisposableEffect(ambilightSourceKey) {
@@ -975,7 +1008,9 @@ private fun LiveVideoWallpaperLayer(
             return withContext(LauncherCpuAffinity.lightPollersDispatcher) {
                 val croppedPixels = if (vidW > 0 && vidH > 0 && scaleMode != WallpaperScaleMode.FILL_BOUNDS) {
                     val videoAspect = vidW.toFloat() / vidH.toFloat()
-                    val crop = if (scaleMode == WallpaperScaleMode.FILL_HEIGHT) {
+                    val cropByHeight = (scaleMode == WallpaperScaleMode.FILL_HEIGHT) ||
+                        (scaleMode == WallpaperScaleMode.FILL_CROP && videoAspect >= viewAspect)
+                    val crop = if (cropByHeight) {
                         if (videoAspect > viewAspect) {
                             val fracW = (viewAspect / videoAspect).coerceIn(0.1f, 1f)
                             val cw = (AMBILIGHT_WORKING_WIDTH * fracW).toInt().coerceIn(1, AMBILIGHT_WORKING_WIDTH)
@@ -1228,9 +1263,15 @@ private fun AnimatedImageWallpaperLayer(
 
     val ambilightRevision by LauncherAppConfigStore.wallpaperAmbilightRevisionFlow
         .collectAsStateWithLifecycle()
-    val ambilightMode = remember(context, ambilightRevision) {
+    val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val userAmbilightMode = remember(context, ambilightRevision) {
         LauncherAppConfigStore.wallpaperAmbilightMode(context)
     }
+    val floatingUiEnabled = remember(context, floatingUiRevision) {
+        LauncherAppConfigStore.experimentalFloatingUi(context)
+    }
+    val ambilightMode = resolveAmbilightComputeMode(userAmbilightMode, floatingUiEnabled)
     val ambilightAnimateLive = remember(context, ambilightRevision) {
         LauncherAppConfigStore.wallpaperAmbilightAnimateLive(context)
     }
@@ -1239,6 +1280,7 @@ private fun AnimatedImageWallpaperLayer(
         wallpaperRevision = wallpaperRevision,
         isDarkTheme = isDarkTheme,
         mode = ambilightMode,
+        scaleMode = scaleMode,
     )
 
     DisposableEffect(ambilightSourceKey) {

@@ -114,6 +114,7 @@ fun LauncherRightPanel(
     @Suppress("UNUSED_PARAMETER") onOpenApps: () -> Unit = {},
     configRevision: Int = 0,
     onConfigChanged: () -> Unit = {},
+    renderWallpaper: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -720,7 +721,7 @@ fun LauncherRightPanel(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(LauncherColors.CanvasDark)
+            .then(if (renderWallpaper) Modifier.background(LauncherColors.CanvasDark) else Modifier)
             .onGloballyPositioned { coordinates ->
                 val rect = coordinates.boundsInWindow()
                 rightPanelLeftPx = rect.left
@@ -733,13 +734,15 @@ fun LauncherRightPanel(
                 )
             },
     ) {
-        LauncherDesktopWallpaperLayer(
-            activeWallpaperUri = activeWallpaperUri,
-            wallpaperRevision = activeWallpaperRevision,
-            isDarkTheme = isDarkTheme,
-            scaleMode = wallpaperScaleMode,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (renderWallpaper) {
+            LauncherDesktopWallpaperLayer(
+                activeWallpaperUri = activeWallpaperUri,
+                wallpaperRevision = activeWallpaperRevision,
+                isDarkTheme = isDarkTheme,
+                scaleMode = wallpaperScaleMode,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         activeDraggingEntry?.let { entry ->
             val density = LocalDensity.current
@@ -789,9 +792,20 @@ fun LauncherRightPanel(
             }
         }
 
+        val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
+            .collectAsStateWithLifecycle()
+        val floatingUiEnabled = remember(context, floatingUiRevision) {
+            LauncherAppConfigStore.experimentalFloatingUi(context)
+        }
+        val vdUiState by LauncherVirtualDisplayManager.uiState.collectAsStateWithLifecycle()
+        val hideDesktopContentForFloatingVd = floatingUiEnabled && vdUiState.hasAnyVisible
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    alpha = if (hideDesktopContentForFloatingVd) 0f else 1f
+                }
                 .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
         ) {
             if (isDragMode) {
@@ -1178,6 +1192,9 @@ fun LauncherRightPanel(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .zIndex(500f)
+                    .graphicsLayer {
+                        alpha = if (hideDesktopContentForFloatingVd) 0f else 1f
+                    }
                     .offset { IntOffset(themeOffsetX.roundToInt(), themeOffsetY.roundToInt()) }
                     .padding(start = 12.dp, bottom = 12.dp)
                     .size(42.dp)

@@ -18,7 +18,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -82,10 +87,14 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
         RIGHT,
         CENTER_LEFT,
         CENTER_RIGHT,
+        CENTER_BAR,
     }
 
     private class HandleState(val kind: HandleKind) {
         val window = ManagedComposeOverlayWindow("VdSplitHandle_$kind")
+        val availableWidthPxState = mutableFloatStateOf(1f)
+        val floatingBarModeState = mutableStateOf(false)
+        val barCenterInWindowPxState = mutableFloatStateOf(Float.NaN)
         @Volatile
         var dragging = false
     }
@@ -133,7 +142,15 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
         mainHandler.postDelayed(hideChevronsRunnable, SPLIT_HANDLE_INACTIVITY_HIDE_DELAY_MS)
     }
 
-    fun update(context: Context, state: VirtualDisplayUiState, hostBounds: Rect?) {
+    fun update(
+        context: Context,
+        state: VirtualDisplayUiState,
+        hostBounds: Rect?,
+        splitGapPx: Int = 0,
+        floatingUiEnabled: Boolean = false,
+        screenBounds: Rect? = null,
+        floatingHalfGapPx: Int = 0,
+    ) {
         if (handles.values.any { it.dragging }) {
             if (state.hasAnyVisible) return
             hide()
@@ -156,7 +173,8 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
         val hadSingle = handles.getValue(HandleKind.LEFT).window.isShowing ||
             handles.getValue(HandleKind.RIGHT).window.isShowing
         val hadSplit = handles.getValue(HandleKind.CENTER_LEFT).window.isShowing ||
-            handles.getValue(HandleKind.CENTER_RIGHT).window.isShowing
+            handles.getValue(HandleKind.CENTER_RIGHT).window.isShowing ||
+            handles.getValue(HandleKind.CENTER_BAR).window.isShowing
         if ((singleVisible && !hadSingle) || (splitVisible && !hadSplit)) {
             revealAndScheduleHide()
         }
@@ -166,27 +184,133 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
         val heightPx = (180f * density).roundToInt()
         val insetPx = (8f * density).roundToInt()
         val gapPx = (2f * density).roundToInt()
-        val y = hostBounds.centerY() - heightPx / 2
+        val resolvedFloatingHalfGapPx = if (floatingHalfGapPx > 0) {
+            floatingHalfGapPx
+        } else {
+            (FLOATING_CARD_HALF_GAP.value * density).roundToInt()
+        }
 
         if (singleVisible) {
-            val leftX = (hostBounds.left + insetPx)
-                .coerceAtMost((hostBounds.right - widthPx).coerceAtLeast(hostBounds.left))
-            val rightX = (hostBounds.right - insetPx - widthPx)
-                .coerceIn(hostBounds.left, (hostBounds.right - widthPx).coerceAtLeast(hostBounds.left))
-            showOrUpdate(activity, HandleKind.LEFT, hostBounds, widthPx, heightPx, leftX, y)
-            showOrUpdate(activity, HandleKind.RIGHT, hostBounds, widthPx, heightPx, rightX, y)
             hideHandle(HandleKind.CENTER_LEFT)
             hideHandle(HandleKind.CENTER_RIGHT)
+            hideHandle(HandleKind.CENTER_BAR)
+            if (floatingUiEnabled && screenBounds != null) {
+                val pos = computeFloatingSingleHandlePositions(
+                    displayBounds = hostBounds,
+                    screenBounds = screenBounds,
+                    gapHalfPx = resolvedFloatingHalfGapPx,
+                    handleWidthPx = widthPx,
+                    handleHeightPx = heightPx,
+                )
+                showOrUpdate(
+                    activity = activity,
+                    kind = HandleKind.LEFT,
+                    availableWidthPx = pos.availableWidthPx,
+                    floatingBarMode = true,
+                    barCenterInWindowPx = pos.leftBarCenterInWindowPx,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    x = pos.leftWindowX,
+                    y = pos.y,
+                )
+                showOrUpdate(
+                    activity = activity,
+                    kind = HandleKind.RIGHT,
+                    availableWidthPx = pos.availableWidthPx,
+                    floatingBarMode = true,
+                    barCenterInWindowPx = pos.rightBarCenterInWindowPx,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    x = pos.rightWindowX,
+                    y = pos.y,
+                )
+            } else {
+                val pos = computeSingleSplitHandlePositions(
+                    hostBounds = hostBounds,
+                    insetPx = insetPx,
+                    handleWidthPx = widthPx,
+                    handleHeightPx = heightPx,
+                )
+                showOrUpdate(
+                    activity = activity,
+                    kind = HandleKind.LEFT,
+                    availableWidthPx = pos.availableWidthPx,
+                    floatingBarMode = false,
+                    barCenterInWindowPx = Float.NaN,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    x = pos.leftX,
+                    y = pos.y,
+                )
+                showOrUpdate(
+                    activity = activity,
+                    kind = HandleKind.RIGHT,
+                    availableWidthPx = pos.availableWidthPx,
+                    floatingBarMode = false,
+                    barCenterInWindowPx = Float.NaN,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    x = pos.rightX,
+                    y = pos.y,
+                )
+            }
         } else {
             hideHandle(HandleKind.LEFT)
             hideHandle(HandleKind.RIGHT)
-            val boundaryX = hostBounds.left + (hostBounds.width() * state.splitLeftRatio).roundToInt()
-            val leftX = (boundaryX - gapPx - widthPx)
-                .coerceIn(hostBounds.left, (hostBounds.right - widthPx).coerceAtLeast(hostBounds.left))
-            val rightX = (boundaryX + gapPx)
-                .coerceIn(hostBounds.left, (hostBounds.right - widthPx).coerceAtLeast(hostBounds.left))
-            showOrUpdate(activity, HandleKind.CENTER_LEFT, hostBounds, widthPx, heightPx, leftX, y)
-            showOrUpdate(activity, HandleKind.CENTER_RIGHT, hostBounds, widthPx, heightPx, rightX, y)
+            if (floatingUiEnabled) {
+                hideHandle(HandleKind.CENTER_LEFT)
+                hideHandle(HandleKind.CENTER_RIGHT)
+                val pos = computeFloatingCenterHandlePosition(
+                    displayBounds = hostBounds,
+                    splitLeftRatio = state.splitLeftRatio,
+                    splitGapPx = splitGapPx,
+                    handleWidthPx = widthPx,
+                    handleHeightPx = heightPx,
+                )
+                showOrUpdate(
+                    activity = activity,
+                    kind = HandleKind.CENTER_BAR,
+                    availableWidthPx = pos.availableWidthPx,
+                    floatingBarMode = true,
+                    barCenterInWindowPx = pos.barCenterInWindowPx,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    x = pos.windowX,
+                    y = pos.y,
+                )
+            } else {
+                hideHandle(HandleKind.CENTER_BAR)
+                val pos = computeSplitHandlePositions(
+                    hostBounds = hostBounds,
+                    splitLeftRatio = state.splitLeftRatio,
+                    splitGapPx = splitGapPx,
+                    edgeGapPx = gapPx,
+                    handleWidthPx = widthPx,
+                    handleHeightPx = heightPx,
+                )
+                showOrUpdate(
+                    activity = activity,
+                    kind = HandleKind.CENTER_LEFT,
+                    availableWidthPx = pos.availableWidthPx,
+                    floatingBarMode = false,
+                    barCenterInWindowPx = Float.NaN,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    x = pos.leftX,
+                    y = pos.y,
+                )
+                showOrUpdate(
+                    activity = activity,
+                    kind = HandleKind.CENTER_RIGHT,
+                    availableWidthPx = pos.availableWidthPx,
+                    floatingBarMode = false,
+                    barCenterInWindowPx = Float.NaN,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    x = pos.rightX,
+                    y = pos.y,
+                )
+            }
         }
     }
 
@@ -224,13 +348,18 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
     private fun showOrUpdate(
         activity: LauncherHomeActivity,
         kind: HandleKind,
-        hostBounds: Rect,
+        availableWidthPx: Float,
+        floatingBarMode: Boolean,
+        barCenterInWindowPx: Float,
         widthPx: Int,
         heightPx: Int,
         x: Int,
         y: Int,
     ) {
         val handle = handles.getValue(kind)
+        handle.availableWidthPxState.floatValue = availableWidthPx.coerceAtLeast(1f)
+        handle.floatingBarModeState.value = floatingBarMode
+        handle.barCenterInWindowPxState.floatValue = barCenterInWindowPx
         if (handle.window.isShowing) {
             val view = handle.window.composeView ?: return
             val current = view.layoutParams as? WindowManager.LayoutParams ?: return
@@ -251,7 +380,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
             viewModelStoreOwner = activity,
             content = {
                 TboxAppTheme(theme = if (LauncherThemeState.darkTheme) 2 else 1) {
-                    SplitHandleContent(handle, activity, hostBounds.width().toFloat())
+                    SplitHandleContent(handle, activity)
                 }
             },
         )
@@ -282,8 +411,9 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
     }
 
     @Composable
-    private fun SplitHandleContent(handle: HandleState, context: Context, availableWidthPx: Float) {
+    private fun SplitHandleContent(handle: HandleState, context: Context) {
         val kind = handle.kind
+        val availableWidthPx = handle.availableWidthPxState.floatValue
         val gestureActive by gestureInProgress.collectAsStateWithLifecycle()
         val chevronsShown by chevronsVisible.collectAsStateWithLifecycle()
         val chevronAlpha by animateFloatAsState(
@@ -313,8 +443,10 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                                     context,
                                     pickerOnLeft = false,
                                 )
-                                HandleKind.CENTER_LEFT, HandleKind.CENTER_RIGHT ->
-                                    LauncherVirtualDisplayManager.beginVisibleSplitResize()
+                                HandleKind.CENTER_LEFT,
+                                HandleKind.CENTER_RIGHT,
+                                HandleKind.CENTER_BAR,
+                                -> LauncherVirtualDisplayManager.beginVisibleSplitResize()
                             }
                             handle.dragging = started && handles.values.none { it !== handle && it.dragging }
                             gestureInProgress.value = handle.dragging
@@ -359,8 +491,10 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                             ratio = when (kind) {
                                 HandleKind.LEFT -> normalizeInteractiveSplitRatio(1f - accumulatedDx / availableWidthPx)
                                 HandleKind.RIGHT -> normalizeInteractiveSplitRatio(1f + accumulatedDx / availableWidthPx)
-                                HandleKind.CENTER_LEFT, HandleKind.CENTER_RIGHT ->
-                                    dragStartRatio + accumulatedDx / availableWidthPx
+                                HandleKind.CENTER_LEFT,
+                                HandleKind.CENTER_RIGHT,
+                                HandleKind.CENTER_BAR,
+                                -> dragStartRatio + accumulatedDx / availableWidthPx
                             }
                             val now = SystemClock.uptimeMillis()
                             if (now - lastUpdateAtMs >= DRAG_UPDATE_INTERVAL_MS) {
@@ -374,13 +508,47 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
             if (!gestureActive && chevronAlpha > 0.005f) {
                 val baseColor = splitHandleChevronColor(LauncherThemeState.darkTheme)
                 val chevronColor = baseColor.copy(alpha = baseColor.alpha * chevronAlpha)
-                val pointsRight = kind == HandleKind.LEFT || kind == HandleKind.CENTER_RIGHT
-                SplitHandleChevron(
-                    pointsRight = pointsRight,
-                    color = chevronColor,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                if (handle.floatingBarModeState.value) {
+                    SplitHandleGrabBar(
+                        color = chevronColor,
+                        centerXOverridePx = handle.barCenterInWindowPxState.floatValue,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    val pointsRight = kind == HandleKind.LEFT || kind == HandleKind.CENTER_RIGHT
+                    SplitHandleChevron(
+                        pointsRight = pointsRight,
+                        color = chevronColor,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
+        }
+    }
+
+    @Composable
+    private fun SplitHandleGrabBar(
+        color: Color,
+        centerXOverridePx: Float,
+        modifier: Modifier = Modifier,
+    ) {
+        Canvas(modifier = modifier) {
+            val barWidthPx = 4.dp.toPx()
+            val barHeightPx = 68.dp.toPx().coerceAtMost(size.height)
+            val centerX = if (centerXOverridePx.isFinite()) {
+                centerXOverridePx.coerceIn(barWidthPx / 2f, (size.width - barWidthPx / 2f).coerceAtLeast(barWidthPx / 2f))
+            } else {
+                size.width / 2f
+            }
+            val top = (size.height - barHeightPx) / 2f
+            val left = centerX - barWidthPx / 2f
+            val radius = barWidthPx / 2f
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(left, top),
+                size = Size(barWidthPx, barHeightPx),
+                cornerRadius = CornerRadius(radius, radius),
+            )
         }
     }
 

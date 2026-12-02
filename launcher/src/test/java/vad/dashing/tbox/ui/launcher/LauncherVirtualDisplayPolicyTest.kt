@@ -757,4 +757,128 @@ class LauncherVirtualDisplayPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun resolveFloatingVdPadding_appliesMarginsAndSplitGapsOnlyWhenEnabled() {
+        val disabledSplit = resolveFloatingVdPadding(
+            floatingUiEnabled = false,
+            mode = VirtualDisplayLayoutMode.SPLIT,
+            adasPanelVisible = true,
+        )
+        assertEquals(0f, disabledSplit.startDp.value, 0.001f)
+        assertEquals(0f, disabledSplit.topDp.value, 0.001f)
+        assertEquals(0f, disabledSplit.endDp.value, 0.001f)
+        assertEquals(0f, disabledSplit.bottomDp.value, 0.001f)
+        assertEquals(0f, disabledSplit.splitGapDp.value, 0.001f)
+
+        val embeddedWithAdas = resolveFloatingVdPadding(
+            floatingUiEnabled = true,
+            mode = VirtualDisplayLayoutMode.EMBEDDED,
+            adasPanelVisible = true,
+        )
+        assertEquals(5f, embeddedWithAdas.startDp.value, 0.001f)
+        assertEquals(10f, embeddedWithAdas.topDp.value, 0.001f)
+        assertEquals(10f, embeddedWithAdas.endDp.value, 0.001f)
+        assertEquals(10f, embeddedWithAdas.bottomDp.value, 0.001f)
+        assertEquals(0f, embeddedWithAdas.splitGapDp.value, 0.001f)
+
+        val splitWithAdas = resolveFloatingVdPadding(
+            floatingUiEnabled = true,
+            mode = VirtualDisplayLayoutMode.SPLIT,
+            adasPanelVisible = true,
+        )
+        assertEquals(5f, splitWithAdas.startDp.value, 0.001f)
+        assertEquals(10f, splitWithAdas.splitGapDp.value, 0.001f)
+
+        val fullWidth = resolveFloatingVdPadding(
+            floatingUiEnabled = true,
+            mode = VirtualDisplayLayoutMode.FULL_WIDTH,
+            adasPanelVisible = true,
+        )
+        assertEquals(10f, fullWidth.startDp.value, 0.001f)
+        assertEquals(0f, fullWidth.splitGapDp.value, 0.001f)
+
+        val embeddedNoAdas = resolveFloatingVdPadding(
+            floatingUiEnabled = true,
+            mode = VirtualDisplayLayoutMode.EMBEDDED,
+            adasPanelVisible = false,
+        )
+        assertEquals(10f, embeddedNoAdas.startDp.value, 0.001f)
+    }
+
+    @Test
+    fun floatingVdDisplayBoundsAndSplitHandlePositions_accountForMarginsAndGap() {
+        val host = FloatingBoundsPx(left = 0, top = 50, right = 1920, bottom = 990)
+        val display = computeVdDisplayBoundsPx(
+            hostBounds = host,
+            startPaddingPx = 560,
+            innerStartPx = 5,
+            innerTopPx = 10,
+            innerEndPx = 10,
+            innerBottomPx = 10,
+        )!!
+        assertEquals(FloatingBoundsPx(left = 565, top = 60, right = 1910, bottom = 980), display)
+
+        val singleHandles = computeSingleSplitHandlePositionsPx(
+            hostBounds = display,
+            insetPx = 8,
+            handleWidthPx = 32,
+            handleHeightPx = 180,
+        )
+        assertEquals(573, singleHandles.leftX)
+        assertEquals(1870, singleHandles.rightX)
+        assertEquals(430, singleHandles.y)
+        assertEquals(1345f, singleHandles.availableWidthPx, 0.01f)
+
+        // 1345 total width, 15px split gap -> 1330px panes total width, 50% ratio = 665px left pane
+        // leftPaneRightX = 565 + 665 = 1230, rightPaneLeftX = 1245
+        val splitHandles = computeSplitHandlePositionsPx(
+            hostBounds = display,
+            splitLeftRatio = 0.5f,
+            splitGapPx = 15,
+            edgeGapPx = 2,
+            handleWidthPx = 32,
+            handleHeightPx = 180,
+        )
+        assertEquals(1230 - 2 - 32, splitHandles.leftX)
+        assertEquals(1245 + 2, splitHandles.rightX)
+        assertEquals(1330f, splitHandles.availableWidthPx, 0.01f)
+    }
+
+    @Test
+    fun floatingGrabBarPositions_centerInGapsAndClampTouchWindowWithinScreen() {
+        val display = FloatingBoundsPx(left = 565, top = 60, right = 1910, bottom = 980)
+
+        // Single mode: left gap center at 565 - 5 = 560, right margin center at 1910 + 5 = 1915.
+        // Touch window width = 32px -> right window clamped to 1920 - 32 = 1888,
+        // while visual grab bar center inside that window stays at 1915 - 1888 = 27f.
+        val singleBars = computeFloatingSingleHandlePositionsPx(
+            displayBounds = display,
+            screenLeftPx = 0,
+            screenRightPx = 1920,
+            gapHalfPx = 5,
+            handleWidthPx = 32,
+            handleHeightPx = 180,
+        )
+        assertEquals(560 - 16, singleBars.leftWindowX)
+        assertEquals(16f, singleBars.leftBarCenterInWindowPx, 0.01f)
+        assertEquals(1888, singleBars.rightWindowX)
+        assertEquals(27f, singleBars.rightBarCenterInWindowPx, 0.01f)
+        assertEquals(430, singleBars.y)
+        assertEquals(1345f, singleBars.availableWidthPx, 0.01f)
+
+        // Split mode: 1345px display, 10px split gap -> 1335px panes, 50% ratio = 668px left pane
+        // Gap spans [565 + 668 = 1233 .. 1243], center = 1238, windowX = 1238 - 16 = 1222
+        val centerBar = computeFloatingCenterHandlePositionPx(
+            displayBounds = display,
+            splitLeftRatio = 0.5f,
+            splitGapPx = 10,
+            handleWidthPx = 32,
+            handleHeightPx = 180,
+        )
+        assertEquals(1238 - 16, centerBar.windowX)
+        assertEquals(16f, centerBar.barCenterInWindowPx, 0.01f)
+        assertEquals(430, centerBar.y)
+        assertEquals(1335f, centerBar.availableWidthPx, 0.01f)
+    }
 }

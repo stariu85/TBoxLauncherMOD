@@ -13,6 +13,7 @@ import android.view.TextureView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,10 +73,12 @@ import kotlin.math.roundToInt
 internal fun LauncherVirtualDisplayOverlay(
     adasPanelVisible: Boolean,
     sidebarWidth: Dp,
+    floatingUiEnabled: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val isDarkTheme = LauncherThemeState.darkTheme
     val state by LauncherVirtualDisplayManager.uiState.collectAsStateWithLifecycle()
     var hostBounds by remember { mutableStateOf<Rect?>(null) }
     val startPadding = when {
@@ -83,12 +86,36 @@ internal fun LauncherVirtualDisplayOverlay(
         adasPanelVisible -> sidebarWidth
         else -> 0.dp
     }
+    val vdPadding = resolveFloatingVdPadding(
+        floatingUiEnabled = floatingUiEnabled,
+        mode = state.mode,
+        adasPanelVisible = adasPanelVisible,
+    )
     val startPaddingPx = with(density) { startPadding.toPx() }.roundToInt()
-    val displayBounds = hostBounds?.let {
-        Rect((it.left + startPaddingPx).coerceAtMost(it.right), it.top, it.right, it.bottom)
-    }
+    val innerStartPx = with(density) { vdPadding.startDp.toPx() }.roundToInt()
+    val innerTopPx = with(density) { vdPadding.topDp.toPx() }.roundToInt()
+    val innerEndPx = with(density) { vdPadding.endDp.toPx() }.roundToInt()
+    val innerBottomPx = with(density) { vdPadding.bottomDp.toPx() }.roundToInt()
+    val splitGapPx = with(density) { vdPadding.splitGapDp.toPx() }.roundToInt()
+    val floatingHalfGapPx = with(density) { FLOATING_CARD_HALF_GAP.toPx() }.roundToInt()
+    val displayBounds = computeVdDisplayBounds(
+        hostBounds = hostBounds,
+        startPaddingPx = startPaddingPx,
+        innerStartPx = innerStartPx,
+        innerTopPx = innerTopPx,
+        innerEndPx = innerEndPx,
+        innerBottomPx = innerBottomPx,
+    )
     SideEffect {
-        LauncherVirtualDisplaySplitHandleOverlay.update(context, state, displayBounds)
+        LauncherVirtualDisplaySplitHandleOverlay.update(
+            context = context,
+            state = state,
+            hostBounds = displayBounds,
+            splitGapPx = splitGapPx,
+            floatingUiEnabled = floatingUiEnabled,
+            screenBounds = hostBounds,
+            floatingHalfGapPx = floatingHalfGapPx,
+        )
     }
     DisposableEffect(Unit) {
         onDispose { LauncherVirtualDisplaySplitHandleOverlay.hide() }
@@ -137,14 +164,39 @@ internal fun LauncherVirtualDisplayOverlay(
             }
             .padding(start = startPadding),
     ) {
+        if (floatingUiEnabled) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black),
+                .let { base ->
+                    if (floatingUiEnabled) {
+                        base.padding(
+                            start = vdPadding.startDp,
+                            top = vdPadding.topDp,
+                            end = vdPadding.endDp,
+                            bottom = vdPadding.bottomDp,
+                        )
+                    } else {
+                        base.background(Color.Black)
+                    }
+                },
+            horizontalArrangement = Arrangement.spacedBy(vdPadding.splitGapDp),
         ) {
             if (pickerOnLeft) {
                 VirtualDisplaySplitPicker(
                     currentPackage = state.primaryPackage.orEmpty(),
+                    floatingUiEnabled = floatingUiEnabled,
+                    isDarkTheme = isDarkTheme,
                     modifier = Modifier
                         .weight(otherWeight)
                         .fillMaxHeight(),
@@ -156,6 +208,8 @@ internal fun LauncherVirtualDisplayOverlay(
                 VirtualDisplaySurfaceHost(
                     slot = state.primarySlot,
                     packageName = state.primaryPackage,
+                    floatingUiEnabled = floatingUiEnabled,
+                    isDarkTheme = isDarkTheme,
                     modifier = Modifier
                         .weight(existingWeight)
                         .fillMaxHeight(),
@@ -166,6 +220,8 @@ internal fun LauncherVirtualDisplayOverlay(
                     if (!pickerOnLeft) {
                         VirtualDisplaySplitPicker(
                             currentPackage = state.primaryPackage.orEmpty(),
+                            floatingUiEnabled = floatingUiEnabled,
+                            isDarkTheme = isDarkTheme,
                             modifier = Modifier
                                 .weight(otherWeight)
                                 .fillMaxHeight(),
@@ -178,6 +234,8 @@ internal fun LauncherVirtualDisplayOverlay(
                         VirtualDisplaySurfaceHost(
                             slot = state.secondarySlot,
                             packageName = state.secondaryPackage,
+                            floatingUiEnabled = floatingUiEnabled,
+                            isDarkTheme = isDarkTheme,
                             modifier = Modifier
                                 .weight(otherWeight)
                                 .fillMaxHeight(),
@@ -192,6 +250,8 @@ internal fun LauncherVirtualDisplayOverlay(
 @Composable
 private fun VirtualDisplaySplitPicker(
     currentPackage: String,
+    floatingUiEnabled: Boolean,
+    isDarkTheme: Boolean,
     onAppSelected: (LaunchableAppEntry) -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
@@ -215,8 +275,20 @@ private fun VirtualDisplaySplitPicker(
     ).mapNotNull(appsByPackage::get)
     Column(
         modifier = modifier
-            .background(LauncherColors.SurfaceDark)
-            .padding(10.dp),
+            .let { base ->
+                if (floatingUiEnabled) {
+                    base
+                        .floatingCardDecoration(
+                            isDarkTheme = isDarkTheme,
+                            cardBackgroundColor = LauncherColors.SurfaceDark,
+                        )
+                        .padding(10.dp)
+                } else {
+                    base
+                        .background(LauncherColors.SurfaceDark)
+                        .padding(10.dp)
+                }
+            },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
@@ -279,6 +351,8 @@ private fun VirtualDisplaySplitPicker(
 private fun VirtualDisplaySurfaceHost(
     slot: VirtualDisplaySlot,
     packageName: String?,
+    floatingUiEnabled: Boolean,
+    isDarkTheme: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -308,25 +382,40 @@ private fun VirtualDisplaySurfaceHost(
     val useSurfaceView = remember(context, surfaceViewRevision) {
         LauncherAppConfigStore.experimentalVirtualDisplaySurfaceView(context)
     }
-    key(useSurfaceView) {
-        if (useSurfaceView) {
-            AndroidView(
-                factory = { ctx -> VirtualDisplaySurfaceView(ctx, slot, densityDpi) },
-                modifier = modifier.surfaceViewBottomOverlap1Px(),
-                update = { view ->
-                    view.updateDensityDpi(densityDpi)
-                    view.setResizeSuspended(splitResizeInProgress)
-                },
+    val cardModifier = if (floatingUiEnabled) {
+        modifier
+            .floatingCardDecoration(
+                isDarkTheme = isDarkTheme,
+                cardBackgroundColor = Color.Transparent,
             )
-        } else {
-            AndroidView(
-                factory = { ctx -> VirtualDisplayTextureView(ctx, slot, densityDpi) },
-                modifier = modifier,
-                update = { view ->
-                    view.updateDensityDpi(densityDpi)
-                    view.setResizeSuspended(splitResizeInProgress)
-                },
-            )
+    } else {
+        modifier
+    }
+    Box(modifier = cardModifier) {
+        key(useSurfaceView) {
+            if (useSurfaceView) {
+                AndroidView(
+                    factory = { ctx -> VirtualDisplaySurfaceView(ctx, slot, densityDpi) },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .let { base ->
+                            if (floatingUiEnabled) base else base.surfaceViewBottomOverlap1Px()
+                        },
+                    update = { view ->
+                        view.updateDensityDpi(densityDpi)
+                        view.setResizeSuspended(splitResizeInProgress)
+                    },
+                )
+            } else {
+                AndroidView(
+                    factory = { ctx -> VirtualDisplayTextureView(ctx, slot, densityDpi) },
+                    modifier = Modifier.fillMaxSize(),
+                    update = { view ->
+                        view.updateDensityDpi(densityDpi)
+                        view.setResizeSuspended(splitResizeInProgress)
+                    },
+                )
+            }
         }
     }
 }

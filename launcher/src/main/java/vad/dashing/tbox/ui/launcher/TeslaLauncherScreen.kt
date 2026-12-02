@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -135,6 +136,10 @@ fun TeslaLauncherScreen(
     val useNewSettingsView = remember(context, useNewSettingsViewRevision) {
         LauncherAppConfigStore.useNewSettingsView(context)
     }
+    val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow.collectAsStateWithLifecycle()
+    val floatingUiEnabled = remember(context, floatingUiRevision) {
+        LauncherAppConfigStore.experimentalFloatingUi(context)
+    }
     val isDraggingApp = LauncherDropTargetState.draggingPackage != null
 
     val onConfigChanged: () -> Unit = { configRevision++ }
@@ -213,6 +218,8 @@ fun TeslaLauncherScreen(
             }
 
             LauncherDevScaleProvider {
+                var fullScreenWidthPx by remember { mutableFloatStateOf(0f) }
+                var fullScreenHeightPx by remember { mutableFloatStateOf(0f) }
                 var contentRowWidthPx by remember { mutableFloatStateOf(0f) }
                 var contentRowHeightPx by remember { mutableFloatStateOf(0f) }
                 val sidebarWidthPx = with(LocalDensity.current) { sidebarWidth.toPx() }
@@ -226,6 +233,11 @@ fun TeslaLauncherScreen(
                 } else {
                     16f / 9f
                 }
+                val fullScreenAspect = if (fullScreenWidthPx > 1f && fullScreenHeightPx > 1f) {
+                    fullScreenWidthPx / fullScreenHeightPx
+                } else {
+                    rightPanelAspect
+                }
                 val synced30FpsClock = remember { LauncherSynced30FpsClock() }
                 LauncherSynced30FpsClockHost(synced30FpsClock)
                 val ambilightUiState = remember { LauncherAmbilightUiState() }
@@ -236,119 +248,159 @@ fun TeslaLauncherScreen(
                     sidebarWidthPx = sidebarWidthPx,
                     screenWidthPx = contentRowWidthPx,
                     rightPanelAspect = rightPanelAspect,
+                    fullScreenAspect = fullScreenAspect,
                 )
 
                 CompositionLocalProvider(
                     LocalLauncherSynced30FpsClock provides synced30FpsClock,
                     LocalLauncherAmbilightState provides ambilightUiState,
                 ) {
-                    Column(
+                    Box(
                         modifier = modifier
                             .fillMaxSize()
-                            .background(LauncherColors.CanvasDark),
+                            .background(LauncherColors.CanvasDark)
+                            .onGloballyPositioned { coordinates ->
+                                fullScreenWidthPx = coordinates.size.width.toFloat()
+                                fullScreenHeightPx = coordinates.size.height.toFloat()
+                                ambilightUiState.screenBoundsState.value = coordinates.boundsInWindow()
+                            },
                     ) {
-                        LauncherTopHeaderBar(
-                            canViewModel = canViewModel,
-                            tboxViewModel = tboxViewModel,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(topBarHeightDp.dp)
-                                .launcherTopBarAmbilight(ambilightUiState),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .onGloballyPositioned { coordinates ->
-                                        contentRowWidthPx = coordinates.size.width.toFloat()
-                                        contentRowHeightPx = coordinates.size.height.toFloat()
-                                        val rect = coordinates.boundsInWindow()
-                                        LauncherEmbeddedBoundsState.contentRowBounds = android.graphics.Rect(
-                                            rect.left.toInt(),
-                                            rect.top.toInt(),
-                                            rect.right.toInt(),
-                                            rect.bottom.toInt(),
-                                        )
-                                    },
-                            ) {
-                                if (adasPanelVisible) {
-                                    LauncherLeftPanel(
-                                        tboxViewModel = tboxViewModel,
-                                        canViewModel = canViewModel,
-                                        onOpenVehicleSettings = openVehicleSettings,
-                                        modelRevision = surfaceRecoveryEpoch,
-                                        paintId = carPaintId,
-                                        paintRevision = carPaintRevision,
-                                        onCarBoundsChanged = {},
-                                        colorPickerVisible = colorPickerVisible && (useNewSettingsView || !settingsOpen),
-                                        roadVisible = if (useNewSettingsView) true else !settingsOpen,
-                                        carHidden = false,
-                                        settingsTransitionProgress = 0f,
-                                        settingsUserYawDeg = 0f,
-                                        onColorPickerOpen = { colorPickerVisible = true },
-                                        onColorPickerDismiss = { colorPickerVisible = false },
-                                        onPaintChanged = { id ->
-                                            LauncherAppConfigStore.setCarPaintId(context, id)
-                                        },
-                                        modifier = Modifier
-                                            .width(sidebarWidth)
-                                            .fillMaxHeight(),
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .background(LauncherColors.CanvasDark),
-                                ) {
-                                    var rightPanelConfigRev by remember { mutableIntStateOf(0) }
-                                    LauncherRightPanel(
-                                        canViewModel = canViewModel,
-                                        settingsViewModel = settingsViewModel,
-                                        tboxViewModel = tboxViewModel,
-                                        onOpenApps = {
-                                            val activity = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity)
-                                            if (activity != null) {
-                                                LauncherAppDrawerWindow.toggle(activity, settingsViewModel, {})
-                                            }
-                                        },
-                                        configRevision = rightPanelConfigRev,
-                                        onConfigChanged = { rightPanelConfigRev++ },
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                        if (floatingUiEnabled) {
+                            val wallpaperDarkRevision by LauncherAppConfigStore.wallpaperDarkRevisionFlow.collectAsStateWithLifecycle()
+                            val wallpaperLightRevision by LauncherAppConfigStore.wallpaperLightRevisionFlow.collectAsStateWithLifecycle()
+                            val isDarkTheme = LauncherThemeState.darkTheme
+                            val activeWallpaperRevision = if (isDarkTheme) wallpaperDarkRevision else wallpaperLightRevision
+                            val activeWallpaperUri = remember(context, isDarkTheme, activeWallpaperRevision) {
+                                if (isDarkTheme) {
+                                    LauncherAppConfigStore.wallpaperDarkUri(context)
+                                } else {
+                                    LauncherAppConfigStore.wallpaperLightUri(context)
                                 }
                             }
-
-                            LauncherVirtualDisplayOverlay(
-                                adasPanelVisible = adasPanelVisible,
-                                sidebarWidth = sidebarWidth,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .zIndex(5f),
+                            LauncherDesktopWallpaperLayer(
+                                activeWallpaperUri = activeWallpaperUri,
+                                wallpaperRevision = activeWallpaperRevision,
+                                isDarkTheme = isDarkTheme,
+                                scaleMode = WallpaperScaleMode.FILL_CROP,
+                                modifier = Modifier.fillMaxSize(),
                             )
-
-                            if (settingsOpen && useNewSettingsView) {
-                                LauncherNewSettingsScreen(
-                                    canViewModel = canViewModel,
-                                    tboxViewModel = tboxViewModel,
-                                    onClose = closeVehicleSettings,
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(if (floatingUiEnabled) Modifier else Modifier.background(LauncherColors.CanvasDark)),
+                        ) {
+                            LauncherTopHeaderBar(
+                                canViewModel = canViewModel,
+                                tboxViewModel = tboxViewModel,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(topBarHeightDp.dp)
+                                    .onGloballyPositioned { coordinates ->
+                                        ambilightUiState.topBarBoundsState.value = coordinates.boundsInWindow()
+                                    }
+                                    .launcherTopBarAmbilight(ambilightUiState),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxSize()
+                                    .clipToBounds(),
+                            ) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(start = if (adasPanelVisible) sidebarWidth else 0.dp)
-                                        .zIndex(10f),
+                                        .onGloballyPositioned { coordinates ->
+                                            contentRowWidthPx = coordinates.size.width.toFloat()
+                                            contentRowHeightPx = coordinates.size.height.toFloat()
+                                            val rect = coordinates.boundsInWindow()
+                                            LauncherEmbeddedBoundsState.contentRowBounds = android.graphics.Rect(
+                                                rect.left.toInt(),
+                                                rect.top.toInt(),
+                                                rect.right.toInt(),
+                                                rect.bottom.toInt(),
+                                            )
+                                        },
+                                ) {
+                                    if (adasPanelVisible) {
+                                        LauncherLeftPanel(
+                                            tboxViewModel = tboxViewModel,
+                                            canViewModel = canViewModel,
+                                            onOpenVehicleSettings = openVehicleSettings,
+                                            modelRevision = surfaceRecoveryEpoch,
+                                            paintId = carPaintId,
+                                            paintRevision = carPaintRevision,
+                                            onCarBoundsChanged = {},
+                                            colorPickerVisible = colorPickerVisible && (useNewSettingsView || !settingsOpen),
+                                            roadVisible = if (useNewSettingsView) true else !settingsOpen,
+                                            carHidden = false,
+                                            settingsTransitionProgress = 0f,
+                                            settingsUserYawDeg = 0f,
+                                            floatingUiEnabled = floatingUiEnabled,
+                                            onColorPickerOpen = { colorPickerVisible = true },
+                                            onColorPickerDismiss = { colorPickerVisible = false },
+                                            onPaintChanged = { id ->
+                                                LauncherAppConfigStore.setCarPaintId(context, id)
+                                            },
+                                            modifier = Modifier
+                                                .width(sidebarWidth)
+                                                .fillMaxHeight()
+                                                .zIndex(if (floatingUiEnabled) 1f else 0f),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .then(if (floatingUiEnabled) Modifier else Modifier.background(LauncherColors.CanvasDark)),
+                                    ) {
+                                        var rightPanelConfigRev by remember { mutableIntStateOf(0) }
+                                        LauncherRightPanel(
+                                            canViewModel = canViewModel,
+                                            settingsViewModel = settingsViewModel,
+                                            tboxViewModel = tboxViewModel,
+                                            onOpenApps = {
+                                                val activity = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity)
+                                                if (activity != null) {
+                                                    LauncherAppDrawerWindow.toggle(activity, settingsViewModel, {})
+                                                }
+                                            },
+                                            configRevision = rightPanelConfigRev,
+                                            onConfigChanged = { rightPanelConfigRev++ },
+                                            renderWallpaper = !floatingUiEnabled,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+
+                                LauncherVirtualDisplayOverlay(
+                                    adasPanelVisible = adasPanelVisible,
+                                    sidebarWidth = sidebarWidth,
+                                    floatingUiEnabled = floatingUiEnabled,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .zIndex(5f),
                                 )
+
+                                if (settingsOpen && useNewSettingsView) {
+                                    LauncherNewSettingsScreen(
+                                        canViewModel = canViewModel,
+                                        tboxViewModel = tboxViewModel,
+                                        onClose = closeVehicleSettings,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(start = if (adasPanelVisible) sidebarWidth else 0.dp)
+                                            .zIndex(10f),
+                                    )
+                                }
                             }
+                            LauncherBottomBar(
+                                canViewModel = canViewModel,
+                                onCloseVehicleSettings = closeVehicleSettings,
+                                onOpenVehicleSettings = openVehicleSettings,
+                                configRevision = configRevision,
+                            )
                         }
-                        LauncherBottomBar(
-                            canViewModel = canViewModel,
-                            onCloseVehicleSettings = closeVehicleSettings,
-                            onOpenVehicleSettings = openVehicleSettings,
-                            configRevision = configRevision,
-                        )
                     }
                 }
             }

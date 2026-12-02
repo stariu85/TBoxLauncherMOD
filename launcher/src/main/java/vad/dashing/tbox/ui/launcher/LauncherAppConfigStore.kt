@@ -44,6 +44,7 @@ private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW = "exp_virtual_d
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_UNFOCUS_IME = "exp_virtual_display_unfocus_ime"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = "exp_virtual_display_dpi"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX = "exp_virtual_display_app_dpi_"
+private const val KEY_EXPERIMENTAL_FLOATING_UI = "exp_floating_ui"
 internal const val DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = 160
 internal val EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS = listOf(120, 160, 200, 240)
 
@@ -309,12 +310,14 @@ enum class SeatAndMirrorLaunchMode(val code: String) {
 enum class WallpaperScaleMode(val code: Int) {
     FILL_WIDTH(1),
     FILL_HEIGHT(2),
-    FILL_BOUNDS(0);
+    FILL_BOUNDS(0),
+    FILL_CROP(3);
 
     companion object {
         fun fromCode(code: Int): WallpaperScaleMode = when (code) {
             0 -> FILL_BOUNDS
             2 -> FILL_HEIGHT
+            3 -> FILL_CROP
             else -> FILL_WIDTH
         }
     }
@@ -668,6 +671,9 @@ internal object LauncherAppConfigStore {
     private val experimentalVirtualDisplayAppDpiRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplayAppDpiRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplayAppDpiRevision
+    private val experimentalFloatingUiRevision = registeredRevisionFlow()
+    internal val experimentalFloatingUiRevisionFlow: StateFlow<Int> =
+        experimentalFloatingUiRevision
     private val useNewSettingsViewRevision = registeredRevisionFlow()
     internal val useNewSettingsViewRevisionFlow: StateFlow<Int> = useNewSettingsViewRevision
     private val bootLogRevision = registeredRevisionFlow()
@@ -1409,6 +1415,14 @@ internal object LauncherAppConfigStore {
             .putInt(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX + packageName, value)
             .apply()
         experimentalVirtualDisplayAppDpiRevision.update { it + 1 }
+    }
+
+    fun experimentalFloatingUi(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_FLOATING_UI, false)
+
+    fun setExperimentalFloatingUi(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_FLOATING_UI, enabled).apply()
+        experimentalFloatingUiRevision.update { it + 1 }
     }
 
     fun isAnyDclwmRequired(context: Context): Boolean =

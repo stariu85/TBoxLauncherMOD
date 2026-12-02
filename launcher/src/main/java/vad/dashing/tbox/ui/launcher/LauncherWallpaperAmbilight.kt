@@ -81,6 +81,7 @@ internal data class WallpaperAmbilightData(
     val topBlurBitmap: ImageBitmap? = null,
     val bottomBlurBitmap: ImageBitmap? = null,
     val leftBlurBitmap: ImageBitmap? = null,
+    val fullScreenBlurBitmap: ImageBitmap? = null,
 )
 
 /**
@@ -91,9 +92,11 @@ internal data class WallpaperAmbilightData(
 @Stable
 internal class LauncherAmbilightUiState {
     internal val modeState: MutableState<WallpaperAmbilightMode> = mutableStateOf(WallpaperAmbilightMode.OFF)
+    internal val floatingUiEnabledState: MutableState<Boolean> = mutableStateOf(false)
     internal val isDarkThemeState: MutableState<Boolean> = mutableStateOf(true)
     internal val leftPanelFractionState: MutableFloatState = mutableFloatStateOf(0.30f)
     internal val alphaState: MutableFloatState = mutableFloatStateOf(0f)
+    internal val floatingBackdropAlphaState: MutableFloatState = mutableFloatStateOf(0f)
     internal val topEdgeColorStates: List<MutableState<Color>> = List(EDGE_SEGMENTS) { mutableStateOf(Color.Transparent) }
     internal val bottomEdgeColorStates: List<MutableState<Color>> = List(EDGE_SEGMENTS) { mutableStateOf(Color.Transparent) }
     internal val leftEdgeColorStates: List<MutableState<Color>> = List(EDGE_SEGMENTS) { mutableStateOf(Color.Transparent) }
@@ -102,6 +105,11 @@ internal class LauncherAmbilightUiState {
     internal val topBlurBitmapState: MutableState<ImageBitmap?> = mutableStateOf(null)
     internal val bottomBlurBitmapState: MutableState<ImageBitmap?> = mutableStateOf(null)
     internal val leftBlurBitmapState: MutableState<ImageBitmap?> = mutableStateOf(null)
+    internal val fullScreenBlurBitmapState: MutableState<ImageBitmap?> = mutableStateOf(null)
+    internal val screenBoundsState: MutableState<androidx.compose.ui.geometry.Rect?> = mutableStateOf(null)
+    internal val topBarBoundsState: MutableState<androidx.compose.ui.geometry.Rect?> = mutableStateOf(null)
+    internal val bottomBarBoundsState: MutableState<androidx.compose.ui.geometry.Rect?> = mutableStateOf(null)
+    internal val leftCardBoundsState: MutableState<androidx.compose.ui.geometry.Rect?> = mutableStateOf(null)
     internal val hasDataState: MutableState<Boolean> = mutableStateOf(false)
 
     val mode: WallpaperAmbilightMode get() = modeState.value
@@ -135,7 +143,8 @@ internal fun hasSignificantAmbilightColorChange(
     if (previous == null) return true
     if (previous.topBlurBitmap !== next.topBlurBitmap ||
         previous.bottomBlurBitmap !== next.bottomBlurBitmap ||
-        previous.leftBlurBitmap !== next.leftBlurBitmap
+        previous.leftBlurBitmap !== next.leftBlurBitmap ||
+        previous.fullScreenBlurBitmap !== next.fullScreenBlurBitmap
     ) {
         return true
     }
@@ -175,7 +184,8 @@ internal object LiveWallpaperAmbilightBridge {
         wallpaperRevision: Int,
         isDarkTheme: Boolean,
         mode: WallpaperAmbilightMode,
-    ): String = "$uri|$wallpaperRevision|$isDarkTheme|${mode.code}"
+        scaleMode: WallpaperScaleMode = WallpaperScaleMode.FILL_WIDTH,
+    ): String = "$uri|$wallpaperRevision|$isDarkTheme|${mode.code}|${scaleMode.code}"
 
     fun publish(sourceKey: String, data: WallpaperAmbilightData): Boolean {
         val current = _liveEntryFlow.value
@@ -204,6 +214,30 @@ internal object LiveWallpaperAmbilightBridge {
  * (embedded workspace, split-screen, full-width, or fullscreen), matching the active-app
  * recovery semantics of [shouldAnimateRightPanel].
  */
+internal fun resolveAmbilightComputeMode(
+    userMode: WallpaperAmbilightMode,
+    floatingUiEnabled: Boolean,
+): WallpaperAmbilightMode =
+    if (floatingUiEnabled) WallpaperAmbilightMode.BLURRED_WALLPAPER else userMode
+
+internal fun shouldShowFloatingAdasBackdrop(
+    floatingUiEnabled: Boolean,
+    isActivityStarted: Boolean,
+    hiddenForExternalApp: Boolean,
+    activeAppPackage: String?,
+    isActiveAppFullscreen: Boolean,
+    isWindowFocused: Boolean,
+): Boolean {
+    if (!floatingUiEnabled) return false
+    if (!isActivityStarted) return false
+    if (hiddenForExternalApp) return false
+    if (!activeAppPackage.isNullOrBlank()) {
+        val recoveredFromFullscreen = isActiveAppFullscreen && isWindowFocused
+        if (!recoveredFromFullscreen) return false
+    }
+    return true
+}
+
 internal fun shouldShowWallpaperAmbilight(
     mode: WallpaperAmbilightMode,
     isActivityStarted: Boolean,
@@ -258,6 +292,17 @@ internal fun computeVisibleWallpaperCropRect(
                 WallpaperCropRect(0, top, bitmapWidth, visibleH)
             } else {
                 WallpaperCropRect(0, 0, bitmapWidth, bitmapHeight)
+            }
+        }
+        WallpaperScaleMode.FILL_CROP -> {
+            if (bitmapAspect >= safeAspect) {
+                val visibleW = (bitmapHeight * safeAspect).roundToInt().coerceIn(1, bitmapWidth)
+                val left = ((bitmapWidth - visibleW) / 2).coerceIn(0, bitmapWidth - visibleW)
+                WallpaperCropRect(left, 0, visibleW, bitmapHeight)
+            } else {
+                val visibleH = (bitmapWidth / safeAspect).roundToInt().coerceIn(1, bitmapHeight)
+                val top = ((bitmapHeight - visibleH) / 2).coerceIn(0, bitmapHeight - visibleH)
+                WallpaperCropRect(0, top, bitmapWidth, visibleH)
             }
         }
     }
@@ -775,6 +820,7 @@ internal fun computeWallpaperAmbilightDataFromPixels(
     val topBlur: ImageBitmap?
     val bottomBlur: ImageBitmap?
     val leftBlur: ImageBitmap?
+    val fullScreenBlur: ImageBitmap?
     if (mode == WallpaperAmbilightMode.BLURRED_WALLPAPER) {
         val (topPx, topW, topH) = createMirroredEdgeStripArgb(
             srcPixels = pixels,
@@ -803,13 +849,17 @@ internal fun computeWallpaperAmbilightDataFromPixels(
             leftPanelFraction = leftPanelFraction,
             isDarkTheme = isDarkTheme,
         )
+        val fullPx = pixels.copyOf()
+        boxBlurArgbInPlace(fullPx, width, height, radius = 2, passes = 2)
         topBlur = Bitmap.createBitmap(topPx, topW, topH, Bitmap.Config.ARGB_8888).asImageBitmap()
         bottomBlur = Bitmap.createBitmap(botPx, botW, botH, Bitmap.Config.ARGB_8888).asImageBitmap()
         leftBlur = Bitmap.createBitmap(leftPx, leftW, leftH, Bitmap.Config.ARGB_8888).asImageBitmap()
+        fullScreenBlur = Bitmap.createBitmap(fullPx, width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
     } else {
         topBlur = null
         bottomBlur = null
         leftBlur = null
+        fullScreenBlur = null
     }
 
     return WallpaperAmbilightData(
@@ -821,6 +871,7 @@ internal fun computeWallpaperAmbilightDataFromPixels(
         topBlurBitmap = topBlur,
         bottomBlurBitmap = bottomBlur,
         leftBlurBitmap = leftBlur,
+        fullScreenBlurBitmap = fullScreenBlur,
     )
 }
 
@@ -1167,6 +1218,11 @@ private fun computeWallpaperAmbilightData(
         )
         val cropped = Bitmap.createBitmap(sourceBitmap, cLeft, cTop, cWidth, cHeight)
         val working = Bitmap.createScaledBitmap(cropped, AMBILIGHT_WORKING_WIDTH, AMBILIGHT_WORKING_HEIGHT, true)
+        val hiResBlurBitmap = if (mode == WallpaperAmbilightMode.BLURRED_WALLPAPER) {
+            createHighResFullScreenBlurBitmap(cropped)
+        } else {
+            null
+        }
         if (cropped !== sourceBitmap && cropped !== working) cropped.recycle()
 
         val pixels = IntArray(AMBILIGHT_WORKING_WIDTH * AMBILIGHT_WORKING_HEIGHT)
@@ -1180,7 +1236,9 @@ private fun computeWallpaperAmbilightData(
             isDarkTheme = isDarkTheme,
             leftPanelFraction = leftPanelFraction,
             mode = mode,
-        ).also {
+        ).let { base ->
+            if (hiResBlurBitmap != null) base.copy(fullScreenBlurBitmap = hiResBlurBitmap) else base
+        }.also {
             WallpaperAmbilightCache.put(cacheKey, it)
         }
     } catch (e: Exception) {
@@ -1227,13 +1285,15 @@ internal class AmbilightSyncedAnimator(
     private val finished = BooleanArray(TOTAL_COLOR_SLOTS) { true }
 
     private val alphaDriver = SyncedFloatTweenDriver(0f)
+    private val backdropAlphaDriver = SyncedFloatTweenDriver(0f)
     private var hasInitializedColors = false
     private var shouldShow = false
+    private var shouldShowFloatingBackdrop = false
     private var attachedClock: LauncherSynced30FpsClock? = null
     private var unregisterClock: (() -> Unit)? = null
 
     val isAnimating: Boolean
-        get() = !alphaDriver.isFinished || finished.any { !it }
+        get() = !alphaDriver.isFinished || !backdropAlphaDriver.isFinished || finished.any { !it }
 
     fun attach(clock: LauncherSynced30FpsClock) {
         if (attachedClock === clock) {
@@ -1255,6 +1315,11 @@ internal class AmbilightSyncedAnimator(
         recomputeAlphaTarget(durationMillis)
     }
 
+    fun setShouldShowFloatingBackdrop(show: Boolean, durationMillis: Int = ALPHA_ANIMATION_MS) {
+        shouldShowFloatingBackdrop = show
+        recomputeAlphaTarget(durationMillis)
+    }
+
     fun applyTargetData(
         data: WallpaperAmbilightData?,
         fallbackColor: Color,
@@ -1263,6 +1328,7 @@ internal class AmbilightSyncedAnimator(
         uiState.topBlurBitmapState.value = data?.topBlurBitmap
         uiState.bottomBlurBitmapState.value = data?.bottomBlurBitmap
         uiState.leftBlurBitmapState.value = data?.leftBlurBitmap
+        uiState.fullScreenBlurBitmapState.value = data?.fullScreenBlurBitmap
         uiState.hasDataState.value = data != null
 
         if (data != null) {
@@ -1290,13 +1356,17 @@ internal class AmbilightSyncedAnimator(
     fun resetForOff() {
         stopClockListening()
         shouldShow = false
+        shouldShowFloatingBackdrop = false
         hasInitializedColors = false
         alphaDriver.retarget(0f, durationMillis = 0, newEasing = easing)
+        backdropAlphaDriver.retarget(0f, durationMillis = 0, newEasing = easing)
         uiState.alphaState.floatValue = 0f
+        uiState.floatingBackdropAlphaState.floatValue = 0f
         uiState.hasDataState.value = false
         uiState.topBlurBitmapState.value = null
         uiState.bottomBlurBitmapState.value = null
         uiState.leftBlurBitmapState.value = null
+        uiState.fullScreenBlurBitmapState.value = null
         for (i in 0 until TOTAL_COLOR_SLOTS) {
             finished[i] = true
         }
@@ -1310,6 +1380,14 @@ internal class AmbilightSyncedAnimator(
             val nextAlpha = alphaDriver.step(clampedDeltaNs)
             uiState.alphaState.floatValue = nextAlpha
             if (!alphaDriver.isFinished) {
+                anyActive = true
+            }
+        }
+
+        if (!backdropAlphaDriver.isFinished) {
+            val nextBackdropAlpha = backdropAlphaDriver.step(clampedDeltaNs)
+            uiState.floatingBackdropAlphaState.floatValue = nextBackdropAlpha
+            if (!backdropAlphaDriver.isFinished) {
                 anyActive = true
             }
         }
@@ -1389,6 +1467,11 @@ internal class AmbilightSyncedAnimator(
         if (!active && uiState.alphaState.floatValue != alphaDriver.currentValue) {
             uiState.alphaState.floatValue = alphaDriver.currentValue
         }
+        val targetBackdropAlpha = if (shouldShowFloatingBackdrop && uiState.hasDataState.value) 1f else 0f
+        val backdropActive = backdropAlphaDriver.retarget(targetBackdropAlpha, durationMillis, easing)
+        if (!backdropActive && uiState.floatingBackdropAlphaState.floatValue != backdropAlphaDriver.currentValue) {
+            uiState.floatingBackdropAlphaState.floatValue = backdropAlphaDriver.currentValue
+        }
         ensureClockListening()
     }
 
@@ -1433,9 +1516,12 @@ internal fun LauncherAmbilightController(
     sidebarWidthPx: Float,
     screenWidthPx: Float,
     rightPanelAspect: Float,
+    fullScreenAspect: Float = rightPanelAspect,
 ) {
     val context = LocalContext.current
     val ambilightRevision by LauncherAppConfigStore.wallpaperAmbilightRevisionFlow
+        .collectAsStateWithLifecycle()
+    val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
         .collectAsStateWithLifecycle()
     val mode = remember(context, ambilightRevision) {
         LauncherAppConfigStore.wallpaperAmbilightMode(context)
@@ -1443,6 +1529,10 @@ internal fun LauncherAmbilightController(
     val animateLive = remember(context, ambilightRevision) {
         LauncherAppConfigStore.wallpaperAmbilightAnimateLive(context)
     }
+    val floatingUiEnabled = remember(context, floatingUiRevision) {
+        LauncherAppConfigStore.experimentalFloatingUi(context)
+    }
+    val computeMode = resolveAmbilightComputeMode(mode, floatingUiEnabled)
 
     val isDarkTheme = LauncherThemeState.darkTheme
     val leftPanelFraction = if (adasPanelVisible && screenWidthPx > 1f && sidebarWidthPx > 1f) {
@@ -1460,14 +1550,15 @@ internal fun LauncherAmbilightController(
 
     SideEffect {
         state.modeState.value = mode
+        state.floatingUiEnabledState.value = floatingUiEnabled
         state.isDarkThemeState.value = isDarkTheme
         state.leftPanelFractionState.floatValue = leftPanelFraction
-        if (mode == WallpaperAmbilightMode.OFF) {
+        if (computeMode == WallpaperAmbilightMode.OFF) {
             animator.resetForOff()
         }
     }
 
-    if (mode == WallpaperAmbilightMode.OFF) {
+    if (computeMode == WallpaperAmbilightMode.OFF) {
         return
     }
 
@@ -1482,9 +1573,11 @@ internal fun LauncherAmbilightController(
             LauncherAppConfigStore.wallpaperLightUri(context)
         }
     }
-    val scaleMode = remember(context, wallpaperRevision) {
+    val userScaleMode = remember(context, wallpaperRevision) {
         LauncherAppConfigStore.wallpaperScaleMode(context)
     }
+    val effectiveScaleMode = resolveEffectiveWallpaperScaleMode(userScaleMode, floatingUiEnabled)
+    val effectiveViewportAspect = if (floatingUiEnabled) fullScreenAspect else rightPanelAspect
 
     val isActivityStarted by LauncherHomeActivityHolder.isStartedFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
@@ -1508,18 +1601,28 @@ internal fun LauncherAmbilightController(
         isActiveAppFullscreen = isActiveAppFullscreen,
         isWindowFocused = isWindowFocused,
     )
+    val shouldShowFloatingBackdrop = shouldShowFloatingAdasBackdrop(
+        floatingUiEnabled = floatingUiEnabled,
+        isActivityStarted = isActivityStarted,
+        hiddenForExternalApp = hiddenForExternalApp,
+        activeAppPackage = activeAppPackage,
+        isActiveAppFullscreen = isActiveAppFullscreen,
+        isWindowFocused = isWindowFocused,
+    )
 
     SideEffect {
         animator.setShouldShow(shouldShow)
+        animator.setShouldShowFloatingBackdrop(shouldShowFloatingBackdrop)
     }
 
-    val aspectBucket = (rightPanelAspect.coerceIn(0.5f, 4.0f) * 10f).roundToInt()
+    val aspectBucket = (effectiveViewportAspect.coerceIn(0.5f, 4.0f) * 10f).roundToInt()
     val leftBucket = (leftPanelFraction * 20f).roundToInt()
     val expectedLiveKey = LiveWallpaperAmbilightBridge.buildSourceKey(
         uri = activeWallpaperUri,
         wallpaperRevision = activeWallpaperRevision,
         isDarkTheme = isDarkTheme,
-        mode = mode,
+        mode = computeMode,
+        scaleMode = effectiveScaleMode,
     )
     val fallbackColor = if (isDarkTheme) Color(0xFF161D28) else Color(0xFFE5E7EB)
     val activeLiveKeyHolder = remember { arrayOfNulls<String>(1) }
@@ -1548,22 +1651,66 @@ internal fun LauncherAmbilightController(
         activeWallpaperUri,
         activeWallpaperRevision,
         isDarkTheme,
-        scaleMode,
+        effectiveScaleMode,
         aspectBucket,
         leftBucket,
-        mode,
+        computeMode,
         animateLive,
+        floatingUiEnabled,
+        virtualDisplayState.hasAnyVisible,
     ) {
         val computed = withContext(LauncherCpuAffinity.lightPollersDispatcher) {
-            computeWallpaperAmbilightData(
+            val baseData = computeWallpaperAmbilightData(
                 context = context,
                 activeWallpaperUri = activeWallpaperUri,
                 isDarkTheme = isDarkTheme,
-                scaleMode = scaleMode,
-                viewportAspect = rightPanelAspect,
+                scaleMode = effectiveScaleMode,
+                viewportAspect = effectiveViewportAspect,
                 leftPanelFraction = leftPanelFraction,
-                mode = mode,
+                mode = computeMode,
             )
+            if (baseData != null) {
+                baseData
+            } else if (
+                floatingUiEnabled &&
+                virtualDisplayState.hasAnyVisible &&
+                state.fullScreenBlurBitmapState.value == null &&
+                activeWallpaperUri.isNotBlank() &&
+                detectWallpaperMediaTypeFromPath(activeWallpaperUri) == WallpaperMediaType.VIDEO
+            ) {
+                val frame = extractSmallVideoFrame(File(activeWallpaperUri))
+                if (frame != null) {
+                    try {
+                        val (cLeft, cTop, cWidth, cHeight) = computeVisibleWallpaperCropRect(
+                            bitmapWidth = frame.width,
+                            bitmapHeight = frame.height,
+                            viewportAspect = effectiveViewportAspect,
+                            scaleMode = effectiveScaleMode,
+                        )
+                        val cropped = Bitmap.createBitmap(frame, cLeft, cTop, cWidth, cHeight)
+                        val working = Bitmap.createScaledBitmap(cropped, AMBILIGHT_WORKING_WIDTH, AMBILIGHT_WORKING_HEIGHT, true)
+                        val hiResBlurBitmap = createHighResFullScreenBlurBitmap(cropped)
+                        if (cropped !== frame && cropped !== working) cropped.recycle()
+                        val px = IntArray(AMBILIGHT_WORKING_WIDTH * AMBILIGHT_WORKING_HEIGHT)
+                        working.getPixels(px, 0, AMBILIGHT_WORKING_WIDTH, 0, 0, AMBILIGHT_WORKING_WIDTH, AMBILIGHT_WORKING_HEIGHT)
+                        if (working !== frame) working.recycle()
+                        computeWallpaperAmbilightDataFromPixels(
+                            pixels = px,
+                            width = AMBILIGHT_WORKING_WIDTH,
+                            height = AMBILIGHT_WORKING_HEIGHT,
+                            isDarkTheme = isDarkTheme,
+                            leftPanelFraction = leftPanelFraction,
+                            mode = computeMode,
+                        ).copy(fullScreenBlurBitmap = hiResBlurBitmap)
+                    } finally {
+                        if (!frame.isRecycled) frame.recycle()
+                    }
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
         }
         if (computed != null && activeLiveKeyHolder[0] != expectedLiveKey) {
             animator.applyTargetData(
@@ -1600,10 +1747,38 @@ private fun buildHorizontalBarStops(
     return stops.toTypedArray()
 }
 
+private const val FULLSCREEN_BLUR_WIDTH = 96
+private const val FULLSCREEN_BLUR_HEIGHT = 54
+
+private fun createHighResFullScreenBlurBitmap(croppedBitmap: Bitmap): ImageBitmap {
+    val scaled = Bitmap.createScaledBitmap(
+        croppedBitmap,
+        FULLSCREEN_BLUR_WIDTH,
+        FULLSCREEN_BLUR_HEIGHT,
+        true,
+    )
+    val px = IntArray(FULLSCREEN_BLUR_WIDTH * FULLSCREEN_BLUR_HEIGHT)
+    scaled.getPixels(px, 0, FULLSCREEN_BLUR_WIDTH, 0, 0, FULLSCREEN_BLUR_WIDTH, FULLSCREEN_BLUR_HEIGHT)
+    if (scaled !== croppedBitmap) scaled.recycle()
+    boxBlurArgbInPlace(px, FULLSCREEN_BLUR_WIDTH, FULLSCREEN_BLUR_HEIGHT, radius = 3, passes = 3)
+    return Bitmap.createBitmap(px, FULLSCREEN_BLUR_WIDTH, FULLSCREEN_BLUR_HEIGHT, Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
 internal fun Modifier.launcherTopBarAmbilight(
     state: LauncherAmbilightUiState,
     baseColor: Color = LauncherColors.TopBarBg,
 ): Modifier = drawBehind {
+    if (state.floatingUiEnabledState.value) {
+        drawFloatingFrostedGlassBackground(
+            blurBitmap = state.fullScreenBlurBitmapState.value,
+            backdropAlpha = state.floatingBackdropAlphaState.floatValue,
+            baseColor = baseColor,
+            isDarkTheme = state.isDarkTheme,
+            panelBounds = state.topBarBoundsState.value,
+            screenBounds = state.screenBoundsState.value,
+        )
+        return@drawBehind
+    }
     drawRect(baseColor)
     val alpha = state.alphaState.floatValue
     if (!state.isVisuallyActive || size.width <= 0f || size.height <= 0f) return@drawBehind
@@ -1661,6 +1836,17 @@ internal fun Modifier.launcherBottomBarAmbilight(
     state: LauncherAmbilightUiState,
     baseColor: Color = LauncherColors.BottomBarBg,
 ): Modifier = drawBehind {
+    if (state.floatingUiEnabledState.value) {
+        drawFloatingFrostedGlassBackground(
+            blurBitmap = state.fullScreenBlurBitmapState.value,
+            backdropAlpha = state.floatingBackdropAlphaState.floatValue,
+            baseColor = baseColor,
+            isDarkTheme = state.isDarkTheme,
+            panelBounds = state.bottomBarBoundsState.value,
+            screenBounds = state.screenBoundsState.value,
+        )
+        return@drawBehind
+    }
     drawRect(baseColor)
     val alpha = state.alphaState.floatValue
     if (!state.isVisuallyActive || size.width <= 0f || size.height <= 0f) return@drawBehind
@@ -1718,6 +1904,17 @@ internal fun Modifier.launcherLeftPanelAmbilight(
     state: LauncherAmbilightUiState,
     baseColor: Color = LauncherColors.LeftPanelBg,
 ): Modifier = drawBehind {
+    if (state.floatingUiEnabledState.value) {
+        drawFloatingFrostedGlassBackground(
+            blurBitmap = state.fullScreenBlurBitmapState.value,
+            backdropAlpha = state.floatingBackdropAlphaState.floatValue,
+            baseColor = baseColor,
+            isDarkTheme = state.isDarkTheme,
+            panelBounds = state.leftCardBoundsState.value,
+            screenBounds = state.screenBoundsState.value,
+        )
+        return@drawBehind
+    }
     drawRect(baseColor)
     val alpha = state.alphaState.floatValue
     if (!state.isVisuallyActive || size.width <= 0f || size.height <= 0f) return@drawBehind
@@ -1769,6 +1966,15 @@ internal fun resolveLeftPanelHorizonHaze(
     state: LauncherAmbilightUiState,
     baseLeftPanelBg: Color = LauncherColors.LeftPanelBg,
 ): Pair<Color, Float> {
+    if (state.floatingUiEnabledState.value) {
+        val alpha = state.floatingBackdropAlphaState.floatValue
+        if (alpha <= 0.005f || !state.hasDataState.value) {
+            return baseLeftPanelBg to 1f
+        }
+        val horizonColor = state.leftHorizonColorState.value
+        val blend = (if (state.isDarkTheme) 0.50f else 0.56f) * alpha
+        return lerp(baseLeftPanelBg, horizonColor, blend) to (1f - 0.60f * alpha)
+    }
     if (!state.isVisuallyActive) {
         return baseLeftPanelBg to 1f
     }

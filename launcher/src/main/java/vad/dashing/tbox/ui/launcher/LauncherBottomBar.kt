@@ -844,6 +844,11 @@ fun LauncherBottomBar(
 
     val localView = LocalView.current
     val ambilightState = LocalLauncherAmbilightState.current
+    val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val floatingUiEnabled = remember(context, floatingUiRevision) {
+        LauncherAppConfigStore.experimentalFloatingUi(context)
+    }
 
     CompositionLocalProvider(LocalDockIconScale provides dockScale) {
     Box(
@@ -852,12 +857,17 @@ fun LauncherBottomBar(
             .height(bottomBarHeightDp.dp)
             .onGloballyPositioned { coordinates ->
                 val rect = coordinates.boundsInWindow()
+                ambilightState.bottomBarBoundsState.value = rect
                 LauncherEmbeddedBoundsState.bottomBarTopPx = rect.top.toInt()
                 val location = IntArray(2)
                 localView.getLocationOnScreen(location)
                 LauncherEmbeddedBoundsState.bottomBarTopOnScreenPx = location[1]
                 LauncherEmbeddedBoundsState.bottomBarHeightOnScreenPx = localView.height
             }
+            .floatingDockTopShadow(
+                enabled = floatingUiEnabled,
+                isDarkTheme = LauncherThemeState.darkTheme,
+            )
             .launcherBottomBarAmbilight(ambilightState)
             .padding(horizontal = 12.dp),
     ) {
@@ -2638,11 +2648,17 @@ internal fun LauncherDockIcon(
 
     val ambilightState = LocalLauncherAmbilightState.current
     val cardBackgroundColor = if (cardBgVisible) {
-        if (ambilightState.isVisuallyActive) {
-            val fadeFactor = if (ambilightState.isDarkTheme) 0.24f else 0.38f
-            LauncherColors.CardDark.copy(alpha = 1f - fadeFactor * ambilightState.alpha)
-        } else {
-            LauncherColors.CardDark
+        when {
+            ambilightState.floatingUiEnabledState.value -> {
+                val backdropAlpha = ambilightState.floatingBackdropAlphaState.floatValue
+                val alpha = 1f - (1f - FLOATING_GLASS_SURFACE_ALPHA) * backdropAlpha
+                LauncherColors.CardDark.copy(alpha = alpha)
+            }
+            ambilightState.isVisuallyActive -> {
+                val fadeFactor = if (ambilightState.isDarkTheme) 0.24f else 0.38f
+                LauncherColors.CardDark.copy(alpha = 1f - fadeFactor * ambilightState.alpha)
+            }
+            else -> LauncherColors.CardDark
         }
     } else {
         Color.Transparent

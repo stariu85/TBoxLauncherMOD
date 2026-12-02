@@ -402,4 +402,131 @@ class LauncherWallpaperAmbilightTest {
         assertEquals(0f, uiState.alphaState.floatValue, 0.001f)
         assertFalse(uiState.isVisuallyActive)
     }
+
+    @Test
+    fun floatingAdasBackdrop_computesBlurEvenWhenBarAmbilightOffAndVdsVisible() {
+        assertEquals(
+            WallpaperAmbilightMode.OFF,
+            resolveAmbilightComputeMode(WallpaperAmbilightMode.OFF, floatingUiEnabled = false),
+        )
+        assertEquals(
+            WallpaperAmbilightMode.BLURRED_WALLPAPER,
+            resolveAmbilightComputeMode(WallpaperAmbilightMode.OFF, floatingUiEnabled = true),
+        )
+        assertEquals(
+            WallpaperAmbilightMode.BLURRED_WALLPAPER,
+            resolveAmbilightComputeMode(WallpaperAmbilightMode.EDGE_GRADIENT, floatingUiEnabled = true),
+        )
+
+        assertFalse(
+            shouldShowFloatingAdasBackdrop(
+                floatingUiEnabled = false,
+                isActivityStarted = true,
+                hiddenForExternalApp = false,
+                activeAppPackage = null,
+                isActiveAppFullscreen = false,
+                isWindowFocused = true,
+            ),
+        )
+        assertTrue(
+            shouldShowFloatingAdasBackdrop(
+                floatingUiEnabled = true,
+                isActivityStarted = true,
+                hiddenForExternalApp = false,
+                activeAppPackage = null,
+                isActiveAppFullscreen = false,
+                isWindowFocused = true,
+            ),
+        )
+        assertFalse(
+            shouldShowFloatingAdasBackdrop(
+                floatingUiEnabled = true,
+                isActivityStarted = true,
+                hiddenForExternalApp = true,
+                activeAppPackage = null,
+                isActiveAppFullscreen = false,
+                isWindowFocused = false,
+            ),
+        )
+        assertTrue(
+            shouldShowFloatingAdasBackdrop(
+                floatingUiEnabled = true,
+                isActivityStarted = true,
+                hiddenForExternalApp = false,
+                activeAppPackage = "com.example.video",
+                isActiveAppFullscreen = true,
+                isWindowFocused = true,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveEffectiveWallpaperScaleMode_usesFillCropInFloatingUiOnly() {
+        assertEquals(
+            WallpaperScaleMode.FILL_WIDTH,
+            resolveEffectiveWallpaperScaleMode(WallpaperScaleMode.FILL_WIDTH, floatingUiEnabled = false),
+        )
+        assertEquals(
+            WallpaperScaleMode.FILL_BOUNDS,
+            resolveEffectiveWallpaperScaleMode(WallpaperScaleMode.FILL_BOUNDS, floatingUiEnabled = false),
+        )
+        assertEquals(
+            WallpaperScaleMode.FILL_CROP,
+            resolveEffectiveWallpaperScaleMode(WallpaperScaleMode.FILL_WIDTH, floatingUiEnabled = true),
+        )
+        assertEquals(
+            WallpaperScaleMode.FILL_CROP,
+            resolveEffectiveWallpaperScaleMode(WallpaperScaleMode.FILL_BOUNDS, floatingUiEnabled = true),
+        )
+    }
+
+    @Test
+    fun visibleWallpaperCropRect_fillCrop_matchesWiderAndTallerAspectsWithoutStretch() {
+        // 200x100 (2.0) in 1.0 viewport -> crops horizontally (like FILL_HEIGHT)
+        val wider = computeVisibleWallpaperCropRect(200, 100, 1.0f, WallpaperScaleMode.FILL_CROP)
+        assertEquals(WallpaperCropRect(left = 50, top = 0, width = 100, height = 100), wider)
+
+        // 100x200 (0.5) in 2.0 viewport -> crops vertically (like FILL_WIDTH)
+        val taller = computeVisibleWallpaperCropRect(100, 200, 2.0f, WallpaperScaleMode.FILL_CROP)
+        assertEquals(WallpaperCropRect(left = 0, top = 75, width = 100, height = 50), taller)
+    }
+
+    @Test
+    fun computeBlurredBackdropSrcRect_mapsPanelRectToNormalizedBitmapSlice() {
+        // 96x54 full-screen blur bitmap over 1920x720 window
+        val topBarSlice = computeBlurredBackdropSrcRect(
+            bitmapWidth = 96,
+            bitmapHeight = 54,
+            panelLeftPx = 0f,
+            panelTopPx = 0f,
+            panelRightPx = 1920f,
+            panelBottomPx = 40f,
+            screenLeftPx = 0f,
+            screenTopPx = 0f,
+            screenRightPx = 1920f,
+            screenBottomPx = 720f,
+        )
+        assertEquals(0, topBarSlice.srcOffset.x)
+        assertEquals(0, topBarSlice.srcOffset.y)
+        assertEquals(96, topBarSlice.srcSize.width)
+        assertEquals(3, topBarSlice.srcSize.height)
+
+        // ADAS card in left 30% middle band
+        val leftCardSlice = computeBlurredBackdropSrcRect(
+            bitmapWidth = 96,
+            bitmapHeight = 54,
+            panelLeftPx = 10f,
+            panelTopPx = 50f,
+            panelRightPx = 570f,
+            panelBottomPx = 610f,
+            screenLeftPx = 0f,
+            screenTopPx = 0f,
+            screenRightPx = 1920f,
+            screenBottomPx = 720f,
+        )
+        assertEquals(0, leftCardSlice.srcOffset.x)
+        assertEquals(3, leftCardSlice.srcOffset.y)
+        assertEquals(29, leftCardSlice.srcSize.width)
+        assertEquals(43, leftCardSlice.srcSize.height)
+    }
 }
