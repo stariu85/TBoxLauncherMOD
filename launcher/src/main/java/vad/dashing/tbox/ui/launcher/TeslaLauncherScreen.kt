@@ -203,6 +203,12 @@ fun TeslaLauncherScreen(
             )
         }
 
+        val synced30FpsClock = remember { LauncherSynced30FpsClock() }
+        LauncherSynced30FpsClockHost(synced30FpsClock)
+
+        CompositionLocalProvider(
+            LocalLauncherSynced30FpsClock provides synced30FpsClock,
+        ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -242,8 +248,6 @@ fun TeslaLauncherScreen(
                 } else {
                     rightPanelAspect
                 }
-                val synced30FpsClock = remember { LauncherSynced30FpsClock() }
-                LauncherSynced30FpsClockHost(synced30FpsClock)
                 val ambilightUiState = remember { LauncherAmbilightUiState() }
                 LauncherAmbilightController(
                     state = ambilightUiState,
@@ -256,7 +260,6 @@ fun TeslaLauncherScreen(
                 )
 
                 CompositionLocalProvider(
-                    LocalLauncherSynced30FpsClock provides synced30FpsClock,
                     LocalLauncherAmbilightState provides ambilightUiState,
                 ) {
                     Box(
@@ -511,6 +514,7 @@ fun TeslaLauncherScreen(
                 )
             }
         }
+        }
 
         val currentVersionCode = remember(context) {
             val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -571,6 +575,8 @@ private fun LauncherRenderThreadAffinityEffect() {
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val virtualDisplayState by LauncherVirtualDisplayManager.uiState
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isAvmActive by LauncherAvmRepository.isAvmActive
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
 
     val isLauncherOverlayOpen = isTopShadeOpen ||
         isVehicleSettingsOpen ||
@@ -585,6 +591,7 @@ private fun LauncherRenderThreadAffinityEffect() {
         isActiveAppFullscreen = isActiveAppFullscreen,
         isWindowFocused = isWindowFocused,
         isLauncherOverlayOpen = isLauncherOverlayOpen,
+        isAvmActive = isAvmActive,
     )
 
     val targetRenderPinned = LauncherCpuAffinity.shouldPinRenderThreadToLittleCores(

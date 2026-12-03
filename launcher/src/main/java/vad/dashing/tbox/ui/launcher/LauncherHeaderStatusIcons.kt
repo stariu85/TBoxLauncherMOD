@@ -23,11 +23,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1348,26 +1343,19 @@ private fun RenderTopBarItemContent(
                 LauncherVehicleHealthStatus.Warning -> "Warning" to Color(0xFFF59E0B)
                 LauncherVehicleHealthStatus.Error -> "Error" to Color(0xFFEF4444)
             }
-            val pulseAlpha = if (status == LauncherVehicleHealthStatus.Error) {
-                val infiniteTransition = rememberInfiniteTransition(label = "vehicle_status_pulse")
-                val animatedAlpha by infiniteTransition.animateFloat(
-                    initialValue = 1.0f,
-                    targetValue = 0.25f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 450, easing = LinearEasing),
-                        repeatMode = RepeatMode.Reverse,
-                    ),
-                    label = "vehicle_status_alpha",
-                )
-                animatedAlpha
-            } else {
-                1.0f
-            }
+            val pulseAlphaState = rememberSyncedPulseState(
+                active = status == LauncherVehicleHealthStatus.Error,
+                initialValue = 1.0f,
+                targetValue = 0.25f,
+                durationMillis = 450,
+                easing = LinearEasing,
+                tickDivisor = 1,
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
-                    .graphicsLayer { alpha = pulseAlpha }
+                    .graphicsLayer { alpha = pulseAlphaState.value }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,

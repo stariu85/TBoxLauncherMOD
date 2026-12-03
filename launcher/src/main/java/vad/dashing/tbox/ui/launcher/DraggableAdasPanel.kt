@@ -2,8 +2,6 @@ package vad.dashing.tbox.ui.launcher
 
 import android.os.SystemClock
 import android.widget.Toast
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,10 +67,10 @@ internal fun DraggableAdasPanel(
     var initialPanelTopPx by remember { mutableFloatStateOf(0f) }
     var panelHeightPx by remember { mutableFloatStateOf(0f) }
 
-    val animatedScale by animateFloatAsState(
+    val animatedScale by rememberSyncedFloatAsState(
         targetValue = if (isDragging) 1.03f else 1.00f,
-        animationSpec = tween(150),
-        label = "adasPanelScale",
+        durationMillis = 150,
+        tickDivisor = 1,
     )
 
     fun removePanelFromAdas() {

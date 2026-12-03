@@ -36,6 +36,7 @@ internal class FrameCappedVideoPlayer(
     private val surface: Surface,
     startPositionMs: Int,
     private val callback: Callback,
+    videoScalingMode: Int = MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT,
 ) {
     internal interface Callback {
         fun onPrepared(
@@ -62,6 +63,9 @@ internal class FrameCappedVideoPlayer(
     @Volatile
     private var running: Boolean = true
 
+    @Volatile
+    private var desiredVideoScalingMode: Int = videoScalingMode
+
     private val releaseRequested = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val initialPositionMs = startPositionMs.coerceAtLeast(0)
@@ -70,6 +74,10 @@ internal class FrameCappedVideoPlayer(
         { runDecodeLoop() },
         "LiveWallpaperDecoder",
     )
+
+    fun setVideoScalingMode(mode: Int) {
+        desiredVideoScalingMode = mode
+    }
 
     fun start() {
         decodeThread.start()
@@ -125,10 +133,12 @@ internal class FrameCappedVideoPlayer(
 
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(format, surface, null, 0)
+            val initialScalingMode = desiredVideoScalingMode
+            runCatching { codec.setVideoScalingMode(initialScalingMode) }
             codec.start()
             isPrepared = true
             postPrepared(format, durationMs, sourceFps)
-            decode(extractor, codec, durationMs)
+            decode(extractor, codec, durationMs, initialScalingMode)
         } catch (error: Exception) {
             if (running && !Thread.currentThread().isInterrupted) {
                 Log.e(TAG, "Frame-capped video playback failed for ${file.name}", error)
@@ -160,9 +170,15 @@ internal class FrameCappedVideoPlayer(
         }
     }
 
-    private fun decode(extractor: MediaExtractor, codec: MediaCodec, durationMs: Int) {
+    private fun decode(
+        extractor: MediaExtractor,
+        codec: MediaCodec,
+        durationMs: Int,
+        initialScalingMode: Int,
+    ) {
         val bufferInfo = MediaCodec.BufferInfo()
         val frameLimiter = VideoRenderFrameLimiter()
+        var appliedScalingMode = initialScalingMode
         var inputEnded = false
         var segmentStartPtsUs = -1L
         var segmentStartNs = 0L
@@ -172,6 +188,11 @@ internal class FrameCappedVideoPlayer(
         var metricStartNs = System.nanoTime()
 
         while (running) {
+            val targetScalingMode = desiredVideoScalingMode
+            if (targetScalingMode != appliedScalingMode) {
+                appliedScalingMode = targetScalingMode
+                runCatching { codec.setVideoScalingMode(targetScalingMode) }
+            }
             if (!inputEnded) {
                 val inputIndex = codec.dequeueInputBuffer(CODEC_TIMEOUT_US)
                 if (inputIndex >= 0) {

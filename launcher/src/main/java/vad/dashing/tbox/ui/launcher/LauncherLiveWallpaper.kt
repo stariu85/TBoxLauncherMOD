@@ -5,18 +5,26 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.graphics.PixelFormat
 import android.graphics.SurfaceTexture
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
+import android.media.MediaCodec
 import android.media.MediaMetadataRetriever
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.view.Gravity
+import android.view.PixelCopy
 import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.TextureView
+import android.view.View
+import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.core.graphics.scale
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,12 +53,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherWindowState
 import vad.dashing.tbox.toOwnedImageBitmap
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
 private const val TAG = "LauncherLiveWallpaper"
@@ -256,6 +267,95 @@ internal fun computeVideoTransformScale(
                 scaleX = 1f,
                 scaleY = viewAspect / videoAspect,
             )
+        }
+    }
+}
+
+internal data class SurfaceViewVideoLayout(
+    val widthPx: Int,
+    val heightPx: Int,
+    val videoScalingMode: Int,
+)
+
+/**
+ * Computes centered [SurfaceView] bounds (always <= container bounds so Android 9 API 28
+ * SurfaceFlinger layers never bleed outside their container) and the [MediaCodec] hardware
+ * scaling mode needed to match [WallpaperScaleMode].
+ */
+internal fun computeSurfaceViewVideoLayout(
+    containerWidth: Int,
+    containerHeight: Int,
+    videoWidth: Int,
+    videoHeight: Int,
+    scaleMode: WallpaperScaleMode,
+): SurfaceViewVideoLayout {
+    val safeW = containerWidth.coerceAtLeast(0)
+    val safeH = containerHeight.coerceAtLeast(0)
+    if (safeW <= 0 || safeH <= 0) {
+        return SurfaceViewVideoLayout(
+            widthPx = safeW,
+            heightPx = safeH,
+            videoScalingMode = MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT,
+        )
+    }
+    return when (scaleMode) {
+        WallpaperScaleMode.FILL_BOUNDS -> SurfaceViewVideoLayout(
+            widthPx = safeW,
+            heightPx = safeH,
+            videoScalingMode = MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT,
+        )
+        WallpaperScaleMode.FILL_CROP -> SurfaceViewVideoLayout(
+            widthPx = safeW,
+            heightPx = safeH,
+            videoScalingMode = MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING,
+        )
+        WallpaperScaleMode.FILL_HEIGHT -> if (videoWidth <= 0 || videoHeight <= 0) {
+            SurfaceViewVideoLayout(
+                widthPx = safeW,
+                heightPx = safeH,
+                videoScalingMode = MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING,
+            )
+        } else {
+            val viewAspect = safeW.toFloat() / safeH.toFloat()
+            val videoAspect = videoWidth.toFloat() / videoHeight.toFloat()
+            if (videoAspect >= viewAspect - 0.001f) {
+                SurfaceViewVideoLayout(
+                    widthPx = safeW,
+                    heightPx = safeH,
+                    videoScalingMode = MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING,
+                )
+            } else {
+                val targetW = (safeH * videoAspect).roundToInt().coerceIn(1, safeW)
+                SurfaceViewVideoLayout(
+                    widthPx = targetW,
+                    heightPx = safeH,
+                    videoScalingMode = MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT,
+                )
+            }
+        }
+        WallpaperScaleMode.FILL_WIDTH -> if (videoWidth <= 0 || videoHeight <= 0) {
+            SurfaceViewVideoLayout(
+                widthPx = safeW,
+                heightPx = safeH,
+                videoScalingMode = MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING,
+            )
+        } else {
+            val viewAspect = safeW.toFloat() / safeH.toFloat()
+            val videoAspect = videoWidth.toFloat() / videoHeight.toFloat()
+            if (videoAspect <= viewAspect + 0.001f) {
+                SurfaceViewVideoLayout(
+                    widthPx = safeW,
+                    heightPx = safeH,
+                    videoScalingMode = MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING,
+                )
+            } else {
+                val targetH = (safeW / videoAspect).roundToInt().coerceIn(1, safeH)
+                SurfaceViewVideoLayout(
+                    widthPx = safeW,
+                    heightPx = targetH,
+                    videoScalingMode = MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT,
+                )
+            }
         }
     }
 }
@@ -693,6 +793,466 @@ private class LiveVideoWallpaperController(
     }
 }
 
+private class LiveVideoSurfaceContainerView(context: Context) : FrameLayout(context) {
+    val surfaceView: SurfaceView = SurfaceView(context).apply {
+        setZOrderOnTop(false)
+        setZOrderMediaOverlay(false)
+        holder.setFormat(PixelFormat.OPAQUE)
+    }
+
+    var onContainerSizeChanged: ((Int, Int) -> Unit)? = null
+
+    init {
+        addView(
+            surfaceView,
+            LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
+                Gravity.CENTER,
+            ),
+        )
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        onContainerSizeChanged?.invoke(w, h)
+    }
+
+    fun applySurfaceSize(widthPx: Int, heightPx: Int) {
+        if (widthPx <= 0 || heightPx <= 0) return
+        val lp = surfaceView.layoutParams as? LayoutParams
+        if (lp != null && lp.width == widthPx && lp.height == heightPx && lp.gravity == Gravity.CENTER) {
+            return
+        }
+        surfaceView.layoutParams = LayoutParams(widthPx, heightPx, Gravity.CENTER)
+    }
+}
+
+private const val SURFACE_VIEW_PAUSE_COVER_FRAMES = 3
+private const val SURFACE_VIEW_PAUSE_FALLBACK_TIMEOUT_MS = 200L
+private const val SURFACE_VIEW_HIDE_AFTER_RELEASE_DELAY_MS = 80L
+
+internal fun shouldDeferSurfaceViewPauseHide(
+    paused: Boolean,
+    currentVisibility: Int,
+): Boolean = paused && currentVisibility == View.VISIBLE
+
+/**
+ * Renders video directly onto a [SurfaceView] behind the launcher window so SurfaceFlinger
+ * composites video frames independently without waking the Activity UI thread or RenderThread.
+ */
+private class LiveVideoSurfaceWallpaperController(
+    private val containerView: LiveVideoSurfaceContainerView,
+    private val onFirstFrameRendered: (Boolean) -> Unit,
+    private val onPlaybackError: () -> Unit,
+) : SurfaceHolder.Callback {
+
+    private val surfaceView: SurfaceView = containerView.surfaceView
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var filePath: String = ""
+    private var wallpaperRevision: Int = 0
+    private var scaleMode: WallpaperScaleMode = WallpaperScaleMode.FILL_HEIGHT
+    private var paused: Boolean = true
+    private var destroyed: Boolean = false
+
+    private var surfaceReady: Boolean = false
+    private var videoPlayer: FrameCappedVideoPlayer? = null
+    private var isPrepared: Boolean = false
+    private var hasReportedFirstFrame: Boolean = false
+
+    private var deferredPauseToken: Int = 0
+    private var deferredPauseScheduled: Boolean = false
+    private var pendingFrameRunnable: Runnable? = null
+    private var pendingFallbackRunnable: Runnable? = null
+    private var pendingHideRunnable: Runnable? = null
+
+    private var lastPositionMs: Int = 0
+    private var videoWidth: Int = 0
+    private var videoHeight: Int = 0
+    private var containerWidth: Int = 0
+    private var containerHeight: Int = 0
+
+    init {
+        containerWidth = containerView.width
+        containerHeight = containerView.height
+        containerView.onContainerSizeChanged = { w, h ->
+            containerWidth = w
+            containerHeight = h
+            applyVideoLayout()
+        }
+        surfaceView.holder.addCallback(this)
+        if (surfaceView.holder.surface?.isValid == true) {
+            surfaceReady = true
+        }
+    }
+
+    fun update(
+        newFilePath: String,
+        newWallpaperRevision: Int,
+        newScaleMode: WallpaperScaleMode,
+        newPaused: Boolean,
+    ) {
+        if (destroyed) return
+        val fileChanged = newFilePath != filePath || newWallpaperRevision != wallpaperRevision
+        val scaleChanged = newScaleMode != scaleMode
+        val pauseChanged = newPaused != paused
+
+        if (fileChanged) {
+            cancelDeferredPause()
+            releasePlayer(savePosition = false, awaitRelease = false)
+            filePath = newFilePath
+            wallpaperRevision = newWallpaperRevision
+            lastPositionMs = 0
+            videoWidth = 0
+            videoHeight = 0
+        }
+        if (scaleChanged) {
+            scaleMode = newScaleMode
+            applyVideoLayout()
+        }
+        paused = newPaused
+        if (pauseChanged || fileChanged) {
+            vad.dashing.tbox.DclLogRecorder.log(
+                "LiveWallpaper",
+                "VIDEO_STATE renderer=MediaCodecSurfaceView paused=$paused pauseChanged=$pauseChanged " +
+                    "fileChanged=$fileChanged playerPresent=${videoPlayer != null} positionMs=$lastPositionMs",
+            )
+        }
+
+        if (paused) {
+            if (shouldDeferSurfaceViewPauseHide(paused = true, currentVisibility = surfaceView.visibility)) {
+                // Keep the SurfaceView layer alive for a few frames until Compose finishes drawing
+                // and SurfaceFlinger latches the opaque backing Image over the punch-through hole,
+                // then release MediaCodec asynchronously and hide SurfaceView without a black flash.
+                scheduleDeferredPause(logPauseTransition = pauseChanged)
+            } else {
+                cancelDeferredPause()
+                if (videoPlayer != null) {
+                    if (pauseChanged) {
+                        Log.d(TAG, "Smart pause (SurfaceView) -> releasing video decoder at pos=${lastPositionMs}ms")
+                    }
+                    releasePlayer(savePosition = true, awaitRelease = false)
+                }
+            }
+        } else {
+            cancelDeferredPause()
+            if (surfaceView.visibility != View.VISIBLE) {
+                surfaceView.visibility = View.VISIBLE
+            }
+            if (videoPlayer == null && surfaceReady && surfaceView.holder.surface?.isValid == true && filePath.isNotBlank()) {
+                startPlayer()
+            }
+        }
+    }
+
+    fun currentPlaybackPositionMs(): Long {
+        val player = videoPlayer ?: return lastPositionMs.toLong()
+        if (!isPrepared) return lastPositionMs.toLong()
+        return player.currentPositionMs.toLong()
+    }
+
+    fun currentVideoDimensions(): Pair<Int, Int> = videoWidth to videoHeight
+
+    fun destroy() {
+        destroyed = true
+        cancelDeferredPause()
+        containerView.onContainerSizeChanged = null
+        surfaceView.holder.removeCallback(this)
+        releasePlayer(savePosition = false, awaitRelease = true)
+        surfaceReady = false
+    }
+
+    private fun cancelDeferredPause() {
+        deferredPauseToken++
+        deferredPauseScheduled = false
+        pendingFrameRunnable?.let { containerView.removeCallbacks(it) }
+        pendingFrameRunnable = null
+        pendingFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingFallbackRunnable = null
+        pendingHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingHideRunnable = null
+    }
+
+    private fun scheduleDeferredPause(logPauseTransition: Boolean) {
+        if (deferredPauseScheduled) return
+        deferredPauseScheduled = true
+        val token = ++deferredPauseToken
+
+        fun runReleaseAndScheduleHide() {
+            if (destroyed || !paused || token != deferredPauseToken) return
+            pendingFrameRunnable?.let { containerView.removeCallbacks(it) }
+            pendingFrameRunnable = null
+            pendingFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingFallbackRunnable = null
+
+            val hadPlayer = videoPlayer != null
+            if (hadPlayer) {
+                if (logPauseTransition) {
+                    Log.d(TAG, "Smart pause (SurfaceView) -> releasing video decoder at pos=${lastPositionMs}ms")
+                }
+                releasePlayer(savePosition = true, awaitRelease = false)
+            }
+
+            if (surfaceView.visibility == View.INVISIBLE) {
+                deferredPauseScheduled = false
+                return
+            }
+
+            val hideRunnable = Runnable {
+                if (destroyed || !paused || token != deferredPauseToken) return@Runnable
+                pendingHideRunnable = null
+                deferredPauseScheduled = false
+                if (surfaceView.visibility != View.INVISIBLE) {
+                    surfaceView.visibility = View.INVISIBLE
+                }
+            }
+            if (hadPlayer) {
+                pendingHideRunnable = hideRunnable
+                mainHandler.postDelayed(hideRunnable, SURFACE_VIEW_HIDE_AFTER_RELEASE_DELAY_MS)
+            } else {
+                hideRunnable.run()
+            }
+        }
+
+        if (!containerView.isAttachedToWindow) {
+            runReleaseAndScheduleHide()
+            return
+        }
+
+        fun awaitCoverFrames(remainingFrames: Int) {
+            if (destroyed || !paused || token != deferredPauseToken) return
+            if (remainingFrames <= 0) {
+                runReleaseAndScheduleHide()
+                return
+            }
+            val frameRunnable = Runnable {
+                awaitCoverFrames(remainingFrames - 1)
+            }
+            pendingFrameRunnable = frameRunnable
+            containerView.postOnAnimation(frameRunnable)
+        }
+
+        val fallbackRunnable = Runnable {
+            runReleaseAndScheduleHide()
+        }
+        pendingFallbackRunnable = fallbackRunnable
+        mainHandler.postDelayed(fallbackRunnable, SURFACE_VIEW_PAUSE_FALLBACK_TIMEOUT_MS)
+        awaitCoverFrames(SURFACE_VIEW_PAUSE_COVER_FRAMES)
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        surfaceReady = true
+        if (containerWidth <= 0 || containerHeight <= 0) {
+            containerWidth = containerView.width
+            containerHeight = containerView.height
+        }
+        applyVideoLayout()
+        if (!destroyed && !paused && videoPlayer == null && filePath.isNotBlank()) {
+            startPlayer()
+        }
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        surfaceReady = holder.surface?.isValid == true
+        if (containerWidth <= 0 || containerHeight <= 0) {
+            containerWidth = containerView.width.takeIf { it > 0 } ?: width
+            containerHeight = containerView.height.takeIf { it > 0 } ?: height
+        }
+        applyVideoLayout()
+        if (!destroyed && !paused && videoPlayer == null && surfaceReady && filePath.isNotBlank()) {
+            startPlayer()
+        }
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        surfaceReady = false
+        releasePlayer(savePosition = true, awaitRelease = true)
+    }
+
+    private fun startPlayer() {
+        val surface = surfaceView.holder.surface
+        if (surface == null || !surface.isValid) return
+        val file = File(filePath)
+        if (!file.isFile || file.length() <= 0L) {
+            onPlaybackError()
+            return
+        }
+
+        releasePlayer(savePosition = false, awaitRelease = false)
+        pendingVideoReleaseFuture?.let { future ->
+            runCatching { future.get(250L, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            pendingVideoReleaseFuture = null
+        }
+
+        isPrepared = false
+        hasReportedFirstFrame = false
+
+        val initialLayout = currentVideoLayout()
+        if (initialLayout.widthPx > 0 && initialLayout.heightPx > 0) {
+            containerView.applySurfaceSize(initialLayout.widthPx, initialLayout.heightPx)
+        }
+
+        val callback = object : FrameCappedVideoPlayer.Callback {
+            override fun onPrepared(
+                player: FrameCappedVideoPlayer,
+                width: Int,
+                height: Int,
+                durationMs: Int,
+                sourceFps: Float,
+            ) {
+                if (videoPlayer !== player) return
+                if (destroyed || paused) {
+                    releasePlayer(savePosition = false, awaitRelease = false)
+                    return
+                }
+                isPrepared = true
+                if (width > 0 && height > 0) {
+                    videoWidth = width
+                    videoHeight = height
+                    applyVideoLayout()
+                }
+                lastPositionMs = player.currentPositionMs
+                vad.dashing.tbox.DclLogRecorder.log(
+                    "LiveWallpaper",
+                    "VIDEO_PREPARED renderer=MediaCodecSurfaceView targetFps=$VIDEO_TARGET_FPS " +
+                        "sourceFpsHint=$sourceFps width=$videoWidth height=$videoHeight " +
+                        "durationMs=$durationMs resumePositionMs=$lastPositionMs",
+                )
+            }
+
+            override fun onVideoSizeChanged(player: FrameCappedVideoPlayer, width: Int, height: Int) {
+                if (videoPlayer !== player || destroyed || width <= 0 || height <= 0) return
+                videoWidth = width
+                videoHeight = height
+                applyVideoLayout()
+            }
+
+            override fun onFirstFrame(player: FrameCappedVideoPlayer) {
+                if (videoPlayer !== player || destroyed || paused || hasReportedFirstFrame) return
+                hasReportedFirstFrame = true
+                onFirstFrameRendered(true)
+            }
+
+            override fun onError(player: FrameCappedVideoPlayer, error: Exception) {
+                if (videoPlayer !== player) return
+                Log.e(TAG, "SurfaceView video decoder failed for ${file.name}: ${error.message}")
+                releasePlayer(savePosition = false, awaitRelease = false)
+                onPlaybackError()
+            }
+        }
+        val player = FrameCappedVideoPlayer(
+            file = file,
+            surface = surface,
+            startPositionMs = lastPositionMs,
+            callback = callback,
+            videoScalingMode = initialLayout.videoScalingMode,
+        )
+        videoPlayer = player
+        try {
+            player.start()
+        } catch (error: Exception) {
+            Log.e(TAG, "Failed to start SurfaceView video decoder for ${file.name}", error)
+            releasePlayer(savePosition = false, awaitRelease = false)
+            onPlaybackError()
+        }
+    }
+
+    private fun releasePlayer(savePosition: Boolean, awaitRelease: Boolean) {
+        val player = videoPlayer
+        val wasPrepared = isPrepared
+
+        videoPlayer = null
+        isPrepared = false
+        if (hasReportedFirstFrame) {
+            hasReportedFirstFrame = false
+            onFirstFrameRendered(false)
+        }
+
+        if (player != null) {
+            if (savePosition && wasPrepared) {
+                lastPositionMs = player.currentPositionMs
+            }
+            vad.dashing.tbox.DclLogRecorder.log(
+                "LiveWallpaper",
+                "VIDEO_RELEASE renderer=MediaCodecSurfaceView savePosition=$savePosition " +
+                    "wasPrepared=$wasPrepared positionMs=$lastPositionMs asyncRelease=${!awaitRelease}",
+            )
+            player.stop()
+            val future = videoReleaseExecutor.submit {
+                // Note: SurfaceHolder owns the Surface; never call surface.release() here.
+                runCatching { player.release() }
+            }
+            pendingVideoReleaseFuture = future
+            if (awaitRelease) {
+                runCatching { future.get(350L, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                if (pendingVideoReleaseFuture === future) {
+                    pendingVideoReleaseFuture = null
+                }
+            }
+        } else if (awaitRelease) {
+            pendingVideoReleaseFuture?.let { future ->
+                runCatching { future.get(350L, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                if (pendingVideoReleaseFuture === future) {
+                    pendingVideoReleaseFuture = null
+                }
+            }
+        }
+    }
+
+    private fun currentVideoLayout(): SurfaceViewVideoLayout {
+        val w = containerWidth.takeIf { it > 0 } ?: containerView.width
+        val h = containerHeight.takeIf { it > 0 } ?: containerView.height
+        return computeSurfaceViewVideoLayout(
+            containerWidth = w,
+            containerHeight = h,
+            videoWidth = videoWidth,
+            videoHeight = videoHeight,
+            scaleMode = scaleMode,
+        )
+    }
+
+    private fun applyVideoLayout() {
+        val layout = currentVideoLayout()
+        if (layout.widthPx > 0 && layout.heightPx > 0) {
+            containerView.applySurfaceSize(layout.widthPx, layout.heightPx)
+        }
+        videoPlayer?.setVideoScalingMode(layout.videoScalingMode)
+    }
+}
+
+private suspend fun captureSurfaceViewBitmap(
+    surfaceView: SurfaceView,
+    destination: Bitmap,
+): Bitmap? {
+    val surface = surfaceView.holder.surface
+    if (surface == null || !surface.isValid || surfaceView.width <= 0 || surfaceView.height <= 0) {
+        return null
+    }
+    val mainHandler = Handler(Looper.getMainLooper())
+    val copyResult = withTimeoutOrNull(300L) {
+        suspendCancellableCoroutine<Int> { cont ->
+            try {
+                PixelCopy.request(
+                    surfaceView,
+                    destination,
+                    { result ->
+                        if (cont.isActive) {
+                            cont.resume(result)
+                        }
+                    },
+                    mainHandler,
+                )
+            } catch (_: Exception) {
+                if (cont.isActive) {
+                    cont.resume(PixelCopy.ERROR_UNKNOWN)
+                }
+            }
+        }
+    }
+    return if (copyResult == PixelCopy.SUCCESS) destination else null
+}
+
 private class ScaledDrawableImageView(context: Context) : ImageView(context) {
     private var currentScaleMode: WallpaperScaleMode = WallpaperScaleMode.FILL_HEIGHT
 
@@ -915,13 +1475,11 @@ private fun rememberDesktopWallpaperAppOpenBlurState(): Pair<Boolean, State<Floa
         isWindowFocused = isWindowFocused,
         hiddenForExternalApp = hiddenForExternalApp,
     )
-    val blurAlphaState = animateFloatAsState(
+    val blurAlphaState = rememberSyncedFloatAsState(
         targetValue = if (shouldBlur) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = WALLPAPER_APP_OPEN_BLUR_DURATION_MS,
-            easing = FastOutSlowInEasing,
-        ),
-        label = "desktopWallpaperAppOpenBlur",
+        durationMillis = WALLPAPER_APP_OPEN_BLUR_DURATION_MS,
+        easing = FastOutSlowInEasing,
+        tickDivisor = 1,
     )
     return shouldBlur to blurAlphaState
 }
@@ -1112,6 +1670,19 @@ private fun LiveVideoWallpaperLayer(
 
     val controllerHolder = remember { arrayOfNulls<LiveVideoWallpaperController>(1) }
     val textureViewHolder = remember { arrayOfNulls<TextureView>(1) }
+    val surfaceControllerHolder = remember { arrayOfNulls<LiveVideoSurfaceWallpaperController>(1) }
+    val surfaceContainerHolder = remember { arrayOfNulls<LiveVideoSurfaceContainerView>(1) }
+
+    val liveWallpaperSurfaceViewRevision by LauncherAppConfigStore.experimentalLiveWallpaperSurfaceViewRevisionFlow
+        .collectAsStateWithLifecycle()
+    val useSurfaceView = remember(context, liveWallpaperSurfaceViewRevision) {
+        LauncherAppConfigStore.experimentalLiveWallpaperSurfaceView(context)
+    }
+
+    LaunchedEffect(useSurfaceView) {
+        isVideoFrameVisible = false
+        playbackFailed = false
+    }
 
     val ambilightRevision by LauncherAppConfigStore.wallpaperAmbilightRevisionFlow
         .collectAsStateWithLifecycle()
@@ -1149,6 +1720,7 @@ private fun LiveVideoWallpaperLayer(
     LaunchedEffect(
         ambilightSamplingActive,
         ambilightAnimateLive,
+        useSurfaceView,
         filePath,
         wallpaperRevision,
         isDarkTheme,
@@ -1166,9 +1738,16 @@ private fun LiveVideoWallpaperLayer(
         }
 
         fun currentViewportAspect(): Float {
-            val tv = textureViewHolder[0]
-            if (tv != null && tv.width > 0 && tv.height > 0) {
-                return tv.width.toFloat() / tv.height.toFloat().coerceAtLeast(1f)
+            if (useSurfaceView) {
+                val sc = surfaceContainerHolder[0]
+                if (sc != null && sc.width > 0 && sc.height > 0) {
+                    return sc.width.toFloat() / sc.height.toFloat().coerceAtLeast(1f)
+                }
+            } else {
+                val tv = textureViewHolder[0]
+                if (tv != null && tv.width > 0 && tv.height > 0) {
+                    return tv.width.toFloat() / tv.height.toFloat().coerceAtLeast(1f)
+                }
             }
             val rightBounds = LauncherEmbeddedBoundsState.embeddedZoneBounds
             if (rightBounds != null && rightBounds.width() > 0 && rightBounds.height() > 0) {
@@ -1187,7 +1766,7 @@ private fun LiveVideoWallpaperLayer(
         )
 
         // When live animation is OFF and the ~5th-frame snapshot is already cached, publish once
-        // and exit immediately with zero getBitmap() calls and zero allocations.
+        // and exit immediately with zero getBitmap()/PixelCopy calls and zero allocations.
         if (!ambilightAnimateLive) {
             val cachedKey = buildCacheKey(currentViewportAspect(), currentLeftPanelFraction())
             WallpaperAmbilightCache.get(cachedKey)?.let { cached ->
@@ -1207,14 +1786,14 @@ private fun LiveVideoWallpaperLayer(
         var fallbackTimeline: List<Pair<Long, WallpaperAmbilightData>>? = null
         var lastPublishedTimelineIdx = -1
 
-        suspend fun sampleCurrentTextureFrame(
-            tv: TextureView,
-            ctrl: LiveVideoWallpaperController?,
+        suspend fun processCapturedFrame(
+            captured: Bitmap,
+            vidW: Int,
+            vidH: Int,
+            viewAspect: Float,
             leftFrac: Float,
             prevCopy: IntArray?,
         ): Pair<IntArray, WallpaperAmbilightData>? {
-            reusableBitmap.eraseColor(0)
-            val captured = runCatching { tv.getBitmap(reusableBitmap) }.getOrNull() ?: return null
             captured.getPixels(
                 rawPixels,
                 0,
@@ -1225,8 +1804,6 @@ private fun LiveVideoWallpaperLayer(
                 AMBILIGHT_WORKING_HEIGHT,
             )
             if (!hasVisibleFrameContent(rawPixels)) return null
-            val (vidW, vidH) = ctrl?.currentVideoDimensions() ?: (0 to 0)
-            val viewAspect = tv.width.toFloat() / tv.height.toFloat().coerceAtLeast(1f)
             val snapshot = rawPixels.copyOf()
             return withContext(LauncherCpuAffinity.lightPollersDispatcher) {
                 val croppedPixels = if (vidW > 0 && vidH > 0 && scaleMode != WallpaperScaleMode.FILL_BOUNDS) {
@@ -1276,28 +1853,60 @@ private fun LiveVideoWallpaperLayer(
             }
         }
 
+        suspend fun sampleCurrentVideoFrame(
+            leftFrac: Float,
+            prevCopy: IntArray?,
+        ): Pair<Float, Pair<IntArray, WallpaperAmbilightData>>? {
+            return if (useSurfaceView) {
+                val container = surfaceContainerHolder[0] ?: return null
+                val sv = container.surfaceView
+                if (container.width <= 0 || container.height <= 0 || sv.width <= 0 || sv.height <= 0) {
+                    return null
+                }
+                reusableBitmap.eraseColor(0)
+                val captured = captureSurfaceViewBitmap(sv, reusableBitmap) ?: return null
+                val (vidW, vidH) = surfaceControllerHolder[0]?.currentVideoDimensions() ?: (0 to 0)
+                val viewAspect = container.width.toFloat() / container.height.toFloat().coerceAtLeast(1f)
+                val sampled = processCapturedFrame(captured, vidW, vidH, viewAspect, leftFrac, prevCopy)
+                    ?: return null
+                viewAspect to sampled
+            } else {
+                val tv = textureViewHolder[0] ?: return null
+                if (!tv.isAvailable || tv.width <= 0 || tv.height <= 0) return null
+                reusableBitmap.eraseColor(0)
+                val captured = runCatching { tv.getBitmap(reusableBitmap) }.getOrNull() ?: return null
+                val (vidW, vidH) = controllerHolder[0]?.currentVideoDimensions() ?: (0 to 0)
+                val viewAspect = tv.width.toFloat() / tv.height.toFloat().coerceAtLeast(1f)
+                val sampled = processCapturedFrame(captured, vidW, vidH, viewAspect, leftFrac, prevCopy)
+                    ?: return null
+                viewAspect to sampled
+            }
+        }
+
+        fun currentPlaybackPositionMs(): Long = if (useSurfaceView) {
+            surfaceControllerHolder[0]?.currentPlaybackPositionMs() ?: 0L
+        } else {
+            controllerHolder[0]?.currentPlaybackPositionMs() ?: 0L
+        }
+
         try {
             if (!ambilightAnimateLive) {
                 // Static ~5th-frame mode: wait ~180 ms (~5th frame at 25–30 FPS), capture ONE
-                // visible 48x32 frame directly from TextureView (works for 4K/HEVC codecs where
-                // MediaMetadataRetriever fails), cache it, publish once, and exit completely.
+                // visible 48x32 frame directly from TextureView or SurfaceView (works for 4K/HEVC
+                // codecs where MediaMetadataRetriever fails), cache it, publish once, and exit.
                 delay(180L)
                 var capturedOnce = false
                 repeat(6) {
                     if (!isActive || capturedOnce) return@repeat
-                    val tv = textureViewHolder[0]
-                    val ctrl = controllerHolder[0]
                     val leftFrac = currentLeftPanelFraction()
-                    if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0) {
-                        val viewAspect = tv.width.toFloat() / tv.height.toFloat().coerceAtLeast(1f)
-                        val sampled = sampleCurrentTextureFrame(tv, ctrl, leftFrac, prevCopy = null)
-                        if (sampled != null) {
-                            val cacheKey = buildCacheKey(viewAspect, leftFrac)
-                            WallpaperAmbilightCache.put(cacheKey, sampled.second)
-                            LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, sampled.second)
-                            capturedOnce = true
-                            return@repeat
-                        }
+                    val result = sampleCurrentVideoFrame(leftFrac, prevCopy = null)
+                    if (result != null) {
+                        val (viewAspect, sampled) = result
+                        val cacheKey = buildCacheKey(viewAspect, leftFrac)
+                        WallpaperAmbilightCache.put(cacheKey, sampled.second)
+                        LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, sampled.second)
+                        capturedOnce = true
+                        return@repeat
                     }
                     delay(120L)
                 }
@@ -1341,15 +1950,20 @@ private fun LiveVideoWallpaperLayer(
 
             delay(140L)
             while (isActive) {
-                val tv = textureViewHolder[0]
-                val ctrl = controllerHolder[0]
                 val leftFrac = currentLeftPanelFraction()
-                if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0 && fallbackTimeline == null) {
-                    val sampled = sampleCurrentTextureFrame(tv, ctrl, leftFrac, prevSmoothed)
-                    if (sampled != null) {
+                val hasActiveHost = if (useSurfaceView) {
+                    val container = surfaceContainerHolder[0]
+                    container != null && container.width > 0 && container.height > 0
+                } else {
+                    val tv = textureViewHolder[0]
+                    tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0
+                }
+                if (hasActiveHost && fallbackTimeline == null) {
+                    val result = sampleCurrentVideoFrame(leftFrac, prevSmoothed)
+                    if (result != null) {
+                        val (viewAspect, sampled) = result
                         consecutiveEmptySamples = 0
                         prevSmoothed = sampled.first
-                        val viewAspect = tv.width.toFloat() / tv.height.toFloat().coerceAtLeast(1f)
                         val cacheKey = buildCacheKey(viewAspect, leftFrac)
                         if (WallpaperAmbilightCache.get(cacheKey) == null) {
                             WallpaperAmbilightCache.put(cacheKey, sampled.second)
@@ -1358,7 +1972,7 @@ private fun LiveVideoWallpaperLayer(
                     } else {
                         consecutiveEmptySamples++
                         if (consecutiveEmptySamples >= 3) {
-                            val viewAspect = tv.width.toFloat() / tv.height.toFloat().coerceAtLeast(1f)
+                            val viewAspect = currentViewportAspect()
                             fallbackTimeline = withContext(LauncherCpuAffinity.lightPollersDispatcher) {
                                 extractVideoAmbilightTimeline(
                                     file = File(filePath),
@@ -1375,7 +1989,7 @@ private fun LiveVideoWallpaperLayer(
 
                 val timeline = fallbackTimeline
                 if (timeline != null && timeline.isNotEmpty()) {
-                    val posMs = ctrl?.currentPlaybackPositionMs() ?: 0L
+                    val posMs = currentPlaybackPositionMs()
                     var idx = 0
                     for (i in timeline.indices) {
                         if (timeline[i].first <= posMs) idx = i else break
@@ -1399,6 +2013,9 @@ private fun LiveVideoWallpaperLayer(
             controllerHolder[0]?.destroy()
             controllerHolder[0] = null
             textureViewHolder[0] = null
+            surfaceControllerHolder[0]?.destroy()
+            surfaceControllerHolder[0] = null
+            surfaceContainerHolder[0] = null
         }
     }
 
@@ -1417,46 +2034,98 @@ private fun LiveVideoWallpaperLayer(
                 null
             }
         }
-        if (backingBitmap != null) {
-            Image(
-                bitmap = backingBitmap,
-                contentDescription = null,
-                contentScale = scaleMode.toComposeContentScale(),
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
 
-        if (!playbackFailed) {
-            AndroidView(
-                factory = { ctx ->
-                    controllerHolder[0]?.destroy()
-                    TextureView(ctx).apply {
-                        isOpaque = false
-                        textureViewHolder[0] = this
-                        val ctrl = LiveVideoWallpaperController(
-                            textureView = this,
-                            onFirstFrameRendered = { visible -> isVideoFrameVisible = visible },
-                            onPlaybackError = {
-                                isVideoFrameVisible = false
-                                playbackFailed = true
-                            },
-                        )
-                        controllerHolder[0] = ctrl
-                        ctrl.update(filePath, wallpaperRevision, scaleMode, paused)
-                    }
-                },
-                update = {
-                    controllerHolder[0]?.update(filePath, wallpaperRevision, scaleMode, paused)
-                },
-                onRelease = {
-                    controllerHolder[0]?.destroy()
-                    controllerHolder[0] = null
-                    textureViewHolder[0] = null
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = if (isVideoFrameVisible) 1f else 0f },
-            )
+        if (useSurfaceView) {
+            key(true) {
+                if (!playbackFailed) {
+                    AndroidView(
+                        factory = { ctx ->
+                            surfaceControllerHolder[0]?.destroy()
+                            LiveVideoSurfaceContainerView(ctx).apply {
+                                surfaceView.visibility = resolveLiveVideoTextureVisibility(paused)
+                                surfaceContainerHolder[0] = this
+                                val ctrl = LiveVideoSurfaceWallpaperController(
+                                    containerView = this,
+                                    onFirstFrameRendered = { visible -> isVideoFrameVisible = visible },
+                                    onPlaybackError = {
+                                        isVideoFrameVisible = false
+                                        playbackFailed = true
+                                    },
+                                )
+                                surfaceControllerHolder[0] = ctrl
+                                ctrl.update(filePath, wallpaperRevision, scaleMode, paused)
+                            }
+                        },
+                        update = {
+                            surfaceControllerHolder[0]?.update(filePath, wallpaperRevision, scaleMode, paused)
+                        },
+                        onRelease = {
+                            surfaceControllerHolder[0]?.destroy()
+                            surfaceControllerHolder[0] = null
+                            surfaceContainerHolder[0] = null
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
+            if (backingBitmap != null && (paused || !isVideoFrameVisible || playbackFailed)) {
+                Image(
+                    bitmap = backingBitmap,
+                    contentDescription = null,
+                    contentScale = scaleMode.toComposeContentScale(),
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        } else {
+            if (backingBitmap != null) {
+                Image(
+                    bitmap = backingBitmap,
+                    contentDescription = null,
+                    contentScale = scaleMode.toComposeContentScale(),
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            key(false) {
+                if (!playbackFailed) {
+                    AndroidView(
+                        factory = { ctx ->
+                            controllerHolder[0]?.destroy()
+                            TextureView(ctx).apply {
+                                isOpaque = false
+                                visibility = resolveLiveVideoTextureVisibility(paused)
+                                textureViewHolder[0] = this
+                                val ctrl = LiveVideoWallpaperController(
+                                    textureView = this,
+                                    onFirstFrameRendered = { visible -> isVideoFrameVisible = visible },
+                                    onPlaybackError = {
+                                        isVideoFrameVisible = false
+                                        playbackFailed = true
+                                    },
+                                )
+                                controllerHolder[0] = ctrl
+                                ctrl.update(filePath, wallpaperRevision, scaleMode, paused)
+                            }
+                        },
+                        update = { tv ->
+                            val targetVisibility = resolveLiveVideoTextureVisibility(paused)
+                            if (tv.visibility != targetVisibility) {
+                                tv.visibility = targetVisibility
+                            }
+                            controllerHolder[0]?.update(filePath, wallpaperRevision, scaleMode, paused)
+                        },
+                        onRelease = {
+                            controllerHolder[0]?.destroy()
+                            controllerHolder[0] = null
+                            textureViewHolder[0] = null
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = if (isVideoFrameVisible) 1f else 0f },
+                    )
+                }
+            }
         }
 
         WallpaperAppOpenBlurOverlay(
@@ -1466,6 +2135,9 @@ private fun LiveVideoWallpaperLayer(
         )
     }
 }
+
+internal fun resolveLiveVideoTextureVisibility(paused: Boolean): Int =
+    if (paused) View.INVISIBLE else View.VISIBLE
 
 @Composable
 private fun AnimatedImageWallpaperLayer(

@@ -198,13 +198,30 @@ class LauncherNavAccessibilityService : AccessibilityService() {
                     }
                 }
             }
-            if (pkg == ownPackage && previousPkg != null && previousPkg != ownPackage) {
-                runCatching { LauncherCar3DModelTrigger.notifyWindowReturned() }
+            val isInternalPauseActivity = isInternalAvmOrVdPauseActivity(
+                windowPackage = pkg,
+                windowClassName = className,
+                ownPackage = ownPackage,
+            )
+            if (!isInternalPauseActivity) {
+                if (pkg == ownPackage && previousPkg != null && previousPkg != ownPackage) {
+                    runCatching { LauncherCar3DModelTrigger.notifyWindowReturned() }
+                }
+                runCatching { LauncherCarSurfaceRecovery.onWindowPackage(pkg) }
             }
-            runCatching { LauncherCarSurfaceRecovery.onWindowPackage(pkg) }
             runCatching { YandexNavWindowTracker.onWindowStateChanged(pkg, applicationContext) }
         }
     }
 
     override fun onInterrupt() = Unit
+}
+
+internal fun isInternalAvmOrVdPauseActivity(
+    windowPackage: String,
+    windowClassName: String?,
+    ownPackage: String,
+): Boolean {
+    if (windowPackage != ownPackage || windowClassName.isNullOrBlank()) return false
+    return windowClassName == LauncherAvmBlankActivity::class.java.name ||
+        windowClassName == LauncherVdPauseActivity::class.java.name
 }

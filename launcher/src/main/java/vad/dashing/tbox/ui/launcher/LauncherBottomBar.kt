@@ -14,8 +14,6 @@ import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.SettingsManager
 import vad.dashing.tbox.SettingsViewModel
 import vad.dashing.tbox.SettingsViewModelFactory
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -895,15 +893,15 @@ fun LauncherBottomBar(
                 }
             }
 
-            val slotBorderAlpha by animateFloatAsState(
+            val slotBorderAlpha by rememberSyncedFloatAsState(
                 targetValue = if (isEditingBottomSlots || isDraggingAnySlot) 0.22f else 0.00f,
-                animationSpec = tween(400),
-                label = "slotBorderAlpha",
+                durationMillis = 400,
+                tickDivisor = 1,
             )
-            val plusIconAlpha by animateFloatAsState(
+            val plusIconAlpha by rememberSyncedFloatAsState(
                 targetValue = if (isEditingBottomSlots || isDraggingAnySlot) 0.35f else 0.00f,
-                animationSpec = tween(400),
-                label = "plusIconAlpha",
+                durationMillis = 400,
+                tickDivisor = 1,
             )
 
             var rowLeftX by remember { mutableFloatStateOf(0f) }

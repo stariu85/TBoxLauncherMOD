@@ -1,6 +1,7 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
+import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -31,7 +32,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import vad.dashing.tbox.DclLogRecorder
 import java.io.File
 import kotlin.coroutines.resume
-import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 private const val TAG = "WallpaperTranscoder"
@@ -40,6 +41,10 @@ private const val COLOR_TRANSFER_ST2084 = 6
 private const val COLOR_TRANSFER_HLG = 7
 internal const val FLOATING_WALLPAPER_VIDEO_WIDTH_PX = 1920
 internal const val FLOATING_WALLPAPER_VIDEO_HEIGHT_PX = 1080
+internal const val WALLPAPER_VIDEO_MIN_BITRATE_BPS = 2_500_000
+internal const val WALLPAPER_VIDEO_MAX_BITRATE_BPS = 8_000_000
+internal const val WALLPAPER_DIRECT_H264_MAX_BITRATE_BPS = 10_000_000
+private const val WALLPAPER_VIDEO_I_FRAME_INTERVAL_SEC = 1.0f
 
 internal enum class WallpaperVideoCandidate {
     TRANSCODED,
@@ -51,12 +56,30 @@ internal data class WallpaperVideoSourceInfo(
     val height: Int,
     val frameRate: Float = 0f,
     val isHdr: Boolean = false,
+    val mime: String = "",
+    val bitrateBps: Int = 0,
+    val isHighBitDepth: Boolean = false,
 )
 
 internal data class WallpaperVideoTranscodeSpec(
     val targetWidthPx: Int? = null,
     val targetHeightPx: Int,
     val keepSourceResolution: Boolean = false,
+)
+
+internal enum class WallpaperTranscodeEncoderKind {
+    PRIMARY,
+    HARDWARE_SAFE,
+    SOFTWARE_H264,
+}
+
+internal data class WallpaperTranscodeAttemptSpec(
+    val name: String,
+    val spec: WallpaperVideoTranscodeSpec,
+    val capFrameRate: Boolean,
+    val forceHdrToSdr: Boolean,
+    val forceReencode: Boolean,
+    val encoderKind: WallpaperTranscodeEncoderKind,
 )
 
 internal fun alignWallpaperDimensionEven(size: Int): Int {
@@ -72,6 +95,29 @@ internal fun alignWallpaperDimensionDownMultiple(size: Int, multiple: Int): Int 
     return (size.coerceAtLeast(safeMultiple) / safeMultiple) * safeMultiple
 }
 
+internal fun computeWallpaperVideoTargetBitrateBps(
+    widthPx: Int?,
+    heightPx: Int,
+): Int {
+    val safeHeight = heightPx.coerceAtLeast(2)
+    val safeWidth = widthPx?.coerceAtLeast(2)
+        ?: ((safeHeight * 16.0) / 9.0).roundToInt().coerceAtMost(FLOATING_WALLPAPER_VIDEO_WIDTH_PX)
+    val referencePixels =
+        FLOATING_WALLPAPER_VIDEO_WIDTH_PX.toDouble() * FLOATING_WALLPAPER_VIDEO_HEIGHT_PX.toDouble()
+    val targetPixels = safeWidth.toDouble() * safeHeight.toDouble()
+    val scaled = (WALLPAPER_VIDEO_MAX_BITRATE_BPS.toDouble() * (targetPixels / referencePixels)).roundToInt()
+    return scaled.coerceIn(WALLPAPER_VIDEO_MIN_BITRATE_BPS, WALLPAPER_VIDEO_MAX_BITRATE_BPS)
+}
+
+internal fun shouldForceWallpaperVideoReencode(sourceInfo: WallpaperVideoSourceInfo?): Boolean {
+    if (sourceInfo == null) return true
+    if (sourceInfo.mime != MimeTypes.VIDEO_H264) return true
+    if (sourceInfo.isHdr || sourceInfo.isHighBitDepth) return true
+    if (sourceInfo.frameRate <= 0f || sourceInfo.frameRate > VIDEO_TARGET_FPS + 0.5f) return true
+    if (sourceInfo.bitrateBps <= 0 || sourceInfo.bitrateBps > WALLPAPER_DIRECT_H264_MAX_BITRATE_BPS) return true
+    return false
+}
+
 internal fun buildSafeAlignedTranscodeSpec(
     spec: WallpaperVideoTranscodeSpec,
     sourceWidthPx: Int? = null,
@@ -79,14 +125,17 @@ internal fun buildSafeAlignedTranscodeSpec(
 ): WallpaperVideoTranscodeSpec {
     val targetWidth = spec.targetWidthPx
     if (targetWidth != null) {
-        val maxSide = max(targetWidth, spec.targetHeightPx)
-        val scale = if (maxSide > FLOATING_WALLPAPER_VIDEO_WIDTH_PX) {
-            FLOATING_WALLPAPER_VIDEO_WIDTH_PX.toDouble() / maxSide.toDouble()
-        } else {
-            1.0
-        }
+        val scale = min(
+            1.0,
+            min(
+                FLOATING_WALLPAPER_VIDEO_WIDTH_PX.toDouble() / targetWidth.coerceAtLeast(1).toDouble(),
+                FLOATING_WALLPAPER_VIDEO_HEIGHT_PX.toDouble() / spec.targetHeightPx.coerceAtLeast(1).toDouble(),
+            ),
+        )
         val alignedW = alignWallpaperDimensionDownMultiple((targetWidth * scale).roundToInt(), 16)
+            .coerceAtMost(FLOATING_WALLPAPER_VIDEO_WIDTH_PX)
         val alignedH = alignWallpaperDimensionDownMultiple((spec.targetHeightPx * scale).roundToInt(), 16)
+            .coerceAtMost(alignWallpaperDimensionDownMultiple(FLOATING_WALLPAPER_VIDEO_HEIGHT_PX, 16))
         val keepsSource = sourceWidthPx == alignedW && sourceHeightPx == alignedH
         return WallpaperVideoTranscodeSpec(
             targetWidthPx = alignedW,
@@ -96,7 +145,10 @@ internal fun buildSafeAlignedTranscodeSpec(
     }
     return WallpaperVideoTranscodeSpec(
         targetWidthPx = null,
-        targetHeightPx = alignWallpaperDimensionDownMultiple(spec.targetHeightPx, 16),
+        targetHeightPx = alignWallpaperDimensionDownMultiple(
+            spec.targetHeightPx.coerceAtMost(FLOATING_WALLPAPER_VIDEO_HEIGHT_PX),
+            16,
+        ),
         keepSourceResolution = false,
     )
 }
@@ -125,6 +177,12 @@ internal fun computeWallpaperVideoTargetHeight(
     return (screenHeightPx - fallbackTopPx - fallbackBottomPx).coerceAtLeast(2)
 }
 
+/**
+ * Resolves a single universal target resolution (fitting inside 1920x1080 without upscaling)
+ * so transcoded video wallpapers work identically and at full sharpness across both Classic
+ * and Modern interface styles as well as Light and Dark themes.
+ */
+@Suppress("UNUSED_PARAMETER")
 internal fun resolveWallpaperVideoTranscodeSpec(
     floatingUiEnabled: Boolean,
     topHeaderBottomPx: Int,
@@ -135,50 +193,35 @@ internal fun resolveWallpaperVideoTranscodeSpec(
     sourceWidthPx: Int? = null,
     sourceHeightPx: Int? = null,
 ): WallpaperVideoTranscodeSpec {
-    if (floatingUiEnabled) {
-        val srcW = sourceWidthPx?.takeIf { it > 0 }
-        val srcH = sourceHeightPx?.takeIf { it > 0 }
-        if (srcW == null || srcH == null) {
-            return WallpaperVideoTranscodeSpec(
-                targetWidthPx = FLOATING_WALLPAPER_VIDEO_WIDTH_PX,
-                targetHeightPx = FLOATING_WALLPAPER_VIDEO_HEIGHT_PX,
-                keepSourceResolution = false,
-            )
-        }
-        if (srcW == FLOATING_WALLPAPER_VIDEO_WIDTH_PX && srcH == FLOATING_WALLPAPER_VIDEO_HEIGHT_PX) {
-            return WallpaperVideoTranscodeSpec(
-                targetWidthPx = FLOATING_WALLPAPER_VIDEO_WIDTH_PX,
-                targetHeightPx = FLOATING_WALLPAPER_VIDEO_HEIGHT_PX,
-                keepSourceResolution = true,
-            )
-        }
-        if (srcW < FLOATING_WALLPAPER_VIDEO_WIDTH_PX && srcH < FLOATING_WALLPAPER_VIDEO_HEIGHT_PX) {
-            return WallpaperVideoTranscodeSpec(
-                targetWidthPx = alignWallpaperDimensionEven(srcW),
-                targetHeightPx = alignWallpaperDimensionEven(srcH),
-                keepSourceResolution = true,
-            )
-        }
-        val proportionalHeight = alignWallpaperDimensionNearestEven(
-            FLOATING_WALLPAPER_VIDEO_WIDTH_PX.toDouble() * srcH.toDouble() / srcW.toDouble(),
-        )
+    val srcW = sourceWidthPx?.takeIf { it > 0 }
+    val srcH = sourceHeightPx?.takeIf { it > 0 }
+    if (srcW == null || srcH == null) {
         return WallpaperVideoTranscodeSpec(
             targetWidthPx = FLOATING_WALLPAPER_VIDEO_WIDTH_PX,
-            targetHeightPx = proportionalHeight,
+            targetHeightPx = FLOATING_WALLPAPER_VIDEO_HEIGHT_PX,
             keepSourceResolution = false,
         )
     }
+    if (srcW <= FLOATING_WALLPAPER_VIDEO_WIDTH_PX && srcH <= FLOATING_WALLPAPER_VIDEO_HEIGHT_PX) {
+        val alignedW = alignWallpaperDimensionEven(srcW)
+        val alignedH = alignWallpaperDimensionEven(srcH)
+        return WallpaperVideoTranscodeSpec(
+            targetWidthPx = alignedW,
+            targetHeightPx = alignedH,
+            keepSourceResolution = alignedW == srcW && alignedH == srcH,
+        )
+    }
+    val scale = min(
+        FLOATING_WALLPAPER_VIDEO_WIDTH_PX.toDouble() / srcW.toDouble(),
+        FLOATING_WALLPAPER_VIDEO_HEIGHT_PX.toDouble() / srcH.toDouble(),
+    )
+    val targetW = alignWallpaperDimensionNearestEven(srcW * scale)
+        .coerceAtMost(FLOATING_WALLPAPER_VIDEO_WIDTH_PX)
+    val targetH = alignWallpaperDimensionNearestEven(srcH * scale)
+        .coerceAtMost(FLOATING_WALLPAPER_VIDEO_HEIGHT_PX)
     return WallpaperVideoTranscodeSpec(
-        targetWidthPx = null,
-        targetHeightPx = alignWallpaperDimensionEven(
-            computeWallpaperVideoTargetHeight(
-                topHeaderBottomPx = topHeaderBottomPx,
-                bottomBarTopPx = bottomBarTopPx,
-                screenHeightPx = screenHeightPx,
-                fallbackTopPx = fallbackTopPx,
-                fallbackBottomPx = fallbackBottomPx,
-            ),
-        ),
+        targetWidthPx = targetW,
+        targetHeightPx = targetH,
         keepSourceResolution = false,
     )
 }
@@ -203,6 +246,78 @@ internal fun resolveWallpaperVideoTranscodeSpec(
     )
 }
 
+internal fun buildWallpaperTranscodeAttemptPlan(
+    spec: WallpaperVideoTranscodeSpec,
+    sourceInfo: WallpaperVideoSourceInfo? = null,
+): List<WallpaperTranscodeAttemptSpec> {
+    val safeSpec = buildSafeAlignedTranscodeSpec(
+        spec = spec,
+        sourceWidthPx = sourceInfo?.width,
+        sourceHeightPx = sourceInfo?.height,
+    )
+    val shouldCapFrameRate = sourceInfo == null ||
+        sourceInfo.frameRate <= 0f ||
+        sourceInfo.frameRate > VIDEO_TARGET_FPS + 0.5f
+    val forceReencode = shouldForceWallpaperVideoReencode(sourceInfo)
+
+    return buildList {
+        add(
+            WallpaperTranscodeAttemptSpec(
+                name = "primary",
+                spec = spec,
+                capFrameRate = shouldCapFrameRate,
+                forceHdrToSdr = true,
+                forceReencode = forceReencode,
+                encoderKind = WallpaperTranscodeEncoderKind.PRIMARY,
+            ),
+        )
+        add(
+            WallpaperTranscodeAttemptSpec(
+                name = "hardware_safe",
+                spec = safeSpec,
+                capFrameRate = shouldCapFrameRate,
+                forceHdrToSdr = true,
+                forceReencode = true,
+                encoderKind = WallpaperTranscodeEncoderKind.HARDWARE_SAFE,
+            ),
+        )
+        if (shouldCapFrameRate) {
+            add(
+                WallpaperTranscodeAttemptSpec(
+                    name = "hardware_safe_nocap",
+                    spec = safeSpec,
+                    capFrameRate = false,
+                    forceHdrToSdr = true,
+                    forceReencode = true,
+                    encoderKind = WallpaperTranscodeEncoderKind.HARDWARE_SAFE,
+                ),
+            )
+        }
+        add(
+            WallpaperTranscodeAttemptSpec(
+                name = "software_h264",
+                spec = safeSpec,
+                capFrameRate = shouldCapFrameRate,
+                forceHdrToSdr = true,
+                forceReencode = true,
+                encoderKind = WallpaperTranscodeEncoderKind.SOFTWARE_H264,
+            ),
+        )
+        if (shouldCapFrameRate) {
+            add(
+                WallpaperTranscodeAttemptSpec(
+                    name = "software_h264_nocap",
+                    spec = safeSpec,
+                    capFrameRate = false,
+                    forceHdrToSdr = true,
+                    forceReencode = true,
+                    encoderKind = WallpaperTranscodeEncoderKind.SOFTWARE_H264,
+                ),
+            )
+        }
+    }
+}
+
 private fun readFormatInt(format: MediaFormat, key: String, defaultValue: Int = 0): Int {
     if (!format.containsKey(key)) return defaultValue
     return runCatching { format.getInteger(key) }.getOrDefault(defaultValue)
@@ -215,6 +330,12 @@ private fun readFormatFrameRate(format: MediaFormat): Float {
     }.getOrDefault(0f)
 }
 
+private fun isHighBitDepthAvcProfile(profile: Int): Boolean {
+    return profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh10 ||
+        profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh422 ||
+        profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh444
+}
+
 internal fun probeWallpaperVideoSourceInfo(file: File): WallpaperVideoSourceInfo? {
     if (!file.isFile || file.length() <= 0L) return null
     val extractor = MediaExtractor()
@@ -223,12 +344,16 @@ internal fun probeWallpaperVideoSourceInfo(file: File): WallpaperVideoSourceInfo
     var rotation = 0
     var frameRate = 0f
     var isHdr = false
+    var videoMime = ""
+    var bitrateBps = 0
+    var isHighBitDepth = false
     try {
         extractor.setDataSource(file.absolutePath)
         for (index in 0 until extractor.trackCount) {
             val format = extractor.getTrackFormat(index)
             val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
             if (!mime.startsWith("video/")) continue
+            videoMime = mime
             rawWidth = readFormatInt(format, MediaFormat.KEY_WIDTH)
             rawHeight = readFormatInt(format, MediaFormat.KEY_HEIGHT)
             val cropLeft = readFormatInt(format, "crop-left", -1)
@@ -241,8 +366,13 @@ internal fun probeWallpaperVideoSourceInfo(file: File): WallpaperVideoSourceInfo
             }
             rotation = readFormatInt(format, MediaFormat.KEY_ROTATION, 0)
             frameRate = readFormatFrameRate(format)
+            bitrateBps = readFormatInt(format, MediaFormat.KEY_BIT_RATE, 0)
             val colorTransfer = readFormatInt(format, MediaFormat.KEY_COLOR_TRANSFER, -1)
             isHdr = colorTransfer == COLOR_TRANSFER_ST2084 || colorTransfer == COLOR_TRANSFER_HLG
+            val profile = readFormatInt(format, MediaFormat.KEY_PROFILE, -1)
+            if (mime == MimeTypes.VIDEO_H264 && isHighBitDepthAvcProfile(profile)) {
+                isHighBitDepth = true
+            }
             break
         }
     } catch (error: Exception) {
@@ -251,7 +381,7 @@ internal fun probeWallpaperVideoSourceInfo(file: File): WallpaperVideoSourceInfo
         runCatching { extractor.release() }
     }
 
-    if (rawWidth <= 0 || rawHeight <= 0 || rotation == 0 || frameRate <= 0f) {
+    if (rawWidth <= 0 || rawHeight <= 0 || rotation == 0 || frameRate <= 0f || bitrateBps <= 0) {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(file.absolutePath)
@@ -268,6 +398,10 @@ internal fun probeWallpaperVideoSourceInfo(file: File): WallpaperVideoSourceInfo
             if (frameRate <= 0f) {
                 frameRate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)
                     ?.toFloatOrNull() ?: 0f
+            }
+            if (bitrateBps <= 0) {
+                bitrateBps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
+                    ?.toIntOrNull() ?: 0
             }
         } catch (error: Exception) {
             Log.w(TAG, "MediaMetadataRetriever failed for ${file.name}", error)
@@ -286,6 +420,9 @@ internal fun probeWallpaperVideoSourceInfo(file: File): WallpaperVideoSourceInfo
         height = displayHeight,
         frameRate = frameRate,
         isHdr = isHdr,
+        mime = videoMime,
+        bitrateBps = bitrateBps,
+        isHighBitDepth = isHighBitDepth,
     )
 }
 
@@ -294,8 +431,10 @@ internal fun createWallpaperVideoPresentation(
     spec: WallpaperVideoTranscodeSpec,
     sourceWidthPx: Int? = null,
     sourceHeightPx: Int? = null,
+    forceReencode: Boolean = false,
 ): Presentation? {
-    if (spec.keepSourceResolution &&
+    if (!forceReencode &&
+        spec.keepSourceResolution &&
         spec.targetWidthPx != null &&
         sourceWidthPx == spec.targetWidthPx &&
         sourceHeightPx == spec.targetHeightPx
@@ -327,22 +466,14 @@ private val SOFTWARE_FALLBACK_ENCODER_SELECTOR = EncoderSelector { mimeType ->
     }
 }
 
-@UnstableApi
-private data class TranscodeAttemptConfig(
-    val name: String,
-    val spec: WallpaperVideoTranscodeSpec,
-    val capFrameRate: Boolean,
-    val forceHdrToSdr: Boolean,
-    val encoderFactory: Codec.EncoderFactory,
-)
-
 @androidx.annotation.OptIn(UnstableApi::class)
 private suspend fun runSingleTranscodeAttempt(
     context: Context,
     inputFile: File,
     outputFile: File,
     sourceInfo: WallpaperVideoSourceInfo?,
-    attempt: TranscodeAttemptConfig,
+    attempt: WallpaperTranscodeAttemptSpec,
+    encoderFactory: Codec.EncoderFactory,
     onProgress: (Int) -> Unit,
 ): Boolean = suspendCancellableCoroutine { continuation ->
     check(Looper.myLooper() == Looper.getMainLooper()) { "Transformer must run on the main thread" }
@@ -376,6 +507,7 @@ private suspend fun runSingleTranscodeAttempt(
             spec = attempt.spec,
             sourceWidthPx = sourceInfo?.width,
             sourceHeightPx = sourceInfo?.height,
+            forceReencode = attempt.forceReencode,
         )
         val itemBuilder = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(inputFile)))
             .setRemoveAudio(true)
@@ -389,7 +521,7 @@ private suspend fun runSingleTranscodeAttempt(
 
         val newTransformer = Transformer.Builder(context)
             .setVideoMimeType(MimeTypes.VIDEO_H264)
-            .setEncoderFactory(attempt.encoderFactory)
+            .setEncoderFactory(encoderFactory)
             .addListener(
                 object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, result: ExportResult) {
@@ -426,7 +558,8 @@ private suspend fun runSingleTranscodeAttempt(
         DclLogRecorder.log(
             TAG,
             "start attempt=${attempt.name} target=${attempt.spec.targetWidthPx ?: "auto"}x${attempt.spec.targetHeightPx} " +
-                "keepSource=${attempt.spec.keepSourceResolution} capFps=${attempt.capFrameRate} hdrToSdr=${attempt.forceHdrToSdr}",
+                "keepSource=${attempt.spec.keepSourceResolution} forceReencode=${attempt.forceReencode} " +
+                "capFps=${attempt.capFrameRate} hdrToSdr=${attempt.forceHdrToSdr}",
         )
         if (attempt.forceHdrToSdr) {
             val composition = Composition.Builder(
@@ -459,17 +592,26 @@ internal suspend fun transcodeWallpaperVideo(
 ): Boolean {
     check(Looper.myLooper() == Looper.getMainLooper()) { "Transformer must run on the main thread" }
 
+    val targetBitrateBps = computeWallpaperVideoTargetBitrateBps(spec.targetWidthPx, spec.targetHeightPx)
+    val primarySettingsBuilder = VideoEncoderSettings.Builder()
+        .setBitrate(targetBitrateBps)
+        .setiFrameIntervalSeconds(WALLPAPER_VIDEO_I_FRAME_INTERVAL_SEC)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        primarySettingsBuilder.setEncoderPerformanceParameters(
+            VideoEncoderSettings.RATE_UNSET,
+            VideoEncoderSettings.RATE_UNSET,
+        )
+    }
+    val primaryVideoSettings = primarySettingsBuilder.build()
+
     val safeVideoSettings = VideoEncoderSettings.Builder()
+        .setiFrameIntervalSeconds(WALLPAPER_VIDEO_I_FRAME_INTERVAL_SEC)
         .setEncoderPerformanceParameters(
             VideoEncoderSettings.RATE_UNSET,
             VideoEncoderSettings.RATE_UNSET,
         )
         .build()
-    val primaryVideoSettings = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-        safeVideoSettings
-    } else {
-        VideoEncoderSettings.DEFAULT
-    }
+
     val primaryEncoderFactory = DefaultEncoderFactory.Builder(context)
         .setRequestedVideoEncoderSettings(primaryVideoSettings)
         .setEnableFormatFallback(true)
@@ -484,41 +626,14 @@ internal suspend fun transcodeWallpaperVideo(
         .setEnableFormatFallback(true)
         .build()
 
-    val safeSpec = buildSafeAlignedTranscodeSpec(
-        spec = spec,
-        sourceWidthPx = sourceInfo?.width,
-        sourceHeightPx = sourceInfo?.height,
-    )
-    val shouldCapFrameRate = sourceInfo == null ||
-        sourceInfo.frameRate <= 0f ||
-        sourceInfo.frameRate > VIDEO_TARGET_FPS + 0.5f
-
-    val attempts = listOf(
-        TranscodeAttemptConfig(
-            name = "primary",
-            spec = spec,
-            capFrameRate = shouldCapFrameRate,
-            forceHdrToSdr = sourceInfo?.isHdr == true,
-            encoderFactory = primaryEncoderFactory,
-        ),
-        TranscodeAttemptConfig(
-            name = "hardware_safe",
-            spec = safeSpec,
-            capFrameRate = false,
-            forceHdrToSdr = true,
-            encoderFactory = hardwareSafeEncoderFactory,
-        ),
-        TranscodeAttemptConfig(
-            name = "software_h264",
-            spec = safeSpec,
-            capFrameRate = false,
-            forceHdrToSdr = true,
-            encoderFactory = softwareEncoderFactory,
-        ),
-    )
-
+    val attempts = buildWallpaperTranscodeAttemptPlan(spec = spec, sourceInfo = sourceInfo)
     for (attempt in attempts) {
-        if (runSingleTranscodeAttempt(context, inputFile, outputFile, sourceInfo, attempt, onProgress)) {
+        val encoderFactory = when (attempt.encoderKind) {
+            WallpaperTranscodeEncoderKind.PRIMARY -> primaryEncoderFactory
+            WallpaperTranscodeEncoderKind.HARDWARE_SAFE -> hardwareSafeEncoderFactory
+            WallpaperTranscodeEncoderKind.SOFTWARE_H264 -> softwareEncoderFactory
+        }
+        if (runSingleTranscodeAttempt(context, inputFile, outputFile, sourceInfo, attempt, encoderFactory, onProgress)) {
             return true
         }
     }

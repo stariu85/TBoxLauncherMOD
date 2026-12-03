@@ -294,7 +294,9 @@ internal object LauncherCpuAffinity {
         isActiveAppFullscreen: Boolean,
         isWindowFocused: Boolean,
         isLauncherOverlayOpen: Boolean,
+        isAvmActive: Boolean = false,
     ): Boolean {
+        if (isAvmActive) return true
         if (isLauncherOverlayOpen) return false
         if (hasVisibleVirtualDisplays) return true
         if (hiddenForExternalApp) return true

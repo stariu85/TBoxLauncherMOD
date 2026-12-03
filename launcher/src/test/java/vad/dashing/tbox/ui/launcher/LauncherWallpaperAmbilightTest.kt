@@ -348,7 +348,7 @@ class LauncherWallpaperAmbilightTest {
     }
 
     @Test
-    fun syncedAnimatorInterpolatesOn30FpsClockAndUnregistersWhenSettled() {
+    fun syncedAnimatorInterpolatesOn15FpsClockAndUnregistersWhenSettled() {
         val clock = LauncherSynced30FpsClock()
         val uiState = LauncherAmbilightUiState()
         uiState.modeState.value = WallpaperAmbilightMode.EDGE_GRADIENT
@@ -363,15 +363,20 @@ class LauncherWallpaperAmbilightTest {
             leftAverageColor = Color.Red,
             leftHorizonColor = Color.Red,
         )
-        // First frame snaps colors immediately and starts alpha fade-in on the shared clock
+        // First frame snaps colors immediately and starts alpha fade-in on the shared clock at 15 FPS
         animator.applyTargetData(redFrame, fallbackColor = Color.Black, durationMillis = 300)
         assertEquals(1f, uiState.topEdgeColorStates[0].value.red, 0.01f)
         assertTrue("Clock should be active while alpha fades in", clock.hasActiveListeners)
+        assertEquals(
+            "Ambilight listener should run at 15 FPS (tickDivisor = 2)",
+            VIRTUAL_ROAD_FRAME_INTERVAL_NS * PDC_CLOCK_TICK_DIVISOR,
+            clock.effectiveIntervalNs,
+        )
 
-        // Advance alpha to completion using realistic ~30 FPS steps (34 ms x 11 = 374 ms > 360 ms)
+        // Advance alpha to completion using realistic ~15 FPS steps (67 ms x 6 = 402 ms > 360 ms)
         var stillActive = true
-        repeat(11) { stillActive = animator.step(34_000_000L) }
-        assertFalse("Alpha should finish after ~374 ms", stillActive)
+        repeat(6) { stillActive = animator.step(67_000_000L) }
+        assertFalse("Alpha should finish after ~402 ms", stillActive)
         assertEquals(1f, uiState.alphaState.floatValue, 0.01f)
 
         // Retarget to blue -> smoothly interpolates at midpoint and settles at end
@@ -385,14 +390,18 @@ class LauncherWallpaperAmbilightTest {
         animator.applyTargetData(blueFrame, fallbackColor = Color.Black, durationMillis = 300)
         assertTrue("Animator should be active after retargeting colors", animator.isAnimating)
         assertTrue("Shared clock should have listener attached", clock.hasActiveListeners)
+        assertEquals(
+            VIRTUAL_ROAD_FRAME_INTERVAL_NS * PDC_CLOCK_TICK_DIVISOR,
+            clock.effectiveIntervalNs,
+        )
 
-        repeat(4) { stillActive = animator.step(34_000_000L) }
-        assertTrue("Midpoint (~136 ms) should still be animating", stillActive)
+        repeat(2) { stillActive = animator.step(67_000_000L) }
+        assertTrue("Midpoint (~134 ms) should still be animating", stillActive)
         val midColor = uiState.topEdgeColorStates[0].value
         assertTrue("Midpoint should blend red and blue", midColor.red in 0.05f..0.95f && midColor.blue in 0.05f..0.95f)
 
-        repeat(6) { stillActive = animator.step(34_000_000L) }
-        assertFalse("Tween should settle after total ~340 ms", stillActive)
+        repeat(3) { stillActive = animator.step(67_000_000L) }
+        assertFalse("Tween should settle after total ~335 ms", stillActive)
         assertEquals(1f, uiState.topEdgeColorStates[0].value.blue, 0.01f)
         assertEquals(0f, uiState.topEdgeColorStates[0].value.red, 0.01f)
 

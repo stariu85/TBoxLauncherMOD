@@ -285,4 +285,61 @@ class LauncherLiveWallpaperTest {
         assertEquals(0f, cropDrawableTaller.translateX, 0.0001f)
         assertEquals(-180f, cropDrawableTaller.translateY, 0.0001f)
     }
+
+    @Test
+    fun resolveLiveVideoTextureVisibility_hidesTextureViewWhenPaused() {
+        assertEquals(android.view.View.INVISIBLE, resolveLiveVideoTextureVisibility(paused = true))
+        assertEquals(android.view.View.VISIBLE, resolveLiveVideoTextureVisibility(paused = false))
+    }
+
+    @Test
+    fun shouldDeferSurfaceViewPauseHide_defersOnlyWhenTransitioningFromVisibleToPaused() {
+        assertTrue(shouldDeferSurfaceViewPauseHide(paused = true, currentVisibility = android.view.View.VISIBLE))
+        assertFalse(shouldDeferSurfaceViewPauseHide(paused = true, currentVisibility = android.view.View.INVISIBLE))
+        assertFalse(shouldDeferSurfaceViewPauseHide(paused = true, currentVisibility = android.view.View.GONE))
+        assertFalse(shouldDeferSurfaceViewPauseHide(paused = false, currentVisibility = android.view.View.VISIBLE))
+        assertFalse(shouldDeferSurfaceViewPauseHide(paused = false, currentVisibility = android.view.View.INVISIBLE))
+    }
+
+    @Test
+    fun surfaceViewVideoLayout_matchesAllScaleModesWithoutBleedingOutsideContainer() {
+        val fit = android.media.MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT
+        val crop = android.media.MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+
+        // FILL_CROP uses hardware center-crop at exact container bounds
+        val fillCrop = computeSurfaceViewVideoLayout(1920, 720, 1920, 1080, WallpaperScaleMode.FILL_CROP)
+        assertEquals(SurfaceViewVideoLayout(1920, 720, crop), fillCrop)
+
+        // FILL_BOUNDS stretches to exact container bounds
+        val fillBounds = computeSurfaceViewVideoLayout(1200, 800, 1920, 1080, WallpaperScaleMode.FILL_BOUNDS)
+        assertEquals(SurfaceViewVideoLayout(1200, 800, fit), fillBounds)
+
+        // FILL_HEIGHT with wider video crops horizontally inside exact container bounds
+        val fillHeightWide = computeSurfaceViewVideoLayout(1200, 800, 1920, 1080, WallpaperScaleMode.FILL_HEIGHT)
+        assertEquals(SurfaceViewVideoLayout(1200, 800, crop), fillHeightWide)
+
+        // FILL_HEIGHT with narrower (portrait) video letterboxes horizontally inside container
+        val fillHeightPortrait = computeSurfaceViewVideoLayout(1200, 800, 1080, 1920, WallpaperScaleMode.FILL_HEIGHT)
+        assertEquals(SurfaceViewVideoLayout(450, 800, fit), fillHeightPortrait)
+        assertTrue(fillHeightPortrait.widthPx <= 1200 && fillHeightPortrait.heightPx <= 800)
+
+        // FILL_WIDTH with taller video (ultrawide container) crops vertically inside exact container bounds
+        val fillWidthUltrawide = computeSurfaceViewVideoLayout(1920, 720, 1920, 1080, WallpaperScaleMode.FILL_WIDTH)
+        assertEquals(SurfaceViewVideoLayout(1920, 720, crop), fillWidthUltrawide)
+
+        // FILL_WIDTH with wider video letterboxes vertically inside container
+        val fillWidthWide = computeSurfaceViewVideoLayout(1200, 800, 1920, 1080, WallpaperScaleMode.FILL_WIDTH)
+        assertEquals(SurfaceViewVideoLayout(1200, 675, fit), fillWidthWide)
+        assertTrue(fillWidthWide.widthPx <= 1200 && fillWidthWide.heightPx <= 800)
+
+        // Unknown video dimensions before onPrepared default to crop for crop/fill modes, fit for FILL_BOUNDS
+        assertEquals(
+            SurfaceViewVideoLayout(1920, 1080, crop),
+            computeSurfaceViewVideoLayout(1920, 1080, 0, 0, WallpaperScaleMode.FILL_CROP),
+        )
+        assertEquals(
+            SurfaceViewVideoLayout(1920, 1080, fit),
+            computeSurfaceViewVideoLayout(1920, 1080, 0, 0, WallpaperScaleMode.FILL_BOUNDS),
+        )
+    }
 }

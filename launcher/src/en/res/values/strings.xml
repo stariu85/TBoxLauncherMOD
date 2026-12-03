@@ -1655,6 +1655,8 @@
     <string name="launcher_vs_exp_pin_light_pollers_desc">Move lightweight background pollers (solar theme, auto-weather, audio volume, Wi-Fi AP, history, window trackers, CAMD/TBM, cover palette) to little cores CPU 0–5</string>
     <string name="launcher_vs_exp_enable_api28_render_node_compat_title">Enable Api28RenderNodeCompat</string>
     <string name="launcher_vs_exp_enable_api28_render_node_compat_desc">Unblock native android.view.RenderNode (GraphicsLayerV23) for Jetpack Compose on Android 9 (API 28) instead of GraphicsViewLayer — reduces CPU/GPU load and avoids phantom frames. Takes effect after restarting the launcher</string>
+    <string name="launcher_vs_exp_live_wallpaper_surface_view_title">SurfaceView video wallpaper</string>
+    <string name="launcher_vs_exp_live_wallpaper_surface_view_desc">Render video wallpapers directly via SurfaceView (SurfaceFlinger) instead of TextureView so video frames do not wake the launcher UI thread or RenderThread. When disabled, uses standard TextureView</string>
     <string name="launcher_vs_exp_never_hide_left_car_model_title">Never hide left car model</string>
     <string name="launcher_vs_exp_never_hide_left_car_model_desc">Keep the left-panel 3D car model visible and never freeze its render even when covered by apps, cameras, top shade, or settings (standard 30/15/1 FPS rules remain active)</string>
     <string name="launcher_vs_section_lights">Lights</string>

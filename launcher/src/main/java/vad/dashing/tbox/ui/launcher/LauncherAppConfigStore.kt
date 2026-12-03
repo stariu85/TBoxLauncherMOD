@@ -37,6 +37,7 @@ private const val KEY_EXPERIMENTAL_PIN_RENDER_THREAD_SMART_CPU05 = "exp_pin_rend
 private const val KEY_EXPERIMENTAL_PIN_SERVICE_BG_THREADS_CPU05 = "exp_pin_service_bg_threads_cpu05"
 private const val KEY_EXPERIMENTAL_PIN_LIGHT_POLLERS_CPU05 = "exp_pin_light_pollers_cpu05"
 private const val KEY_EXPERIMENTAL_ENABLE_API28_RENDER_NODE_COMPAT = "exp_enable_api28_render_node_compat"
+private const val KEY_EXPERIMENTAL_LIVE_WALLPAPER_SURFACE_VIEW = "exp_live_wallpaper_surface_view"
 private const val KEY_EXPERIMENTAL_NEVER_HIDE_LEFT_CAR_MODEL = "exp_never_hide_left_car_model"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE = "exp_virtual_display_mode"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY = "exp_virtual_display_one_app_per_display"
@@ -731,6 +732,9 @@ internal object LauncherAppConfigStore {
     private val experimentalEnableApi28RenderNodeCompatRevision = registeredRevisionFlow()
     internal val experimentalEnableApi28RenderNodeCompatRevisionFlow: StateFlow<Int> =
         experimentalEnableApi28RenderNodeCompatRevision
+    private val experimentalLiveWallpaperSurfaceViewRevision = registeredRevisionFlow()
+    internal val experimentalLiveWallpaperSurfaceViewRevisionFlow: StateFlow<Int> =
+        experimentalLiveWallpaperSurfaceViewRevision
     private val experimentalNeverHideLeftCarModelRevision = registeredRevisionFlow()
     internal val experimentalNeverHideLeftCarModelRevisionFlow: StateFlow<Int> =
         experimentalNeverHideLeftCarModelRevision
@@ -1361,6 +1365,14 @@ internal object LauncherAppConfigStore {
     fun setExperimentalEnableApi28RenderNodeCompat(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_ENABLE_API28_RENDER_NODE_COMPAT, enabled).apply()
         experimentalEnableApi28RenderNodeCompatRevision.value++
+    }
+
+    fun experimentalLiveWallpaperSurfaceView(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_LIVE_WALLPAPER_SURFACE_VIEW, false)
+
+    fun setExperimentalLiveWallpaperSurfaceView(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_LIVE_WALLPAPER_SURFACE_VIEW, enabled).apply()
+        experimentalLiveWallpaperSurfaceViewRevision.update { it + 1 }
     }
 
     fun experimentalPlayerLaunchMode(context: Context): ExperimentalPlayerLaunchMode =

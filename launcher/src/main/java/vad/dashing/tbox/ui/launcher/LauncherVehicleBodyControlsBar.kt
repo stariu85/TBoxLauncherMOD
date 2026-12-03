@@ -1,10 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.widget.Toast
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -458,12 +454,10 @@ fun LauncherSmartPanel(
             .height(ButtonHeight),
         contentAlignment = Alignment.Center,
     ) {
-        AnimatedContent(
+        SyncedAnimatedContent(
             targetState = currentView,
-            transitionSpec = {
-                fadeIn() togetherWith fadeOut()
-            },
-            label = "smart_panel_transition",
+            durationMillis = 220,
+            tickDivisor = 1,
         ) { view ->
             when (view) {
                 SmartPanelView.SeatPresets -> {

@@ -7,12 +7,10 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -64,7 +62,6 @@ import androidx.compose.ui.platform.LocalView
 import android.view.SoundEffectConstants
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,8 +78,10 @@ import kotlin.math.abs
 import kotlin.math.ceil
 
 private const val LAUNCHER_MEDIA_SOURCE_ID = "launcher_mini_player"
-internal const val ROTATING_PLAYER_NAME_DEGREES_PER_SEC = 360f / 23.4f
-internal const val ROTATING_PLAYER_NAME_FRAME_INTERVAL_NS = 50_000_000L // 20 FPS
+internal const val ROTATING_PLAYER_NAME_CLOCK_TICK_DIVISOR = PDC_CLOCK_TICK_DIVISOR // 15 FPS on shared 1-15-30 FPS clock
+internal const val ROTATING_PLAYER_NAME_DEGREES_PER_SEC = 360f / 45f // ~8 deg/s (<1 px/frame at 15 FPS for smooth motion)
+internal const val ROTATING_PLAYER_NAME_FRAME_INTERVAL_NS =
+    VIRTUAL_ROAD_FRAME_INTERVAL_NS * ROTATING_PLAYER_NAME_CLOCK_TICK_DIVISOR // 64 ms (~15 FPS)
 internal const val ROTATING_PLAYER_NAME_MAX_DT_SEC = 0.15f
 private const val MEDIA_MARQUEE_ITERATIONS = 1
 private const val MEDIA_MARQUEE_INITIAL_DELAY_MS = 1_500
@@ -405,7 +404,6 @@ fun LauncherMediaMiniPlayer(
                 .clip(RoundedCornerShape(16.dp))
                 .background(mediaCardColor)
                 .then(swipeModifier)
-                .animateContentSize()
                 .padding(
                     horizontal = 10.dp,
                     vertical = expandedVerticalPadding,
@@ -445,42 +443,30 @@ fun LauncherMediaMiniPlayer(
                     } else {
                         val runMarquee = shouldRunMediaMarquee(animate = effectiveAnimate, isPlaying = isPlaying)
                         key(title, runMarquee) {
-                            Text(
+                            SyncedMarqueeText(
                                 text = title,
                                 style = MaterialTheme.typography.tboxCaption,
                                 color = primaryTextColor,
                                 fontSize = 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = if (runMarquee) {
-                                    Modifier.basicMarquee(
-                                        iterations = MEDIA_MARQUEE_ITERATIONS,
-                                        repeatDelayMillis = MEDIA_MARQUEE_REPEAT_DELAY_MS,
-                                        initialDelayMillis = MEDIA_MARQUEE_INITIAL_DELAY_MS,
-                                    )
-                                } else {
-                                    Modifier
-                                },
+                                enabled = runMarquee,
+                                iterations = MEDIA_MARQUEE_ITERATIONS,
+                                initialDelayMillis = MEDIA_MARQUEE_INITIAL_DELAY_MS,
+                                repeatDelayMillis = MEDIA_MARQUEE_REPEAT_DELAY_MS,
+                                tickDivisor = 1,
                             )
                         }
                         if (artist.isNotBlank()) {
                             key(artist, runMarquee) {
-                                Text(
+                                SyncedMarqueeText(
                                     text = artist,
                                     style = MaterialTheme.typography.tboxCaption,
                                     color = secondaryTextColor,
                                     fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = if (runMarquee) {
-                                        Modifier.basicMarquee(
-                                            iterations = MEDIA_MARQUEE_ITERATIONS,
-                                            repeatDelayMillis = MEDIA_MARQUEE_REPEAT_DELAY_MS,
-                                            initialDelayMillis = MEDIA_MARQUEE_INITIAL_DELAY_MS,
-                                        )
-                                    } else {
-                                        Modifier
-                                    },
+                                    enabled = runMarquee,
+                                    iterations = MEDIA_MARQUEE_ITERATIONS,
+                                    initialDelayMillis = MEDIA_MARQUEE_INITIAL_DELAY_MS,
+                                    repeatDelayMillis = MEDIA_MARQUEE_REPEAT_DELAY_MS,
+                                    tickDivisor = 1,
                                 )
                             }
                         }
@@ -811,7 +797,7 @@ private fun RotatingPlayerNameText(
 
     DisposableEffect(activeClock, animate, preRenderedBitmap != null) {
         if (!animate || preRenderedBitmap == null) return@DisposableEffect onDispose {}
-        val unregister = activeClock.registerListener(tickDivisor = PDC_CLOCK_TICK_DIVISOR) { _, deltaNs ->
+        val unregister = activeClock.registerListener(tickDivisor = ROTATING_PLAYER_NAME_CLOCK_TICK_DIVISOR) { _, deltaNs ->
             val nextAngle = advanceRotatingPlayerNameAngle(
                 currentAngleDeg = rotationAngleState.floatValue,
                 deltaNs = deltaNs,

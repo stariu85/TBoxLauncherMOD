@@ -2,12 +2,6 @@ package vad.dashing.tbox.ui.launcher
 
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -18,13 +12,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameMillis
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -72,47 +65,46 @@ fun LauncherCarTopView(
     onTrunkClick: (() -> Unit)? = null,
     onTrunkLongClick: (() -> Unit)? = null,
 ) {
+    val activeClock = rememberSynced30FpsClock()
     val driveTarget = if (state.speedKmh > DRIVE_SPEED_THRESHOLD_KMH) 1f else 0f
-    val driveBlend by animateFloatAsState(
+    val driveBlend by rememberSyncedFloatAsState(
         targetValue = driveTarget,
-        animationSpec = tween(durationMillis = CAR_3D_VIEW_TRANSITION_DURATION_MS, easing = FastOutSlowInEasing),
-        label = "driveBlend",
+        durationMillis = CAR_3D_VIEW_TRANSITION_DURATION_MS,
+        easing = FastOutSlowInEasing,
+        tickDivisor = 1,
+        sharedClock = activeClock,
     )
 
     var roadPhase by remember { mutableFloatStateOf(0f) }
     val isMoving = state.speedKmh > 0.5f
-    LaunchedEffect(isMoving) {
-        if (!isMoving) return@LaunchedEffect
-        var lastNs = 0L
-        while (true) {
-            withFrameNanos { frameNs ->
-                if (lastNs > 0L) {
-                    val dtSec = ((frameNs - lastNs) / 1_000_000_000f).coerceAtMost(0.05f)
-                    roadPhase += state.speedKmh * 2.1f * dtSec
-                }
-                lastNs = frameNs
-            }
+    val latestSpeedKmh by rememberUpdatedState(state.speedKmh)
+    DisposableEffect(activeClock, isMoving) {
+        if (!isMoving) return@DisposableEffect onDispose {}
+        val unregister = activeClock.registerListener(tickDivisor = 1) { _, deltaNs ->
+            val dtSec = (deltaNs / 1_000_000_000f).coerceAtMost(0.05f)
+            roadPhase += latestSpeedKmh * 2.1f * dtSec
         }
+        onDispose { unregister() }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "carTopPulse")
-    val pulse by pulseTransition.animateFloat(
+    val pulseActive = state.showTapPulse && driveBlend < 0.98f
+    val pulse by rememberSyncedPulseState(
+        active = pulseActive,
         initialValue = 0.92f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulseScale",
+        durationMillis = 1400,
+        easing = LinearEasing,
+        tickDivisor = 1,
+        sharedClock = activeClock,
     )
-    val glowAlpha by pulseTransition.animateFloat(
+    val glowAlpha by rememberSyncedPulseState(
+        active = pulseActive,
         initialValue = 0.08f,
         targetValue = 0.22f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulseGlow",
+        durationMillis = 1400,
+        easing = LinearEasing,
+        tickDivisor = 1,
+        sharedClock = activeClock,
     )
 
     val hasSeparateTrunkZone = (onTrunkClick != null || onTrunkLongClick != null) && driveBlend < 0.5f

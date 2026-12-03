@@ -151,13 +151,13 @@ private fun LauncherVehicleAlertIcon(
         }
     }
 
-    val alpha by rememberSyncedPulseState(
+    val alphaState = rememberSyncedPulseState(
         active = isFlashing,
         initialValue = 1.0f,
         targetValue = 0.15f,
         durationMillis = 350,
         easing = LinearEasing,
-        tickDivisor = PDC_CLOCK_TICK_DIVISOR,
+        tickDivisor = 1,
     )
 
     val tint = when (alert.severity) {
@@ -167,7 +167,7 @@ private fun LauncherVehicleAlertIcon(
     val label = stringResource(alert.id.labelRes)
     Box(
         modifier = Modifier
-            .graphicsLayer { this.alpha = alpha }
+            .graphicsLayer { this.alpha = alphaState.value }
             .clip(RoundedCornerShape(cornerRadiusDp.dp))
             .background(tint.copy(alpha = 0.16f))
             .padding(paddingDp.dp),

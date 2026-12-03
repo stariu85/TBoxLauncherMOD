@@ -220,7 +220,7 @@ class LauncherSynced30FpsClockTest {
     }
 
     @Test
-    fun resolveCar3dTickDivisor_selects30FpsForTransitionOrWarmup15FpsForWakeupAnd1FpsForStatic() {
+    fun resolveCar3dTickDivisor_selects30FpsForTransitionOrWarmupOrBodyAnim15FpsForWakeupAnd1FpsForStatic() {
         assertEquals(
             CAR_3D_TRANSITION_TICK_DIVISOR,
             resolveCar3dTickDivisor(isCameraSwitching = true, isInitializing = false, isDynamic = true),
@@ -230,6 +230,15 @@ class LauncherSynced30FpsClockTest {
             resolveCar3dTickDivisor(isCameraSwitching = false, isInitializing = true, isDynamic = true),
         )
         assertEquals(
+            CAR_3D_TRANSITION_TICK_DIVISOR,
+            resolveCar3dTickDivisor(
+                isCameraSwitching = false,
+                isInitializing = false,
+                isDynamic = true,
+                isBodyAnimating = true,
+            ),
+        )
+        assertEquals(
             CAR_3D_WAKEUP_TICK_DIVISOR,
             resolveCar3dTickDivisor(isCameraSwitching = false, isInitializing = false, isDynamic = true),
         )
@@ -237,6 +246,18 @@ class LauncherSynced30FpsClockTest {
             CAR_3D_STATIC_TICK_DIVISOR,
             resolveCar3dTickDivisor(isCameraSwitching = false, isInitializing = false, isDynamic = false),
         )
+    }
+
+    @Test
+    fun hasDoorOrTrunkStateChanged_detectsOnlyDoorsAndTailgate() {
+        val base = LauncherCarRigState()
+        assertFalse(hasDoorOrTrunkStateChanged(base, base))
+        assertFalse(hasDoorOrTrunkStateChanged(base.copy(speedKmh = 40f, steeringDeg = 12f, sunroofOpen = true), base))
+        assertTrue(hasDoorOrTrunkStateChanged(base.copy(doorFlOpen = true), base))
+        assertTrue(hasDoorOrTrunkStateChanged(base.copy(doorFrOpen = true), base))
+        assertTrue(hasDoorOrTrunkStateChanged(base.copy(doorRlOpen = true), base))
+        assertTrue(hasDoorOrTrunkStateChanged(base.copy(doorRrOpen = true), base))
+        assertTrue(hasDoorOrTrunkStateChanged(base.copy(tailgateOpen = true), base))
     }
 
     @Test
@@ -317,5 +338,92 @@ class LauncherSynced30FpsClockTest {
         assertFalse(clock.hasUnstoppableListeners)
         regularUnreg()
         assertFalse(clock.hasActiveListeners)
+    }
+
+    @Test
+    fun shouldRunSynced30FpsClock_stopsWhenPausedEvenWithActiveListeners() {
+        assertFalse(shouldRunSynced30FpsClock(hasActiveListeners = false, paused = false))
+        assertFalse(shouldRunSynced30FpsClock(hasActiveListeners = false, paused = true))
+        assertTrue(shouldRunSynced30FpsClock(hasActiveListeners = true, paused = false))
+        assertFalse(shouldRunSynced30FpsClock(hasActiveListeners = true, paused = true))
+    }
+
+    @Test
+    fun computeSyncedBlinkPatternActive_matches5FlashBurstAndPauseCycle() {
+        // 5 flashes of 200ms ON / 200ms OFF (= 2000ms burst) + 1000ms pause = 3000ms cycle
+        assertTrue(computeSyncedBlinkPatternActive(0f, 200, 200, 5, 1000))
+        assertTrue(computeSyncedBlinkPatternActive(199f, 200, 200, 5, 1000))
+        assertFalse(computeSyncedBlinkPatternActive(200f, 200, 200, 5, 1000))
+        assertFalse(computeSyncedBlinkPatternActive(399f, 200, 200, 5, 1000))
+        assertTrue(computeSyncedBlinkPatternActive(400f, 200, 200, 5, 1000))
+        assertTrue(computeSyncedBlinkPatternActive(1600f, 200, 200, 5, 1000)) // 5th flash ON
+        assertFalse(computeSyncedBlinkPatternActive(1800f, 200, 200, 5, 1000)) // 5th flash OFF
+        assertFalse(computeSyncedBlinkPatternActive(2500f, 200, 200, 5, 1000)) // pause
+        assertTrue(computeSyncedBlinkPatternActive(3000f, 200, 200, 5, 1000)) // next cycle ON
+    }
+
+    @Test
+    fun computeSyncedMarqueeStep_scrollsLinearlyAndStopsAfterConfiguredIterations() {
+        // 300 px at 30 px/s -> 10_000 ms per pass
+        val start = computeSyncedMarqueeStep(
+            elapsedScrollMs = 0f,
+            cycleDistancePx = 300f,
+            velocityPxPerSec = 30f,
+            iterations = 1,
+            repeatDelayMillis = 3_000,
+        )
+        assertEquals(0f, start.offsetPx, 1e-3f)
+        assertFalse(start.finished)
+
+        val mid = computeSyncedMarqueeStep(
+            elapsedScrollMs = 5_000f,
+            cycleDistancePx = 300f,
+            velocityPxPerSec = 30f,
+            iterations = 1,
+            repeatDelayMillis = 3_000,
+        )
+        assertEquals(150f, mid.offsetPx, 1e-3f)
+        assertFalse(mid.finished)
+
+        val end = computeSyncedMarqueeStep(
+            elapsedScrollMs = 10_000f,
+            cycleDistancePx = 300f,
+            velocityPxPerSec = 30f,
+            iterations = 1,
+            repeatDelayMillis = 3_000,
+        )
+        assertEquals(0f, end.offsetPx, 1e-3f)
+        assertTrue(end.finished)
+
+        // Two iterations with 3000 ms repeat delay: pause at 11_500 ms, second pass mid at 18_000 ms, done at 23_000 ms
+        val pause = computeSyncedMarqueeStep(
+            elapsedScrollMs = 11_500f,
+            cycleDistancePx = 300f,
+            velocityPxPerSec = 30f,
+            iterations = 2,
+            repeatDelayMillis = 3_000,
+        )
+        assertEquals(0f, pause.offsetPx, 1e-3f)
+        assertFalse(pause.finished)
+
+        val secondMid = computeSyncedMarqueeStep(
+            elapsedScrollMs = 18_000f,
+            cycleDistancePx = 300f,
+            velocityPxPerSec = 30f,
+            iterations = 2,
+            repeatDelayMillis = 3_000,
+        )
+        assertEquals(150f, secondMid.offsetPx, 1e-3f)
+        assertFalse(secondMid.finished)
+
+        val secondDone = computeSyncedMarqueeStep(
+            elapsedScrollMs = 23_000f,
+            cycleDistancePx = 300f,
+            velocityPxPerSec = 30f,
+            iterations = 2,
+            repeatDelayMillis = 3_000,
+        )
+        assertEquals(0f, secondDone.offsetPx, 1e-3f)
+        assertTrue(secondDone.finished)
     }
 }

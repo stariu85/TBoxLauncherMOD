@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.graphics.Bitmap
 import android.graphics.Rect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,24 +8,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 internal val FLOATING_CARD_OUTER_MARGIN = 12.dp
@@ -398,10 +398,256 @@ internal fun computeFloatingCenterHandlePosition(
     handleHeightPx = handleHeightPx,
 )
 
+private const val FLOATING_SHADOW_CENTER_STRIP_PX = 4
+private const val FLOATING_SHADOW_CACHE_MAX_ENTRIES = 16
+
+private data class FloatingShadowAtlasKey(
+    val outerRadiusPx: Int,
+    val spreadPx: Int,
+    val isDarkTheme: Boolean,
+)
+
+private data class FloatingShadowAtlas(
+    val bitmap: ImageBitmap,
+    val outerRadiusPx: Int,
+    val spreadPx: Int,
+    val cornerSizePx: Int,
+    val centerStripPx: Int,
+) {
+    val atlasSizePx: Int get() = cornerSizePx * 2 + centerStripPx
+}
+
+private val floatingShadowAtlasCache =
+    object : LinkedHashMap<FloatingShadowAtlasKey, FloatingShadowAtlas>(
+        FLOATING_SHADOW_CACHE_MAX_ENTRIES + 1,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<FloatingShadowAtlasKey, FloatingShadowAtlas>?,
+        ): Boolean = size > FLOATING_SHADOW_CACHE_MAX_ENTRIES
+    }
+
+internal fun evaluateFloatingShadowFalloff(normalizedDistance: Float): Float {
+    val t = normalizedDistance.coerceIn(0f, 1f)
+    return when {
+        t <= 0.28f -> 1f + (0.56f - 1f) * (t / 0.28f)
+        t <= 0.60f -> 0.56f + (0.20f - 0.56f) * ((t - 0.28f) / (0.60f - 0.28f))
+        else -> 0.20f * (1f - (t - 0.60f) / (1f - 0.60f))
+    }
+}
+
+internal fun buildFloatingShadowAtlasPixels(
+    outerRadiusPx: Int,
+    spreadPx: Int,
+    isDarkTheme: Boolean,
+    centerStripPx: Int = FLOATING_SHADOW_CENTER_STRIP_PX,
+): IntArray {
+    val r = outerRadiusPx.coerceAtLeast(0)
+    val s = spreadPx.coerceAtLeast(1)
+    val cornerSize = r + s
+    val atlasSize = cornerSize * 2 + centerStripPx
+    val pixels = IntArray(atlasSize * atlasSize)
+
+    val peakAlpha = if (isDarkTheme) {
+        FLOATING_CARD_SHADOW_ALPHA_DARK
+    } else {
+        FLOATING_CARD_SHADOW_ALPHA_LIGHT
+    }
+    val rgb = if (isDarkTheme) 0x000000 else 0x0F172A
+
+    val innerLeft = cornerSize.toFloat()
+    val innerTop = cornerSize.toFloat()
+    val innerRight = (cornerSize + centerStripPx).toFloat()
+    val innerBottom = (cornerSize + centerStripPx).toFloat()
+    val rFloat = r.toFloat()
+    val sFloat = s.toFloat()
+
+    for (py in 0 until atlasSize) {
+        val y = py + 0.5f
+        val dy = when {
+            y < innerTop -> innerTop - y
+            y > innerBottom -> y - innerBottom
+            else -> 0f
+        }
+        val rowOffset = py * atlasSize
+        for (px in 0 until atlasSize) {
+            val x = px + 0.5f
+            val dx = when {
+                x < innerLeft -> innerLeft - x
+                x > innerRight -> x - innerRight
+                else -> 0f
+            }
+            val dist = hypot(dx, dy) - rFloat
+            if (dist <= 0f || dist >= sFloat) continue
+            val alpha = (evaluateFloatingShadowFalloff(dist / sFloat) * peakAlpha * 255f)
+                .roundToInt()
+                .coerceIn(0, 255)
+            if (alpha > 0) {
+                pixels[rowOffset + px] = (alpha shl 24) or rgb
+            }
+        }
+    }
+    return pixels
+}
+
+private fun getOrCreateFloatingShadowAtlas(
+    outerRadiusPx: Int,
+    spreadPx: Int,
+    isDarkTheme: Boolean,
+): FloatingShadowAtlas {
+    val r = outerRadiusPx.coerceAtLeast(0)
+    val s = spreadPx.coerceAtLeast(1)
+    val key = FloatingShadowAtlasKey(outerRadiusPx = r, spreadPx = s, isDarkTheme = isDarkTheme)
+    synchronized(floatingShadowAtlasCache) {
+        floatingShadowAtlasCache[key]?.let { return it }
+    }
+    val cornerSize = r + s
+    val atlasSize = cornerSize * 2 + FLOATING_SHADOW_CENTER_STRIP_PX
+    val pixels = buildFloatingShadowAtlasPixels(
+        outerRadiusPx = r,
+        spreadPx = s,
+        isDarkTheme = isDarkTheme,
+        centerStripPx = FLOATING_SHADOW_CENTER_STRIP_PX,
+    )
+    val bitmap = Bitmap.createBitmap(pixels, atlasSize, atlasSize, Bitmap.Config.ARGB_8888)
+        .asImageBitmap()
+    val created = FloatingShadowAtlas(
+        bitmap = bitmap,
+        outerRadiusPx = r,
+        spreadPx = s,
+        cornerSizePx = cornerSize,
+        centerStripPx = FLOATING_SHADOW_CENTER_STRIP_PX,
+    )
+    synchronized(floatingShadowAtlasCache) {
+        floatingShadowAtlasCache[key] = created
+    }
+    return created
+}
+
+private fun DrawScope.drawFloatingCardShadow9Slice(
+    outerLeft: Float,
+    outerTop: Float,
+    outerRight: Float,
+    outerBottom: Float,
+    outerRadiusPx: Float,
+    spreadPx: Float,
+    isDarkTheme: Boolean,
+) {
+    val leftPx = outerLeft.roundToInt()
+    val topPx = outerTop.roundToInt()
+    val rightPx = outerRight.roundToInt()
+    val bottomPx = outerBottom.roundToInt()
+    val outerW = (rightPx - leftPx).coerceAtLeast(0)
+    val outerH = (bottomPx - topPx).coerceAtLeast(0)
+    if (outerW <= 0 || outerH <= 0) return
+
+    val r = outerRadiusPx.roundToInt().coerceIn(0, minOf(outerW, outerH) / 2)
+    val s = spreadPx.roundToInt().coerceAtLeast(1)
+    val atlas = getOrCreateFloatingShadowAtlas(
+        outerRadiusPx = r,
+        spreadPx = s,
+        isDarkTheme = isDarkTheme,
+    )
+    val bmp = atlas.bitmap
+    val cornerSize = atlas.cornerSizePx
+    val atlasSize = atlas.atlasSizePx
+    val rightSrcStart = cornerSize + atlas.centerStripPx
+    val stripSrcOffset = cornerSize + 1
+    val stripSrcLen = (atlas.centerStripPx - 2).coerceAtLeast(1)
+    val straightW = (outerW - 2 * r).coerceAtLeast(0)
+    val straightH = (outerH - 2 * r).coerceAtLeast(0)
+    val cornerIntSize = IntSize(cornerSize, cornerSize)
+
+    // Top-left corner
+    drawImage(
+        image = bmp,
+        srcOffset = IntOffset(0, 0),
+        srcSize = cornerIntSize,
+        dstOffset = IntOffset(leftPx - s, topPx - s),
+        dstSize = cornerIntSize,
+        filterQuality = FilterQuality.Low,
+    )
+    // Top edge
+    if (straightW > 0) {
+        drawImage(
+            image = bmp,
+            srcOffset = IntOffset(stripSrcOffset, 0),
+            srcSize = IntSize(stripSrcLen, s),
+            dstOffset = IntOffset(leftPx + r, topPx - s),
+            dstSize = IntSize(straightW, s),
+            filterQuality = FilterQuality.Low,
+        )
+    }
+    // Top-right corner
+    drawImage(
+        image = bmp,
+        srcOffset = IntOffset(rightSrcStart, 0),
+        srcSize = cornerIntSize,
+        dstOffset = IntOffset(rightPx - r, topPx - s),
+        dstSize = cornerIntSize,
+        filterQuality = FilterQuality.Low,
+    )
+    // Right edge
+    if (straightH > 0) {
+        drawImage(
+            image = bmp,
+            srcOffset = IntOffset(atlasSize - s, stripSrcOffset),
+            srcSize = IntSize(s, stripSrcLen),
+            dstOffset = IntOffset(rightPx, topPx + r),
+            dstSize = IntSize(s, straightH),
+            filterQuality = FilterQuality.Low,
+        )
+    }
+    // Bottom-right corner
+    drawImage(
+        image = bmp,
+        srcOffset = IntOffset(rightSrcStart, rightSrcStart),
+        srcSize = cornerIntSize,
+        dstOffset = IntOffset(rightPx - r, bottomPx - r),
+        dstSize = cornerIntSize,
+        filterQuality = FilterQuality.Low,
+    )
+    // Bottom edge
+    if (straightW > 0) {
+        drawImage(
+            image = bmp,
+            srcOffset = IntOffset(stripSrcOffset, atlasSize - s),
+            srcSize = IntSize(stripSrcLen, s),
+            dstOffset = IntOffset(leftPx + r, bottomPx),
+            dstSize = IntSize(straightW, s),
+            filterQuality = FilterQuality.Low,
+        )
+    }
+    // Bottom-left corner
+    drawImage(
+        image = bmp,
+        srcOffset = IntOffset(0, rightSrcStart),
+        srcSize = cornerIntSize,
+        dstOffset = IntOffset(leftPx - s, bottomPx - r),
+        dstSize = cornerIntSize,
+        filterQuality = FilterQuality.Low,
+    )
+    // Left edge
+    if (straightH > 0) {
+        drawImage(
+            image = bmp,
+            srcOffset = IntOffset(0, stripSrcOffset),
+            srcSize = IntSize(s, stripSrcLen),
+            dstOffset = IntOffset(leftPx - s, topPx + r),
+            dstSize = IntSize(s, straightH),
+            filterQuality = FilterQuality.Low,
+        )
+    }
+}
+
 /**
  * Draws a floating card (rectangular or rounded) with a soft drop shadow on all 4 sides strictly
  * outside its bounds, optional interior fill, and a crisp 1dp border wrapped outside
  * `[0..width, 0..height]` so SurfaceView.setZOrderOnTop(true) never obscures the frame.
+ *
+ * Uses a pre-rendered 9-slice [ImageBitmap] shadow atlas instead of per-card `ClipOp.Difference`
+ * paths and gradient shaders, avoiding expensive stencil passes on Android 9 (API 28) GPUs.
  */
 internal fun Modifier.floatingCardDecoration(
     isDarkTheme: Boolean,
@@ -414,127 +660,31 @@ internal fun Modifier.floatingCardDecoration(
     val borderPx = if (borderEnabled) FLOATING_CARD_BORDER_WIDTH.toPx() else 0f
     val halfBorder = borderPx / 2f
     val spreadPx = FLOATING_CARD_SHADOW_SPREAD.toPx()
-    val shadowColor = if (isDarkTheme) Color.Black else Color(0xFF0F172A)
-    val peakAlpha = if (isDarkTheme) {
-        FLOATING_CARD_SHADOW_ALPHA_DARK
-    } else {
-        FLOATING_CARD_SHADOW_ALPHA_LIGHT
-    }
     val cardRadiusPx = cornerRadius.toPx().coerceIn(0f, minOf(size.width, size.height) / 2f)
 
     val outerLeft = -borderPx
     val outerTop = -borderPx
     val outerRight = size.width + borderPx
     val outerBottom = size.height + borderPx
+    val outerRadiusPx = if (cardRadiusPx <= 0.5f) {
+        0f
+    } else {
+        (cardRadiusPx + borderPx).coerceAtMost(
+            minOf(outerRight - outerLeft, outerBottom - outerTop) / 2f,
+        )
+    }
+
+    drawFloatingCardShadow9Slice(
+        outerLeft = outerLeft,
+        outerTop = outerTop,
+        outerRight = outerRight,
+        outerBottom = outerBottom,
+        outerRadiusPx = outerRadiusPx,
+        spreadPx = spreadPx,
+        isDarkTheme = isDarkTheme,
+    )
 
     if (cardRadiusPx <= 0.5f) {
-        val cornerStops = arrayOf(
-            0.00f to shadowColor.copy(alpha = peakAlpha),
-            0.28f to shadowColor.copy(alpha = peakAlpha * 0.56f),
-            0.60f to shadowColor.copy(alpha = peakAlpha * 0.20f),
-            1.00f to Color.Transparent,
-        )
-
-        // Top-left corner shadow
-        drawRect(
-            brush = Brush.radialGradient(
-                colorStops = cornerStops,
-                center = Offset(outerLeft, outerTop),
-                radius = spreadPx,
-            ),
-            topLeft = Offset(outerLeft - spreadPx, outerTop - spreadPx),
-            size = Size(spreadPx, spreadPx),
-        )
-
-        // Top-right corner shadow
-        drawRect(
-            brush = Brush.radialGradient(
-                colorStops = cornerStops,
-                center = Offset(outerRight, outerTop),
-                radius = spreadPx,
-            ),
-            topLeft = Offset(outerRight, outerTop - spreadPx),
-            size = Size(spreadPx, spreadPx),
-        )
-
-        // Bottom-right corner shadow
-        drawRect(
-            brush = Brush.radialGradient(
-                colorStops = cornerStops,
-                center = Offset(outerRight, outerBottom),
-                radius = spreadPx,
-            ),
-            topLeft = Offset(outerRight, outerBottom),
-            size = Size(spreadPx, spreadPx),
-        )
-
-        // Bottom-left corner shadow
-        drawRect(
-            brush = Brush.radialGradient(
-                colorStops = cornerStops,
-                center = Offset(outerLeft, outerBottom),
-                radius = spreadPx,
-            ),
-            topLeft = Offset(outerLeft - spreadPx, outerBottom),
-            size = Size(spreadPx, spreadPx),
-        )
-
-        // Top edge shadow
-        drawRect(
-            brush = Brush.verticalGradient(
-                0.00f to Color.Transparent,
-                0.40f to shadowColor.copy(alpha = peakAlpha * 0.20f),
-                0.72f to shadowColor.copy(alpha = peakAlpha * 0.56f),
-                1.00f to shadowColor.copy(alpha = peakAlpha),
-                startY = outerTop - spreadPx,
-                endY = outerTop,
-            ),
-            topLeft = Offset(outerLeft, outerTop - spreadPx),
-            size = Size(outerRight - outerLeft, spreadPx),
-        )
-
-        // Bottom edge shadow
-        drawRect(
-            brush = Brush.verticalGradient(
-                0.00f to shadowColor.copy(alpha = peakAlpha),
-                0.28f to shadowColor.copy(alpha = peakAlpha * 0.56f),
-                0.60f to shadowColor.copy(alpha = peakAlpha * 0.20f),
-                1.00f to Color.Transparent,
-                startY = outerBottom,
-                endY = outerBottom + spreadPx,
-            ),
-            topLeft = Offset(outerLeft, outerBottom),
-            size = Size(outerRight - outerLeft, spreadPx),
-        )
-
-        // Left edge shadow
-        drawRect(
-            brush = Brush.horizontalGradient(
-                0.00f to Color.Transparent,
-                0.40f to shadowColor.copy(alpha = peakAlpha * 0.20f),
-                0.72f to shadowColor.copy(alpha = peakAlpha * 0.56f),
-                1.00f to shadowColor.copy(alpha = peakAlpha),
-                startX = outerLeft - spreadPx,
-                endX = outerLeft,
-            ),
-            topLeft = Offset(outerLeft - spreadPx, outerTop),
-            size = Size(spreadPx, outerBottom - outerTop),
-        )
-
-        // Right edge shadow
-        drawRect(
-            brush = Brush.horizontalGradient(
-                0.00f to shadowColor.copy(alpha = peakAlpha),
-                0.28f to shadowColor.copy(alpha = peakAlpha * 0.56f),
-                0.60f to shadowColor.copy(alpha = peakAlpha * 0.20f),
-                1.00f to Color.Transparent,
-                startX = outerRight,
-                endX = outerRight + spreadPx,
-            ),
-            topLeft = Offset(outerRight, outerTop),
-            size = Size(spreadPx, outerBottom - outerTop),
-        )
-
         if (cardBackgroundColor.alpha > 0f) {
             drawRect(color = cardBackgroundColor)
         }
@@ -553,167 +703,6 @@ internal fun Modifier.floatingCardDecoration(
             )
         }
     } else {
-        val outerRadius = (cardRadiusPx + borderPx).coerceAtMost(
-            minOf(outerRight - outerLeft, outerBottom - outerTop) / 2f,
-        )
-        val totalShadowRadius = outerRadius + spreadPx
-        val startFrac = (outerRadius / totalShadowRadius).coerceIn(0f, 0.99f)
-        val stop1 = startFrac + (1f - startFrac) * 0.28f
-        val stop2 = startFrac + (1f - startFrac) * 0.60f
-        val radialStops = arrayOf(
-            0.00f to shadowColor.copy(alpha = peakAlpha),
-            startFrac to shadowColor.copy(alpha = peakAlpha),
-            stop1 to shadowColor.copy(alpha = peakAlpha * 0.56f),
-            stop2 to shadowColor.copy(alpha = peakAlpha * 0.20f),
-            1.00f to Color.Transparent,
-        )
-        val straightW = (outerRight - outerLeft - outerRadius * 2f).coerceAtLeast(0f)
-        val straightH = (outerBottom - outerTop - outerRadius * 2f).coerceAtLeast(0f)
-        val outerCardPath = Path().apply {
-            addRoundRect(
-                RoundRect(
-                    left = outerLeft,
-                    top = outerTop,
-                    right = outerRight,
-                    bottom = outerBottom,
-                    cornerRadius = CornerRadius(outerRadius, outerRadius),
-                ),
-            )
-        }
-        clipPath(outerCardPath, clipOp = ClipOp.Difference) {
-            // Top-left curved corner shadow
-            val topLeftCenter = Offset(outerLeft + outerRadius, outerTop + outerRadius)
-            clipRect(
-                left = outerLeft - spreadPx,
-                top = outerTop - spreadPx,
-                right = outerLeft + outerRadius,
-                bottom = outerTop + outerRadius,
-            ) {
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colorStops = radialStops,
-                        center = topLeftCenter,
-                        radius = totalShadowRadius,
-                    ),
-                    topLeft = Offset(outerLeft - spreadPx, outerTop - spreadPx),
-                    size = Size(outerRadius + spreadPx, outerRadius + spreadPx),
-                )
-            }
-
-            // Straight top band shadow
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0.00f to Color.Transparent,
-                    0.40f to shadowColor.copy(alpha = peakAlpha * 0.20f),
-                    0.72f to shadowColor.copy(alpha = peakAlpha * 0.56f),
-                    1.00f to shadowColor.copy(alpha = peakAlpha),
-                    startY = outerTop - spreadPx,
-                    endY = outerTop,
-                ),
-                topLeft = Offset(outerLeft + outerRadius, outerTop - spreadPx),
-                size = Size(straightW, spreadPx),
-            )
-
-            // Top-right curved corner shadow
-            val topRightCenter = Offset(outerRight - outerRadius, outerTop + outerRadius)
-            clipRect(
-                left = outerRight - outerRadius,
-                top = outerTop - spreadPx,
-                right = outerRight + spreadPx,
-                bottom = outerTop + outerRadius,
-            ) {
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colorStops = radialStops,
-                        center = topRightCenter,
-                        radius = totalShadowRadius,
-                    ),
-                    topLeft = Offset(outerRight - outerRadius, outerTop - spreadPx),
-                    size = Size(outerRadius + spreadPx, outerRadius + spreadPx),
-                )
-            }
-
-            // Straight right band shadow
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    0.00f to shadowColor.copy(alpha = peakAlpha),
-                    0.28f to shadowColor.copy(alpha = peakAlpha * 0.56f),
-                    0.60f to shadowColor.copy(alpha = peakAlpha * 0.20f),
-                    1.00f to Color.Transparent,
-                    startX = outerRight,
-                    endX = outerRight + spreadPx,
-                ),
-                topLeft = Offset(outerRight, outerTop + outerRadius),
-                size = Size(spreadPx, straightH),
-            )
-
-            // Bottom-right curved corner shadow
-            val bottomRightCenter = Offset(outerRight - outerRadius, outerBottom - outerRadius)
-            clipRect(
-                left = outerRight - outerRadius,
-                top = outerBottom - outerRadius,
-                right = outerRight + spreadPx,
-                bottom = outerBottom + spreadPx,
-            ) {
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colorStops = radialStops,
-                        center = bottomRightCenter,
-                        radius = totalShadowRadius,
-                    ),
-                    topLeft = Offset(outerRight - outerRadius, outerBottom - outerRadius),
-                    size = Size(outerRadius + spreadPx, outerRadius + spreadPx),
-                )
-            }
-
-            // Straight bottom band shadow
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0.00f to shadowColor.copy(alpha = peakAlpha),
-                    0.28f to shadowColor.copy(alpha = peakAlpha * 0.56f),
-                    0.60f to shadowColor.copy(alpha = peakAlpha * 0.20f),
-                    1.00f to Color.Transparent,
-                    startY = outerBottom,
-                    endY = outerBottom + spreadPx,
-                ),
-                topLeft = Offset(outerLeft + outerRadius, outerBottom),
-                size = Size(straightW, spreadPx),
-            )
-
-            // Bottom-left curved corner shadow
-            val bottomLeftCenter = Offset(outerLeft + outerRadius, outerBottom - outerRadius)
-            clipRect(
-                left = outerLeft - spreadPx,
-                top = outerBottom - outerRadius,
-                right = outerLeft + outerRadius,
-                bottom = outerBottom + spreadPx,
-            ) {
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colorStops = radialStops,
-                        center = bottomLeftCenter,
-                        radius = totalShadowRadius,
-                    ),
-                    topLeft = Offset(outerLeft - spreadPx, outerBottom - outerRadius),
-                    size = Size(outerRadius + spreadPx, outerRadius + spreadPx),
-                )
-            }
-
-            // Straight left band shadow
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    0.00f to Color.Transparent,
-                    0.40f to shadowColor.copy(alpha = peakAlpha * 0.20f),
-                    0.72f to shadowColor.copy(alpha = peakAlpha * 0.56f),
-                    1.00f to shadowColor.copy(alpha = peakAlpha),
-                    startX = outerLeft - spreadPx,
-                    endX = outerLeft,
-                ),
-                topLeft = Offset(outerLeft - spreadPx, outerTop + outerRadius),
-                size = Size(spreadPx, straightH),
-            )
-        }
-
         if (cardBackgroundColor.alpha > 0f) {
             drawRoundRect(
                 color = cardBackgroundColor,
@@ -748,8 +737,7 @@ internal fun Modifier.floatingStatusBarBottomShadow(
     borderEnabled: Boolean = false,
 ): Modifier {
     if (!enabled) return this
-    return drawBehind {
-        if (size.width <= 0f || size.height <= 0f) return@drawBehind
+    return drawWithCache {
         val spreadPx = FLOATING_CARD_SHADOW_SPREAD.toPx()
         val shadowColor = if (isDarkTheme) Color.Black else Color(0xFF0F172A)
         val peakAlpha = if (isDarkTheme) {
@@ -759,30 +747,34 @@ internal fun Modifier.floatingStatusBarBottomShadow(
         }
         val borderPx = if (borderEnabled) FLOATING_CARD_BORDER_WIDTH.toPx() else 0f
         val shadowStartY = size.height + borderPx
-        drawRect(
-            brush = Brush.verticalGradient(
-                0.00f to shadowColor.copy(alpha = peakAlpha),
-                0.28f to shadowColor.copy(alpha = peakAlpha * 0.56f),
-                0.60f to shadowColor.copy(alpha = peakAlpha * 0.20f),
-                1.00f to Color.Transparent,
-                startY = shadowStartY,
-                endY = shadowStartY + spreadPx,
-            ),
-            topLeft = Offset(0f, shadowStartY),
-            size = Size(size.width, spreadPx),
+        val shadowBrush = Brush.verticalGradient(
+            0.00f to shadowColor.copy(alpha = peakAlpha),
+            0.28f to shadowColor.copy(alpha = peakAlpha * 0.56f),
+            0.60f to shadowColor.copy(alpha = peakAlpha * 0.20f),
+            1.00f to Color.Transparent,
+            startY = shadowStartY,
+            endY = shadowStartY + spreadPx,
         )
-        if (borderEnabled && borderPx > 0f) {
-            val borderColor = if (isDarkTheme) {
-                Color.White.copy(alpha = 0.20f)
-            } else {
-                Color(0xFF0F172A).copy(alpha = 0.16f)
-            }
-            drawLine(
-                color = borderColor,
-                start = Offset(0f, size.height + borderPx / 2f),
-                end = Offset(size.width, size.height + borderPx / 2f),
-                strokeWidth = borderPx,
+        val borderColor = if (isDarkTheme) {
+            Color.White.copy(alpha = 0.20f)
+        } else {
+            Color(0xFF0F172A).copy(alpha = 0.16f)
+        }
+        onDrawBehind {
+            if (size.width <= 0f || size.height <= 0f) return@onDrawBehind
+            drawRect(
+                brush = shadowBrush,
+                topLeft = Offset(0f, shadowStartY),
+                size = Size(size.width, spreadPx),
             )
+            if (borderEnabled && borderPx > 0f) {
+                drawLine(
+                    color = borderColor,
+                    start = Offset(0f, size.height + borderPx / 2f),
+                    end = Offset(size.width, size.height + borderPx / 2f),
+                    strokeWidth = borderPx,
+                )
+            }
         }
     }
 }
@@ -796,8 +788,7 @@ internal fun Modifier.floatingDockTopShadow(
     borderEnabled: Boolean = false,
 ): Modifier {
     if (!enabled) return this
-    return drawBehind {
-        if (size.width <= 0f || size.height <= 0f) return@drawBehind
+    return drawWithCache {
         val spreadPx = FLOATING_CARD_SHADOW_SPREAD.toPx()
         val shadowColor = if (isDarkTheme) Color.Black else Color(0xFF0F172A)
         val peakAlpha = if (isDarkTheme) {
@@ -807,30 +798,34 @@ internal fun Modifier.floatingDockTopShadow(
         }
         val borderPx = if (borderEnabled) FLOATING_CARD_BORDER_WIDTH.toPx() else 0f
         val shadowEndY = -borderPx
-        drawRect(
-            brush = Brush.verticalGradient(
-                0.00f to Color.Transparent,
-                0.40f to shadowColor.copy(alpha = peakAlpha * 0.20f),
-                0.72f to shadowColor.copy(alpha = peakAlpha * 0.56f),
-                1.00f to shadowColor.copy(alpha = peakAlpha),
-                startY = shadowEndY - spreadPx,
-                endY = shadowEndY,
-            ),
-            topLeft = Offset(0f, shadowEndY - spreadPx),
-            size = Size(size.width, spreadPx),
+        val shadowBrush = Brush.verticalGradient(
+            0.00f to Color.Transparent,
+            0.40f to shadowColor.copy(alpha = peakAlpha * 0.20f),
+            0.72f to shadowColor.copy(alpha = peakAlpha * 0.56f),
+            1.00f to shadowColor.copy(alpha = peakAlpha),
+            startY = shadowEndY - spreadPx,
+            endY = shadowEndY,
         )
-        if (borderEnabled && borderPx > 0f) {
-            val borderColor = if (isDarkTheme) {
-                Color.White.copy(alpha = 0.20f)
-            } else {
-                Color(0xFF0F172A).copy(alpha = 0.16f)
-            }
-            drawLine(
-                color = borderColor,
-                start = Offset(0f, -borderPx / 2f),
-                end = Offset(size.width, -borderPx / 2f),
-                strokeWidth = borderPx,
+        val borderColor = if (isDarkTheme) {
+            Color.White.copy(alpha = 0.20f)
+        } else {
+            Color(0xFF0F172A).copy(alpha = 0.16f)
+        }
+        onDrawBehind {
+            if (size.width <= 0f || size.height <= 0f) return@onDrawBehind
+            drawRect(
+                brush = shadowBrush,
+                topLeft = Offset(0f, shadowEndY - spreadPx),
+                size = Size(size.width, spreadPx),
             )
+            if (borderEnabled && borderPx > 0f) {
+                drawLine(
+                    color = borderColor,
+                    start = Offset(0f, -borderPx / 2f),
+                    end = Offset(size.width, -borderPx / 2f),
+                    strokeWidth = borderPx,
+                )
+            }
         }
     }
 }
@@ -921,12 +916,13 @@ internal fun DrawScope.drawFloatingFrostedGlassBackground(
         dstOffset = IntOffset.Zero,
         dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
         alpha = clampedAlpha,
-        filterQuality = FilterQuality.High,
+        filterQuality = FilterQuality.Low,
     )
-    drawRect(color = baseColor.copy(alpha = surfaceAlpha))
     val frostScale = (clampedSurfaceAlpha / FLOATING_GLASS_SURFACE_ALPHA).coerceAtMost(1f)
     val frostAlpha = (if (isDarkTheme) 0.04f else 0.08f) * clampedAlpha * frostScale
-    drawRect(color = Color.White.copy(alpha = frostAlpha))
+    val tintOverlay = Color.White.copy(alpha = frostAlpha)
+        .compositeOver(baseColor.copy(alpha = surfaceAlpha))
+    drawRect(color = tintOverlay)
 }
 
 internal fun Modifier.floatingDesktopCardSurface(

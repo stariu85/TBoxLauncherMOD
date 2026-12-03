@@ -605,19 +605,87 @@ class LauncherCar3DAndSurfaceRecoveryTest {
     }
 
     @Test
-    fun shouldPauseCar3dScene_neverPausesWhenNeverFreezeRenderEnabled() {
+    fun shouldPauseCar3dScene_neverPausesWhenNeverFreezeRenderEnabledOutsideAvm() {
         assertFalse(
             shouldPauseCar3dScene(
                 topShadeOpen = true,
                 isActiveAppFullscreen = true,
                 hiddenForExternalApp = true,
                 surfaceCovered = true,
-                isAvmActive = true,
+                isAvmActive = false,
                 carHidden = true,
                 isPaintChangeRecent = false,
                 isParkEngageRecent = false,
                 pauseRender = true,
                 neverFreezeRender = true,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldPauseCar3dScene_pausesOnAvmEvenWhenNeverFreezeRenderEnabled() {
+        assertTrue(
+            shouldPauseCar3dScene(
+                topShadeOpen = false,
+                isActiveAppFullscreen = false,
+                hiddenForExternalApp = false,
+                surfaceCovered = false,
+                isAvmActive = true,
+                carHidden = false,
+                isPaintChangeRecent = false,
+                isParkEngageRecent = false,
+                pauseRender = false,
+                neverFreezeRender = true,
+            ),
+        )
+    }
+
+    @Test
+    fun surfaceRecovery_onAvmClosedWithSkipForcedEpochRecoveryClearsCoverWithoutIncrementingEpoch() {
+        LauncherCarSurfaceRecovery.onWindowPackage(
+            packageName = "com.mengbo.avm",
+            isAvmActive = true,
+            ownPackage = "ras.dashing.tbox.launcher",
+            hiddenForExternalApp = false,
+        )
+        assertEquals("com.mengbo.avm", LauncherCarSurfaceRecovery.coveredByFlow.value)
+        assertEquals(0, LauncherCarSurfaceRecovery.epoch.value)
+
+        LauncherCarSurfaceRecovery.onAvmClosed(skipForcedEpochRecovery = true)
+
+        assertNull(LauncherCarSurfaceRecovery.coveredByFlow.value)
+        assertEquals(0, LauncherCarSurfaceRecovery.epoch.value)
+    }
+
+    @Test
+    fun isInternalAvmOrVdPauseActivity_matchesOnlyOwnPauseAndBlankActivities() {
+        val own = "ras.dashing.tbox.launcher"
+        assertTrue(
+            isInternalAvmOrVdPauseActivity(
+                windowPackage = own,
+                windowClassName = LauncherAvmBlankActivity::class.java.name,
+                ownPackage = own,
+            ),
+        )
+        assertTrue(
+            isInternalAvmOrVdPauseActivity(
+                windowPackage = own,
+                windowClassName = LauncherVdPauseActivity::class.java.name,
+                ownPackage = own,
+            ),
+        )
+        assertFalse(
+            isInternalAvmOrVdPauseActivity(
+                windowPackage = own,
+                windowClassName = vad.dashing.tbox.LauncherHomeActivity::class.java.name,
+                ownPackage = own,
+            ),
+        )
+        assertFalse(
+            isInternalAvmOrVdPauseActivity(
+                windowPackage = "ru.yandex.yandexnavi",
+                windowClassName = LauncherVdPauseActivity::class.java.name,
+                ownPackage = own,
             ),
         )
     }
@@ -701,5 +769,58 @@ class LauncherCar3DAndSurfaceRecoveryTest {
                 isCovered = false,
             ),
         )
+    }
+
+    @Test
+    fun replaceCarSceneSwapChain_destroysOldBeforeCreatingNew() {
+        val events = mutableListOf<String>()
+        val ref = java.util.concurrent.atomic.AtomicReference<String?>("sc1")
+
+        val next = replaceCarSceneSwapChain(
+            swapChainRef = ref,
+            destroyOld = { old ->
+                assertEquals(null, ref.get())
+                events += "destroy:$old"
+            },
+            createNew = {
+                events += "create:sc2"
+                "sc2"
+            },
+        )
+
+        assertEquals("sc2", next)
+        assertEquals("sc2", ref.get())
+        assertEquals(listOf("destroy:sc1", "create:sc2"), events)
+    }
+
+    @Test
+    fun replaceCarSceneSwapChain_clearsRefIfCreateThrowsAfterDestroy() {
+        val events = mutableListOf<String>()
+        val ref = java.util.concurrent.atomic.AtomicReference<String?>("sc1")
+
+        val threw = runCatching {
+            replaceCarSceneSwapChain(
+                swapChainRef = ref,
+                destroyOld = { old -> events += "destroy:$old" },
+                createNew = {
+                    events += "create:fail"
+                    error("eglCreateWindowSurface failed")
+                },
+            )
+        }.isFailure
+
+        assertTrue(threw)
+        assertEquals(null, ref.get())
+        assertEquals(listOf("destroy:sc1", "create:fail"), events)
+    }
+
+    @Test
+    fun resolveCarModelSurfaceRevision_changesOnBothRecoveryEpochAndFloatingUiToggle() {
+        val epoch0Classic = resolveCarModelSurfaceRevision(modelRevision = 0, floatingUiEnabled = false)
+        val epoch0Modern = resolveCarModelSurfaceRevision(modelRevision = 0, floatingUiEnabled = true)
+        val epoch1Classic = resolveCarModelSurfaceRevision(modelRevision = 1, floatingUiEnabled = false)
+        val epoch1Modern = resolveCarModelSurfaceRevision(modelRevision = 1, floatingUiEnabled = true)
+
+        assertEquals(4, setOf(epoch0Classic, epoch0Modern, epoch1Classic, epoch1Modern).size)
     }
 }

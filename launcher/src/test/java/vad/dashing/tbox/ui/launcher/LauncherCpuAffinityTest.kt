@@ -319,6 +319,32 @@ class LauncherCpuAffinityTest {
     }
 
     @Test
+    fun renderThreadAffinity_smartModePinsToLittleCoresWhenAvmActive() {
+        assertTrue(
+            LauncherCpuAffinity.isExternalAppForegroundForRenderThread(
+                hiddenForExternalApp = false,
+                hasVisibleVirtualDisplays = false,
+                activeAppPackage = null,
+                isActiveAppFullscreen = false,
+                isWindowFocused = true,
+                isLauncherOverlayOpen = false,
+                isAvmActive = true,
+            ),
+        )
+        assertTrue(
+            LauncherCpuAffinity.isExternalAppForegroundForRenderThread(
+                hiddenForExternalApp = false,
+                hasVisibleVirtualDisplays = false,
+                activeAppPackage = null,
+                isActiveAppFullscreen = false,
+                isWindowFocused = true,
+                isLauncherOverlayOpen = true,
+                isAvmActive = true,
+            ),
+        )
+    }
+
+    @Test
     fun expCpuAffinityReset084Migration_turnsOffFourTogglesOnceAndPreservesLaterManualChoices() {
         val prefs = mutableMapOf(
             "exp_pin_3d_render_cpu45" to true,

@@ -214,6 +214,16 @@
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density" />
 
+        <activity
+            android:name="vad.dashing.tbox.ui.launcher.LauncherVdPauseActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="standard"
+            android:resizeableActivity="true"
+            android:taskAffinity="ras.dashing.tbox.launcher.vd_pause"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density" />
+
         <service
             android:name="vad.dashing.tbox.BackgroundService"
             android:enabled="true"

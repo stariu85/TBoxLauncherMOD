@@ -60,7 +60,7 @@ import kotlin.math.roundToInt
 private const val FLASH_DURATION_MS = 5_000L
 
 @Composable
-private fun rememberAdasFlashingAlpha(key: String, activationTimeMs: Long): Float {
+private fun rememberAdasFlashingAlphaState(key: String, activationTimeMs: Long): androidx.compose.runtime.State<Float> {
     var isFlashing by remember(key, activationTimeMs) {
         mutableStateOf((SystemClock.uptimeMillis() - activationTimeMs) < FLASH_DURATION_MS)
     }
@@ -77,15 +77,14 @@ private fun rememberAdasFlashingAlpha(key: String, activationTimeMs: Long): Floa
         }
     }
 
-    val animatedAlpha by rememberSyncedPulseState(
+    return rememberSyncedPulseState(
         active = isFlashing,
         initialValue = 1.0f,
         targetValue = 0.15f,
         durationMillis = 350,
         easing = LinearEasing,
-        tickDivisor = PDC_CLOCK_TICK_DIVISOR,
+        tickDivisor = 1,
     )
-    return animatedAlpha
 }
 
 /** Compact ADAS status chips aligned with launcher palette. */
@@ -459,7 +458,7 @@ private fun LauncherAdasIcon(
     activationKey: String? = null,
     activationTimeMs: Long = 0L,
 ) {
-    val alpha = if (activationKey != null) rememberAdasFlashingAlpha(activationKey, activationTimeMs) else 1.0f
+    val alphaState = if (activationKey != null) rememberAdasFlashingAlphaState(activationKey, activationTimeMs) else null
     val containerBg = if (tint == Color.Black) {
         Color.White.copy(alpha = 0.85f)
     } else {
@@ -467,7 +466,7 @@ private fun LauncherAdasIcon(
     }
     Box(
         modifier = Modifier
-            .graphicsLayer { this.alpha = alpha }
+            .graphicsLayer { this.alpha = alphaState?.value ?: 1.0f }
             .size(iconBoxSizeDp.dp)
             .clip(CircleShape)
             .background(containerBg),
@@ -493,10 +492,10 @@ private fun LauncherAdasSpeedBadge(
     activationKey: String? = null,
     activationTimeMs: Long = 0L,
 ) {
-    val alpha = if (activationKey != null) rememberAdasFlashingAlpha(activationKey, activationTimeMs) else 1.0f
+    val alphaState = if (activationKey != null) rememberAdasFlashingAlphaState(activationKey, activationTimeMs) else null
     Box(
         modifier = Modifier
-            .graphicsLayer { this.alpha = alpha }
+            .graphicsLayer { this.alpha = alphaState?.value ?: 1.0f }
             .clip(RoundedCornerShape((paddingVDp * 2).dp))
             .background(tint.copy(alpha = 0.14f))
             .padding(horizontal = paddingHDp.dp, vertical = paddingVDp.dp),
@@ -522,10 +521,10 @@ private fun LauncherAdasChip(
     activationKey: String? = null,
     activationTimeMs: Long = 0L,
 ) {
-    val alpha = if (activationKey != null) rememberAdasFlashingAlpha(activationKey, activationTimeMs) else 1.0f
+    val alphaState = if (activationKey != null) rememberAdasFlashingAlphaState(activationKey, activationTimeMs) else null
     Box(
         modifier = Modifier
-            .graphicsLayer { this.alpha = alpha }
+            .graphicsLayer { this.alpha = alphaState?.value ?: 1.0f }
             .clip(RoundedCornerShape((paddingVDp * 2).dp))
             .background(tint.copy(alpha = 0.12f))
             .padding(horizontal = paddingHDp.dp, vertical = paddingVDp.dp),
@@ -553,9 +552,9 @@ fun BoxScope.LauncherAdasTimeGapFlash(
     val level = timeGapLevel ?: return
     var now by remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
     LaunchedEffect(timeGapFlashUntilMs) {
-        while (SystemClock.uptimeMillis() < timeGapFlashUntilMs) {
-            delay(160)
-            now = SystemClock.uptimeMillis()
+        val remaining = timeGapFlashUntilMs - SystemClock.uptimeMillis()
+        if (remaining > 0L) {
+            delay(remaining)
         }
         now = SystemClock.uptimeMillis()
     }
@@ -664,10 +663,10 @@ private fun LauncherAdasAlertChip(
     activationKey: String? = null,
     activationTimeMs: Long = 0L,
 ) {
-    val alpha = if (activationKey != null) rememberAdasFlashingAlpha(activationKey, activationTimeMs) else 1.0f
+    val alphaState = if (activationKey != null) rememberAdasFlashingAlphaState(activationKey, activationTimeMs) else null
     Box(
         modifier = Modifier
-            .graphicsLayer { this.alpha = alpha }
+            .graphicsLayer { this.alpha = alphaState?.value ?: 1.0f }
             .clip(RoundedCornerShape((paddingVDp * 2).dp))
             .background(Color(0xFFEF4444).copy(alpha = 0.16f))
             .padding(horizontal = paddingHDp.dp, vertical = paddingVDp.dp),

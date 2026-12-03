@@ -127,6 +127,8 @@ internal fun resolveVirtualDisplayStateAfterAvm(
  */
 internal object LauncherVirtualDisplayManager {
 
+    private const val VD_PAUSE_DETACH_DELAY_MS = 150L
+
     private data class PendingLaunch(
         val token: Long,
         val packageName: String,
@@ -504,6 +506,14 @@ internal object LauncherVirtualDisplayManager {
         val survivorSlot = if (keepPrimary) state.primarySlot else state.secondarySlot
         val hiddenSlot = if (keepPrimary) state.secondarySlot else state.primarySlot
         val survivorPackage = (if (keepPrimary) state.primaryPackage else state.secondaryPackage) ?: return
+        val survivorDisplayId = synchronized(lock) { slots.getValue(survivorSlot).displayId }
+        if (survivorDisplayId > 0) {
+            LauncherVdPauseController.resumeDisplay(
+                displayId = survivorDisplayId,
+                reason = null,
+                source = "split_collapse:$survivorSlot",
+            )
+        }
         interactiveSplitOriginalState = null
         lastTouchedSlot = survivorSlot
         lastFocusedDisplayId = -1
@@ -685,8 +695,11 @@ internal object LauncherVirtualDisplayManager {
 
         var targetSlot = VirtualDisplaySlot.PRIMARY
         var allocationFailed = false
+        var targetExistingDisplayId = -1
         var readyDisplayId = -1
         var secondarySurfaceToRelease: Surface? = null
+        var secondaryDisplayIdToPause = -1
+        var secondarySurfaceSeq = 0L
         var needDetachSecondary = false
         synchronized(lock) {
             if (oneAppPerDisplay) {
@@ -706,12 +719,17 @@ internal object LauncherVirtualDisplayManager {
                 }
             } else {
                 val secondary = slots.getValue(VirtualDisplaySlot.SECONDARY)
+                val hadSecondaryApp = secondary.currentPackage != null || secondary.packages.isNotEmpty()
+                if (hadSecondaryApp && secondary.displayId > 0) {
+                    secondaryDisplayIdToPause = secondary.displayId
+                }
                 secondary.pendingLaunch = null
                 secondary.activeLaunchJob?.cancel()
                 secondary.activeLaunchJob = null
                 secondary.packages.clear()
                 secondary.currentPackage = null
                 secondary.surfaceSeq++
+                secondarySurfaceSeq = secondary.surfaceSeq
                 secondarySurfaceToRelease = secondary.currentSurface
                 needDetachSecondary = secondary.attachedToAgent || secondary.currentSurface != null
                 secondary.currentSurface = null
@@ -720,6 +738,7 @@ internal object LauncherVirtualDisplayManager {
 
             if (!allocationFailed) {
                 val holder = slots.getValue(targetSlot)
+                targetExistingDisplayId = holder.displayId
                 holder.activeLaunchJob?.cancel()
                 holder.activeLaunchJob = null
                 if (!oneAppPerDisplay) {
@@ -754,13 +773,36 @@ internal object LauncherVirtualDisplayManager {
             return false
         }
 
+        // First close any pause activity on the target display before bringing the app back.
+        if (targetExistingDisplayId > 0) {
+            LauncherVdPauseController.resumeDisplay(
+                displayId = targetExistingDisplayId,
+                reason = null,
+                source = "launch_single:$packageName",
+            )
+        }
+
+        val secondaryPaused = if (secondaryDisplayIdToPause > 0) {
+            LauncherVdPauseController.pauseDisplay(
+                context = appCtx,
+                displayId = secondaryDisplayIdToPause,
+                reason = VdPauseReason.HIDDEN,
+                source = "launch_single_hide_secondary:$packageName",
+            )
+        } else {
+            false
+        }
+
         if (needDetachSecondary || secondarySurfaceToRelease != null) {
-            vdExecutor.execute {
-                if (needDetachSecondary) {
-                    activeVdBinder()?.let { transactSetSurfaceNull(it, VirtualDisplaySlot.SECONDARY.ordinal) }
-                }
-                secondarySurfaceToRelease?.let { runCatching { it.release() } }
-            }
+            scheduleSurfaceDetachAfterPause(
+                slotsToDetach = if (needDetachSecondary) {
+                    listOf(VirtualDisplaySlot.SECONDARY to secondarySurfaceSeq)
+                } else {
+                    emptyList()
+                },
+                surfacesToRelease = listOfNotNull(secondarySurfaceToRelease),
+                delayForPause = secondaryPaused,
+            )
         }
 
         packagesOnVirtualDisplays += packageName
@@ -838,6 +880,8 @@ internal object LauncherVirtualDisplayManager {
         var primarySlot = VirtualDisplaySlot.PRIMARY
         var secondarySlot = VirtualDisplaySlot.SECONDARY
         var allocationFailed = false
+        var primaryExistingDisplayId = -1
+        var secondaryExistingDisplayId = -1
         var readyPrimaryId = -1
         var readySecondaryId = -1
         var movedSplitInfo: String? = null
@@ -886,6 +930,8 @@ internal object LauncherVirtualDisplayManager {
             if (!allocationFailed) {
                 val primary = slots.getValue(primarySlot)
                 val secondary = slots.getValue(secondarySlot)
+                primaryExistingDisplayId = primary.displayId
+                secondaryExistingDisplayId = secondary.displayId
                 primary.activeLaunchJob?.cancel()
                 secondary.activeLaunchJob?.cancel()
                 primary.activeLaunchJob = null
@@ -937,6 +983,22 @@ internal object LauncherVirtualDisplayManager {
             return false
         }
 
+        // First close any pause activities on both split displays before bringing apps back.
+        if (primaryExistingDisplayId > 0) {
+            LauncherVdPauseController.resumeDisplay(
+                displayId = primaryExistingDisplayId,
+                reason = null,
+                source = "launch_split_left:$leftPackage",
+            )
+        }
+        if (secondaryExistingDisplayId > 0) {
+            LauncherVdPauseController.resumeDisplay(
+                displayId = secondaryExistingDisplayId,
+                reason = null,
+                source = "launch_split_right:$rightPackage",
+            )
+        }
+
         packagesOnVirtualDisplays += leftPackage
         packagesOnVirtualDisplays += rightPackage
         LauncherWindowState.hiddenForExternalApp = false
@@ -985,6 +1047,8 @@ internal object LauncherVirtualDisplayManager {
 
     /**
      * Hide all virtual displays via {@code virtualDisplay.setSurface(null)} without destroying them.
+     * Covers off-screen displays containing apps with [LauncherVdPauseActivity] so Android 9
+     * reliably transitions those apps into `onStop()` before their surface is detached.
      */
     fun hideAll(source: String = "home") {
         interactiveSplitOriginalState = null
@@ -993,8 +1057,9 @@ internal object LauncherVirtualDisplayManager {
         val hadVisible = _uiState.value.hasAnyVisible
         val oldState = _uiState.value
         var updatedState = oldState
-        val slotsToDetach = mutableListOf<VirtualDisplaySlot>()
+        val slotsToDetach = mutableListOf<Pair<VirtualDisplaySlot, Long>>()
         val surfacesToRelease = mutableListOf<Surface>()
+        val displayIdsToPause = mutableListOf<Int>()
         synchronized(lock) {
             pendingFallbackLaunch = null
             slots.values.forEach { holder ->
@@ -1022,13 +1087,34 @@ internal object LauncherVirtualDisplayManager {
                         )
                     }
                 }
-                if (holder.attachedToAgent || holder.currentSurface != null) {
-                    slotsToDetach += holder.slot
+                val hasHostedApp = holder.currentPackage != null || holder.packages.isNotEmpty()
+                if (hasHostedApp && holder.displayId > 0) {
+                    displayIdsToPause += holder.displayId
                 }
-                holder.surfaceSeq++
+                if (holder.attachedToAgent || holder.currentSurface != null) {
+                    holder.surfaceSeq++
+                    slotsToDetach += holder.slot to holder.surfaceSeq
+                } else {
+                    holder.surfaceSeq++
+                }
                 holder.currentSurface?.let { surfacesToRelease += it }
                 holder.currentSurface = null
                 holder.attachedToAgent = false
+            }
+        }
+        val appCtx = appContext
+        var launchedAnyPause = false
+        if (appCtx != null && displayIdsToPause.isNotEmpty()) {
+            displayIdsToPause.forEach { displayId ->
+                if (LauncherVdPauseController.pauseDisplay(
+                        context = appCtx,
+                        displayId = displayId,
+                        reason = VdPauseReason.HIDDEN,
+                        source = "hide_all:$source",
+                    )
+                ) {
+                    launchedAnyPause = true
+                }
             }
         }
         if (hadVisible || updatedState.mode != VirtualDisplayLayoutMode.HIDDEN || updatedState != oldState) {
@@ -1038,47 +1124,186 @@ internal object LauncherVirtualDisplayManager {
                 splitPickerOnLeft = false,
                 revision = seqGen.incrementAndGet(),
             )
-            appContext?.let {
+            appCtx?.let {
                 DclUiStateNotifier.notifyUiStateChanged(it, immediate = true)
                 LauncherVirtualDisplayFocusController.syncHostWindowFocus(it, reason = "hide_all:$source")
             } ?: LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "hide_all:$source")
         }
         if (slotsToDetach.isNotEmpty() || surfacesToRelease.isNotEmpty()) {
-            vdExecutor.execute {
-                activeVdBinder()?.let { binder ->
-                    slotsToDetach.forEach { slot -> transactSetSurfaceNull(binder, slot.ordinal) }
-                }
-                surfacesToRelease.forEach { surf -> runCatching { surf.release() } }
-            }
+            scheduleSurfaceDetachAfterPause(
+                slotsToDetach = slotsToDetach,
+                surfacesToRelease = surfacesToRelease,
+                delayForPause = launchedAnyPause,
+                afterDetach = if (launchedAnyPause && appCtx != null) {
+                    {
+                        if (!_uiState.value.hasAnyVisible) {
+                            LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+                                appCtx,
+                                reason = "hide_all_post_pause:$source",
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+            )
         }
-        Log.w(TAG, "hideAll source=$source hadVisible=$hadVisible")
-        DclLogRecorder.log("VD", "hideAll source=$source hadVisible=$hadVisible")
+        Log.w(TAG, "hideAll source=$source hadVisible=$hadVisible paused=${displayIdsToPause.size}")
+        DclLogRecorder.log("VD", "hideAll source=$source hadVisible=$hadVisible paused=${displayIdsToPause.size}")
         if (hadVisible) {
             DclLogRecorder.log("VD_FOCUS", "hideAll source=$source cleared lastFocusedDisplayId")
         }
     }
 
     private fun hideInactiveSurfaces(visibleSlots: Set<VirtualDisplaySlot>) {
-        val slotsToHide = mutableListOf<VirtualDisplaySlot>()
+        val slotsToHide = mutableListOf<Pair<VirtualDisplaySlot, Long>>()
         val surfacesToRelease = mutableListOf<Surface>()
+        val displayIdsToPause = mutableListOf<Int>()
         synchronized(lock) {
             slots.values.forEach { holder ->
-                if (holder.slot !in visibleSlots && holder.currentSurface != null) {
-                    holder.surfaceSeq++
-                    holder.currentSurface?.let(surfacesToRelease::add)
-                    holder.currentSurface = null
-                    holder.attachedToAgent = false
-                    slotsToHide += holder.slot
+                if (holder.slot !in visibleSlots) {
+                    val hasHostedApp = holder.currentPackage != null || holder.packages.isNotEmpty()
+                    if (hasHostedApp && holder.displayId > 0) {
+                        displayIdsToPause += holder.displayId
+                    }
+                    if (holder.currentSurface != null || holder.attachedToAgent) {
+                        holder.surfaceSeq++
+                        holder.currentSurface?.let(surfacesToRelease::add)
+                        holder.currentSurface = null
+                        holder.attachedToAgent = false
+                        slotsToHide += holder.slot to holder.surfaceSeq
+                    }
                 }
             }
         }
-        if (slotsToHide.isEmpty()) return
-        vdExecutor.execute {
-            activeVdBinder()?.let { binder ->
-                slotsToHide.forEach { slot -> transactSetSurfaceNull(binder, slot.ordinal) }
+        val appCtx = appContext
+        var launchedAnyPause = false
+        if (appCtx != null && displayIdsToPause.isNotEmpty()) {
+            displayIdsToPause.forEach { displayId ->
+                if (LauncherVdPauseController.pauseDisplay(
+                        context = appCtx,
+                        displayId = displayId,
+                        reason = VdPauseReason.HIDDEN,
+                        source = "hide_inactive",
+                    )
+                ) {
+                    launchedAnyPause = true
+                }
             }
-            surfacesToRelease.forEach { surface -> runCatching { surface.release() } }
         }
+        if (slotsToHide.isEmpty() && surfacesToRelease.isEmpty()) {
+            if (launchedAnyPause) {
+                mainHandler.postDelayed(
+                    {
+                        if (_uiState.value.hasAnyVisible) {
+                            reFocusActiveDisplay(reason = "after_hide_inactive_pause")
+                        }
+                    },
+                    VD_PAUSE_DETACH_DELAY_MS,
+                )
+            }
+            return
+        }
+        scheduleSurfaceDetachAfterPause(
+            slotsToDetach = slotsToHide,
+            surfacesToRelease = surfacesToRelease,
+            delayForPause = launchedAnyPause,
+            afterDetach = if (launchedAnyPause) {
+                {
+                    if (_uiState.value.hasAnyVisible) {
+                        reFocusActiveDisplay(reason = "after_hide_inactive_pause")
+                    }
+                }
+            } else {
+                null
+            },
+        )
+    }
+
+    private fun scheduleSurfaceDetachAfterPause(
+        slotsToDetach: List<Pair<VirtualDisplaySlot, Long>>,
+        surfacesToRelease: List<Surface>,
+        delayForPause: Boolean,
+        afterDetach: (() -> Unit)? = null,
+    ) {
+        val executeDetach = Runnable {
+            vdExecutor.execute {
+                val activeToDetach = synchronized(lock) {
+                    slotsToDetach.filter { (slot, expectedSeq) ->
+                        slots.getValue(slot).surfaceSeq == expectedSeq
+                    }.map { it.first }
+                }
+                if (activeToDetach.isNotEmpty()) {
+                    activeVdBinder()?.let { binder ->
+                        activeToDetach.forEach { slot -> transactSetSurfaceNull(binder, slot.ordinal) }
+                    }
+                }
+                surfacesToRelease.forEach { surface -> runCatching { surface.release() } }
+                if (afterDetach != null) {
+                    mainHandler.post(afterDetach)
+                }
+            }
+        }
+        if (delayForPause) {
+            mainHandler.postDelayed(executeDetach, VD_PAUSE_DETACH_DELAY_MS)
+        } else {
+            executeDetach.run()
+        }
+    }
+
+    /**
+     * Pauses currently visible (on-screen) virtual displays with [LauncherVdPauseActivity]
+     * while stock 360 AVM is active, keeping [_uiState] and the VD surface overlay intact so
+     * exiting AVM resumes without tearing down virtual displays or GLES2 shaders.
+     *
+     * Off-screen displays are already paused with [VdPauseReason.HIDDEN] when hidden.
+     */
+    fun pauseVisibleForAvm(context: Context): Int {
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        val state = _uiState.value
+        if (!state.hasAnyVisible) return 0
+        val displayIds = synchronized(lock) {
+            buildList {
+                if (state.isPrimaryVisible) {
+                    val id = slots.getValue(state.primarySlot).displayId
+                    if (id > 0) add(id)
+                }
+                if (state.isSecondaryVisible) {
+                    val id = slots.getValue(state.secondarySlot).displayId
+                    if (id > 0 && id !in this) add(id)
+                }
+            }
+        }
+        var pausedCount = 0
+        displayIds.forEach { displayId ->
+            if (LauncherVdPauseController.pauseDisplay(
+                    context = appCtx,
+                    displayId = displayId,
+                    reason = VdPauseReason.AVM,
+                    source = "avm_on",
+                )
+            ) {
+                pausedCount++
+            }
+        }
+        Log.w(TAG, "pauseVisibleForAvm mode=${state.mode} displayIds=$displayIds newlyPaused=$pausedCount")
+        DclLogRecorder.log("VD", "pauseVisibleForAvm mode=${state.mode} displayIds=$displayIds newlyPaused=$pausedCount")
+        return pausedCount
+    }
+
+    /**
+     * Closes [LauncherVdPauseActivity] instances created for stock 360 AVM on visible displays
+     * while keeping off-screen [VdPauseReason.HIDDEN] displays paused.
+     */
+    fun resumeVisibleAfterAvm(): Set<Int> {
+        val resumed = LauncherVdPauseController.resumeAllForReason(
+            reason = VdPauseReason.AVM,
+            source = "avm_off",
+        )
+        Log.w(TAG, "resumeVisibleAfterAvm resumedDisplayIds=$resumed")
+        DclLogRecorder.log("VD", "resumeVisibleAfterAvm resumedDisplayIds=$resumed")
+        return resumed
     }
 
     fun hideForAvm() {
@@ -1106,6 +1331,16 @@ internal object LauncherVirtualDisplayManager {
                 "restoreAfterAvm skipped savedMode=${saved?.mode} currentMode=${_uiState.value.mode}",
             )
             return
+        }
+        synchronized(lock) {
+            if (restored.isPrimaryVisible) {
+                val id = slots.getValue(restored.primarySlot).displayId
+                if (id > 0) LauncherVdPauseController.resumeDisplay(id, reason = null, source = "restore_after_avm_primary")
+            }
+            if (restored.isSecondaryVisible) {
+                val id = slots.getValue(restored.secondarySlot).displayId
+                if (id > 0) LauncherVdPauseController.resumeDisplay(id, reason = null, source = "restore_after_avm_secondary")
+            }
         }
         _uiState.value = restored
         restored.primaryPackage?.let { primaryPkg ->
@@ -1184,6 +1419,7 @@ internal object LauncherVirtualDisplayManager {
             if (releasedPackage == null && holder.packages.isEmpty() && holder.displayId <= 0 && holder.currentSurface == null) {
                 return
             }
+            val releasedDisplayId = holder.displayId
             val removedPackages = holder.packages.keys.toList()
             holder.pendingLaunch = null
             holder.activeLaunchJob?.cancel()
@@ -1193,6 +1429,9 @@ internal object LauncherVirtualDisplayManager {
             holder.currentSurface = null
             holder.attachedToAgent = false
             holder.displayId = -1
+            if (releasedDisplayId > 0) {
+                LauncherVdPauseController.onDisplayReleased(releasedDisplayId, source = "release_slot:$slot")
+            }
             holder.width = 0
             holder.height = 0
             holder.densityDpi = 0
@@ -1366,6 +1605,7 @@ internal object LauncherVirtualDisplayManager {
             }
             groupLastAllocatedSlot.clear()
         }
+        LauncherVdPauseController.clearAll(source = "release_all")
         taskMonitorJob?.cancel()
         taskMonitorJob = null
         packagesOnVirtualDisplays.clear()
@@ -1507,6 +1747,17 @@ internal object LauncherVirtualDisplayManager {
                 "attachSurface slot=$slot displayId=$displayId ${width}x${height}@$densityDpi pending=${pending?.packageName}",
             )
             mainHandler.post { LauncherVirtualDisplaySplitHandleOverlay.bringToFront() }
+
+            val currentUiState = _uiState.value
+            val isVisibleNow = (currentUiState.isPrimaryVisible && currentUiState.primarySlot == slot) ||
+                (currentUiState.isSecondaryVisible && currentUiState.secondarySlot == slot)
+            if (displayId > 0 && isVisibleNow && !LauncherAvmRepository.isAvmActive.value) {
+                LauncherVdPauseController.resumeDisplay(
+                    displayId = displayId,
+                    reason = null,
+                    source = "attach_surface:$slot",
+                )
+            }
 
             val toLaunch = pending
             if (displayId > 0 && toLaunch != null) {
@@ -1775,6 +2026,16 @@ internal object LauncherVirtualDisplayManager {
         }
 
         val job = scope.launch(start = CoroutineStart.LAZY) {
+            LauncherVdPauseController.resumeDisplay(
+                displayId = request.leftDisplayId,
+                reason = null,
+                source = "dispatch_split_left:${request.left.packageName}",
+            )
+            LauncherVdPauseController.resumeDisplay(
+                displayId = request.rightDisplayId,
+                reason = null,
+                source = "dispatch_split_right:${request.right.packageName}",
+            )
             var ensureSucceeded = false
             var failureError: Throwable? = null
             val initialResult = runCatching {
@@ -1912,6 +2173,11 @@ internal object LauncherVirtualDisplayManager {
         displayId: Int,
         launch: PendingLaunch,
     ) {
+        LauncherVdPauseController.resumeDisplay(
+            displayId = displayId,
+            reason = null,
+            source = "dispatch_single:${launch.packageName}",
+        )
         val job = scope.launch {
             var ensureSucceeded = false
             var failureError: Throwable? = null
@@ -2043,6 +2309,7 @@ internal object LauncherVirtualDisplayManager {
             }
             groupLastAllocatedSlot.clear()
         }
+        LauncherVdPauseController.clearAll(source = "freeform_fallback:$reason")
 
         stateBeforeAvm = null
         interactiveSplitOriginalState = null

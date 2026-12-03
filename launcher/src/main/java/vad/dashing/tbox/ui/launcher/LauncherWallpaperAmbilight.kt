@@ -1251,8 +1251,8 @@ private fun computeWallpaperAmbilightData(
 }
 
 /**
- * Single-listener 30 FPS tween driver for all Ambilight edge colors and visibility alpha,
- * backed by the shared [LauncherSynced30FpsClock].
+ * Single-listener 15 FPS (`tickDivisor = 2`) tween driver for all Ambilight edge colors and
+ * visibility alpha, backed by the shared [LauncherSynced30FpsClock].
  *
  * Replaces 18 independent 60 FPS Compose `animateColorAsState` / `animateFloatAsState`
  * instances with one allocation-free tick handler that automatically unregisters when settled
@@ -1481,7 +1481,7 @@ internal class AmbilightSyncedAnimator(
             return
         }
         if (unregisterClock != null) return
-        unregisterClock = clock.registerListener(tickDivisor = 1) { _, deltaNs ->
+        unregisterClock = clock.registerListener(tickDivisor = PDC_CLOCK_TICK_DIVISOR) { _, deltaNs ->
             val stillAnimating = step(deltaNs)
             if (!stillAnimating) {
                 stopClockListening()
@@ -1825,7 +1825,7 @@ internal fun Modifier.launcherTopBarAmbilight(
                 dstOffset = IntOffset.Zero,
                 dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
                 alpha = alpha,
-                filterQuality = FilterQuality.High,
+                filterQuality = FilterQuality.Low,
             )
             val topVeil = (if (state.isDarkTheme) 0.44f else 0.26f) * alpha
             val seamVeil = (if (state.isDarkTheme) 0.18f else 0.08f) * alpha
@@ -1894,7 +1894,7 @@ internal fun Modifier.launcherBottomBarAmbilight(
                 dstOffset = IntOffset.Zero,
                 dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
                 alpha = alpha,
-                filterQuality = FilterQuality.High,
+                filterQuality = FilterQuality.Low,
             )
             val seamVeil = (if (state.isDarkTheme) 0.18f else 0.08f) * alpha
             val bottomVeil = (if (state.isDarkTheme) 0.44f else 0.26f) * alpha
@@ -1956,7 +1956,7 @@ internal fun Modifier.launcherLeftPanelAmbilight(
                 dstOffset = IntOffset.Zero,
                 dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
                 alpha = alpha,
-                filterQuality = FilterQuality.High,
+                filterQuality = FilterQuality.Low,
             )
             val leftBezelVeil = (if (state.isDarkTheme) 0.54f else 0.30f) * alpha
             val seamVeil = (if (state.isDarkTheme) 0.22f else 0.10f) * alpha

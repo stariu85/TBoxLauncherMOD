@@ -138,32 +138,23 @@ internal fun LauncherNavSpeedOverlay(
         }
     }
 
-    var isBlinkingRed by remember { mutableStateOf(false) }
+    val isBlinkingRed by rememberSyncedBlinkPatternState(
+        active = isExceeded,
+        onDurationMs = 200,
+        offDurationMs = 200,
+        burstCount = 5,
+        pauseDurationMs = 1000,
+        tickDivisor = 1,
+    )
 
     LaunchedEffect(isExceeded, warningSoundEnabled) {
-        if (isExceeded) {
-            launch {
-                while (isActive) {
-                    repeat(5) {
-                        isBlinkingRed = true
-                        delay(200L)
-                        isBlinkingRed = false
-                        delay(200L)
-                    }
-                    delay(1000L)
-                }
-            }
-            if (warningSoundEnabled) {
-                launch {
-                    while (isActive) {
-                        SpeedWarningAudioPlayer.play(context)
-                        delay(4000L)
-                        delay(8000L)
-                    }
-                }
+        if (isExceeded && warningSoundEnabled) {
+            while (isActive) {
+                SpeedWarningAudioPlayer.play(context)
+                delay(4000L)
+                delay(8000L)
             }
         } else {
-            isBlinkingRed = false
             SpeedWarningAudioPlayer.stop()
         }
     }

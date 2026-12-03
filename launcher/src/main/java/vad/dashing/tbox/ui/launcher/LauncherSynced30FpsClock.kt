@@ -3,6 +3,12 @@ package vad.dashing.tbox.ui.launcher
 import android.view.Choreographer
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -10,18 +16,37 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -272,13 +297,28 @@ private suspend fun awaitChoreographerFrameNanos(): Long =
  */
 internal val LocalLauncherSynced30FpsClock = staticCompositionLocalOf<LauncherSynced30FpsClock?> { null }
 
+internal fun shouldRunSynced30FpsClock(
+    hasActiveListeners: Boolean,
+    paused: Boolean = false,
+): Boolean = hasActiveListeners && !paused
+
 /**
  * Isolated composable scope that runs [clock] while it has active listeners without
  * causing parent composables (like [LauncherLeftPanel]) to recompose on listener count changes.
+ * Automatically pauses the clock while stock 360 AVM is active so 0 VSYNC/Choreographer
+ * callbacks wake the launcher while cameras are on screen.
  */
 @Composable
-internal fun LauncherSynced30FpsClockHost(clock: LauncherSynced30FpsClock) {
-    val active = clock.hasActiveListeners
+internal fun LauncherSynced30FpsClockHost(
+    clock: LauncherSynced30FpsClock,
+    paused: Boolean = false,
+) {
+    val isAvmActive by LauncherAvmRepository.isAvmActive
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val active = shouldRunSynced30FpsClock(
+        hasActiveListeners = clock.hasActiveListeners,
+        paused = paused || isAvmActive,
+    )
     val keepRunningWhenStopped = clock.hasUnstoppableListeners
     LaunchedEffect(clock, active, keepRunningWhenStopped) {
         if (active) {
@@ -503,8 +543,8 @@ internal fun computeSyncedPulseValue(
 
 /**
  * Synced replacement for `rememberInfiniteTransition().animateFloat(..., RepeatMode.Reverse)`.
- * Defaults to 15 FPS (`tickDivisor = 2`), phase-locked with PDC and road, and unregisters
- * completely (0 FPS) when [active] is `false`.
+ * Defaults to 30 FPS (`tickDivisor = 1`), phase-locked with the shared launcher clock,
+ * and unregisters completely (0 FPS) when [active] is `false`.
  */
 @Composable
 internal fun rememberSyncedPulseState(
@@ -513,7 +553,7 @@ internal fun rememberSyncedPulseState(
     targetValue: Float,
     durationMillis: Int,
     easing: Easing = FastOutSlowInEasing,
-    tickDivisor: Int = PDC_CLOCK_TICK_DIVISOR,
+    tickDivisor: Int = 1,
     sharedClock: LauncherSynced30FpsClock? = null,
 ): State<Float> {
     val clock = rememberSynced30FpsClock(sharedClock)
@@ -541,6 +581,351 @@ internal fun rememberSyncedPulseState(
     }
 
     return state
+}
+
+/**
+ * Pure helper computing whether a burst blink pattern (e.g. 5 flashes of 200 ms on / 200 ms off
+ * followed by a 1000 ms pause) is currently in the ON phase at [elapsedMs].
+ */
+internal fun computeSyncedBlinkPatternActive(
+    elapsedMs: Float,
+    onDurationMs: Int,
+    offDurationMs: Int,
+    burstCount: Int,
+    pauseDurationMs: Int,
+): Boolean {
+    if (onDurationMs <= 0 || burstCount <= 0) return false
+    val flashStepMs = (onDurationMs + offDurationMs.coerceAtLeast(0)).toFloat()
+    val burstDurationMs = flashStepMs * burstCount
+    val cycleDurationMs = burstDurationMs + pauseDurationMs.coerceAtLeast(0)
+    if (cycleDurationMs <= 0f) return false
+    val pos = ((elapsedMs % cycleDurationMs) + cycleDurationMs) % cycleDurationMs
+    if (pos >= burstDurationMs) return false
+    val posInFlash = pos % flashStepMs
+    return posInFlash < onDurationMs
+}
+
+/**
+ * Synced burst blinker (e.g. speed-limit overspeed warning) driven by [LauncherSynced30FpsClock]
+ * at 30 FPS (`tickDivisor = 1`) so state flips stay VSYNC-locked to the shared home-screen clock
+ * and automatically pause during 360 AVM. Only mutates Compose state when the boolean actually
+ * transitions between ON and OFF.
+ */
+@Composable
+internal fun rememberSyncedBlinkPatternState(
+    active: Boolean,
+    onDurationMs: Int = 200,
+    offDurationMs: Int = 200,
+    burstCount: Int = 5,
+    pauseDurationMs: Int = 1000,
+    tickDivisor: Int = 1,
+    sharedClock: LauncherSynced30FpsClock? = null,
+): State<Boolean> {
+    val clock = rememberSynced30FpsClock(sharedClock)
+    val state = remember { mutableStateOf(false) }
+
+    DisposableEffect(clock, active, onDurationMs, offDurationMs, burstCount, pauseDurationMs, tickDivisor) {
+        if (!active) {
+            state.value = false
+            return@DisposableEffect onDispose {}
+        }
+        var elapsedMs = 0f
+        state.value = computeSyncedBlinkPatternActive(
+            elapsedMs = 0f,
+            onDurationMs = onDurationMs,
+            offDurationMs = offDurationMs,
+            burstCount = burstCount,
+            pauseDurationMs = pauseDurationMs,
+        )
+        val unregister = clock.registerListener(tickDivisor = tickDivisor) { _, deltaNs ->
+            val dtMs = (deltaNs / 1_000_000f).coerceIn(0f, 100f)
+            elapsedMs += dtMs
+            val next = computeSyncedBlinkPatternActive(
+                elapsedMs = elapsedMs,
+                onDurationMs = onDurationMs,
+                offDurationMs = offDurationMs,
+                burstCount = burstCount,
+                pauseDurationMs = pauseDurationMs,
+            )
+            if (state.value != next) {
+                state.value = next
+            }
+        }
+        onDispose { unregister() }
+    }
+
+    return state
+}
+
+internal data class SyncedMarqueeStep(
+    val offsetPx: Float,
+    val finished: Boolean,
+)
+
+/**
+ * Pure helper computing the horizontal scroll offset (in pixels) for a marquee pass driven
+ * by [LauncherSynced30FpsClock].
+ */
+internal fun computeSyncedMarqueeStep(
+    elapsedScrollMs: Float,
+    cycleDistancePx: Float,
+    velocityPxPerSec: Float,
+    iterations: Int,
+    repeatDelayMillis: Int,
+): SyncedMarqueeStep {
+    if (cycleDistancePx <= 0f || velocityPxPerSec <= 0f || iterations <= 0) {
+        return SyncedMarqueeStep(offsetPx = 0f, finished = true)
+    }
+    if (elapsedScrollMs <= 0f) {
+        return SyncedMarqueeStep(offsetPx = 0f, finished = false)
+    }
+    val scrollDurationMs = (cycleDistancePx / velocityPxPerSec) * 1000f
+    val repeatGapMs = repeatDelayMillis.coerceAtLeast(0).toFloat()
+    val strideMs = scrollDurationMs + repeatGapMs
+    if (iterations != Int.MAX_VALUE) {
+        val totalDurationMs = iterations * scrollDurationMs +
+            (iterations - 1).coerceAtLeast(0) * repeatGapMs
+        if (elapsedScrollMs >= totalDurationMs) {
+            return SyncedMarqueeStep(offsetPx = 0f, finished = true)
+        }
+    }
+    val cyclePosMs = if (strideMs > 0f) elapsedScrollMs % strideMs else 0f
+    if (cyclePosMs >= scrollDurationMs) {
+        return SyncedMarqueeStep(offsetPx = 0f, finished = false)
+    }
+    val offsetPx = (cyclePosMs / scrollDurationMs) * cycleDistancePx
+    return SyncedMarqueeStep(offsetPx = offsetPx, finished = false)
+}
+
+/**
+ * Synced 30 FPS replacement for Compose `Modifier.basicMarquee` (which otherwise runs a 60 FPS
+ * `Animatable` loop). Draws scrolled text directly in [Canvas] (`DrawScope`) without mutating
+ * `graphicsLayer` positional properties, avoiding recompositions and AccessibilityService
+ * `onLayoutChange` overhead. Stays at 0 FPS when text fits, during [initialDelayMillis], and
+ * once [iterations] complete.
+ */
+@Composable
+internal fun SyncedMarqueeText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    fontSize: TextUnit = TextUnit.Unspecified,
+    enabled: Boolean = true,
+    iterations: Int = 1,
+    initialDelayMillis: Int = 1_500,
+    repeatDelayMillis: Int = 3_000,
+    velocity: Dp = 30.dp,
+    tickDivisor: Int = 1,
+    sharedClock: LauncherSynced30FpsClock? = null,
+) {
+    val clock = rememberSynced30FpsClock(sharedClock)
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val resolvedStyle = remember(style, color, fontSize) {
+        if (fontSize != TextUnit.Unspecified) {
+            style.copy(color = color, fontSize = fontSize)
+        } else {
+            style.copy(color = color)
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val containerWidthPx = with(density) { maxWidth.toPx() }
+        val fullLayout = remember(text, resolvedStyle) {
+            textMeasurer.measure(
+                text = text,
+                style = resolvedStyle,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        val textWidthPx = fullLayout.size.width.toFloat()
+        val overflows = containerWidthPx > 1f && textWidthPx > containerWidthPx + 1f
+        val spacingPx = (containerWidthPx / 3f).coerceAtLeast(with(density) { 24.dp.toPx() })
+        val cycleDistancePx = textWidthPx + spacingPx
+        val velocityPxPerSec = with(density) { velocity.toPx() }.coerceAtLeast(1f)
+
+        var isScrolling by remember(text, enabled, overflows) { mutableStateOf(false) }
+        val offsetPxState = remember(text, enabled, overflows) { mutableFloatStateOf(0f) }
+
+        LaunchedEffect(text, enabled, overflows, initialDelayMillis, iterations) {
+            isScrolling = false
+            offsetPxState.floatValue = 0f
+            if (!enabled || !overflows || iterations <= 0) return@LaunchedEffect
+            if (initialDelayMillis > 0) {
+                delay(initialDelayMillis.toLong())
+            }
+            isScrolling = true
+        }
+
+        DisposableEffect(
+            clock,
+            isScrolling,
+            cycleDistancePx,
+            velocityPxPerSec,
+            iterations,
+            repeatDelayMillis,
+            tickDivisor,
+        ) {
+            if (!isScrolling) return@DisposableEffect onDispose {}
+            var elapsedScrollMs = 0f
+            offsetPxState.floatValue = 0f
+            val unregister = clock.registerListener(tickDivisor = tickDivisor) { _, deltaNs ->
+                val dtMs = (deltaNs / 1_000_000f).coerceIn(0f, 100f)
+                elapsedScrollMs += dtMs
+                val step = computeSyncedMarqueeStep(
+                    elapsedScrollMs = elapsedScrollMs,
+                    cycleDistancePx = cycleDistancePx,
+                    velocityPxPerSec = velocityPxPerSec,
+                    iterations = iterations,
+                    repeatDelayMillis = repeatDelayMillis,
+                )
+                offsetPxState.floatValue = step.offsetPx
+                if (step.finished) {
+                    isScrolling = false
+                }
+            }
+            onDispose { unregister() }
+        }
+
+        if (isScrolling) {
+            val lineHeightDp = with(density) { fullLayout.size.height.toDp() }
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(lineHeightDp),
+            ) {
+                clipRect {
+                    val offset = offsetPxState.floatValue
+                    drawText(
+                        textLayoutResult = fullLayout,
+                        topLeft = Offset(-offset, 0f),
+                    )
+                    if (offset > 0f) {
+                        drawText(
+                            textLayoutResult = fullLayout,
+                            topLeft = Offset(cycleDistancePx - offset, 0f),
+                        )
+                    }
+                }
+            }
+        } else {
+            Text(
+                text = text,
+                style = resolvedStyle,
+                color = color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/**
+ * Synced 30 FPS replacement for Compose `AnimatedContent` (fade or horizontal slide + fade).
+ * Runs on [LauncherSynced30FpsClock] only while transitioning and unregisters immediately
+ * once settled (0 FPS when idle).
+ */
+@Composable
+internal fun <T> SyncedAnimatedContent(
+    targetState: T,
+    modifier: Modifier = Modifier,
+    durationMillis: Int = 220,
+    easing: Easing = FastOutSlowInEasing,
+    tickDivisor: Int = 1,
+    sharedClock: LauncherSynced30FpsClock? = null,
+    slideDirection: ((initialState: T, targetState: T) -> Int)? = null,
+    content: @Composable (T) -> Unit,
+) {
+    val clock = rememberSynced30FpsClock(sharedClock)
+    var currentState by remember { mutableStateOf(targetState) }
+    var previousState by remember { mutableStateOf<T?>(null) }
+    var direction by remember { mutableIntStateOf(0) }
+    val progressState = remember { mutableFloatStateOf(1f) }
+    val driver = remember { SyncedFloatTweenDriver(1f) }
+    var isAnimating by remember { mutableStateOf(false) }
+
+    SideEffect {
+        if (targetState != currentState) {
+            val old = currentState
+            previousState = old
+            currentState = targetState
+            direction = slideDirection?.invoke(old, targetState) ?: 0
+            progressState.floatValue = 0f
+            driver.retarget(0f, 0, easing)
+            val shouldAnimate = driver.retarget(1f, durationMillis, easing)
+            isAnimating = shouldAnimate
+            if (!shouldAnimate) {
+                previousState = null
+                progressState.floatValue = 1f
+            }
+        }
+    }
+
+    DisposableEffect(clock, isAnimating, tickDivisor) {
+        if (!isAnimating) return@DisposableEffect onDispose {}
+        val unregister = clock.registerListener(tickDivisor = tickDivisor) { _, deltaNs ->
+            val next = driver.step(deltaNs)
+            progressState.floatValue = next
+            if (driver.isFinished) {
+                previousState = null
+                progressState.floatValue = 1f
+                isAnimating = false
+            }
+        }
+        onDispose { unregister() }
+    }
+
+    Box(
+        modifier = modifier.clipToBounds(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val exiting = previousState
+        if (exiting != null) {
+            key(exiting) {
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer { alpha = (1f - progressState.floatValue).coerceIn(0f, 1f) }
+                        .drawWithContent {
+                            val dir = direction
+                            if (dir != 0) {
+                                translate(left = -dir * progressState.floatValue * size.width) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            } else {
+                                drawContent()
+                            }
+                        },
+                ) {
+                    content(exiting)
+                }
+            }
+        }
+        key(currentState) {
+            Box(
+                modifier = if (exiting != null) {
+                    Modifier
+                        .graphicsLayer { alpha = progressState.floatValue.coerceIn(0f, 1f) }
+                        .drawWithContent {
+                            val dir = direction
+                            if (dir != 0) {
+                                translate(left = dir * (1f - progressState.floatValue) * size.width) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            } else {
+                                drawContent()
+                            }
+                        }
+                } else {
+                    Modifier
+                },
+            ) {
+                content(currentState)
+            }
+        }
+    }
 }
 
 /**

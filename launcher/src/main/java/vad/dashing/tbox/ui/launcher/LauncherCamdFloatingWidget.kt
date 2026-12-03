@@ -1,8 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,10 +63,10 @@ internal fun CamdDockWidgetButton(
         }
     }
 
-    val expandProgress by animateFloatAsState(
+    val expandProgress by rememberSyncedFloatAsState(
         targetValue = if (isExpanded) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 300f),
-        label = "camdDockWidgetExpand",
+        durationMillis = 220,
+        tickDivisor = 1,
     )
 
     val hasActiveCameras = activeMode != CamdWidgetCameraMode.NONE

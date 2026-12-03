@@ -1,0 +1,430 @@
+package vad.dashing.tbox.ui.launcher
+
+import android.app.Activity
+import android.app.ActivityOptions
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.Display
+import android.view.View
+import android.view.WindowManager
+import vad.dashing.tbox.DclLogRecorder
+
+internal enum class VdPauseReason {
+    HIDDEN,
+    AVM,
+}
+
+/**
+ * Pure state machine tracking which secondary virtual displays (`displayId > 0`) should
+ * currently be covered by [LauncherVdPauseActivity] and for which [VdPauseReason]s.
+ *
+ * Separating [VdPauseReason.HIDDEN] (off-screen virtual displays) from [VdPauseReason.AVM]
+ * (on-screen virtual displays temporarily paused while stock 360 cameras are active) ensures:
+ * - exiting 360 AVM closes pause activities ONLY on on-screen displays while off-screen displays
+ *   stay paused;
+ * - re-opening any display (`resumeDisplay(displayId, reason = null)`) clears all reasons and
+ *   immediately closes its pause activity before the app is brought back.
+ */
+internal class VdPauseStateTracker {
+    private val reasonsByDisplay = LinkedHashMap<Int, MutableSet<VdPauseReason>>()
+
+    fun addReason(displayId: Int, reason: VdPauseReason): Boolean {
+        if (displayId <= Display.DEFAULT_DISPLAY) return false
+        val existing = reasonsByDisplay[displayId]
+        if (existing != null) {
+            existing.add(reason)
+            return false
+        }
+        reasonsByDisplay[displayId] = linkedSetOf(reason)
+        return true
+    }
+
+    fun removeReason(displayId: Int, reason: VdPauseReason?): Boolean {
+        if (displayId <= Display.DEFAULT_DISPLAY) return false
+        val existing = reasonsByDisplay[displayId] ?: return false
+        if (reason == null) {
+            reasonsByDisplay.remove(displayId)
+            return true
+        }
+        existing.remove(reason)
+        if (existing.isEmpty()) {
+            reasonsByDisplay.remove(displayId)
+            return true
+        }
+        return false
+    }
+
+    fun removeAllForReason(reason: VdPauseReason): Set<Int> {
+        val fullyResumed = LinkedHashSet<Int>()
+        val iter = reasonsByDisplay.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            entry.value.remove(reason)
+            if (entry.value.isEmpty()) {
+                fullyResumed.add(entry.key)
+                iter.remove()
+            }
+        }
+        return fullyResumed
+    }
+
+    fun shouldStayPaused(displayId: Int): Boolean =
+        displayId > Display.DEFAULT_DISPLAY && !reasonsByDisplay[displayId].isNullOrEmpty()
+
+    fun isPausedForReason(displayId: Int, reason: VdPauseReason): Boolean =
+        reasonsByDisplay[displayId]?.contains(reason) == true
+
+    fun pausedDisplayIds(reason: VdPauseReason? = null): Set<Int> {
+        if (reason == null) return reasonsByDisplay.keys.toSet()
+        return reasonsByDisplay.filterValues { reason in it }.keys.toSet()
+    }
+
+    fun clearDisplay(displayId: Int): Boolean = reasonsByDisplay.remove(displayId) != null
+
+    fun clearAll(): Set<Int> {
+        val all = reasonsByDisplay.keys.toSet()
+        reasonsByDisplay.clear()
+        return all
+    }
+}
+
+/**
+ * Coordinates lightweight [LauncherVdPauseActivity] instances on secondary virtual displays
+ * (`displayId > 0`) so third-party apps running inside hidden or AVM-covered virtual displays
+ * actually transition to `onStop()` on Android 9 and stop GPU/CPU rendering.
+ */
+internal object LauncherVdPauseController {
+    private const val TAG = "LauncherVdPause"
+    internal const val EXTRA_TARGET_DISPLAY_ID = "target_display_id"
+
+    private val lock = Any()
+    private val tracker = VdPauseStateTracker()
+    private val activeInstances = HashMap<Int, MutableList<LauncherVdPauseActivity>>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun shouldStayPaused(displayId: Int): Boolean = synchronized(lock) {
+        tracker.shouldStayPaused(displayId)
+    }
+
+    fun isPausedForReason(displayId: Int, reason: VdPauseReason): Boolean = synchronized(lock) {
+        tracker.isPausedForReason(displayId, reason)
+    }
+
+    fun pausedDisplayIds(reason: VdPauseReason? = null): Set<Int> = synchronized(lock) {
+        tracker.pausedDisplayIds(reason)
+    }
+
+    /**
+     * Marks [displayId] as paused for [reason] and launches [LauncherVdPauseActivity] on that
+     * display if it is not already covered.
+     *
+     * Returns `true` if a new pause activity launch was dispatched, `false` if already paused
+     * or if [displayId] is invalid (`<= 0`).
+     */
+    fun pauseDisplay(
+        context: Context,
+        displayId: Int,
+        reason: VdPauseReason,
+        source: String = "",
+    ): Boolean {
+        if (displayId <= Display.DEFAULT_DISPLAY) return false
+        val needsLaunch: Boolean
+        synchronized(lock) {
+            val newlyPaused = tracker.addReason(displayId, reason)
+            val hasLiveInstance = !activeInstances[displayId].isNullOrEmpty()
+            needsLaunch = newlyPaused && !hasLiveInstance
+        }
+        if (!needsLaunch) {
+            Log.d(TAG, "pauseDisplay skipped (already paused) displayId=$displayId reason=$reason source=$source")
+            return false
+        }
+
+        val appCtx = context.applicationContext
+        val intent = Intent(appCtx, LauncherVdPauseActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS,
+            )
+            putExtra(EXTRA_TARGET_DISPLAY_ID, displayId)
+        }
+        val options = ActivityOptions.makeBasic().apply {
+            launchDisplayId = displayId
+        }
+        val started = runCatching {
+            appCtx.startActivity(intent, options.toBundle())
+            true
+        }.onFailure { err ->
+            Log.w(
+                TAG,
+                "Failed to launch LauncherVdPauseActivity on displayId=$displayId reason=$reason source=$source: ${err.message}",
+            )
+            DclLogRecorder.log(
+                "VD_PAUSE",
+                "pauseDisplay FAILED displayId=$displayId reason=$reason source=$source err=${err.javaClass.simpleName}:${err.message}",
+            )
+            synchronized(lock) {
+                tracker.removeReason(displayId, reason)
+            }
+        }.getOrDefault(false)
+
+        if (started) {
+            Log.i(TAG, "Launched LauncherVdPauseActivity displayId=$displayId reason=$reason source=$source")
+            DclLogRecorder.log(
+                "VD_PAUSE",
+                "pauseDisplay displayId=$displayId reason=$reason source=$source",
+            )
+        }
+        return started
+    }
+
+    /**
+     * Removes [reason] (or ALL reasons when [reason] is `null`) for [displayId].
+     * When no pause reasons remain, immediately finishes all live [LauncherVdPauseActivity]
+     * instances on that display.
+     */
+    fun resumeDisplay(
+        displayId: Int,
+        reason: VdPauseReason? = null,
+        source: String = "",
+    ): Boolean {
+        if (displayId <= Display.DEFAULT_DISPLAY) return false
+        val instancesToFinish: List<LauncherVdPauseActivity>
+        val becameResumed: Boolean
+        synchronized(lock) {
+            becameResumed = tracker.removeReason(displayId, reason)
+            instancesToFinish = if (!tracker.shouldStayPaused(displayId)) {
+                activeInstances.remove(displayId)?.toList().orEmpty()
+            } else {
+                emptyList()
+            }
+        }
+        if (instancesToFinish.isNotEmpty()) {
+            finishActivitiesOnMain(instancesToFinish, displayId, source)
+        }
+        if (becameResumed || instancesToFinish.isNotEmpty()) {
+            Log.i(
+                TAG,
+                "Resumed displayId=$displayId reason=$reason closed=${instancesToFinish.size} source=$source",
+            )
+            DclLogRecorder.log(
+                "VD_PAUSE",
+                "resumeDisplay displayId=$displayId reason=$reason closed=${instancesToFinish.size} source=$source",
+            )
+        }
+        return becameResumed || instancesToFinish.isNotEmpty()
+    }
+
+    /**
+     * Removes [reason] from all tracked displays and finishes pause activities on displays
+     * that no longer have any active pause reason (e.g., closing [VdPauseReason.AVM] while
+     * keeping off-screen [VdPauseReason.HIDDEN] displays paused).
+     */
+    fun resumeAllForReason(
+        reason: VdPauseReason,
+        source: String = "",
+    ): Set<Int> {
+        val fullyResumed: Set<Int>
+        val toFinish = ArrayList<Pair<Int, List<LauncherVdPauseActivity>>>()
+        synchronized(lock) {
+            fullyResumed = tracker.removeAllForReason(reason)
+            for (displayId in fullyResumed) {
+                val list = activeInstances.remove(displayId)?.toList().orEmpty()
+                if (list.isNotEmpty()) {
+                    toFinish.add(displayId to list)
+                }
+            }
+        }
+        for ((displayId, list) in toFinish) {
+            finishActivitiesOnMain(list, displayId, source)
+        }
+        if (fullyResumed.isNotEmpty()) {
+            Log.i(TAG, "resumeAllForReason reason=$reason displays=$fullyResumed source=$source")
+            DclLogRecorder.log(
+                "VD_PAUSE",
+                "resumeAllForReason reason=$reason displays=$fullyResumed source=$source",
+            )
+        }
+        return fullyResumed
+    }
+
+    fun onDisplayReleased(displayId: Int, source: String = "release") {
+        if (displayId <= Display.DEFAULT_DISPLAY) return
+        val instancesToFinish: List<LauncherVdPauseActivity>
+        synchronized(lock) {
+            tracker.clearDisplay(displayId)
+            instancesToFinish = activeInstances.remove(displayId)?.toList().orEmpty()
+        }
+        if (instancesToFinish.isNotEmpty()) {
+            finishActivitiesOnMain(instancesToFinish, displayId, source)
+        }
+    }
+
+    fun clearAll(source: String = "clear_all") {
+        val toFinish = ArrayList<Pair<Int, List<LauncherVdPauseActivity>>>()
+        synchronized(lock) {
+            tracker.clearAll()
+            for ((displayId, list) in activeInstances) {
+                if (list.isNotEmpty()) {
+                    toFinish.add(displayId to list.toList())
+                }
+            }
+            activeInstances.clear()
+        }
+        for ((displayId, list) in toFinish) {
+            finishActivitiesOnMain(list, displayId, source)
+        }
+    }
+
+    internal fun registerInstance(displayId: Int, activity: LauncherVdPauseActivity): Boolean {
+        synchronized(lock) {
+            if (!tracker.shouldStayPaused(displayId)) {
+                return false
+            }
+            val list = activeInstances.getOrPut(displayId) { ArrayList(1) }
+            if (!list.contains(activity)) {
+                list.add(activity)
+            }
+            return true
+        }
+    }
+
+    internal fun unregisterInstance(displayId: Int, activity: LauncherVdPauseActivity) {
+        synchronized(lock) {
+            val list = activeInstances[displayId] ?: return
+            list.remove(activity)
+            if (list.isEmpty()) {
+                activeInstances.remove(displayId)
+            }
+        }
+    }
+
+    internal fun resetForTesting() {
+        synchronized(lock) {
+            tracker.clearAll()
+            activeInstances.clear()
+        }
+    }
+
+    private fun finishActivitiesOnMain(
+        activities: List<LauncherVdPauseActivity>,
+        displayId: Int,
+        source: String,
+    ) {
+        val task = Runnable {
+            for (act in activities) {
+                if (!act.isFinishing && !act.isDestroyed) {
+                    runCatching {
+                        act.finishAndRemoveTask()
+                        @Suppress("DEPRECATION")
+                        act.overridePendingTransition(0, 0)
+                    }.onFailure { err ->
+                        Log.w(TAG, "Failed to finish pause activity displayId=$displayId source=$source: ${err.message}")
+                    }
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run()
+        } else {
+            mainHandler.post(task)
+        }
+    }
+}
+
+/**
+ * Super lightweight opaque Activity launched on secondary virtual displays (`displayId > 0`)
+ * to push apps running inside hidden or AVM-covered virtual displays into `onStop()` on Android 9.
+ *
+ * Refuses to stay open on [Display.DEFAULT_DISPLAY] (`0`) as a safety guard so it can never
+ * accidentally cover the launcher desktop.
+ */
+@Suppress("DEPRECATION")
+class LauncherVdPauseActivity : Activity() {
+
+    private var boundDisplayId: Int = Display.DEFAULT_DISPLAY
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        overridePendingTransition(0, 0)
+
+        val actualDisplayId = resolveActualDisplayId()
+        val requestedDisplayId = intent?.getIntExtra(
+            LauncherVdPauseController.EXTRA_TARGET_DISPLAY_ID,
+            Display.DEFAULT_DISPLAY,
+        ) ?: Display.DEFAULT_DISPLAY
+
+        if (actualDisplayId <= Display.DEFAULT_DISPLAY) {
+            Log.w(
+                TAG,
+                "LauncherVdPauseActivity landed on default display 0 (requested=$requestedDisplayId) -> finishing immediately",
+            )
+            DclLogRecorder.log(
+                "VD_PAUSE",
+                "WARN pause activity landed on display 0 (requested=$requestedDisplayId) -> finishing",
+            )
+            finishSafely()
+            return
+        }
+
+        boundDisplayId = actualDisplayId
+        if (!LauncherVdPauseController.registerInstance(actualDisplayId, this)) {
+            Log.i(TAG, "LauncherVdPauseActivity created after resume for displayId=$actualDisplayId -> finishing")
+            finishSafely()
+            return
+        }
+
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        val bgView = View(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
+        setContentView(bgView)
+        Log.i(TAG, "LauncherVdPauseActivity active on displayId=$actualDisplayId")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        overridePendingTransition(0, 0)
+        val displayId = boundDisplayId
+        if (displayId <= Display.DEFAULT_DISPLAY || !LauncherVdPauseController.shouldStayPaused(displayId)) {
+            finishSafely()
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        overridePendingTransition(0, 0)
+    }
+
+    override fun onDestroy() {
+        if (boundDisplayId > Display.DEFAULT_DISPLAY) {
+            LauncherVdPauseController.unregisterInstance(boundDisplayId, this)
+        }
+        super.onDestroy()
+    }
+
+    @Suppress("MissingSuperCall", "DEPRECATION", "OVERRIDE_DEPRECATION", "GestureBackNavigation")
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // Ignore Back while this display is intentionally paused
+    }
+
+    private fun resolveActualDisplayId(): Int =
+        runCatching { windowManager?.defaultDisplay?.displayId ?: Display.DEFAULT_DISPLAY }
+            .getOrDefault(Display.DEFAULT_DISPLAY)
+
+    private fun finishSafely() {
+        runCatching { finishAndRemoveTask() }.onFailure { finish() }
+        overridePendingTransition(0, 0)
+    }
+
+    companion object {
+        private const val TAG = "LauncherVdPauseAct"
+    }
+}

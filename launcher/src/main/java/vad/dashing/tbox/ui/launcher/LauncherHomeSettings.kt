@@ -658,6 +658,32 @@ internal fun LauncherExpRenderNodeCompatSettings() {
 }
 
 @Composable
+internal fun LauncherExpLiveWallpaperSurfaceViewSettings() {
+    val context = LocalContext.current
+    val surfaceViewRevision by LauncherAppConfigStore.experimentalLiveWallpaperSurfaceViewRevisionFlow
+        .collectAsStateWithLifecycle()
+    val liveWallpaperSurfaceView = remember(context, surfaceViewRevision) {
+        LauncherAppConfigStore.experimentalLiveWallpaperSurfaceView(context)
+    }
+
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_vs_exp_live_wallpaper_surface_view_title),
+        active = liveWallpaperSurfaceView,
+        onClick = {
+            LauncherAppConfigStore.setExperimentalLiveWallpaperSurfaceView(
+                context,
+                !liveWallpaperSurfaceView,
+            )
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_live_wallpaper_surface_view_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+}
+
+@Composable
 internal fun LauncherExpVirtualDisplaySettings() {
     val context = LocalContext.current
     val vdRevision by LauncherAppConfigStore.experimentalVirtualDisplayModeRevisionFlow

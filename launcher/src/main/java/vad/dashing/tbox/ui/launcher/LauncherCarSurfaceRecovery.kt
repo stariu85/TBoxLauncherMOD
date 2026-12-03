@@ -102,10 +102,16 @@ internal object LauncherCarSurfaceRecovery {
     fun onAvmClosed(
         hiddenForExternalApp: Boolean = LauncherWindowState.hiddenForExternalApp,
         deferUntilHomeResume: Boolean = false,
+        skipForcedEpochRecovery: Boolean = false,
     ) {
         lastAvmClosedAtMs = elapsedRealtimeProvider()
         val previous = _coveredBy.value
         _coveredBy.value = null
+        if (skipForcedEpochRecovery) {
+            pendingRecoverOnHomeResume = false
+            logWarn("3D surface cover cleared on avm close without forced epoch recovery (was=$previous)")
+            return
+        }
         if (hiddenForExternalApp) {
             pendingRecoverOnHomeResume = false
             logWarn("3D surface cover cleared on avm close (was=$previous, hiddenForExternalApp=true)")

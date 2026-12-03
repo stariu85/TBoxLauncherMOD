@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Display
+import android.view.Surface
 import android.view.TextureView
 import android.view.WindowManager
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -48,14 +50,20 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.android.filament.Engine
 import com.google.android.filament.Renderer
+import com.google.android.filament.SwapChain
+import com.google.android.filament.View as FilamentView
 import com.google.android.filament.View.BlendMode
+import com.google.android.filament.Viewport
+import com.google.android.filament.android.DisplayHelper
+import com.google.android.filament.android.UiHelper
 import dev.romainguy.kotlin.math.Float3
 import dev.romainguy.kotlin.math.Quaternion
+import io.github.sceneview.EngineDestroyQueue
 import io.github.sceneview.RenderQuality
 import io.github.sceneview.SceneAutoCenterState
 import io.github.sceneview.SceneNodeManager
-import io.github.sceneview.SceneRenderer
 import io.github.sceneview.applyRenderQuality
+import io.github.sceneview.drainFramePipeline
 import io.github.sceneview.loaders.ModelLoader
 import io.github.sceneview.math.Position
 import io.github.sceneview.math.Rotation
@@ -204,12 +212,23 @@ private const val DYNAMIC_GRACE_PERIOD_NS = 2_000_000_000L // 2 seconds grace pe
 internal fun resolveCar3dNeverStartedStallTimeoutMs(modelReady: Boolean): Long =
     if (modelReady) CAR_3D_RESUME_STALL_TIMEOUT_MS else CAR_3D_INITIAL_START_STALL_TIMEOUT_MS
 
+internal fun hasDoorOrTrunkStateChanged(
+    current: LauncherCarRigState,
+    previous: LauncherCarRigState,
+): Boolean =
+    current.doorFlOpen != previous.doorFlOpen ||
+        current.doorFrOpen != previous.doorFrOpen ||
+        current.doorRlOpen != previous.doorRlOpen ||
+        current.doorRrOpen != previous.doorRrOpen ||
+        current.tailgateOpen != previous.tailgateOpen
+
 internal fun resolveCar3dTickDivisor(
     isCameraSwitching: Boolean,
     isInitializing: Boolean,
     isDynamic: Boolean,
+    isBodyAnimating: Boolean = false,
 ): Int = when {
-    isCameraSwitching || isInitializing -> CAR_3D_TRANSITION_TICK_DIVISOR
+    isCameraSwitching || isInitializing || isBodyAnimating -> CAR_3D_TRANSITION_TICK_DIVISOR
     isDynamic -> CAR_3D_WAKEUP_TICK_DIVISOR
     else -> CAR_3D_STATIC_TICK_DIVISOR
 }
@@ -226,12 +245,13 @@ internal fun shouldPauseCar3dScene(
     pauseRender: Boolean = false,
     neverFreezeRender: Boolean = false,
 ): Boolean {
+    if (isAvmActive && !isPaintChangeRecent && !isParkEngageRecent) return true
     if (neverFreezeRender) return false
     val isHiddenByExternalApp = isActiveAppFullscreen || hiddenForExternalApp || surfaceCovered
     return pauseRender ||
         topShadeOpen ||
         isHiddenByExternalApp ||
-        ((isAvmActive || carHidden) && !isPaintChangeRecent && !isParkEngageRecent)
+        (carHidden && !isPaintChangeRecent && !isParkEngageRecent)
 }
 
 internal fun shouldWatchdogResumeDesyncedScene(
@@ -290,6 +310,8 @@ private class FrameLoopState(
     initialTransition: Float,
     initialSteeringDeg: Float,
     initialRigState: LauncherCarRigState,
+    initialDriveBlend: Float = 0f,
+    initialWasHoldingStartupTopView: Boolean = true,
 ) {
     var wasCameraSwitching: Boolean = false
     var isRollingPtoD: Boolean = false
@@ -304,10 +326,10 @@ private class FrameLoopState(
     var dclLastCamX: Float = 0f
     var lastDynamicNs: Long = 0L
     var firstRenderTimeMs: Long = 0L
-    var currentDriveBlend: Float = 0f
-    var lastTargetDriveBlend: Float = 0f
+    var currentDriveBlend: Float = initialDriveBlend
+    var lastTargetDriveBlend: Float = initialDriveBlend
     var lastFrameTransition: Float = initialTransition
-    var wasHoldingStartupTopView: Boolean = true
+    var wasHoldingStartupTopView: Boolean = initialWasHoldingStartupTopView
     var preparedFrames: Int = 0
     var renderedScale: Float = BASE_MODEL_SCALE
     var lastSteeringDeg: Float = initialSteeringDeg
@@ -633,14 +655,32 @@ private fun LauncherCarFilamentContent(
     }
     val backflipAnimationEnabledRef = rememberUpdatedState(backflipAnimationEnabled)
     val overlayPublishHandler = remember { Handler(Looper.getMainLooper()) }
+    val cameraAnimRevision by LauncherAppConfigStore.cameraAnimationRevisionFlow.collectAsStateWithLifecycle()
+    val cameraAnimEnabled = remember(context, cameraAnimRevision) {
+        LauncherAppConfigStore.cameraAnimationEnabled(context)
+    }
+    val cameraAnimEnabledRef = rememberUpdatedState(cameraAnimEnabled)
+    val startupTopViewDone by LauncherCar3DModelTrigger.startupTopViewDone.collectAsStateWithLifecycle()
+    val isStartupTopViewActive = cameraAnimEnabled && !startupTopViewDone
+    val initialDriveBlendForMount = if (
+        currentTransition <= 0.02f &&
+        !isStartupTopViewActive &&
+        (inDriveGear || steerPreview)
+    ) {
+        1f
+    } else {
+        0f
+    }
     val frameState = remember(modelInstance) {
         FrameLoopState(
             initialTransition = settingsProgress.coerceIn(0f, 1f),
             initialSteeringDeg = steeringDeg,
             initialRigState = rigState,
+            initialDriveBlend = initialDriveBlendForMount,
+            initialWasHoldingStartupTopView = isStartupTopViewActive,
         )
     }
-    var isDriveLayout by remember(modelInstance) { mutableStateOf(false) }
+    var isDriveLayout by remember(modelInstance) { mutableStateOf(initialDriveBlendForMount >= 0.5f) }
     var isCameraSwitchingState by remember(modelInstance) { mutableStateOf(false) }
     val inDriveGearRef = rememberUpdatedState(inDriveGear || steerPreview)
     val topShadeOpen by LauncherCar3DModelTrigger.topShadeOpen.collectAsStateWithLifecycle()
@@ -655,13 +695,6 @@ private fun LauncherCarFilamentContent(
         minActiveState = Lifecycle.State.CREATED,
     )
     val surfaceCovered = surfaceCoveredBy != null
-    val cameraAnimRevision by LauncherAppConfigStore.cameraAnimationRevisionFlow.collectAsStateWithLifecycle()
-    val cameraAnimEnabled = remember(context, cameraAnimRevision) {
-        LauncherAppConfigStore.cameraAnimationEnabled(context)
-    }
-    val cameraAnimEnabledRef = rememberUpdatedState(cameraAnimEnabled)
-    val startupTopViewDone by LauncherCar3DModelTrigger.startupTopViewDone.collectAsStateWithLifecycle()
-    val isStartupTopViewActive = cameraAnimEnabled && !startupTopViewDone
     val lifecycleOwner = LocalLifecycleOwner.current
     var hostStarted by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
@@ -821,7 +854,7 @@ private fun LauncherCarFilamentContent(
             customSceneLifecycleOwner.pauseScene()
         } else {
             customSceneLifecycleOwner.resumeScene()
-            if (!neverFreezeRender && (isParkEngageRecent || isPaintChangeRecent) && (isAvmActive || carHidden)) {
+            if ((isParkEngageRecent || isPaintChangeRecent) && (isAvmActive || (!neverFreezeRender && carHidden))) {
                 // Keep rendering active for the remaining 2s window when shifted to P or paint changed, then pause
                 val parkRem = if (isParkEngageRecent) (2_000L - (nowMs - parkEngagedEvent)).coerceAtLeast(0L) else 0L
                 val paintRem = if (isPaintChangeRecent) (2_000L - (nowMs - paintChangedEvent)).coerceAtLeast(0L) else 0L
@@ -950,10 +983,13 @@ private fun LauncherCarFilamentContent(
     }
 
     var wakeupNonce by remember(modelInstance) { mutableIntStateOf(0) }
+    val composeBodyAnimating = hasDoorOrTrunkStateChanged(rigState, frameState.lastRigState) ||
+        (animationController?.isAnimating == true)
     val composeDesiredTickDivisor = resolveCar3dTickDivisor(
         isCameraSwitching = cameraSwitching || orbitInteracting,
         isInitializing = isInitializing,
         isDynamic = true,
+        isBodyAnimating = composeBodyAnimating,
     )
     LaunchedEffect(
         rigState,
@@ -1069,11 +1105,8 @@ private fun LauncherCarFilamentContent(
 
                         // Trigger 1: Opening or closing any door, sunroof, or tailgate/trunk
                         val prevRig = frameState.lastRigState
-                        val bodyStateChanged = (currentRigState.doorFlOpen != prevRig.doorFlOpen) ||
-                            (currentRigState.doorFrOpen != prevRig.doorFrOpen) ||
-                            (currentRigState.doorRlOpen != prevRig.doorRlOpen) ||
-                            (currentRigState.doorRrOpen != prevRig.doorRrOpen) ||
-                            (currentRigState.tailgateOpen != prevRig.tailgateOpen) ||
+                        val doorOrTrunkStateChanged = hasDoorOrTrunkStateChanged(currentRigState, prevRig)
+                        val bodyStateChanged = doorOrTrunkStateChanged ||
                             (currentRigState.sunroofOpen != prevRig.sunroofOpen)
 
                         // Trigger 2: Camera view switching or settings transition/orbiting
@@ -1362,7 +1395,8 @@ private fun LauncherCarFilamentContent(
                             }
                         }
 
-                        animationController?.update(rigStateRef.value, dt, modelReady = modelReady)
+                        val bodyDt = if (doorOrTrunkStateChanged) dt.coerceAtMost(1f / 30f) else dt
+                        animationController?.update(rigStateRef.value, bodyDt, modelReady = modelReady)
                         val isStillSwitching = abs(frameState.currentDriveBlend - targetDriveBlend) > 0.001f ||
                             transitionMoving ||
                             isOrbitActive ||
@@ -1378,10 +1412,12 @@ private fun LauncherCarFilamentContent(
                         }
 
                         val isScaleAnimating = abs(targetScale - frameState.renderedScale) >= 0.0015f
+                        val isBodyAnimatingNow = animationController?.isAnimating == true
                         nextTickDivisor = resolveCar3dTickDivisor(
                             isCameraSwitching = isStillSwitching,
                             isInitializing = !modelReady,
                             isDynamic = isDynamic || isScaleAnimating,
+                            isBodyAnimating = isBodyAnimatingNow,
                         )
 
                         val publishNs = 1_000_000_000L // 1 second interval
@@ -1572,7 +1608,7 @@ private fun ThrottledCarSceneView(
         (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay
     }
     val sceneRenderer = remember(engine, view, renderer) {
-        SceneRenderer(engine, view, renderer)
+        CarTextureSceneRenderer(engine, view, renderer)
     }
     SideEffect {
         sceneRenderer.onSurfaceResized = { _, _ ->
@@ -1672,11 +1708,113 @@ private fun ThrottledCarSceneView(
         modifier = modifier,
         factory = { ctx ->
             TextureView(ctx).also { tv ->
-                sceneRenderer.attachToTextureView(tv, isOpaque, ctx, display, onTouch = null)
+                sceneRenderer.attachToTextureView(tv, isOpaque, ctx, display)
             }
         },
         update = {},
     )
+}
+
+/**
+ * Replaces the active Filament [SwapChain] by destroying the previous instance BEFORE creating
+ * a new one. Filament's [UiHelper] calls `onNativeWindowChanged(surface)` on every
+ * `TextureView.onSurfaceTextureSizeChanged()` with the exact same [Surface]; on Android 9 EGL,
+ * creating a second `EGLSurface` before destroying/flushing the old one fails with `already connected`
+ * and freezes the `TextureView` on the last rendered frame.
+ */
+internal inline fun <T> replaceCarSceneSwapChain(
+    swapChainRef: AtomicReference<T?>,
+    destroyOld: (T) -> Unit,
+    createNew: () -> T,
+): T {
+    swapChainRef.getAndSet(null)?.let(destroyOld)
+    val next = createNew()
+    swapChainRef.set(next)
+    return next
+}
+
+private class CarTextureSceneRenderer(
+    private val engine: Engine,
+    private val view: FilamentView,
+    private val renderer: Renderer,
+) {
+    private val swapChainRef = AtomicReference<SwapChain?>(null)
+    private val uiHelper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
+    private var displayHelper: DisplayHelper? = null
+    private var display: Display? = null
+
+    var onSurfaceResized: ((width: Int, height: Int) -> Unit)? = null
+    var onSurfaceReady: ((viewHeight: () -> Int) -> Unit)? = null
+    var onSurfaceDestroyed: (() -> Unit)? = null
+
+    fun attachToTextureView(
+        textureView: TextureView,
+        isOpaque: Boolean,
+        context: Context,
+        display: Display,
+    ) {
+        this.display = display
+        this.displayHelper = DisplayHelper(context)
+        textureView.isOpaque = isOpaque
+        uiHelper.isOpaque = isOpaque
+        uiHelper.renderCallback = makeRendererCallback(viewHeight = { textureView.height })
+        uiHelper.attachTo(textureView)
+    }
+
+    fun renderFrame(frameTimeNanos: Long, onBeforeRender: () -> Unit) {
+        val sc = swapChainRef.get() ?: return
+        onBeforeRender()
+        if (renderer.beginFrame(sc, frameTimeNanos)) {
+            renderer.render(view)
+            renderer.endFrame()
+        }
+        EngineDestroyQueue.of(engine).drain()
+    }
+
+    fun destroy() {
+        uiHelper.detach()
+        swapChainRef.getAndSet(null)?.let { old ->
+            runCatching { engine.destroySwapChain(old) }
+        }
+        runCatching { engine.flushAndWait() }
+        displayHelper?.detach()
+        displayHelper = null
+        display = null
+    }
+
+    private fun makeRendererCallback(viewHeight: () -> Int) = object : UiHelper.RendererCallback {
+        override fun onNativeWindowChanged(surface: Surface) {
+            replaceCarSceneSwapChain(
+                swapChainRef = swapChainRef,
+                destroyOld = { old ->
+                    runCatching { engine.destroySwapChain(old) }
+                    engine.flushAndWait()
+                },
+                createNew = {
+                    engine.createSwapChain(surface, uiHelper.swapChainFlags)
+                },
+            )
+            displayHelper?.let { dh ->
+                display?.let { d -> dh.attach(renderer, d) }
+            }
+            onSurfaceReady?.invoke(viewHeight)
+        }
+
+        override fun onDetachedFromSurface() {
+            onSurfaceDestroyed?.invoke()
+            swapChainRef.getAndSet(null)?.let { old ->
+                runCatching { engine.destroySwapChain(old) }
+            }
+            engine.flushAndWait()
+            displayHelper?.detach()
+        }
+
+        override fun onResized(width: Int, height: Int) {
+            view.viewport = Viewport(0, 0, width, height)
+            onSurfaceResized?.invoke(width, height)
+            engine.drainFramePipeline()
+        }
+    }
 }
 
 /**

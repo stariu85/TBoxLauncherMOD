@@ -89,14 +89,14 @@ fun LauncherBsdAlertOverlay(
         rectCorners = rectCorners,
     )
 
-    // Keep State<Float> reference so pulse is read exclusively inside the draw phase (15 FPS synced)
+    // Keep State<Float> reference so pulse is read exclusively inside the draw phase (30 FPS synced)
     val pulseState = rememberSyncedPulseState(
         active = true,
         initialValue = 0.35f,
         targetValue = 0.95f,
         durationMillis = 450,
         easing = FastOutSlowInEasing,
-        tickDivisor = PDC_CLOCK_TICK_DIVISOR,
+        tickDivisor = 1,
     )
 
     val alertRed = Color(0xFFFF1744)

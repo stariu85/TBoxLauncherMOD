@@ -1,0 +1,97 @@
+package vad.dashing.tbox.ui.launcher
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LauncherFloatingUiShadowTest {
+
+    @Test
+    fun evaluateFloatingShadowFalloff_matchesFourStopCurveAndIsMonotonic() {
+        assertEquals(1.00f, evaluateFloatingShadowFalloff(0.00f), 1e-4f)
+        assertEquals(0.56f, evaluateFloatingShadowFalloff(0.28f), 1e-4f)
+        assertEquals(0.20f, evaluateFloatingShadowFalloff(0.60f), 1e-4f)
+        assertEquals(0.00f, evaluateFloatingShadowFalloff(1.00f), 1e-4f)
+
+        var prev = evaluateFloatingShadowFalloff(0f)
+        for (i in 1..100) {
+            val cur = evaluateFloatingShadowFalloff(i / 100f)
+            assertTrue("Falloff must be non-increasing at step $i", cur <= prev + 1e-6f)
+            prev = cur
+        }
+    }
+
+    @Test
+    fun buildFloatingShadowAtlasPixels_rounded_hasTransparentInteriorAndSymmetricEdges() {
+        val r = 16
+        val s = 12
+        val strip = 4
+        val cornerSize = r + s
+        val atlasSize = cornerSize * 2 + strip
+        val pixels = buildFloatingShadowAtlasPixels(
+            outerRadiusPx = r,
+            spreadPx = s,
+            isDarkTheme = true,
+            centerStripPx = strip,
+        )
+        assertEquals(atlasSize * atlasSize, pixels.size)
+
+        fun alphaAt(x: Int, y: Int): Int = (pixels[y * atlasSize + x] ushr 24) and 0xFF
+
+        // Center of the card interior must be strictly transparent (no interior bleed)
+        for (y in cornerSize until cornerSize + strip) {
+            for (x in cornerSize until cornerSize + strip) {
+                assertEquals("Interior ($x,$y) must be transparent", 0, alphaAt(x, y))
+            }
+        }
+        // Pixel just inside the rounded corner arc must be transparent
+        assertEquals(0, alphaAt(s + r - 1, s + r - 1))
+
+        // Pixels immediately outside all 4 straight edges must have strong symmetric shadow
+        val topAlpha = alphaAt(cornerSize + 1, s - 1)
+        val bottomAlpha = alphaAt(cornerSize + 1, atlasSize - s)
+        val leftAlpha = alphaAt(s - 1, cornerSize + 1)
+        val rightAlpha = alphaAt(atlasSize - s, cornerSize + 1)
+        assertTrue("Expected non-zero shadow right outside card edge", topAlpha > 20)
+        assertEquals(topAlpha, bottomAlpha)
+        assertEquals(topAlpha, leftAlpha)
+        assertEquals(topAlpha, rightAlpha)
+
+        // All columns in the center strip must be identical so horizontal stretching has no seams
+        for (y in 0 until s) {
+            val expected = pixels[y * atlasSize + cornerSize]
+            for (x in cornerSize until cornerSize + strip) {
+                assertEquals("Top strip column mismatch at ($x,$y)", expected, pixels[y * atlasSize + x])
+            }
+        }
+
+        // Far corner of the atlas must be transparent (outside spread radius)
+        assertEquals(0, alphaAt(0, 0))
+        assertEquals(0, alphaAt(atlasSize - 1, atlasSize - 1))
+    }
+
+    @Test
+    fun buildFloatingShadowAtlasPixels_sharpCorner_usesLightThemeRgbAndTransparentInterior() {
+        val s = 10
+        val strip = 4
+        val atlasSize = s * 2 + strip
+        val pixels = buildFloatingShadowAtlasPixels(
+            outerRadiusPx = 0,
+            spreadPx = s,
+            isDarkTheme = false,
+            centerStripPx = strip,
+        )
+        // Interior must be completely transparent
+        for (y in s until s + strip) {
+            for (x in s until s + strip) {
+                assertEquals(0, pixels[y * atlasSize + x])
+            }
+        }
+        // Outside edge must use light-theme slate tint (0x0F172A)
+        val sample = pixels[(s - 1) * atlasSize + s + 1]
+        val alpha = (sample ushr 24) and 0xFF
+        val rgb = sample and 0xFFFFFF
+        assertTrue(alpha > 0)
+        assertEquals(0x0F172A, rgb)
+    }
+}

@@ -826,6 +826,8 @@
     <string name="launcher_vs_exp_pin_light_pollers_desc">Переносить лёгкие фоновые опросы (тема по солнцу, авто-погода, громкость, Wi-Fi AP, история, трекеры окон, CAMD/TBM, палитра обложек) на малые ядра 0–5</string>
     <string name="launcher_vs_exp_enable_api28_render_node_compat_title">Включить Api28RenderNodeCompat</string>
     <string name="launcher_vs_exp_enable_api28_render_node_compat_desc">Разблокировать нативный android.view.RenderNode (GraphicsLayerV23) для Jetpack Compose на Android 9 (API 28) вместо GraphicsViewLayer — снижает нагрузку на CPU/GPU и убирает лишние кадры. Изменение вступает в силу после перезапуска лаунчера</string>
+    <string name="launcher_vs_exp_live_wallpaper_surface_view_title">Видеообои SurfaceView</string>
+    <string name="launcher_vs_exp_live_wallpaper_surface_view_desc">Выводить видеообои напрямую через SurfaceView (SurfaceFlinger) вместо TextureView — кадры видео не будят UI-поток и RenderThread лаунчера. При выключении используется стандартный TextureView</string>
     <string name="launcher_vs_exp_never_hide_left_car_model_title">Никогда не скрывать модель авто слева</string>
     <string name="launcher_vs_exp_never_hide_left_car_model_desc">Оставлять 3D-модель авто на левой панели видимой и ни при каких условиях не замораживать её рендер даже при перекрытии приложениями, камерами, шторкой или настройками (частота 30/15/1 FPS работает по стандартным правилам)</string>
     <string name="launcher_vs_exp_welcome_lamp">Подсветка встречи / прощания</string>

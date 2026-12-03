@@ -10,8 +10,6 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -416,12 +414,10 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
         val availableWidthPx = handle.availableWidthPxState.floatValue
         val gestureActive by gestureInProgress.collectAsStateWithLifecycle()
         val chevronsShown by chevronsVisible.collectAsStateWithLifecycle()
-        val chevronAlpha by animateFloatAsState(
+        val chevronAlpha by rememberSyncedFloatAsState(
             targetValue = if (chevronsShown) 1f else 0f,
-            animationSpec = tween(
-                durationMillis = if (chevronsShown) CHEVRON_FADE_IN_DURATION_MS else CHEVRON_FADE_OUT_DURATION_MS,
-            ),
-            label = "split_handle_chevron_alpha",
+            durationMillis = if (chevronsShown) CHEVRON_FADE_IN_DURATION_MS else CHEVRON_FADE_OUT_DURATION_MS,
+            tickDivisor = 1,
         )
         Box(
             modifier = Modifier

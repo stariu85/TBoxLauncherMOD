@@ -1,0 +1,73 @@
+package vad.dashing.tbox.ui.launcher
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LauncherVdPauseControllerTest {
+
+    @Test
+    fun tracker_ignoresDefaultAndNegativeDisplayIds() {
+        val tracker = VdPauseStateTracker()
+
+        assertFalse(tracker.addReason(0, VdPauseReason.HIDDEN))
+        assertFalse(tracker.addReason(-1, VdPauseReason.AVM))
+        assertFalse(tracker.shouldStayPaused(0))
+        assertFalse(tracker.shouldStayPaused(-1))
+        assertTrue(tracker.pausedDisplayIds().isEmpty())
+    }
+
+    @Test
+    fun tracker_avmResumeOnlyResumesOnScreenDisplaysAndKeepsHiddenDisplaysPaused() {
+        val tracker = VdPauseStateTracker()
+
+        // Off-screen background display 5 is paused when hidden
+        assertTrue(tracker.addReason(5, VdPauseReason.HIDDEN))
+        // On-screen display 2 is paused when 360 AVM starts
+        assertTrue(tracker.addReason(2, VdPauseReason.AVM))
+        // Adding a second reason on display 5 must not trigger a duplicate launch
+        assertFalse(tracker.addReason(5, VdPauseReason.AVM))
+
+        assertTrue(tracker.shouldStayPaused(2))
+        assertTrue(tracker.shouldStayPaused(5))
+        assertEquals(setOf(2, 5), tracker.pausedDisplayIds(VdPauseReason.AVM))
+        assertEquals(setOf(5), tracker.pausedDisplayIds(VdPauseReason.HIDDEN))
+
+        // Exiting 360 AVM releases only display 2; display 5 remains paused (HIDDEN)
+        val resumedOnAvmExit = tracker.removeAllForReason(VdPauseReason.AVM)
+        assertEquals(setOf(2), resumedOnAvmExit)
+        assertFalse(tracker.shouldStayPaused(2))
+        assertTrue(tracker.shouldStayPaused(5))
+        assertTrue(tracker.isPausedForReason(5, VdPauseReason.HIDDEN))
+        assertFalse(tracker.isPausedForReason(5, VdPauseReason.AVM))
+    }
+
+    @Test
+    fun tracker_reopeningHiddenDisplayClearsAllReasonsImmediately() {
+        val tracker = VdPauseStateTracker()
+
+        assertTrue(tracker.addReason(3, VdPauseReason.HIDDEN))
+        assertFalse(tracker.addReason(3, VdPauseReason.AVM))
+        assertTrue(tracker.shouldStayPaused(3))
+
+        // Re-opening display 3 passes reason = null to clear every pause reason immediately
+        assertTrue(tracker.removeReason(3, reason = null))
+        assertFalse(tracker.shouldStayPaused(3))
+        assertFalse(tracker.removeReason(3, reason = null))
+    }
+
+    @Test
+    fun tracker_clearDisplayAndClearAllDropState() {
+        val tracker = VdPauseStateTracker()
+        tracker.addReason(2, VdPauseReason.AVM)
+        tracker.addReason(4, VdPauseReason.HIDDEN)
+
+        assertTrue(tracker.clearDisplay(2))
+        assertFalse(tracker.shouldStayPaused(2))
+        assertTrue(tracker.shouldStayPaused(4))
+
+        assertEquals(setOf(4), tracker.clearAll())
+        assertTrue(tracker.pausedDisplayIds().isEmpty())
+    }
+}

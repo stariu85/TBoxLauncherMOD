@@ -9,15 +9,8 @@ import android.os.SystemClock
 import vad.dashing.tbox.LauncherWindowState
 import vad.dashing.tbox.TboxRepository
 import vad.dashing.tbox.camd.CamdCameraRepository
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1258,13 +1251,17 @@ fun LauncherLeftPanel(
                 }
             }
             if (showCarInComposition) {
+                val effectiveCarModelRevision = resolveCarModelSurfaceRevision(
+                    modelRevision = modelRevision,
+                    floatingUiEnabled = floatingUiEnabled,
+                )
                 LauncherCar3DModel(
                     rigState = rigState,
                     speedKmh = effectiveSpeed,
                     steeringDeg = 0f,
                     steerPreview = steerPreview,
                     inDriveGear = showDriveView,
-                    modelRevision = modelRevision,
+                    modelRevision = effectiveCarModelRevision,
                     paintRevision = paintRevision,
                     paintId = paintId,
                     showRoad = false,
@@ -1993,13 +1990,13 @@ private fun BoxScope.LauncherCriticalCollisionWarningBanner(
     val bannerBgColor = if (isCritical) Color(0xFFDC2626) else Color(0xFFEAB308)
     val contentColor = if (isCritical) Color.White else Color(0xFF18181B)
 
-    val animatedAlpha by rememberSyncedPulseState(
+    val animatedAlphaState = rememberSyncedPulseState(
         active = true,
         initialValue = 1.0f,
         targetValue = 0.35f,
         durationMillis = 300,
         easing = LinearEasing,
-        tickDivisor = PDC_CLOCK_TICK_DIVISOR,
+        tickDivisor = 1,
     )
 
     if (isTakeover) {
@@ -2009,7 +2006,7 @@ private fun BoxScope.LauncherCriticalCollisionWarningBanner(
             modifier = Modifier
                 .align(Alignment.Center)
                 .zIndex(200f)
-                .graphicsLayer { alpha = animatedAlpha }
+                .graphicsLayer { alpha = animatedAlphaState.value }
                 .clip(CircleShape)
                 .background(takeoverBgColor.copy(alpha = 0.95f))
                 .border(width = 2.5.dp, color = Color.White, shape = CircleShape)
@@ -2035,7 +2032,7 @@ private fun BoxScope.LauncherCriticalCollisionWarningBanner(
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .zIndex(200f)
-            .graphicsLayer { alpha = animatedAlpha }
+            .graphicsLayer { alpha = animatedAlphaState.value }
             .clip(RoundedCornerShape(18.dp))
             .background(bannerBgColor.copy(alpha = 0.95f))
             .border(width = 2.5.dp, color = Color.White, shape = RoundedCornerShape(18.dp))
@@ -2227,19 +2224,13 @@ internal fun LauncherAssistAndPresetsPanel(
             },
         contentAlignment = Alignment.Center,
     ) {
-        AnimatedContent(
+        SyncedAnimatedContent(
             targetState = activeTab,
-            transitionSpec = {
-                val isMovingRight = targetState.ordinal > initialState.ordinal
-                if (isMovingRight) {
-                    slideInHorizontally { width -> width } + fadeIn() togetherWith
-                            slideOutHorizontally { width -> -width } + fadeOut()
-                } else {
-                    slideInHorizontally { width -> -width } + fadeIn() togetherWith
-                            slideOutHorizontally { width -> width } + fadeOut()
-                }
+            durationMillis = 220,
+            tickDivisor = 1,
+            slideDirection = { initialState, targetState ->
+                if (targetState.ordinal >= initialState.ordinal) 1 else -1
             },
-            label = "assist_presets_swipe_transition",
         ) { tab ->
             when (tab) {
                 AssistPresetsTab.Main -> LauncherAssistControlBar(
@@ -2303,6 +2294,11 @@ private fun BoxScope.LauncherTrunkGearWarningBanner(
         }
     }
 }
+
+internal fun resolveCarModelSurfaceRevision(
+    modelRevision: Int,
+    floatingUiEnabled: Boolean,
+): Int = (modelRevision shl 1) or if (floatingUiEnabled) 1 else 0
 
 internal fun resolveLeftCarHidden(
     neverHideLeftCarModel: Boolean,

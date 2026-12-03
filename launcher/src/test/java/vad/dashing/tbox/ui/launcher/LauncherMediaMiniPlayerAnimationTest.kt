@@ -10,29 +10,31 @@ import org.junit.Test
 class LauncherMediaMiniPlayerAnimationTest {
 
     @Test
-    fun rotationThrottle_skipsFramesBelow20FpsInterval() {
-        assertEquals(50_000_000L, ROTATING_PLAYER_NAME_FRAME_INTERVAL_NS)
+    fun rotationThrottle_skipsFramesBelow15FpsSharedClockInterval() {
+        assertEquals(PDC_CLOCK_TICK_DIVISOR, ROTATING_PLAYER_NAME_CLOCK_TICK_DIVISOR)
+        assertEquals(64_000_000L, ROTATING_PLAYER_NAME_FRAME_INTERVAL_NS)
         assertNull(advanceRotatingPlayerNameAngle(currentAngleDeg = 10f, deltaNs = 0L))
         assertNull(advanceRotatingPlayerNameAngle(currentAngleDeg = 10f, deltaNs = 16_666_666L))
-        assertNull(advanceRotatingPlayerNameAngle(currentAngleDeg = 10f, deltaNs = 49_999_999L))
+        assertNull(advanceRotatingPlayerNameAngle(currentAngleDeg = 10f, deltaNs = 50_000_000L))
+        assertNull(advanceRotatingPlayerNameAngle(currentAngleDeg = 10f, deltaNs = 63_999_999L))
     }
 
     @Test
     fun rotationThrottle_advancesAtConfiguredAngularSpeedAndWrapsAt360() {
         val next = advanceRotatingPlayerNameAngle(
             currentAngleDeg = 0f,
-            deltaNs = 50_000_000L, // 0.05 s
+            deltaNs = ROTATING_PLAYER_NAME_FRAME_INTERVAL_NS, // 0.064 s (15 FPS)
         )
         assertNotNull(next)
-        val expectedStep = 0.05f * (360f / 23.4f)
+        val expectedStep = 0.064f * (360f / 45f)
         assertEquals(expectedStep, next!!, 1e-4f)
 
         val wrapped = advanceRotatingPlayerNameAngle(
-            currentAngleDeg = 359.5f,
-            deltaNs = 50_000_000L,
+            currentAngleDeg = 359.7f,
+            deltaNs = ROTATING_PLAYER_NAME_FRAME_INTERVAL_NS,
         )
         assertNotNull(wrapped)
-        assertEquals((359.5f + expectedStep) % 360f, wrapped!!, 1e-4f)
+        assertEquals((359.7f + expectedStep) % 360f, wrapped!!, 1e-4f)
     }
 
     @Test
