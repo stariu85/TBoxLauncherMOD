@@ -552,4 +552,251 @@ class LauncherWallpaperAmbilightTest {
         assertEquals(29, leftCardSlice.srcSize.width)
         assertEquals(43, leftCardSlice.srcSize.height)
     }
+
+    @Test
+    fun floatingCardShadowConstants_areDoubledInSpreadAndHalvedInAlpha() {
+        assertEquals(12f, FLOATING_CARD_SHADOW_SPREAD.value, 0.001f)
+        assertEquals(0.15f, FLOATING_CARD_SHADOW_ALPHA_DARK, 0.001f)
+        assertEquals(0.08f, FLOATING_CARD_SHADOW_ALPHA_LIGHT, 0.001f)
+    }
+
+    @Test
+    fun resolveFloatingCornerRoundingMode_andRadius_respectFloatingUiAndMutuallyExclusiveModes() {
+        assertEquals(
+            FloatingCornerRoundingMode.NONE,
+            resolveFloatingCornerRoundingMode(
+                floatingUiEnabled = false,
+                overlayMaskEnabled = true,
+                glesShaderEnabled = false,
+            ),
+        )
+        assertEquals(
+            FloatingCornerRoundingMode.NONE,
+            resolveFloatingCornerRoundingMode(
+                floatingUiEnabled = false,
+                overlayMaskEnabled = false,
+                glesShaderEnabled = true,
+            ),
+        )
+        assertEquals(
+            FloatingCornerRoundingMode.NONE,
+            resolveFloatingCornerRoundingMode(
+                floatingUiEnabled = true,
+                overlayMaskEnabled = false,
+                glesShaderEnabled = false,
+            ),
+        )
+        assertEquals(
+            FloatingCornerRoundingMode.OVERLAY_MASK,
+            resolveFloatingCornerRoundingMode(
+                floatingUiEnabled = true,
+                overlayMaskEnabled = true,
+                glesShaderEnabled = false,
+            ),
+        )
+        assertEquals(
+            FloatingCornerRoundingMode.GLES_SHADER,
+            resolveFloatingCornerRoundingMode(
+                floatingUiEnabled = true,
+                overlayMaskEnabled = false,
+                glesShaderEnabled = true,
+            ),
+        )
+        assertEquals(0f, resolveFloatingCornerRadiusDp(FloatingCornerRoundingMode.NONE).value, 0.001f)
+        assertEquals(
+            FLOATING_CARD_CORNER_RADIUS.value,
+            resolveFloatingCornerRadiusDp(FloatingCornerRoundingMode.OVERLAY_MASK).value,
+            0.001f,
+        )
+        assertEquals(
+            FLOATING_CARD_CORNER_RADIUS.value,
+            resolveFloatingCornerRadiusDp(FloatingCornerRoundingMode.GLES_SHADER).value,
+            0.001f,
+        )
+    }
+
+    @Test
+    fun computeCornerMaskWallpaperTransform_alignsFullResFillCropAndPreCroppedBlur() {
+        // 1920x1080 wallpaper displayed on 1920x720 screen -> scale=1.0, cropOffsetY=-180
+        // Card window starts at (600, 50)
+        val fullRes = computeCornerMaskWallpaperTransform(
+            bitmapWidth = 1920,
+            bitmapHeight = 1080,
+            isPreCroppedToScreen = false,
+            screenLeftPx = 0f,
+            screenTopPx = 0f,
+            screenWidthPx = 1920f,
+            screenHeightPx = 720f,
+            windowLeftPx = 600f,
+            windowTopPx = 50f,
+        )
+        assertEquals(1f, fullRes.scaleX, 0.001f)
+        assertEquals(1f, fullRes.scaleY, 0.001f)
+        assertEquals(-600f, fullRes.translateX, 0.001f)
+        assertEquals(-230f, fullRes.translateY, 0.001f)
+
+        // 96x54 pre-cropped blur bitmap mapped onto 1920x720 screen -> scaleX=20, scaleY=13.333
+        val preCropped = computeCornerMaskWallpaperTransform(
+            bitmapWidth = 96,
+            bitmapHeight = 54,
+            isPreCroppedToScreen = true,
+            screenLeftPx = 0f,
+            screenTopPx = 0f,
+            screenWidthPx = 1920f,
+            screenHeightPx = 720f,
+            windowLeftPx = 600f,
+            windowTopPx = 50f,
+        )
+        assertEquals(20f, preCropped.scaleX, 0.001f)
+        assertEquals(720f / 54f, preCropped.scaleY, 0.001f)
+        assertEquals(-600f, preCropped.translateX, 0.001f)
+        assertEquals(-50f, preCropped.translateY, 0.001f)
+    }
+
+    @Test
+    fun resolveRightPanelTopWidgetBgColor_syncsWithFloatingTransparencyAndPreservesClassicFallback() {
+        // Classic mode keeps original fixed alpha regardless of slider surfaceAlpha
+        val classicDark = resolveRightPanelTopWidgetBgColor(
+            floatingUiEnabled = false,
+            isDarkTheme = true,
+            surfaceAlpha = 0.20f,
+        )
+        assertEquals(0.40f, classicDark.alpha, 0.005f)
+        val classicLight = resolveRightPanelTopWidgetBgColor(
+            floatingUiEnabled = false,
+            isDarkTheme = false,
+            surfaceAlpha = 0.20f,
+        )
+        assertEquals(0.75f, classicLight.alpha, 0.005f)
+
+        // Floating mode matches slider surfaceAlpha synchronously in both themes and clamps 0.10..0.90
+        val floatingDark = resolveRightPanelTopWidgetBgColor(
+            floatingUiEnabled = true,
+            isDarkTheme = true,
+            surfaceAlpha = 0.55f,
+        )
+        assertEquals(0.55f, floatingDark.alpha, 0.005f)
+        val floatingLightMin = resolveRightPanelTopWidgetBgColor(
+            floatingUiEnabled = true,
+            isDarkTheme = false,
+            surfaceAlpha = 0.01f,
+        )
+        assertEquals(0.10f, floatingLightMin.alpha, 0.005f)
+        val floatingDarkMax = resolveRightPanelTopWidgetBgColor(
+            floatingUiEnabled = true,
+            isDarkTheme = true,
+            surfaceAlpha = 1.0f,
+        )
+        assertEquals(0.90f, floatingDarkMax.alpha, 0.005f)
+
+        // Settings card circular buttons also scale synchronously in floating mode
+        val classicBtn = resolveRightPanelTopWidgetButtonBgColor(
+            floatingUiEnabled = false,
+            isDarkTheme = true,
+            surfaceAlpha = 0.20f,
+        )
+        assertEquals(0.70f, classicBtn.alpha, 0.005f)
+        val floatingBtnLow = resolveRightPanelTopWidgetButtonBgColor(
+            floatingUiEnabled = true,
+            isDarkTheme = false,
+            surfaceAlpha = 0.10f,
+        )
+        assertEquals(0.112f, floatingBtnLow.alpha, 0.005f)
+
+        assertTrue(resolveRightPanelTopWidgetBorderEnabled(floatingUiEnabled = false, cardBorderEnabled = false))
+        assertTrue(resolveRightPanelTopWidgetBorderEnabled(floatingUiEnabled = true, cardBorderEnabled = true))
+        assertFalse(resolveRightPanelTopWidgetBorderEnabled(floatingUiEnabled = true, cardBorderEnabled = false))
+    }
+
+    @Test
+    fun shouldBlurDesktopWallpaperOnAppOpen_tracksVdAndExternalAppsAcrossStates() {
+        // Desktop idle: no blur
+        assertFalse(
+            shouldBlurDesktopWallpaperOnAppOpen(
+                hasVisibleVirtualDisplays = false,
+                activeAppPackage = null,
+                isActiveAppFullscreen = false,
+                isWindowFocused = true,
+                hiddenForExternalApp = false,
+            ),
+        )
+        // Virtual display open: blur
+        assertTrue(
+            shouldBlurDesktopWallpaperOnAppOpen(
+                hasVisibleVirtualDisplays = true,
+                activeAppPackage = null,
+                isActiveAppFullscreen = false,
+                isWindowFocused = true,
+                hiddenForExternalApp = false,
+            ),
+        )
+        // Embedded/freeform app open: blur
+        assertTrue(
+            shouldBlurDesktopWallpaperOnAppOpen(
+                hasVisibleVirtualDisplays = false,
+                activeAppPackage = "ru.yandex.yandexnavi",
+                isActiveAppFullscreen = false,
+                isWindowFocused = false,
+                hiddenForExternalApp = false,
+            ),
+        )
+        // Fullscreen app open: blur; recovered to home focus: unblur
+        assertTrue(
+            shouldBlurDesktopWallpaperOnAppOpen(
+                hasVisibleVirtualDisplays = false,
+                activeAppPackage = "com.example.video",
+                isActiveAppFullscreen = true,
+                isWindowFocused = false,
+                hiddenForExternalApp = true,
+            ),
+        )
+        assertFalse(
+            shouldBlurDesktopWallpaperOnAppOpen(
+                hasVisibleVirtualDisplays = false,
+                activeAppPackage = "com.example.video",
+                isActiveAppFullscreen = true,
+                isWindowFocused = true,
+                hiddenForExternalApp = false,
+            ),
+        )
+    }
+
+    @Test
+    fun computeSubtleWallpaperBlurSize_andPixelBlur_preserveAspectAndSoftenEdges() {
+        assertEquals(480 to 180, computeSubtleWallpaperBlurSize(1920, 720))
+        assertEquals(480 to 270, computeSubtleWallpaperBlurSize(1920, 1080))
+        assertEquals(320 to 240, computeSubtleWallpaperBlurSize(320, 240))
+        assertEquals(0 to 0, computeSubtleWallpaperBlurSize(0, 720))
+
+        val w = 24
+        val h = 12
+        val pixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            if (x < w / 2) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        }
+        applySubtleWallpaperBlurArgbInPlace(pixels, w, h)
+        val seamPixel = pixels[6 * w + (w / 2)]
+        val seamRed = (seamPixel ushr 16) and 0xFF
+        assertTrue("Seam pixel should be blended gray, was red=$seamRed", seamRed in 40..215)
+    }
+
+    @Test
+    fun interfaceStyleMode_resolvesAndAppliesClassicAndModernPrefs() {
+        assertEquals(InterfaceStyleMode.CLASSIC, resolveInterfaceStyleMode(floatingUiEnabled = false))
+        assertEquals(InterfaceStyleMode.MODERN, resolveInterfaceStyleMode(floatingUiEnabled = true))
+
+        val prefs = mutableMapOf<String, Boolean>()
+        applyInterfaceStyleModePrefs(InterfaceStyleMode.CLASSIC) { key, value ->
+            prefs[key] = value
+        }
+        assertEquals(false, prefs["exp_floating_ui"])
+
+        applyInterfaceStyleModePrefs(InterfaceStyleMode.MODERN) { key, value ->
+            prefs[key] = value
+        }
+        assertEquals(true, prefs["exp_floating_ui"])
+        assertEquals(true, prefs["exp_floating_corners_gles"])
+        assertEquals(false, prefs["exp_floating_corners_overlay"])
+        assertEquals(false, prefs["floating_ui_card_border"])
+    }
 }

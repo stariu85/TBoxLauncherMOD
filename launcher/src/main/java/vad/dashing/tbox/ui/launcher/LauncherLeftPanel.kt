@@ -860,6 +860,24 @@ fun LauncherLeftPanel(
     val cardBorderEnabled = remember(context, cardBorderRevision) {
         LauncherAppConfigStore.floatingUiCardBorder(context)
     }
+    val cornersOverlayRevision by LauncherAppConfigStore.experimentalFloatingCornersOverlayRevisionFlow
+        .collectAsStateWithLifecycle()
+    val cornersGlesRevision by LauncherAppConfigStore.experimentalFloatingCornersGlesRevisionFlow
+        .collectAsStateWithLifecycle()
+    val cornerRadius = remember(
+        context,
+        floatingUiEnabled,
+        cornersOverlayRevision,
+        cornersGlesRevision,
+    ) {
+        resolveFloatingCornerRadiusDp(
+            resolveFloatingCornerRoundingMode(
+                floatingUiEnabled = floatingUiEnabled,
+                overlayMaskEnabled = LauncherAppConfigStore.experimentalFloatingCornersOverlay(context),
+                glesShaderEnabled = LauncherAppConfigStore.experimentalFloatingCornersGles(context),
+            ),
+        )
+    }
     Box(modifier = outerModifier) {
     val innerCardModifier = if (floatingUiEnabled) {
         Modifier
@@ -874,8 +892,15 @@ fun LauncherLeftPanel(
                 isDarkTheme = isDarkTheme,
                 cardBackgroundColor = Color.Transparent,
                 borderEnabled = cardBorderEnabled,
+                cornerRadius = cornerRadius,
             )
-            .clipToBounds()
+            .let {
+                if (cornerRadius > 0.dp) {
+                    it.clip(RoundedCornerShape(cornerRadius))
+                } else {
+                    it.clipToBounds()
+                }
+            }
             .launcherLeftPanelAmbilight(ambilightState, baseLeftPanelBg)
     } else {
         Modifier.fillMaxSize()
@@ -1788,7 +1813,7 @@ fun LauncherLeftPanel(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(start = 8.dp, top = 10.dp, end = 8.dp)
+                .padding(start = 8.dp, top = 8.dp, end = 8.dp)
                 .zIndex(200f),
         ) {
             if (racing) {

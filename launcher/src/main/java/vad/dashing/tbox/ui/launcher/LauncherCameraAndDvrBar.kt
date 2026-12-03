@@ -200,12 +200,12 @@ fun LauncherCamdDvrPage(
             modifier = Modifier
                 .weight(1f)
                 .height(AdasPanelButtonHeight)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(recBgColor)
                 .border(
                     width = if (isRecorderOn) 1.5.dp else 0.dp,
                     color = recBorderColor,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -255,12 +255,12 @@ fun LauncherCamdDvrPage(
             modifier = Modifier
                 .weight(1f)
                 .height(AdasPanelButtonHeight)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(sosBgColor)
                 .border(
                     width = if (showSosActive) 1.5.dp else 0.dp,
                     color = sosBorderColor,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -323,12 +323,12 @@ private fun CamdControlButton(
     Box(
         modifier = modifier
             .height(AdasPanelButtonHeight)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(bgColor)
             .border(
                 width = if (isActive) 1.5.dp else 0.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
             )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

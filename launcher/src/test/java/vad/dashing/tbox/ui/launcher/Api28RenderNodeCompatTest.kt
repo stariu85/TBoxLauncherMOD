@@ -195,4 +195,37 @@ class Api28RenderNodeCompatTest {
         assertFalse(secondRunChanged)
         assertFalse(prefs[LauncherFirstInstallDefaults.KEY_EXP_VIRTUAL_DISPLAY_MODE]!!)
     }
+
+    @Test
+    fun modernInterfaceStyleDefaultMigration_enablesOnceAndPreservesManualClassicSwitch() {
+        val prefs = mutableMapOf(
+            LauncherFirstInstallDefaults.KEY_EXP_FLOATING_UI to false,
+            LauncherFirstInstallDefaults.KEY_EXP_FLOATING_CORNERS_GLES to false,
+            LauncherFirstInstallDefaults.KEY_EXP_FLOATING_CORNERS_OVERLAY to true,
+            LauncherFirstInstallDefaults.KEY_FLOATING_UI_CARD_BORDER to true,
+        )
+
+        val firstRunChanged = LauncherFirstInstallDefaults.applyModernInterfaceStyleDefaultMigration(
+            getBoolean = { key, defaultValue -> prefs[key] ?: defaultValue },
+            putBoolean = { key, value -> prefs[key] = value },
+        )
+
+        assertTrue(firstRunChanged)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_EXP_FLOATING_UI]!!)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_EXP_FLOATING_CORNERS_GLES]!!)
+        assertFalse(prefs[LauncherFirstInstallDefaults.KEY_EXP_FLOATING_CORNERS_OVERLAY]!!)
+        assertFalse(prefs[LauncherFirstInstallDefaults.KEY_FLOATING_UI_CARD_BORDER]!!)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_MIGRATION_ENABLE_MODERN_INTERFACE_STYLE_DEFAULT]!!)
+
+        // User manually switches Interface Style back to Classic
+        prefs[LauncherFirstInstallDefaults.KEY_EXP_FLOATING_UI] = false
+
+        val secondRunChanged = LauncherFirstInstallDefaults.applyModernInterfaceStyleDefaultMigration(
+            getBoolean = { key, defaultValue -> prefs[key] ?: defaultValue },
+            putBoolean = { key, value -> prefs[key] = value },
+        )
+
+        assertFalse(secondRunChanged)
+        assertFalse(prefs[LauncherFirstInstallDefaults.KEY_EXP_FLOATING_UI]!!)
+    }
 }

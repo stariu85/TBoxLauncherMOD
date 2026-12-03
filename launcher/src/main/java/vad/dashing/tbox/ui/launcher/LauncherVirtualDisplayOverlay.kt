@@ -2,6 +2,7 @@ package vad.dashing.tbox.ui.launcher
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
@@ -30,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -40,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
@@ -54,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.LastAppTracker
 import vad.dashing.tbox.R
 import vad.dashing.tbox.ui.LaunchableAppEntry
@@ -74,6 +78,7 @@ internal fun LauncherVirtualDisplayOverlay(
     adasPanelVisible: Boolean,
     sidebarWidth: Dp,
     floatingUiEnabled: Boolean = false,
+    suppressCornerMask: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -84,6 +89,66 @@ internal fun LauncherVirtualDisplayOverlay(
     val cardBorderEnabled = remember(context, cardBorderRevision) {
         LauncherAppConfigStore.floatingUiCardBorder(context)
     }
+    val cornersOverlayRevision by LauncherAppConfigStore.experimentalFloatingCornersOverlayRevisionFlow
+        .collectAsStateWithLifecycle()
+    val cornersGlesRevision by LauncherAppConfigStore.experimentalFloatingCornersGlesRevisionFlow
+        .collectAsStateWithLifecycle()
+    val roundingMode = remember(
+        context,
+        floatingUiEnabled,
+        cornersOverlayRevision,
+        cornersGlesRevision,
+    ) {
+        resolveFloatingCornerRoundingMode(
+            floatingUiEnabled = floatingUiEnabled,
+            overlayMaskEnabled = LauncherAppConfigStore.experimentalFloatingCornersOverlay(context),
+            glesShaderEnabled = LauncherAppConfigStore.experimentalFloatingCornersGles(context),
+        )
+    }
+    val cornerRadius = remember(roundingMode) { resolveFloatingCornerRadiusDp(roundingMode) }
+    val ambilightState = LocalLauncherAmbilightState.current
+    val wallpaperDarkRevision by LauncherAppConfigStore.wallpaperDarkRevisionFlow
+        .collectAsStateWithLifecycle()
+    val wallpaperLightRevision by LauncherAppConfigStore.wallpaperLightRevisionFlow
+        .collectAsStateWithLifecycle()
+    val activeWallpaperRevision = if (isDarkTheme) wallpaperDarkRevision else wallpaperLightRevision
+    val activeWallpaperUri = remember(context, isDarkTheme, activeWallpaperRevision) {
+        if (isDarkTheme) {
+            LauncherAppConfigStore.wallpaperDarkUri(context)
+        } else {
+            LauncherAppConfigStore.wallpaperLightUri(context)
+        }
+    }
+    var crispWallpaperBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(
+        context,
+        roundingMode,
+        isDarkTheme,
+        activeWallpaperUri,
+        activeWallpaperRevision,
+    ) {
+        crispWallpaperBitmap = if (roundingMode == FloatingCornerRoundingMode.OVERLAY_MASK) {
+            loadCornerMaskWallpaperBitmap(
+                context = context,
+                activeWallpaperUri = activeWallpaperUri,
+                isDarkTheme = isDarkTheme,
+            )
+        } else {
+            null
+        }
+    }
+    val blurFallbackBitmap = ambilightState.fullScreenBlurBitmapState.value?.asAndroidBitmap()
+    val resolvedMaskBitmap = crispWallpaperBitmap ?: blurFallbackBitmap
+    val maskBitmapIsPreCropped = crispWallpaperBitmap == null && blurFallbackBitmap != null
+    val screenBoundsRect = ambilightState.screenBoundsState.value?.let { composeRect ->
+        Rect(
+            composeRect.left.roundToInt(),
+            composeRect.top.roundToInt(),
+            composeRect.right.roundToInt(),
+            composeRect.bottom.roundToInt(),
+        )
+    }
+
     val state by LauncherVirtualDisplayManager.uiState.collectAsStateWithLifecycle()
     var hostBounds by remember { mutableStateOf<Rect?>(null) }
     val startPadding = when {
@@ -121,9 +186,18 @@ internal fun LauncherVirtualDisplayOverlay(
             screenBounds = hostBounds,
             floatingHalfGapPx = floatingHalfGapPx,
         )
+        if (!state.hasAnyVisible ||
+            roundingMode != FloatingCornerRoundingMode.OVERLAY_MASK ||
+            suppressCornerMask
+        ) {
+            LauncherVirtualDisplayCornerMaskOverlay.hideAll()
+        }
     }
     DisposableEffect(Unit) {
-        onDispose { LauncherVirtualDisplaySplitHandleOverlay.hide() }
+        onDispose {
+            LauncherVirtualDisplaySplitHandleOverlay.hide()
+            LauncherVirtualDisplayCornerMaskOverlay.hideAll()
+        }
     }
     if (!state.hasAnyVisible) return
 
@@ -202,6 +276,7 @@ internal fun LauncherVirtualDisplayOverlay(
                     currentPackage = state.primaryPackage.orEmpty(),
                     floatingUiEnabled = floatingUiEnabled,
                     cardBorderEnabled = cardBorderEnabled,
+                    cornerRadius = cornerRadius,
                     isDarkTheme = isDarkTheme,
                     modifier = Modifier
                         .weight(otherWeight)
@@ -216,7 +291,13 @@ internal fun LauncherVirtualDisplayOverlay(
                     packageName = state.primaryPackage,
                     floatingUiEnabled = floatingUiEnabled,
                     cardBorderEnabled = cardBorderEnabled,
+                    cornerRadius = cornerRadius,
+                    roundingMode = roundingMode,
                     isDarkTheme = isDarkTheme,
+                    screenBounds = screenBoundsRect ?: hostBounds,
+                    maskBitmap = resolvedMaskBitmap,
+                    maskBitmapIsPreCropped = maskBitmapIsPreCropped,
+                    suppressCornerMask = suppressCornerMask,
                     modifier = Modifier
                         .weight(existingWeight)
                         .fillMaxHeight(),
@@ -229,6 +310,7 @@ internal fun LauncherVirtualDisplayOverlay(
                             currentPackage = state.primaryPackage.orEmpty(),
                             floatingUiEnabled = floatingUiEnabled,
                             cardBorderEnabled = cardBorderEnabled,
+                            cornerRadius = cornerRadius,
                             isDarkTheme = isDarkTheme,
                             modifier = Modifier
                                 .weight(otherWeight)
@@ -244,7 +326,13 @@ internal fun LauncherVirtualDisplayOverlay(
                             packageName = state.secondaryPackage,
                             floatingUiEnabled = floatingUiEnabled,
                             cardBorderEnabled = cardBorderEnabled,
+                            cornerRadius = cornerRadius,
+                            roundingMode = roundingMode,
                             isDarkTheme = isDarkTheme,
+                            screenBounds = screenBoundsRect ?: hostBounds,
+                            maskBitmap = resolvedMaskBitmap,
+                            maskBitmapIsPreCropped = maskBitmapIsPreCropped,
+                            suppressCornerMask = suppressCornerMask,
                             modifier = Modifier
                                 .weight(otherWeight)
                                 .fillMaxHeight(),
@@ -261,6 +349,7 @@ private fun VirtualDisplaySplitPicker(
     currentPackage: String,
     floatingUiEnabled: Boolean,
     cardBorderEnabled: Boolean,
+    cornerRadius: Dp,
     isDarkTheme: Boolean,
     onAppSelected: (LaunchableAppEntry) -> Unit,
     onCancel: () -> Unit,
@@ -292,7 +381,15 @@ private fun VirtualDisplaySplitPicker(
                             isDarkTheme = isDarkTheme,
                             cardBackgroundColor = LauncherColors.SurfaceDark,
                             borderEnabled = cardBorderEnabled,
+                            cornerRadius = cornerRadius,
                         )
+                        .let {
+                            if (cornerRadius > 0.dp) {
+                                it.clip(RoundedCornerShape(cornerRadius))
+                            } else {
+                                it
+                            }
+                        }
                         .padding(10.dp)
                 } else {
                     base
@@ -364,10 +461,17 @@ private fun VirtualDisplaySurfaceHost(
     packageName: String?,
     floatingUiEnabled: Boolean,
     cardBorderEnabled: Boolean,
+    cornerRadius: Dp,
+    roundingMode: FloatingCornerRoundingMode,
     isDarkTheme: Boolean,
+    screenBounds: Rect?,
+    maskBitmap: Bitmap?,
+    maskBitmapIsPreCropped: Boolean,
+    suppressCornerMask: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val dpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayDpiRevisionFlow
         .collectAsStateWithLifecycle()
     val appDpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayAppDpiRevisionFlow
@@ -394,21 +498,68 @@ private fun VirtualDisplaySurfaceHost(
     val useSurfaceView = remember(context, surfaceViewRevision) {
         LauncherAppConfigStore.experimentalVirtualDisplaySurfaceView(context)
     }
-    val cardModifier = if (floatingUiEnabled) {
-        modifier
-            .floatingCardDecoration(
-                isDarkTheme = isDarkTheme,
-                cardBackgroundColor = Color.Transparent,
-                borderEnabled = cardBorderEnabled,
-            )
-    } else {
-        modifier
+    val useOverlayMask = useSurfaceView &&
+        roundingMode == FloatingCornerRoundingMode.OVERLAY_MASK &&
+        !suppressCornerMask
+    val useGlesShader = useSurfaceView && roundingMode == FloatingCornerRoundingMode.GLES_SHADER
+    val cornerRadiusPx = with(density) { cornerRadius.toPx() }
+    var cardBounds by remember { mutableStateOf<Rect?>(null) }
+    val currentCardBounds = cardBounds
+
+    SideEffect {
+        LauncherVirtualDisplayCornerMaskOverlay.updateSlot(
+            context = context,
+            slot = slot,
+            cardBounds = currentCardBounds,
+            screenBounds = screenBounds,
+            cornerRadiusPx = cornerRadiusPx,
+            borderEnabled = cardBorderEnabled,
+            isDarkTheme = isDarkTheme,
+            wallpaperBitmap = maskBitmap,
+            isPreCroppedToScreen = maskBitmapIsPreCropped,
+            visible = useOverlayMask,
+        )
     }
+    DisposableEffect(slot) {
+        onDispose { LauncherVirtualDisplayCornerMaskOverlay.hideSlot(slot) }
+    }
+
+    val cardModifier = modifier
+        .onGloballyPositioned { coordinates ->
+            val bounds = coordinates.boundsInWindow()
+            val next = Rect(
+                bounds.left.roundToInt(),
+                bounds.top.roundToInt(),
+                bounds.right.roundToInt(),
+                bounds.bottom.roundToInt(),
+            )
+            if (cardBounds != next) cardBounds = next
+        }
+        .let { base ->
+            if (floatingUiEnabled) {
+                base.floatingCardDecoration(
+                    isDarkTheme = isDarkTheme,
+                    cardBackgroundColor = Color.Transparent,
+                    borderEnabled = cardBorderEnabled && !useOverlayMask,
+                    cornerRadius = cornerRadius,
+                )
+            } else {
+                base
+            }
+        }
     Box(modifier = cardModifier) {
-        key(useSurfaceView) {
+        key(useSurfaceView, useGlesShader) {
             if (useSurfaceView) {
                 AndroidView(
-                    factory = { ctx -> VirtualDisplaySurfaceView(ctx, slot, densityDpi) },
+                    factory = { ctx ->
+                        VirtualDisplaySurfaceView(
+                            context = ctx,
+                            slot = slot,
+                            densityDpi = densityDpi,
+                            useGlesShader = useGlesShader,
+                            cornerRadiusPx = cornerRadiusPx,
+                        )
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .let { base ->
@@ -417,12 +568,21 @@ private fun VirtualDisplaySurfaceHost(
                     update = { view ->
                         view.updateDensityDpi(densityDpi)
                         view.setResizeSuspended(splitResizeInProgress)
+                        view.updateCornerRadiusPx(cornerRadiusPx)
                     },
                 )
             } else {
                 AndroidView(
                     factory = { ctx -> VirtualDisplayTextureView(ctx, slot, densityDpi) },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .let { base ->
+                            if (cornerRadius > 0.dp) {
+                                base.clip(RoundedCornerShape(cornerRadius))
+                            } else {
+                                base
+                            }
+                        },
                     update = { view ->
                         view.updateDensityDpi(densityDpi)
                         view.setResizeSuspended(splitResizeInProgress)
@@ -532,15 +692,18 @@ private class VirtualDisplaySurfaceView(
     context: Context,
     private val slot: VirtualDisplaySlot,
     private var densityDpi: Int,
+    private val useGlesShader: Boolean = false,
+    private var cornerRadiusPx: Float = 0f,
 ) : SurfaceView(context), SurfaceHolder.Callback {
 
     private var boundSurface: Surface? = null
+    private var glRenderer: VdRoundedGlRenderer? = null
     private var bufferWidth = 0
     private var bufferHeight = 0
     private var resizeSuspended = false
 
     init {
-        holder.setFormat(PixelFormat.OPAQUE)
+        holder.setFormat(if (useGlesShader) PixelFormat.TRANSLUCENT else PixelFormat.OPAQUE)
         setZOrderOnTop(true)
         isFocusable = true
         isFocusableInTouchMode = true
@@ -563,6 +726,8 @@ private class VirtualDisplaySurfaceView(
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        val renderer = glRenderer
+        glRenderer = null
         val surface = boundSurface
         boundSurface = null
         bufferWidth = 0
@@ -570,6 +735,7 @@ private class VirtualDisplaySurfaceView(
         if (surface != null) {
             LauncherVirtualDisplayManager.detachSurfaceIfMatches(slot, surface)
         }
+        renderer?.releaseBlocking()
     }
 
     fun updateDensityDpi(dpi: Int) {
@@ -585,6 +751,14 @@ private class VirtualDisplaySurfaceView(
         if (!suspended) updateSurface(holder, width, height)
     }
 
+    fun updateCornerRadiusPx(radiusPx: Float) {
+        if (cornerRadiusPx == radiusPx) return
+        cornerRadiusPx = radiusPx
+        if (useGlesShader) {
+            glRenderer?.updateCornerRadius(radiusPx)
+        }
+    }
+
     private fun updateSurface(holder: SurfaceHolder, surfaceWidth: Int, surfaceHeight: Int) {
         if (surfaceWidth <= 0 || surfaceHeight <= 0) return
         val surface = holder.surface
@@ -593,16 +767,51 @@ private class VirtualDisplaySurfaceView(
         val w = normalizeVirtualDisplayDimension(surfaceWidth)
         val h = normalizeVirtualDisplayDimension(surfaceHeight)
         val sizeChanged = bufferWidth != w || bufferHeight != h
-        val surfaceChanged = boundSurface !== surface
         bufferWidth = w
         bufferHeight = h
-        boundSurface = surface
         if (sizeChanged) {
             holder.setFixedSize(w, h)
         }
-        when {
-            surfaceChanged -> LauncherVirtualDisplayManager.attachSurface(context, slot, surface, w, h)
-            sizeChanged -> LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)
+
+        if (!useGlesShader) {
+            val surfaceChanged = boundSurface !== surface
+            boundSurface = surface
+            when {
+                surfaceChanged -> LauncherVirtualDisplayManager.attachSurface(context, slot, surface, w, h)
+                sizeChanged -> LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)
+            }
+            return
+        }
+
+        var createdNewRenderer = false
+        val renderer = glRenderer ?: VdRoundedGlRenderer(
+            slot = slot,
+            onInputSurfaceReady = { inputSurface, readyW, readyH ->
+                if (glRenderer == null) {
+                    runCatching { inputSurface.release() }
+                    return@VdRoundedGlRenderer
+                }
+                if (boundSurface === inputSurface) return@VdRoundedGlRenderer
+                boundSurface = inputSurface
+                val targetW = bufferWidth.takeIf { it > 0 } ?: readyW
+                val targetH = bufferHeight.takeIf { it > 0 } ?: readyH
+                LauncherVirtualDisplayManager.attachSurface(context, slot, inputSurface, targetW, targetH)
+            },
+            onError = { err ->
+                DclLogRecorder.log("VD_GL", "GLES rounded surface error slot=$slot: ${err.message}")
+            },
+        ).also {
+            glRenderer = it
+            createdNewRenderer = true
+        }
+        renderer.attachOrResize(
+            outputSurface = surface,
+            width = w,
+            height = h,
+            radiusPx = cornerRadiusPx,
+        )
+        if (!createdNewRenderer && sizeChanged && boundSurface != null) {
+            LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)
         }
     }
 

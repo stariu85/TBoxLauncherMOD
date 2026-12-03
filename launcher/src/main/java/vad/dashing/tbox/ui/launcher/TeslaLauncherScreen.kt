@@ -140,6 +140,10 @@ fun TeslaLauncherScreen(
     val floatingUiEnabled = remember(context, floatingUiRevision) {
         LauncherAppConfigStore.experimentalFloatingUi(context)
     }
+    val cardBorderRevision by LauncherAppConfigStore.floatingUiCardBorderRevisionFlow.collectAsStateWithLifecycle()
+    val cardBorderEnabled = remember(context, cardBorderRevision) {
+        LauncherAppConfigStore.floatingUiCardBorder(context)
+    }
     val isDraggingApp = LauncherDropTargetState.draggingPackage != null
 
     val onConfigChanged: () -> Unit = { configRevision++ }
@@ -296,9 +300,15 @@ fun TeslaLauncherScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(topBarHeightDp.dp)
+                                    .zIndex(if (floatingUiEnabled) 2f else 0f)
                                     .onGloballyPositioned { coordinates ->
                                         ambilightUiState.topBarBoundsState.value = coordinates.boundsInWindow()
                                     }
+                                    .floatingStatusBarBottomShadow(
+                                        enabled = floatingUiEnabled,
+                                        isDarkTheme = LauncherThemeState.darkTheme,
+                                        borderEnabled = cardBorderEnabled,
+                                    )
                                     .launcherTopBarAmbilight(ambilightUiState),
                             )
                             Box(
@@ -377,6 +387,7 @@ fun TeslaLauncherScreen(
                                     adasPanelVisible = adasPanelVisible,
                                     sidebarWidth = sidebarWidth,
                                     floatingUiEnabled = floatingUiEnabled,
+                                    suppressCornerMask = settingsOpen || appDrawerVisible,
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .zIndex(5f),

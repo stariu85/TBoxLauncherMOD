@@ -72,6 +72,7 @@ fun ThemeSettingsContent() {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        InterfaceStyleSettings()
         LauncherSettingsToggleRow(
             label = stringResource(R.string.launcher_vs_dark_theme),
             active = LauncherThemeState.darkTheme,
@@ -131,19 +132,18 @@ fun ThemeSettingsContent() {
             fontSize = 12.sp,
         )
         WallpaperAmbilightSettings()
-        LauncherFloatingUiSettings()
         AdasWeatherSettings()
         UiClickSoundsSettingToggle()
     }
 }
 
 @Composable
-private fun LauncherFloatingUiSettings() {
+private fun InterfaceStyleSettings() {
     val context = LocalContext.current
     val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
         .collectAsStateWithLifecycle()
-    val floatingUiEnabled = remember(context, floatingUiRevision) {
-        LauncherAppConfigStore.experimentalFloatingUi(context)
+    val mode = remember(context, floatingUiRevision) {
+        LauncherAppConfigStore.interfaceStyleMode(context)
     }
     val transparencyRevision by LauncherAppConfigStore.floatingUiPanelTransparencyRevisionFlow
         .collectAsStateWithLifecycle()
@@ -157,78 +157,103 @@ private fun LauncherFloatingUiSettings() {
             LauncherAppConfigStore.floatingUiPanelTransparencyDark(context).toFloat(),
         )
     }
-    val cardBorderRevision by LauncherAppConfigStore.floatingUiCardBorderRevisionFlow
+    val glesCornersRevision by LauncherAppConfigStore.experimentalFloatingCornersGlesRevisionFlow
         .collectAsStateWithLifecycle()
-    val cardBorderEnabled = remember(context, cardBorderRevision) {
-        LauncherAppConfigStore.floatingUiCardBorder(context)
+    val glesCornersEnabled = remember(context, glesCornersRevision) {
+        LauncherAppConfigStore.experimentalFloatingCornersGles(context)
     }
 
-    LauncherSettingsToggleRow(
-        label = stringResource(R.string.launcher_vs_exp_floating_ui_title),
-        active = floatingUiEnabled,
-        onClick = {
-            LauncherAppConfigStore.setExperimentalFloatingUi(
-                context,
-                !floatingUiEnabled,
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = stringResource(R.string.launcher_interface_style_title),
+            color = LauncherColors.TextPrimary,
+            fontSize = 16.sp,
+        )
+        Text(
+            text = stringResource(R.string.launcher_interface_style_desc),
+            color = LauncherColors.TextMuted,
+            fontSize = 12.sp,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LauncherSettingsOptionButton(
+                text = stringResource(R.string.launcher_interface_style_classic),
+                selected = mode == InterfaceStyleMode.CLASSIC,
+                onClick = {
+                    LauncherAppConfigStore.setInterfaceStyleMode(
+                        context,
+                        InterfaceStyleMode.CLASSIC,
+                    )
+                },
+                modifier = Modifier.weight(1f),
             )
-        },
-    )
-    Text(
-        text = stringResource(R.string.launcher_vs_exp_floating_ui_desc),
-        color = LauncherColors.TextMuted,
-        fontSize = 12.sp,
-    )
-    FloatingPanelTransparencySlider(
-        title = stringResource(R.string.launcher_floating_ui_panel_transparency_light_title),
-        value = lightTransparency,
-        enabled = floatingUiEnabled,
-        onValueChange = { snapped ->
-            lightTransparency = snapped.toFloat()
-            LauncherAppConfigStore.setFloatingUiPanelTransparencyLight(context, snapped)
-        },
-        onValueChangeFinished = {
-            LauncherAppConfigStore.setFloatingUiPanelTransparencyLight(
-                context,
-                normalizeFloatingPanelTransparency(lightTransparency.roundToInt()),
+            LauncherSettingsOptionButton(
+                text = stringResource(R.string.launcher_interface_style_modern),
+                selected = mode == InterfaceStyleMode.MODERN,
+                onClick = {
+                    LauncherAppConfigStore.setInterfaceStyleMode(
+                        context,
+                        InterfaceStyleMode.MODERN,
+                    )
+                },
+                modifier = Modifier.weight(1f),
             )
-        },
-    )
-    FloatingPanelTransparencySlider(
-        title = stringResource(R.string.launcher_floating_ui_panel_transparency_dark_title),
-        value = darkTransparency,
-        enabled = floatingUiEnabled,
-        onValueChange = { snapped ->
-            darkTransparency = snapped.toFloat()
-            LauncherAppConfigStore.setFloatingUiPanelTransparencyDark(context, snapped)
-        },
-        onValueChangeFinished = {
-            LauncherAppConfigStore.setFloatingUiPanelTransparencyDark(
-                context,
-                normalizeFloatingPanelTransparency(darkTransparency.roundToInt()),
+        }
+        if (mode == InterfaceStyleMode.MODERN) {
+            FloatingPanelTransparencySlider(
+                title = stringResource(R.string.launcher_floating_ui_panel_transparency_light_title),
+                value = lightTransparency,
+                enabled = true,
+                onValueChange = { snapped ->
+                    lightTransparency = snapped.toFloat()
+                    LauncherAppConfigStore.setFloatingUiPanelTransparencyLight(context, snapped)
+                },
+                onValueChangeFinished = {
+                    LauncherAppConfigStore.setFloatingUiPanelTransparencyLight(
+                        context,
+                        normalizeFloatingPanelTransparency(lightTransparency.roundToInt()),
+                    )
+                },
             )
-        },
-    )
-    Text(
-        text = stringResource(R.string.launcher_floating_ui_panel_transparency_desc),
-        color = LauncherColors.TextMuted,
-        fontSize = 12.sp,
-    )
-    LauncherSettingsToggleRow(
-        label = stringResource(R.string.launcher_floating_ui_card_border_title),
-        active = cardBorderEnabled,
-        enabled = floatingUiEnabled,
-        onClick = {
-            LauncherAppConfigStore.setFloatingUiCardBorder(
-                context,
-                !cardBorderEnabled,
+            FloatingPanelTransparencySlider(
+                title = stringResource(R.string.launcher_floating_ui_panel_transparency_dark_title),
+                value = darkTransparency,
+                enabled = true,
+                onValueChange = { snapped ->
+                    darkTransparency = snapped.toFloat()
+                    LauncherAppConfigStore.setFloatingUiPanelTransparencyDark(context, snapped)
+                },
+                onValueChangeFinished = {
+                    LauncherAppConfigStore.setFloatingUiPanelTransparencyDark(
+                        context,
+                        normalizeFloatingPanelTransparency(darkTransparency.roundToInt()),
+                    )
+                },
             )
-        },
-    )
-    Text(
-        text = stringResource(R.string.launcher_floating_ui_card_border_desc),
-        color = LauncherColors.TextMuted,
-        fontSize = 12.sp,
-    )
+            Text(
+                text = stringResource(R.string.launcher_floating_ui_panel_transparency_desc),
+                color = LauncherColors.TextMuted,
+                fontSize = 12.sp,
+            )
+            LauncherSettingsToggleRow(
+                label = stringResource(R.string.launcher_floating_ui_corners_title),
+                active = glesCornersEnabled,
+                onClick = {
+                    LauncherAppConfigStore.setExperimentalFloatingCornersGles(
+                        context,
+                        !glesCornersEnabled,
+                    )
+                },
+            )
+            Text(
+                text = stringResource(R.string.launcher_floating_ui_corners_desc),
+                color = LauncherColors.TextMuted,
+                fontSize = 12.sp,
+            )
+        }
+    }
 }
 
 @Composable
@@ -279,6 +304,11 @@ private fun FloatingPanelTransparencySlider(
 @Composable
 private fun WallpaperAmbilightSettings() {
     val context = LocalContext.current
+    val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val isModernInterfaceStyle = remember(context, floatingUiRevision) {
+        LauncherAppConfigStore.interfaceStyleMode(context) == InterfaceStyleMode.MODERN
+    }
     val ambilightRevision by LauncherAppConfigStore.wallpaperAmbilightRevisionFlow
         .collectAsStateWithLifecycle()
     val ambilightMode = remember(context, ambilightRevision) {
@@ -289,33 +319,47 @@ private fun WallpaperAmbilightSettings() {
     }
     val ambilightEnabled = ambilightMode != WallpaperAmbilightMode.OFF
 
-    LauncherSettingsToggleRow(
-        label = stringResource(R.string.launcher_vs_ambilight_title),
-        active = ambilightEnabled,
-        onClick = {
-            val next = if (ambilightEnabled) {
-                WallpaperAmbilightMode.OFF
-            } else {
-                WallpaperAmbilightMode.EDGE_GRADIENT
-            }
-            LauncherAppConfigStore.setWallpaperAmbilightMode(context, next)
-        },
-    )
-    Text(
-        text = stringResource(R.string.launcher_vs_ambilight_desc),
-        color = LauncherColors.TextMuted,
-        fontSize = 12.sp,
-    )
+    if (!isModernInterfaceStyle) {
+        LauncherSettingsToggleRow(
+            label = stringResource(R.string.launcher_vs_ambilight_title),
+            active = ambilightEnabled,
+            onClick = {
+                val next = if (ambilightEnabled) {
+                    WallpaperAmbilightMode.OFF
+                } else {
+                    WallpaperAmbilightMode.EDGE_GRADIENT
+                }
+                LauncherAppConfigStore.setWallpaperAmbilightMode(context, next)
+            },
+        )
+        Text(
+            text = stringResource(R.string.launcher_vs_ambilight_desc),
+            color = LauncherColors.TextMuted,
+            fontSize = 12.sp,
+        )
+    }
 
     LauncherSettingsToggleRow(
-        label = stringResource(R.string.launcher_vs_ambilight_animate_live_title),
+        label = stringResource(
+            if (isModernInterfaceStyle) {
+                R.string.launcher_vs_panel_transparency_animate_live_title
+            } else {
+                R.string.launcher_vs_ambilight_animate_live_title
+            },
+        ),
         active = animateLive,
         onClick = {
             LauncherAppConfigStore.setWallpaperAmbilightAnimateLive(context, !animateLive)
         },
     )
     Text(
-        text = stringResource(R.string.launcher_vs_ambilight_animate_live_desc),
+        text = stringResource(
+            if (isModernInterfaceStyle) {
+                R.string.launcher_vs_panel_transparency_animate_live_desc
+            } else {
+                R.string.launcher_vs_ambilight_animate_live_desc
+            },
+        ),
         color = LauncherColors.TextMuted,
         fontSize = 12.sp,
     )
@@ -757,6 +801,52 @@ internal fun LauncherExpVirtualDisplaySettings() {
     )
     Text(
         text = stringResource(R.string.launcher_vs_exp_virtual_display_dpi_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+}
+
+@Composable
+internal fun LauncherExpFloatingCornersSettings() {
+    val context = LocalContext.current
+    val overlayRevision by LauncherAppConfigStore.experimentalFloatingCornersOverlayRevisionFlow
+        .collectAsStateWithLifecycle()
+    val glesRevision by LauncherAppConfigStore.experimentalFloatingCornersGlesRevisionFlow
+        .collectAsStateWithLifecycle()
+    val overlayEnabled = remember(context, overlayRevision) {
+        LauncherAppConfigStore.experimentalFloatingCornersOverlay(context)
+    }
+    val glesEnabled = remember(context, glesRevision) {
+        LauncherAppConfigStore.experimentalFloatingCornersGles(context)
+    }
+
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_vs_exp_floating_corners_overlay_title),
+        active = overlayEnabled,
+        onClick = {
+            LauncherAppConfigStore.setExperimentalFloatingCornersOverlay(
+                context,
+                !overlayEnabled,
+            )
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_floating_corners_overlay_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_vs_exp_floating_corners_gles_title),
+        active = glesEnabled,
+        onClick = {
+            LauncherAppConfigStore.setExperimentalFloatingCornersGles(
+                context,
+                !glesEnabled,
+            )
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_floating_corners_gles_desc),
         color = LauncherColors.TextMuted,
         fontSize = 12.sp,
     )

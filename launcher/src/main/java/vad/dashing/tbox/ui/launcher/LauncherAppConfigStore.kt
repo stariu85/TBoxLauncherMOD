@@ -49,6 +49,8 @@ private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY = "floating_ui_panel_transp
 private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY_LIGHT = "floating_ui_panel_transparency_light"
 private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY_DARK = "floating_ui_panel_transparency_dark"
 private const val KEY_FLOATING_UI_CARD_BORDER = "floating_ui_card_border"
+private const val KEY_EXPERIMENTAL_FLOATING_CORNERS_OVERLAY = "exp_floating_corners_overlay"
+private const val KEY_EXPERIMENTAL_FLOATING_CORNERS_GLES = "exp_floating_corners_gles"
 internal const val DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = 160
 internal val EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS = listOf(120, 160, 200, 240)
 
@@ -58,6 +60,35 @@ internal fun normalizeExperimentalVirtualDisplayDpi(dpi: Int): Int =
 internal enum class WindowManagerMode {
     OVERLAY_LAYERS,
     VIRTUAL_DISPLAYS,
+}
+
+internal enum class InterfaceStyleMode {
+    CLASSIC,
+    MODERN,
+}
+
+internal fun resolveInterfaceStyleMode(floatingUiEnabled: Boolean): InterfaceStyleMode =
+    if (floatingUiEnabled) {
+        InterfaceStyleMode.MODERN
+    } else {
+        InterfaceStyleMode.CLASSIC
+    }
+
+internal fun applyInterfaceStyleModePrefs(
+    mode: InterfaceStyleMode,
+    putBoolean: (key: String, value: Boolean) -> Unit,
+) {
+    when (mode) {
+        InterfaceStyleMode.CLASSIC -> {
+            putBoolean(KEY_EXPERIMENTAL_FLOATING_UI, false)
+        }
+        InterfaceStyleMode.MODERN -> {
+            putBoolean(KEY_EXPERIMENTAL_FLOATING_UI, true)
+            putBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_GLES, true)
+            putBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_OVERLAY, false)
+            putBoolean(KEY_FLOATING_UI_CARD_BORDER, false)
+        }
+    }
 }
 
 internal enum class VirtualDisplayDpiScaleLabel {
@@ -730,6 +761,12 @@ internal object LauncherAppConfigStore {
     private val floatingUiCardBorderRevision = registeredRevisionFlow()
     internal val floatingUiCardBorderRevisionFlow: StateFlow<Int> =
         floatingUiCardBorderRevision
+    private val experimentalFloatingCornersOverlayRevision = registeredRevisionFlow()
+    internal val experimentalFloatingCornersOverlayRevisionFlow: StateFlow<Int> =
+        experimentalFloatingCornersOverlayRevision
+    private val experimentalFloatingCornersGlesRevision = registeredRevisionFlow()
+    internal val experimentalFloatingCornersGlesRevisionFlow: StateFlow<Int> =
+        experimentalFloatingCornersGlesRevision
     private val useNewSettingsViewRevision = registeredRevisionFlow()
     internal val useNewSettingsViewRevisionFlow: StateFlow<Int> = useNewSettingsViewRevision
     private val bootLogRevision = registeredRevisionFlow()
@@ -1517,8 +1554,25 @@ internal object LauncherAppConfigStore {
         experimentalVirtualDisplayAppDpiRevision.update { it + 1 }
     }
 
+    fun interfaceStyleMode(context: Context): InterfaceStyleMode =
+        resolveInterfaceStyleMode(experimentalFloatingUi(context))
+
+    fun setInterfaceStyleMode(context: Context, mode: InterfaceStyleMode) {
+        val editor = prefs(context).edit()
+        applyInterfaceStyleModePrefs(mode) { key, value ->
+            editor.putBoolean(key, value)
+        }
+        editor.apply()
+        experimentalFloatingUiRevision.update { it + 1 }
+        if (mode == InterfaceStyleMode.MODERN) {
+            experimentalFloatingCornersGlesRevision.update { it + 1 }
+            experimentalFloatingCornersOverlayRevision.update { it + 1 }
+            floatingUiCardBorderRevision.update { it + 1 }
+        }
+    }
+
     fun experimentalFloatingUi(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_EXPERIMENTAL_FLOATING_UI, false)
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_FLOATING_UI, true)
 
     fun setExperimentalFloatingUi(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_FLOATING_UI, enabled).apply()
@@ -1572,11 +1626,43 @@ internal object LauncherAppConfigStore {
         }
 
     fun floatingUiCardBorder(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_FLOATING_UI_CARD_BORDER, true)
+        prefs(context).getBoolean(KEY_FLOATING_UI_CARD_BORDER, false)
 
     fun setFloatingUiCardBorder(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_FLOATING_UI_CARD_BORDER, enabled).apply()
         floatingUiCardBorderRevision.update { it + 1 }
+    }
+
+    fun experimentalFloatingCornersOverlay(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_OVERLAY, false)
+
+    fun setExperimentalFloatingCornersOverlay(context: Context, enabled: Boolean) {
+        val editor = prefs(context).edit()
+            .putBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_OVERLAY, enabled)
+        if (enabled) {
+            editor.putBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_GLES, false)
+        }
+        editor.apply()
+        experimentalFloatingCornersOverlayRevision.update { it + 1 }
+        if (enabled) {
+            experimentalFloatingCornersGlesRevision.update { it + 1 }
+        }
+    }
+
+    fun experimentalFloatingCornersGles(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_GLES, true)
+
+    fun setExperimentalFloatingCornersGles(context: Context, enabled: Boolean) {
+        val editor = prefs(context).edit()
+            .putBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_GLES, enabled)
+        if (enabled) {
+            editor.putBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_OVERLAY, false)
+        }
+        editor.apply()
+        experimentalFloatingCornersGlesRevision.update { it + 1 }
+        if (enabled) {
+            experimentalFloatingCornersOverlayRevision.update { it + 1 }
+        }
     }
 
     fun isAnyDclwmRequired(context: Context): Boolean =

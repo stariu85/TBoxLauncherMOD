@@ -270,7 +270,7 @@ private fun GearIndicatorChip(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(LauncherColors.LeftPanelCard),
         contentAlignment = Alignment.Center,
     ) {
@@ -312,11 +312,11 @@ private fun DriveModeChip(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .then(backgroundModifier)
             .then(
                 if (selected) {
-                    Modifier.border(1.5.dp, effectiveBorderColor, RoundedCornerShape(12.dp))
+                    Modifier.border(1.5.dp, effectiveBorderColor, RoundedCornerShape(16.dp))
                 } else {
                     Modifier
                 }

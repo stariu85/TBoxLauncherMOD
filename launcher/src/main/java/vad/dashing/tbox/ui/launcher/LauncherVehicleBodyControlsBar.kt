@@ -131,7 +131,7 @@ fun LauncherVehicleBodyControlsBar(
                         modifier = Modifier
                             .weight(2f)
                             .height(ButtonHeight)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(LauncherColors.LeftPanelCard)
                             .clickable { launchMirrorAdjustSettingsEmbedded(context) },
                         contentAlignment = Alignment.Center,
@@ -169,7 +169,7 @@ fun LauncherVehicleBodyControlsBar(
                         modifier = Modifier
                             .weight(1f)
                             .height(ButtonHeight)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(LauncherColors.LeftPanelCard)
                             .clickable { PassengerSeatOverlayWindow.show(context) },
                         contentAlignment = Alignment.Center,
@@ -238,11 +238,11 @@ fun LauncherSeatMemoryPresetsBar(
                 modifier = Modifier
                     .weight(1f)
                     .height(ButtonHeight)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(bg)
                     .then(
                         if (isActive) {
-                            Modifier.border(1.5.dp, border, RoundedCornerShape(12.dp))
+                            Modifier.border(1.5.dp, border, RoundedCornerShape(16.dp))
                         } else {
                             Modifier
                         }
@@ -317,7 +317,7 @@ fun LauncherTrunkWindowsMirrorFoldBar(
             modifier = Modifier
                 .weight(1f)
                 .height(ButtonHeight)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(LauncherColors.LeftPanelCard)
                 .combinedClickable(
                     onClick = {
@@ -352,11 +352,11 @@ fun LauncherTrunkWindowsMirrorFoldBar(
             modifier = Modifier
                 .weight(1f)
                 .height(ButtonHeight)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(windowsBg)
                 .then(
                     if (isOperatingWindows) {
-                        Modifier.border(1.5.dp, windowsBorder, RoundedCornerShape(12.dp))
+                        Modifier.border(1.5.dp, windowsBorder, RoundedCornerShape(16.dp))
                     } else {
                         Modifier
                     }
@@ -393,11 +393,11 @@ fun LauncherTrunkWindowsMirrorFoldBar(
             modifier = Modifier
                 .weight(1f)
                 .height(ButtonHeight)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(mirrorBg)
                 .then(
                     if (isMirrorFolded) {
-                        Modifier.border(1.5.dp, mirrorBorder, RoundedCornerShape(12.dp))
+                        Modifier.border(1.5.dp, mirrorBorder, RoundedCornerShape(16.dp))
                     } else {
                         Modifier
                     }

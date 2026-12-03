@@ -35,6 +35,12 @@ object LauncherFirstInstallDefaults {
         "exp_virtual_display_one_app_per_display"
     internal const val KEY_EXP_VIRTUAL_DISPLAY_SURFACE_VIEW = "exp_virtual_display_surface_view"
     internal const val KEY_EXP_VIRTUAL_DISPLAY_UNFOCUS_IME = "exp_virtual_display_unfocus_ime"
+    internal const val KEY_MIGRATION_ENABLE_MODERN_INTERFACE_STYLE_DEFAULT =
+        "exp_modern_interface_style_default_v1"
+    internal const val KEY_EXP_FLOATING_UI = "exp_floating_ui"
+    internal const val KEY_FLOATING_UI_CARD_BORDER = "floating_ui_card_border"
+    internal const val KEY_EXP_FLOATING_CORNERS_OVERLAY = "exp_floating_corners_overlay"
+    internal const val KEY_EXP_FLOATING_CORNERS_GLES = "exp_floating_corners_gles"
 
     internal fun applyExpCpuAffinityReset084Migration(
         getBoolean: (key: String, defaultValue: Boolean) -> Boolean,
@@ -90,6 +96,21 @@ object LauncherFirstInstallDefaults {
         putBoolean(KEY_EXP_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY, true)
         putBoolean(KEY_EXP_VIRTUAL_DISPLAY_UNFOCUS_IME, true)
         putBoolean(KEY_MIGRATION_ENABLE_VIRTUAL_DISPLAY_DEFAULT, true)
+        return true
+    }
+
+    internal fun applyModernInterfaceStyleDefaultMigration(
+        getBoolean: (key: String, defaultValue: Boolean) -> Boolean,
+        putBoolean: (key: String, value: Boolean) -> Unit,
+    ): Boolean {
+        if (getBoolean(KEY_MIGRATION_ENABLE_MODERN_INTERFACE_STYLE_DEFAULT, false)) {
+            return false
+        }
+        putBoolean(KEY_EXP_FLOATING_UI, true)
+        putBoolean(KEY_EXP_FLOATING_CORNERS_GLES, true)
+        putBoolean(KEY_EXP_FLOATING_CORNERS_OVERLAY, false)
+        putBoolean(KEY_FLOATING_UI_CARD_BORDER, false)
+        putBoolean(KEY_MIGRATION_ENABLE_MODERN_INTERFACE_STYLE_DEFAULT, true)
         return true
     }
 
@@ -290,10 +311,13 @@ object LauncherFirstInstallDefaults {
         putIfMissing("exp_virtual_display_surface_view", true)
         putIfMissing("exp_virtual_display_unfocus_ime", true)
         putIfMissing("exp_virtual_display_dpi", 160)
-        putIfMissing("exp_floating_ui", false)
+        putIfMissing("exp_floating_ui", true)
         putIfMissing("floating_ui_panel_transparency_light", FLOATING_PANEL_TRANSPARENCY_DEFAULT)
         putIfMissing("floating_ui_panel_transparency_dark", FLOATING_PANEL_TRANSPARENCY_DEFAULT)
-        putIfMissing("floating_ui_card_border", true)
+        putIfMissing("floating_ui_card_border", false)
+        putIfMissing("exp_floating_corners_overlay", false)
+        putIfMissing("exp_floating_corners_gles", true)
+        putIfMissing("wallpaper_ambilight_animate_live", false)
         putIfMissing("dock_icon_scale", 1.0f)
         putIfMissing("top_bar_cellular_network_type_visible", true)
         putIfMissing("top_bar_time_signal_border_enabled", true)
@@ -396,6 +420,16 @@ object LauncherFirstInstallDefaults {
         // One-time migration to enable Virtual Display mode (SurfaceView, 2+4 layout, IME focus tracking)
         // by default while preserving any subsequent user choice (e.g., switching to Overlay layers).
         if (applyVirtualDisplayDefaultEnableMigration(
+                getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },
+                putBoolean = { key, value -> appEditor.putBoolean(key, value) },
+            )
+        ) {
+            appChanged = true
+        }
+
+        // One-time migration to enable Modern interface style (floating cards, GLES2 corner rounding,
+        // borders off) by default while preserving any subsequent user choice (e.g., Classic style).
+        if (applyModernInterfaceStyleDefaultMigration(
                 getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },
                 putBoolean = { key, value -> appEditor.putBoolean(key, value) },
             )

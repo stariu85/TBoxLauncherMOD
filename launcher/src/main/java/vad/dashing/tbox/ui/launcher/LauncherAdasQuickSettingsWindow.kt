@@ -177,7 +177,7 @@ internal object LauncherAdasQuickSettingsWindow {
                             width = with(density) { bounds.width().toDp() },
                             height = with(density) { bounds.height().toDp() },
                         )
-                        .background(LauncherColors.LeftPanelBg, RoundedCornerShape(12.dp))
+                        .background(LauncherColors.LeftPanelBg, RoundedCornerShape(16.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,

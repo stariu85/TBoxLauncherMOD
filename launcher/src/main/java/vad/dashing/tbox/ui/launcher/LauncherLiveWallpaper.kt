@@ -14,12 +14,17 @@ import android.view.Surface
 import android.view.TextureView
 import android.widget.ImageView
 import androidx.core.graphics.scale
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -29,18 +34,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import vad.dashing.tbox.LauncherHomeActivityHolder
+import vad.dashing.tbox.LauncherWindowState
 import vad.dashing.tbox.toOwnedImageBitmap
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 private const val TAG = "LauncherLiveWallpaper"
 private const val WALLPAPER_MAX_DIM_PX = 1920
@@ -755,6 +766,187 @@ private fun WallpaperScaleMode.toComposeContentScale(): ContentScale = when (thi
     WallpaperScaleMode.FILL_CROP -> ContentScale.Crop
 }
 
+internal const val WALLPAPER_APP_OPEN_BLUR_MAX_DIM_PX = 480
+internal const val WALLPAPER_APP_OPEN_BLUR_RADIUS = 3
+internal const val WALLPAPER_APP_OPEN_BLUR_PASSES = 2
+internal const val WALLPAPER_APP_OPEN_BLUR_DURATION_MS = 320
+
+internal fun shouldBlurDesktopWallpaperOnAppOpen(
+    hasVisibleVirtualDisplays: Boolean,
+    activeAppPackage: String?,
+    isActiveAppFullscreen: Boolean,
+    isWindowFocused: Boolean,
+    hiddenForExternalApp: Boolean = false,
+): Boolean {
+    if (hasVisibleVirtualDisplays) return true
+    if (hiddenForExternalApp) return true
+    if (!activeAppPackage.isNullOrBlank()) {
+        val recoveredFromFullscreen = isActiveAppFullscreen && isWindowFocused
+        if (!recoveredFromFullscreen) return true
+    }
+    return false
+}
+
+internal fun computeSubtleWallpaperBlurSize(
+    width: Int,
+    height: Int,
+    maxDimPx: Int = WALLPAPER_APP_OPEN_BLUR_MAX_DIM_PX,
+): Pair<Int, Int> {
+    if (width <= 0 || height <= 0 || maxDimPx <= 0) return 0 to 0
+    val maxSide = maxOf(width, height)
+    val scale = if (maxSide > maxDimPx) maxDimPx.toFloat() / maxSide.toFloat() else 1f
+    val targetW = (width * scale).roundToInt().coerceAtLeast(1)
+    val targetH = (height * scale).roundToInt().coerceAtLeast(1)
+    return targetW to targetH
+}
+
+internal fun applySubtleWallpaperBlurArgbInPlace(
+    pixels: IntArray,
+    width: Int,
+    height: Int,
+    radius: Int = WALLPAPER_APP_OPEN_BLUR_RADIUS,
+    passes: Int = WALLPAPER_APP_OPEN_BLUR_PASSES,
+) {
+    if (pixels.size < width * height || width <= 0 || height <= 0) return
+    boxBlurArgbInPlace(pixels, width, height, radius = radius, passes = passes)
+}
+
+internal fun createSubtleBlurredBitmapFromAndroidBitmap(
+    source: Bitmap,
+    maxDimPx: Int = WALLPAPER_APP_OPEN_BLUR_MAX_DIM_PX,
+    radius: Int = WALLPAPER_APP_OPEN_BLUR_RADIUS,
+    passes: Int = WALLPAPER_APP_OPEN_BLUR_PASSES,
+): ImageBitmap? {
+    if (source.isRecycled || source.width <= 0 || source.height <= 0) return null
+    val (targetW, targetH) = computeSubtleWallpaperBlurSize(source.width, source.height, maxDimPx)
+    if (targetW <= 0 || targetH <= 0) return null
+    val working = if (
+        targetW == source.width &&
+        targetH == source.height &&
+        source.config == Bitmap.Config.ARGB_8888
+    ) {
+        source
+    } else {
+        val scaled = Bitmap.createScaledBitmap(source, targetW, targetH, true)
+        if (scaled.config == Bitmap.Config.ARGB_8888) {
+            scaled
+        } else {
+            val argb = scaled.copy(Bitmap.Config.ARGB_8888, false)
+            if (scaled !== source && !scaled.isRecycled) scaled.recycle()
+            argb ?: return null
+        }
+    }
+    return try {
+        val px = IntArray(targetW * targetH)
+        working.getPixels(px, 0, targetW, 0, 0, targetW, targetH)
+        applySubtleWallpaperBlurArgbInPlace(px, targetW, targetH, radius = radius, passes = passes)
+        Bitmap.createBitmap(px, targetW, targetH, Bitmap.Config.ARGB_8888).asImageBitmap()
+    } finally {
+        if (working !== source && !working.isRecycled) {
+            working.recycle()
+        }
+    }
+}
+
+internal fun createSubtleBlurredWallpaperBitmap(
+    source: ImageBitmap,
+    maxDimPx: Int = WALLPAPER_APP_OPEN_BLUR_MAX_DIM_PX,
+    radius: Int = WALLPAPER_APP_OPEN_BLUR_RADIUS,
+    passes: Int = WALLPAPER_APP_OPEN_BLUR_PASSES,
+): ImageBitmap? = runCatching {
+    val srcAndroid = source.asAndroidBitmap()
+    if (srcAndroid.isRecycled || srcAndroid.width <= 0 || srcAndroid.height <= 0) return null
+    val safeSrc = if (srcAndroid.config == Bitmap.Config.HARDWARE) {
+        srcAndroid.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+    } else {
+        srcAndroid
+    }
+    try {
+        createSubtleBlurredBitmapFromAndroidBitmap(
+            source = safeSrc,
+            maxDimPx = maxDimPx,
+            radius = radius,
+            passes = passes,
+        )
+    } finally {
+        if (safeSrc !== srcAndroid && !safeSrc.isRecycled) {
+            safeSrc.recycle()
+        }
+    }
+}.getOrNull()
+
+private fun captureDrawableSubtleBlurSource(
+    drawable: Drawable,
+    maxDimPx: Int = WALLPAPER_APP_OPEN_BLUR_MAX_DIM_PX,
+): Bitmap? = runCatching {
+    val dw = drawable.intrinsicWidth
+    val dh = drawable.intrinsicHeight
+    if (dw <= 0 || dh <= 0) return null
+    val maxSide = maxOf(dw, dh)
+    val scale = if (maxSide > maxDimPx) maxDimPx.toFloat() / maxSide.toFloat() else 1f
+    val targetW = (dw * scale).roundToInt().coerceAtLeast(1)
+    val targetH = (dh * scale).roundToInt().coerceAtLeast(1)
+    val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val savedBounds = drawable.copyBounds()
+    drawable.setBounds(0, 0, targetW, targetH)
+    drawable.draw(canvas)
+    drawable.bounds = savedBounds
+    bmp
+}.getOrNull()
+
+@Composable
+private fun rememberDesktopWallpaperAppOpenBlurState(): Pair<Boolean, State<Float>> {
+    val virtualDisplayState by LauncherVirtualDisplayManager.uiState
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val activeAppPackage by LauncherActiveAppTracker.activeAppPackageFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isActiveAppFullscreen by LauncherActiveAppTracker.isFullscreenFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isWindowFocused by LauncherHomeActivityHolder.windowFocusedFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val hiddenForExternalApp by LauncherWindowState.hiddenForExternalAppFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+
+    val shouldBlur = shouldBlurDesktopWallpaperOnAppOpen(
+        hasVisibleVirtualDisplays = virtualDisplayState.hasAnyVisible,
+        activeAppPackage = activeAppPackage,
+        isActiveAppFullscreen = isActiveAppFullscreen,
+        isWindowFocused = isWindowFocused,
+        hiddenForExternalApp = hiddenForExternalApp,
+    )
+    val blurAlphaState = animateFloatAsState(
+        targetValue = if (shouldBlur) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = WALLPAPER_APP_OPEN_BLUR_DURATION_MS,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "desktopWallpaperAppOpenBlur",
+    )
+    return shouldBlur to blurAlphaState
+}
+
+@Composable
+private fun WallpaperAppOpenBlurOverlay(
+    blurredBitmap: ImageBitmap?,
+    scaleMode: WallpaperScaleMode,
+    blurAlphaState: State<Float>,
+) {
+    val showOverlay by remember(blurAlphaState) {
+        derivedStateOf { blurAlphaState.value > 0.005f }
+    }
+    if (blurredBitmap != null && showOverlay) {
+        Image(
+            bitmap = blurredBitmap,
+            contentDescription = null,
+            contentScale = scaleMode.toComposeContentScale(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = blurAlphaState.value },
+        )
+    }
+}
+
 /**
  * Renders the right-panel desktop wallpaper supporting static images, animated GIF/WebP,
  * and looping muted video (MP4/WebM) with smart pause/release when covered by apps,
@@ -769,6 +961,7 @@ internal fun LauncherDesktopWallpaperLayer(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val (shouldBlurForAppOpen, blurAlphaState) = rememberDesktopWallpaperAppOpenBlurState()
     val syncMediaType = remember(activeWallpaperUri) {
         if (activeWallpaperUri.substringAfterLast('.', "").lowercase() == "webp") {
             null
@@ -801,14 +994,34 @@ internal fun LauncherDesktopWallpaperLayer(
                 loadWallpaperImageBitmap(context, activeWallpaperUri, isDarkTheme)
             }
         }
+        val blurredBitmap by produceState<ImageBitmap?>(
+            initialValue = null,
+            key1 = staticBitmap,
+        ) {
+            val src = staticBitmap
+            value = if (src != null) {
+                withContext(LauncherCpuAffinity.lightPollersDispatcher) {
+                    createSubtleBlurredWallpaperBitmap(src)
+                }
+            } else {
+                null
+            }
+        }
         val bmp = staticBitmap
         if (bmp != null) {
-            Image(
-                bitmap = bmp,
-                contentDescription = null,
-                contentScale = scaleMode.toComposeContentScale(),
-                modifier = modifier,
-            )
+            Box(modifier = modifier.clipToBounds()) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    contentScale = scaleMode.toComposeContentScale(),
+                    modifier = Modifier.fillMaxSize(),
+                )
+                WallpaperAppOpenBlurOverlay(
+                    blurredBitmap = blurredBitmap,
+                    scaleMode = scaleMode,
+                    blurAlphaState = blurAlphaState,
+                )
+            }
         }
         return
     }
@@ -836,6 +1049,7 @@ internal fun LauncherDesktopWallpaperLayer(
                 isDarkTheme = isDarkTheme,
                 scaleMode = scaleMode,
                 paused = shouldPause,
+                blurAlphaState = blurAlphaState,
                 modifier = modifier,
             )
         }
@@ -846,6 +1060,8 @@ internal fun LauncherDesktopWallpaperLayer(
             isDarkTheme = isDarkTheme,
             scaleMode = scaleMode,
             paused = shouldPause,
+            shouldBlurForAppOpen = shouldBlurForAppOpen,
+            blurAlphaState = blurAlphaState,
             modifier = modifier,
         )
     }
@@ -860,6 +1076,7 @@ private fun LiveVideoWallpaperLayer(
     isDarkTheme: Boolean,
     scaleMode: WallpaperScaleMode,
     paused: Boolean,
+    blurAlphaState: State<Float>,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1187,6 +1404,19 @@ private fun LiveVideoWallpaperLayer(
 
     Box(modifier = modifier.clipToBounds()) {
         val backingBitmap = posterBitmap ?: fallbackBitmap
+        val blurredBackingBitmap by produceState<ImageBitmap?>(
+            initialValue = null,
+            key1 = backingBitmap,
+        ) {
+            val src = backingBitmap
+            value = if (src != null) {
+                withContext(LauncherCpuAffinity.lightPollersDispatcher) {
+                    createSubtleBlurredWallpaperBitmap(src)
+                }
+            } else {
+                null
+            }
+        }
         if (backingBitmap != null) {
             Image(
                 bitmap = backingBitmap,
@@ -1228,6 +1458,12 @@ private fun LiveVideoWallpaperLayer(
                     .graphicsLayer { alpha = if (isVideoFrameVisible) 1f else 0f },
             )
         }
+
+        WallpaperAppOpenBlurOverlay(
+            blurredBitmap = blurredBackingBitmap,
+            scaleMode = scaleMode,
+            blurAlphaState = blurAlphaState,
+        )
     }
 }
 
@@ -1238,6 +1474,8 @@ private fun AnimatedImageWallpaperLayer(
     isDarkTheme: Boolean,
     scaleMode: WallpaperScaleMode,
     paused: Boolean,
+    shouldBlurForAppOpen: Boolean,
+    blurAlphaState: State<Float>,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1449,18 +1687,57 @@ private fun AnimatedImageWallpaperLayer(
     }
 
     val drawable = decodedDrawable
+    var blurredDrawableBitmap by remember(filePath, wallpaperRevision, isDarkTheme) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
+    LaunchedEffect(drawable, shouldBlurForAppOpen) {
+        if (drawable == null) {
+            blurredDrawableBitmap = null
+            return@LaunchedEffect
+        }
+        if (shouldBlurForAppOpen || blurredDrawableBitmap == null) {
+            val snapshot = captureDrawableSubtleBlurSource(drawable) ?: return@LaunchedEffect
+            val blurred = withContext(LauncherCpuAffinity.lightPollersDispatcher) {
+                try {
+                    createSubtleBlurredBitmapFromAndroidBitmap(snapshot)
+                } finally {
+                    if (!snapshot.isRecycled) snapshot.recycle()
+                }
+            }
+            if (blurred != null) {
+                blurredDrawableBitmap = blurred
+            }
+        }
+    }
     if (drawable == null) {
         val fallback by produceState<ImageBitmap?>(initialValue = null, key1 = context, key2 = isDarkTheme) {
             value = withContext(Dispatchers.IO) { loadWallpaperImageBitmap(context, "", isDarkTheme) }
         }
+        val blurredFallback by produceState<ImageBitmap?>(initialValue = null, key1 = fallback) {
+            val src = fallback
+            value = if (src != null) {
+                withContext(LauncherCpuAffinity.lightPollersDispatcher) {
+                    createSubtleBlurredWallpaperBitmap(src)
+                }
+            } else {
+                null
+            }
+        }
         val fb = fallback
         if (fb != null) {
-            Image(
-                bitmap = fb,
-                contentDescription = null,
-                contentScale = scaleMode.toComposeContentScale(),
-                modifier = modifier,
-            )
+            Box(modifier = modifier.clipToBounds()) {
+                Image(
+                    bitmap = fb,
+                    contentDescription = null,
+                    contentScale = scaleMode.toComposeContentScale(),
+                    modifier = Modifier.fillMaxSize(),
+                )
+                WallpaperAppOpenBlurOverlay(
+                    blurredBitmap = blurredFallback,
+                    scaleMode = scaleMode,
+                    blurAlphaState = blurAlphaState,
+                )
+            }
         }
         return
     }
@@ -1484,6 +1761,11 @@ private fun AnimatedImageWallpaperLayer(
                 view.setImageDrawable(null)
             },
             modifier = Modifier.fillMaxSize(),
+        )
+        WallpaperAppOpenBlurOverlay(
+            blurredBitmap = blurredDrawableBitmap,
+            scaleMode = scaleMode,
+            blurAlphaState = blurAlphaState,
         )
     }
 }

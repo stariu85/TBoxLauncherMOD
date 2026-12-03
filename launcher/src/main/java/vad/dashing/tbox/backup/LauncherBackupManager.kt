@@ -705,6 +705,8 @@ object LauncherBackupManager {
                 "exp_virtual_display_unfocus_ime",
                 "exp_floating_ui",
                 "floating_ui_card_border",
+                "exp_floating_corners_overlay",
+                "exp_floating_corners_gles",
                 "exp_hide_apps_on_home_enable_default_v1",
                 "exp_virtual_display_enable_default_v1",
                 "exp_cpu_affinity_reset_from_084_v1",

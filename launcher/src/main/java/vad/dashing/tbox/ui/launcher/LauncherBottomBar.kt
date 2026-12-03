@@ -849,6 +849,11 @@ fun LauncherBottomBar(
     val floatingUiEnabled = remember(context, floatingUiRevision) {
         LauncherAppConfigStore.experimentalFloatingUi(context)
     }
+    val cardBorderRevision by LauncherAppConfigStore.floatingUiCardBorderRevisionFlow
+        .collectAsStateWithLifecycle()
+    val cardBorderEnabled = remember(context, cardBorderRevision) {
+        LauncherAppConfigStore.floatingUiCardBorder(context)
+    }
 
     CompositionLocalProvider(LocalDockIconScale provides dockScale) {
     Box(
@@ -867,6 +872,7 @@ fun LauncherBottomBar(
             .floatingDockTopShadow(
                 enabled = floatingUiEnabled,
                 isDarkTheme = LauncherThemeState.darkTheme,
+                borderEnabled = cardBorderEnabled,
             )
             .launcherBottomBarAmbilight(ambilightState)
             .padding(horizontal = 12.dp),

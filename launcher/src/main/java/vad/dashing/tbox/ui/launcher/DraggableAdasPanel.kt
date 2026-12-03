@@ -161,9 +161,9 @@ internal fun DraggableAdasPanel(
             .then(
                 if (isDragging) {
                     Modifier
-                        .shadow(12.dp, RoundedCornerShape(12.dp))
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(2.dp, LauncherColors.AccentCyan, RoundedCornerShape(12.dp))
+                        .shadow(12.dp, RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(2.dp, LauncherColors.AccentCyan, RoundedCornerShape(16.dp))
                 } else {
                     Modifier
                 }

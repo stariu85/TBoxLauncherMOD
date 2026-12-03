@@ -123,7 +123,7 @@ internal fun LauncherSmartAccAndDistControl(
                     modifier = Modifier
                         .weight(1f)
                         .height(60.dp),
-                    cornerRadius = 30.dp,
+                    cornerRadius = 16.dp,
                 )
             }
         }
@@ -134,7 +134,7 @@ internal fun LauncherSmartAccAndDistControl(
 internal fun SmartAccSpeedLimitButton(
     adas: LauncherAdasState,
     modifier: Modifier = Modifier,
-    cornerRadius: androidx.compose.ui.unit.Dp = 12.dp,
+    cornerRadius: androidx.compose.ui.unit.Dp = 16.dp,
 ) {
     val context = LocalContext.current
 
@@ -245,7 +245,7 @@ internal fun SmartAccButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isActive: Boolean = false,
-    cornerRadius: androidx.compose.ui.unit.Dp = 12.dp,
+    cornerRadius: androidx.compose.ui.unit.Dp = 16.dp,
 ) {
     val activeGreen = Color(0xFF10B981)
     val bg = when {
@@ -405,11 +405,11 @@ private fun SmartPanelButton(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(30.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(bg)
             .then(
                 if (isActive) {
-                    Modifier.border(1.5.dp, border, RoundedCornerShape(30.dp))
+                    Modifier.border(1.5.dp, border, RoundedCornerShape(16.dp))
                 } else {
                     Modifier
                 }

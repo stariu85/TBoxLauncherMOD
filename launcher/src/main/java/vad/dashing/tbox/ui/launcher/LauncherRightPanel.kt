@@ -62,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
@@ -745,6 +746,21 @@ fun LauncherRightPanel(
             )
         }
 
+        val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
+            .collectAsStateWithLifecycle()
+        val floatingUiEnabled = remember(context, floatingUiRevision) {
+            LauncherAppConfigStore.experimentalFloatingUi(context)
+        }
+        val cardBorderRevision by LauncherAppConfigStore.floatingUiCardBorderRevisionFlow
+            .collectAsStateWithLifecycle()
+        val cardBorderEnabled = remember(context, cardBorderRevision) {
+            LauncherAppConfigStore.floatingUiCardBorder(context)
+        }
+        val desktopCardBorderEnabled = resolveRightPanelTopWidgetBorderEnabled(
+            floatingUiEnabled = floatingUiEnabled,
+            cardBorderEnabled = cardBorderEnabled,
+        )
+
         activeDraggingEntry?.let { entry ->
             val density = LocalDensity.current
             val localLeftPx = activeDraggingX - rightPanelLeftPx
@@ -767,6 +783,7 @@ fun LauncherRightPanel(
                         app = entry.entry,
                         iconScale = homeIconScale,
                         isDragMode = true,
+                        borderEnabled = desktopCardBorderEnabled,
                         onClick = {},
                         onLongClick = {},
                     )
@@ -776,6 +793,7 @@ fun LauncherRightPanel(
                         rightApp = appsByPackage[entry.preset.rightPackage],
                         iconScale = homeIconScale,
                         isDragMode = true,
+                        borderEnabled = desktopCardBorderEnabled,
                         onClick = {},
                         onLongClick = {},
                     )
@@ -785,6 +803,7 @@ fun LauncherRightPanel(
                         iconName = entry.iconName,
                         iconScale = homeIconScale,
                         isDragMode = true,
+                        borderEnabled = desktopCardBorderEnabled,
                         onClick = {},
                         onLongClick = {},
                     )
@@ -793,11 +812,6 @@ fun LauncherRightPanel(
             }
         }
 
-        val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
-            .collectAsStateWithLifecycle()
-        val floatingUiEnabled = remember(context, floatingUiRevision) {
-            LauncherAppConfigStore.experimentalFloatingUi(context)
-        }
         val vdUiState by LauncherVirtualDisplayManager.uiState.collectAsStateWithLifecycle()
         val hideDesktopContentForFloatingVd = floatingUiEnabled && vdUiState.hasAnyVisible
 
@@ -807,7 +821,12 @@ fun LauncherRightPanel(
                 .graphicsLayer {
                     alpha = if (hideDesktopContentForFloatingVd) 0f else 1f
                 }
-                .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                .padding(
+                    start = 10.dp,
+                    end = if (floatingUiEnabled) FLOATING_CARD_OUTER_MARGIN else 10.dp,
+                    top = if (floatingUiEnabled) FLOATING_CARD_OUTER_MARGIN else 10.dp,
+                    bottom = 10.dp,
+                ),
         ) {
             if (isDragMode) {
                 Row(
@@ -1050,29 +1069,34 @@ fun LauncherRightPanel(
                 ) {
                     LauncherVehicleStatusSquareCard(
                         onClick = { LauncherVehicleStatusDialogState.show(context) },
+                        borderEnabled = desktopCardBorderEnabled,
                     )
                     LauncherOdometerMetricCard(
                         odometerValue = odometer?.let { "${valueToString(it, 0)} ${stringResource(R.string.unit_km)}" } ?: "—",
                         tripValue = displayTripDistanceKm?.let { "${valueToString(it, 1)} ${stringResource(R.string.unit_km)}" } ?: "—",
                         modifier = Modifier.weight(1f),
+                        borderEnabled = desktopCardBorderEnabled,
                     )
                     LauncherRangeMetricCard(
                         rangeValue = distanceToFuelEmpty?.let { "${valueToString(it, 0)} ${stringResource(R.string.unit_km)}" } ?: "—",
                         freeTankValue = freeTankLiters?.let { "${valueToString(it, 1)} ${stringResource(R.string.unit_liter)}" } ?: "—",
                         modifier = Modifier.weight(1f),
+                        borderEnabled = desktopCardBorderEnabled,
                     )
                     LauncherTempMetricCard(
                         cabinTemp = insideTemp?.let { "${valueToString(it, 1)}°" } ?: "—",
                         outsideTemp = outsideTemp?.let { "${valueToString(it, 1)}°" } ?: "—",
                         modifier = Modifier.weight(1f),
+                        borderEnabled = desktopCardBorderEnabled,
                     )
                     LauncherVehicleSettingsButtonsCard(
                         modifier = Modifier.weight(1f),
+                        borderEnabled = desktopCardBorderEnabled,
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(if (floatingUiEnabled) 2.dp else 10.dp))
 
             val hasShortcuts = remember(dockEntries) {
                 dockEntries.any { it is HomeDockEntry.App || it is HomeDockEntry.Split || it is HomeDockEntry.TbmAuto }
@@ -1096,7 +1120,11 @@ fun LauncherRightPanel(
                             val rect = coordinates.boundsInWindow()
                             LauncherEmbeddedBoundsState.dockGridTopPx = rect.top.toInt()
                         },
-                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+                    contentPadding = if (floatingUiEnabled) {
+                        PaddingValues(start = 2.dp, end = 2.dp, top = 12.dp, bottom = 6.dp)
+                    } else {
+                        PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                    },
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(gridRowSpacingDp.dp),
                 ) {
@@ -1118,6 +1146,7 @@ fun LauncherRightPanel(
                             gridColumns = gridColumns,
                             gridRows = gridRows,
                             iconScale = homeIconScale,
+                            borderEnabled = desktopCardBorderEnabled,
                             context = context,
                             onEnableDragMode = { isDragMode = true },
                             onOpenAddMenu = { targetSlot ->
@@ -1362,6 +1391,7 @@ private fun LauncherDraggableHomeDockEntry(
     gridColumns: Int,
     gridRows: Int,
     iconScale: Float = 1f,
+    borderEnabled: Boolean = true,
     context: Context,
     onEnableDragMode: () -> Unit,
     onOpenAddMenu: (slotIdx: Int) -> Unit,
@@ -1474,6 +1504,7 @@ private fun LauncherDraggableHomeDockEntry(
                 autostart = homeItems.firstOrNull { it.slotIndex == slotIndex }?.key == autostartKey,
                 iconScale = iconScale,
                 isDragMode = isDragMode,
+                borderEnabled = borderEnabled,
                 onClick = {
                     if (!isDragMode) {
                         launchLauncherApp(context, entry.entry.packageName, entry.entry.activityName)
@@ -1490,6 +1521,7 @@ private fun LauncherDraggableHomeDockEntry(
                 autostart = homeItems.firstOrNull { it.slotIndex == slotIndex }?.key == autostartKey,
                 iconScale = iconScale,
                 isDragMode = isDragMode,
+                borderEnabled = borderEnabled,
                 onClick = {
                     if (!isDragMode) {
                         launchSplitPreset(context, entry.preset, visibleApps)
@@ -1506,6 +1538,7 @@ private fun LauncherDraggableHomeDockEntry(
                 autostart = homeItems.firstOrNull { it.slotIndex == slotIndex }?.key == autostartKey,
                 iconScale = iconScale,
                 isDragMode = isDragMode,
+                borderEnabled = borderEnabled,
                 onClick = {
                     if (!isDragMode) {
                         val tbmRepo = TbmRepositoryProvider.get(context)
@@ -1563,10 +1596,14 @@ private fun LauncherTbmAutoDockIcon(
     autostart: Boolean = false,
     iconScale: Float = 1f,
     isDragMode: Boolean = false,
+    borderEnabled: Boolean = true,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val isDark = LauncherThemeState.darkTheme
+    val ambilightState = LocalLauncherAmbilightState.current
+    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
+    val cornerRadius = (16 * iconScale).dp
     val cardBg = if (isDark) {
         LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
     } else {
@@ -1578,16 +1615,23 @@ private fun LauncherTbmAutoDockIcon(
         Color.Black.copy(alpha = 0.15f)
     }
     val iconColor = if (isDark) LauncherColors.AccentCyan else Color(0xFF374151)
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
     Box(
         modifier = Modifier
             .size((60 * iconScale).dp)
-            .clip(RoundedCornerShape((16 * iconScale).dp))
-            .background(cardBg)
-            .border(
-                width = 1.dp,
-                color = cardBorder,
-                shape = RoundedCornerShape((16 * iconScale).dp),
+            .onGloballyPositioned { coordinates ->
+                cardBounds = coordinates.boundsInWindow()
+            }
+            .floatingDesktopCardSurface(
+                floatingUiEnabled = floatingUiEnabled,
+                isDarkTheme = isDark,
+                ambilightState = ambilightState,
+                cardBoundsProvider = { cardBounds },
+                cornerRadius = cornerRadius,
+                borderEnabled = borderEnabled,
+                classicBackgroundColor = cardBg,
+                classicBorderColor = cardBorder,
             )
             .then(
                 if (isDragMode) {
@@ -1643,10 +1687,14 @@ private fun LauncherAppDockIcon(
     autostart: Boolean = false,
     iconScale: Float = 1f,
     isDragMode: Boolean = false,
+    borderEnabled: Boolean = true,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val isDark = LauncherThemeState.darkTheme
+    val ambilightState = LocalLauncherAmbilightState.current
+    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
+    val cornerRadius = (16 * iconScale).dp
     val cardBg = if (isDark) {
         LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
     } else {
@@ -1657,16 +1705,23 @@ private fun LauncherAppDockIcon(
     } else {
         Color.Black.copy(alpha = 0.15f)
     }
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
     Box(
         modifier = Modifier
             .size((60 * iconScale).dp)
-            .clip(RoundedCornerShape((16 * iconScale).dp))
-            .background(cardBg)
-            .border(
-                width = 1.dp,
-                color = cardBorder,
-                shape = RoundedCornerShape((16 * iconScale).dp),
+            .onGloballyPositioned { coordinates ->
+                cardBounds = coordinates.boundsInWindow()
+            }
+            .floatingDesktopCardSurface(
+                floatingUiEnabled = floatingUiEnabled,
+                isDarkTheme = isDark,
+                ambilightState = ambilightState,
+                cardBoundsProvider = { cardBounds },
+                cornerRadius = cornerRadius,
+                borderEnabled = borderEnabled,
+                classicBackgroundColor = cardBg,
+                classicBorderColor = cardBorder,
             )
             .then(
                 if (isDragMode) {
@@ -1734,10 +1789,14 @@ private fun LauncherSplitDockIcon(
     autostart: Boolean = false,
     iconScale: Float = 1f,
     isDragMode: Boolean = false,
+    borderEnabled: Boolean = true,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val isDark = LauncherThemeState.darkTheme
+    val ambilightState = LocalLauncherAmbilightState.current
+    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
+    val cornerRadius = (16 * iconScale).dp
     val cardBg = if (isDark) {
         LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
     } else {
@@ -1748,16 +1807,23 @@ private fun LauncherSplitDockIcon(
     } else {
         Color.Black.copy(alpha = 0.15f)
     }
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
     Box(
         modifier = Modifier
             .size((60 * iconScale).dp)
-            .clip(RoundedCornerShape((16 * iconScale).dp))
-            .background(cardBg)
-            .border(
-                width = 1.dp,
-                color = cardBorder,
-                shape = RoundedCornerShape((16 * iconScale).dp),
+            .onGloballyPositioned { coordinates ->
+                cardBounds = coordinates.boundsInWindow()
+            }
+            .floatingDesktopCardSurface(
+                floatingUiEnabled = floatingUiEnabled,
+                isDarkTheme = isDark,
+                ambilightState = ambilightState,
+                cardBoundsProvider = { cardBounds },
+                cornerRadius = cornerRadius,
+                borderEnabled = borderEnabled,
+                classicBackgroundColor = cardBg,
+                classicBorderColor = cardBorder,
             )
             .then(
                 if (isDragMode) {
@@ -1831,14 +1897,17 @@ private fun LauncherOdometerMetricCard(
     odometerValue: String,
     tripValue: String,
     modifier: Modifier = Modifier,
+    borderEnabled: Boolean = true,
     onResetTrip: () -> Unit = { CanDataRepository.resetLocalTripDistance() },
 ) {
     val isDark = LauncherThemeState.darkTheme
-    val cardBg = if (isDark) {
-        LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
-    } else {
-        Color.White.copy(alpha = 0.75f)
-    }
+    val ambilightState = LocalLauncherAmbilightState.current
+    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
+    val cardBg = resolveRightPanelTopWidgetBgColor(
+        floatingUiEnabled = false,
+        isDarkTheme = isDark,
+        surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue,
+    )
     val cardBorder = if (isDark) {
         LauncherColors.TextMuted.copy(alpha = 0.25f)
     } else {
@@ -1846,16 +1915,23 @@ private fun LauncherOdometerMetricCard(
     }
     val labelColor = LauncherColors.LeftTextSecondary
     val valueColor = LauncherColors.LeftTextPrimary
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
     Row(
         modifier = modifier
             .height(60.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(cardBg)
-            .border(
-                width = 1.dp,
-                color = cardBorder,
-                shape = RoundedCornerShape(12.dp),
+            .onGloballyPositioned { coordinates ->
+                cardBounds = coordinates.boundsInWindow()
+            }
+            .floatingDesktopCardSurface(
+                floatingUiEnabled = floatingUiEnabled,
+                isDarkTheme = isDark,
+                ambilightState = ambilightState,
+                cardBoundsProvider = { cardBounds },
+                cornerRadius = 16.dp,
+                borderEnabled = borderEnabled,
+                classicBackgroundColor = cardBg,
+                classicBorderColor = cardBorder,
             )
             .pointerInput(Unit) {
                 detectTapGestures(
@@ -1922,13 +1998,16 @@ private fun LauncherRangeMetricCard(
     rangeValue: String,
     freeTankValue: String,
     modifier: Modifier = Modifier,
+    borderEnabled: Boolean = true,
 ) {
     val isDark = LauncherThemeState.darkTheme
-    val cardBg = if (isDark) {
-        LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
-    } else {
-        Color.White.copy(alpha = 0.75f)
-    }
+    val ambilightState = LocalLauncherAmbilightState.current
+    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
+    val cardBg = resolveRightPanelTopWidgetBgColor(
+        floatingUiEnabled = false,
+        isDarkTheme = isDark,
+        surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue,
+    )
     val cardBorder = if (isDark) {
         LauncherColors.TextMuted.copy(alpha = 0.25f)
     } else {
@@ -1936,16 +2015,23 @@ private fun LauncherRangeMetricCard(
     }
     val labelColor = LauncherColors.LeftTextSecondary
     val valueColor = LauncherColors.LeftTextPrimary
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
     Row(
         modifier = modifier
             .height(60.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(cardBg)
-            .border(
-                width = 1.dp,
-                color = cardBorder,
-                shape = RoundedCornerShape(12.dp),
+            .onGloballyPositioned { coordinates ->
+                cardBounds = coordinates.boundsInWindow()
+            }
+            .floatingDesktopCardSurface(
+                floatingUiEnabled = floatingUiEnabled,
+                isDarkTheme = isDark,
+                ambilightState = ambilightState,
+                cardBoundsProvider = { cardBounds },
+                cornerRadius = 16.dp,
+                borderEnabled = borderEnabled,
+                classicBackgroundColor = cardBg,
+                classicBorderColor = cardBorder,
             )
             .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -2005,13 +2091,16 @@ private fun LauncherTempMetricCard(
     cabinTemp: String,
     outsideTemp: String,
     modifier: Modifier = Modifier,
+    borderEnabled: Boolean = true,
 ) {
     val isDark = LauncherThemeState.darkTheme
-    val cardBg = if (isDark) {
-        LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
-    } else {
-        Color.White.copy(alpha = 0.75f)
-    }
+    val ambilightState = LocalLauncherAmbilightState.current
+    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
+    val cardBg = resolveRightPanelTopWidgetBgColor(
+        floatingUiEnabled = false,
+        isDarkTheme = isDark,
+        surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue,
+    )
     val cardBorder = if (isDark) {
         LauncherColors.TextMuted.copy(alpha = 0.25f)
     } else {
@@ -2019,16 +2108,23 @@ private fun LauncherTempMetricCard(
     }
     val labelColor = LauncherColors.LeftTextSecondary
     val valueColor = LauncherColors.LeftTextPrimary
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
     Row(
         modifier = modifier
             .height(60.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(cardBg)
-            .border(
-                width = 1.dp,
-                color = cardBorder,
-                shape = RoundedCornerShape(12.dp),
+            .onGloballyPositioned { coordinates ->
+                cardBounds = coordinates.boundsInWindow()
+            }
+            .floatingDesktopCardSurface(
+                floatingUiEnabled = floatingUiEnabled,
+                isDarkTheme = isDark,
+                ambilightState = ambilightState,
+                cardBoundsProvider = { cardBounds },
+                cornerRadius = 16.dp,
+                borderEnabled = borderEnabled,
+                classicBackgroundColor = cardBg,
+                classicBorderColor = cardBorder,
             )
             .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -2089,13 +2185,16 @@ private fun LauncherMetricCard(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
+    borderEnabled: Boolean = true,
 ) {
     val isDark = LauncherThemeState.darkTheme
-    val cardBg = if (isDark) {
-        LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
-    } else {
-        Color.White.copy(alpha = 0.75f)
-    }
+    val ambilightState = LocalLauncherAmbilightState.current
+    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
+    val cardBg = resolveRightPanelTopWidgetBgColor(
+        floatingUiEnabled = false,
+        isDarkTheme = isDark,
+        surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue,
+    )
     val cardBorder = if (isDark) {
         LauncherColors.TextMuted.copy(alpha = 0.25f)
     } else {
@@ -2105,16 +2204,23 @@ private fun LauncherMetricCard(
     val valueColor = LauncherColors.LeftTextPrimary
     val stoppedToast = stringResource(R.string.launcher_dcl_logs_stopped_toast)
     val startedToast = stringResource(R.string.launcher_dcl_logs_started_toast)
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
     Column(
         modifier = modifier
             .height(60.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(cardBg)
-            .border(
-                width = 1.dp,
-                color = cardBorder,
-                shape = RoundedCornerShape(12.dp),
+            .onGloballyPositioned { coordinates ->
+                cardBounds = coordinates.boundsInWindow()
+            }
+            .floatingDesktopCardSurface(
+                floatingUiEnabled = floatingUiEnabled,
+                isDarkTheme = isDark,
+                ambilightState = ambilightState,
+                cardBoundsProvider = { cardBounds },
+                cornerRadius = 16.dp,
+                borderEnabled = borderEnabled,
+                classicBackgroundColor = cardBg,
+                classicBorderColor = cardBorder,
             )
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.Center,
@@ -2162,29 +2268,39 @@ private fun LauncherFooterIconPill(
 private fun LauncherVehicleStatusSquareCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    borderEnabled: Boolean = true,
 ) {
     val status = rememberVehicleHealthStatus()
     val isDark = LauncherThemeState.darkTheme
-    val cardBg = if (isDark) {
-        LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
-    } else {
-        Color.White.copy(alpha = 0.75f)
-    }
+    val ambilightState = LocalLauncherAmbilightState.current
+    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
+    val cardBg = resolveRightPanelTopWidgetBgColor(
+        floatingUiEnabled = false,
+        isDarkTheme = isDark,
+        surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue,
+    )
     val cardBorder = if (isDark) {
         LauncherColors.TextMuted.copy(alpha = 0.25f)
     } else {
         Color.Black.copy(alpha = 0.15f)
     }
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
     Box(
         modifier = modifier
             .size(60.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(cardBg)
-            .border(
-                width = 1.dp,
-                color = cardBorder,
-                shape = RoundedCornerShape(12.dp),
+            .onGloballyPositioned { coordinates ->
+                cardBounds = coordinates.boundsInWindow()
+            }
+            .floatingDesktopCardSurface(
+                floatingUiEnabled = floatingUiEnabled,
+                isDarkTheme = isDark,
+                ambilightState = ambilightState,
+                cardBoundsProvider = { cardBounds },
+                cornerRadius = 16.dp,
+                borderEnabled = borderEnabled,
+                classicBackgroundColor = cardBg,
+                classicBorderColor = cardBorder,
             )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -2221,40 +2337,51 @@ private fun LauncherVehicleStatusSquareCard(
 @Composable
 private fun LauncherVehicleSettingsButtonsCard(
     modifier: Modifier = Modifier,
+    borderEnabled: Boolean = true,
 ) {
     val context = LocalContext.current
     val isDark = LauncherThemeState.darkTheme
-    val cardBg = if (isDark) {
-        LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
-    } else {
-        Color.White.copy(alpha = 0.75f)
-    }
+    val ambilightState = LocalLauncherAmbilightState.current
+    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
+    val surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue
+    val cardBg = resolveRightPanelTopWidgetBgColor(
+        floatingUiEnabled = false,
+        isDarkTheme = isDark,
+        surfaceAlpha = surfaceAlpha,
+    )
     val cardBorder = if (isDark) {
         LauncherColors.TextMuted.copy(alpha = 0.25f)
     } else {
         Color.Black.copy(alpha = 0.15f)
     }
     val valueColor = LauncherColors.LeftTextPrimary
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
     Row(
         modifier = modifier
             .height(60.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(cardBg)
-            .border(
-                width = 1.dp,
-                color = cardBorder,
-                shape = RoundedCornerShape(12.dp),
+            .onGloballyPositioned { coordinates ->
+                cardBounds = coordinates.boundsInWindow()
+            }
+            .floatingDesktopCardSurface(
+                floatingUiEnabled = floatingUiEnabled,
+                isDarkTheme = isDark,
+                ambilightState = ambilightState,
+                cardBoundsProvider = { cardBounds },
+                cornerRadius = 16.dp,
+                borderEnabled = borderEnabled,
+                classicBackgroundColor = cardBg,
+                classicBorderColor = cardBorder,
             )
             .padding(horizontal = 4.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val btnBg = if (isDark) {
-            LauncherColors.CardDarkElevated.copy(alpha = 0.70f)
-        } else {
-            Color.White.copy(alpha = 0.90f)
-        }
+        val btnBg = resolveRightPanelTopWidgetButtonBgColor(
+            floatingUiEnabled = floatingUiEnabled,
+            isDarkTheme = isDark,
+            surfaceAlpha = surfaceAlpha,
+        )
         val btnBorder = if (isDark) {
             LauncherColors.TextMuted.copy(alpha = 0.35f)
         } else {

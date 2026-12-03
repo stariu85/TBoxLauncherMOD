@@ -165,7 +165,7 @@ fun LauncherAssistControlBar(
                     modifier = Modifier
                         .weight(1f)
                         .height(ButtonHeight),
-                    cornerRadius = 12.dp,
+                    cornerRadius = 16.dp,
                 )
             }
         } else {
@@ -688,11 +688,11 @@ private fun AssistColoredChip(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(LauncherColors.LeftPanelCard)
             .then(
                 if (!isOff) {
-                    Modifier.border(1.5.dp, border, RoundedCornerShape(12.dp))
+                    Modifier.border(1.5.dp, border, RoundedCornerShape(16.dp))
                 } else {
                     Modifier
                 }
@@ -775,11 +775,11 @@ private fun AssistButtonChip(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(bg)
             .then(
                 if (state != AssistChipState.Off) {
-                    Modifier.border(1.5.dp, border, RoundedCornerShape(12.dp))
+                    Modifier.border(1.5.dp, border, RoundedCornerShape(16.dp))
                 } else {
                     Modifier
                 }
@@ -895,7 +895,7 @@ fun LauncherWiperControlBar(
 
 /**
  * Panel 1: ACC and 4 speed presets (5 buttons).
- * All buttons are rectangular with RoundedCornerShape(12.dp), same padding and dimensions as other panels.
+ * All buttons are rectangular with RoundedCornerShape(16.dp), same padding and dimensions as other panels.
  */
 @Composable
 fun LauncherAccPresetsBar(
@@ -1032,11 +1032,11 @@ private fun RectangularPresetChip(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(LauncherColors.LeftPanelCard)
             .then(
                 if (isSelected) {
-                    Modifier.border(1.5.dp, border, RoundedCornerShape(12.dp))
+                    Modifier.border(1.5.dp, border, RoundedCornerShape(16.dp))
                 } else {
                     Modifier
                 }
