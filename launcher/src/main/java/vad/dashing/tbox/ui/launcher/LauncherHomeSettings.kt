@@ -684,6 +684,32 @@ internal fun LauncherExpLiveWallpaperSurfaceViewSettings() {
 }
 
 @Composable
+internal fun LauncherExpVulkanRenderSettings() {
+    val context = LocalContext.current
+    val vulkanRevision by LauncherAppConfigStore.experimentalVulkanRenderRevisionFlow
+        .collectAsStateWithLifecycle()
+    val vulkanRenderEnabled = remember(context, vulkanRevision) {
+        LauncherAppConfigStore.experimentalVulkanRender(context)
+    }
+
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_vs_exp_vulkan_render_title),
+        active = vulkanRenderEnabled,
+        onClick = {
+            LauncherAppConfigStore.setExperimentalVulkanRender(
+                context,
+                !vulkanRenderEnabled,
+            )
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_vulkan_render_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+}
+
+@Composable
 internal fun LauncherExpVirtualDisplaySettings() {
     val context = LocalContext.current
     val vdRevision by LauncherAppConfigStore.experimentalVirtualDisplayModeRevisionFlow

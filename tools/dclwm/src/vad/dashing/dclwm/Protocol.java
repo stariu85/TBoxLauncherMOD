@@ -2,7 +2,7 @@ package vad.dashing.dclwm;
 
 /** Shared names for the window helper and the launcher that talks to it. */
 public final class Protocol {
-    public static final int VERSION = 15;
+    public static final int VERSION = 16;
     public static final String SOCKET = "dclwm";
     public static final String VD_SOCKET = "dclwm_vd";
     public static final String INPUT_STREAM_CMD = "INPUT_STREAM";

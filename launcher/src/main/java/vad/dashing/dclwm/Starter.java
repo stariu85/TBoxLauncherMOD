@@ -42,19 +42,30 @@ public final class Starter {
                 android.os.Environment.getExternalStorageState());
     }
 
+    private enum ProbeState {
+        CURRENT,
+        OUTDATED,
+        UNRESPONSIVE,
+    }
+
+    private static ProbeState probeState() {
+        try {
+            int runningVersion = new Client().version();
+            return runningVersion == Protocol.VERSION ? ProbeState.CURRENT : ProbeState.OUTDATED;
+        } catch (IllegalStateException protocolError) {
+            // Older Helper without VERSION command responds with "ERR unknown" while still alive.
+            String msg = protocolError.getMessage();
+            if (msg != null && msg.startsWith("ERR") && isRunning()) {
+                return ProbeState.OUTDATED;
+            }
+            return ProbeState.UNRESPONSIVE;
+        } catch (Exception ignored) {
+            return ProbeState.UNRESPONSIVE;
+        }
+    }
+
     public static void ensure(Context context) throws Exception {
         vad.dashing.tbox.DclLogRecorder.tryFlushMemoryBuffer(context);
-
-        if (isCurrentVersionRunning()) {
-            android.util.Log.i("dclwm", "dclwm v" + Protocol.VERSION + " is already running, skipping Starter.ensure");
-            vad.dashing.tbox.DclLogRecorder.log("DCLWM", "dclwm v" + Protocol.VERSION + " is already running, skipping Starter.ensure");
-            return;
-        }
-        boolean upgradeRunning = isRunning();
-        if (upgradeRunning) {
-            android.util.Log.i("dclwm", "dclwm is running an outdated version, restarting to v" + Protocol.VERSION);
-            vad.dashing.tbox.DclLogRecorder.log("DCLWM", "dclwm is running an outdated version, restarting to v" + Protocol.VERSION);
-        }
 
         // Guard: Wait for external storage (sdcard) to be mounted before attempting autorun
         String storageState = android.os.Environment.getExternalStorageState();
@@ -65,6 +76,18 @@ public final class Starter {
         }
 
         synchronized (vad.dashing.tbox.usbmount.RootOrchestrator.ROOT_LOCK) {
+            ProbeState state = probeState();
+            if (state == ProbeState.CURRENT) {
+                android.util.Log.i("dclwm", "dclwm v" + Protocol.VERSION + " is already running, skipping Starter.ensure");
+                vad.dashing.tbox.DclLogRecorder.log("DCLWM", "dclwm v" + Protocol.VERSION + " is already running, skipping Starter.ensure");
+                return;
+            }
+            boolean upgradeRunning = state == ProbeState.OUTDATED;
+            if (upgradeRunning) {
+                android.util.Log.i("dclwm", "dclwm is running an outdated version, restarting to v" + Protocol.VERSION);
+                vad.dashing.tbox.DclLogRecorder.log("DCLWM", "dclwm is running an outdated version, restarting to v" + Protocol.VERSION);
+            }
+
             File flagFile = new File(Protocol.AUTORUN_FLAG);
             if (flagFile.exists()) {
                 long waitDeadline = System.currentTimeMillis() + 3000L;
@@ -72,7 +95,7 @@ public final class Starter {
                     Thread.sleep(200);
                 }
             }
-            vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Starting dclwm: copying dex and writing autorun.sh");
+            vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Starting dclwm: copying dex and writing autorun.sh (upgrade=" + upgradeRunning + ")");
             File dex = new File(context.getFilesDir(), Protocol.DEX_ASSET);
             copyAsset(context, dex);
 
@@ -80,7 +103,9 @@ public final class Starter {
             // Best-effort clear of stale marker before triggering; nonce guarantees freshness even if root-owned.
             marker.delete();
             String nonce = Long.toHexString(System.nanoTime());
-            String script = ArmScript.text(dex.getAbsolutePath(), upgradeRunning, nonce);
+            // Always force-restart Helper if its PID is still alive while unresponsive (avoids stuck "marker=already" loop),
+            // but only restart VdAgent on version upgrade so live VirtualDisplays survive a Helper restart.
+            String script = ArmScript.text(dex.getAbsolutePath(), true, upgradeRunning, nonce);
 
             // Clear prop and settle BEFORE writing /sdcard/autorun.sh to minimize TOCTOU window.
             exec("setprop", Protocol.AUTORUN_PROP, "");

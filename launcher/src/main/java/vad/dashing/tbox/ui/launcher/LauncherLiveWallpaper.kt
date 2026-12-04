@@ -1626,6 +1626,12 @@ internal fun LauncherDesktopWallpaperLayer(
 }
 
 private const val LIVE_AMBILIGHT_SAMPLE_INTERVAL_MS = 125L
+internal const val LIVE_VIDEO_RESUME_DEBOUNCE_MS = 500L
+
+internal fun resolveEffectiveLiveVideoPaused(
+    paused: Boolean,
+    debouncedResumeReady: Boolean,
+): Boolean = paused || !debouncedResumeReady
 
 @Composable
 private fun LiveVideoWallpaperLayer(
@@ -1640,6 +1646,21 @@ private fun LiveVideoWallpaperLayer(
     val context = LocalContext.current
     var playbackFailed by remember { mutableStateOf(false) }
     var isVideoFrameVisible by remember { mutableStateOf(false) }
+    var debouncedResumeReady by remember { mutableStateOf(!paused) }
+
+    LaunchedEffect(paused) {
+        if (paused) {
+            debouncedResumeReady = false
+        } else if (!debouncedResumeReady) {
+            delay(LIVE_VIDEO_RESUME_DEBOUNCE_MS)
+            debouncedResumeReady = true
+        }
+    }
+
+    val effectivePaused = resolveEffectiveLiveVideoPaused(
+        paused = paused,
+        debouncedResumeReady = debouncedResumeReady,
+    )
 
     val posterBitmap by produceState<ImageBitmap?>(
         initialValue = remember(filePath, wallpaperRevision) { LiveWallpaperPosterCache.get(File(filePath)) },
@@ -1713,7 +1734,7 @@ private fun LiveVideoWallpaperLayer(
     }
 
     val ambilightSamplingActive = ambilightMode != WallpaperAmbilightMode.OFF &&
-        !paused &&
+        !effectivePaused &&
         isVideoFrameVisible &&
         !playbackFailed
 
@@ -2042,7 +2063,7 @@ private fun LiveVideoWallpaperLayer(
                         factory = { ctx ->
                             surfaceControllerHolder[0]?.destroy()
                             LiveVideoSurfaceContainerView(ctx).apply {
-                                surfaceView.visibility = resolveLiveVideoTextureVisibility(paused)
+                                surfaceView.visibility = resolveLiveVideoTextureVisibility(effectivePaused)
                                 surfaceContainerHolder[0] = this
                                 val ctrl = LiveVideoSurfaceWallpaperController(
                                     containerView = this,
@@ -2053,11 +2074,11 @@ private fun LiveVideoWallpaperLayer(
                                     },
                                 )
                                 surfaceControllerHolder[0] = ctrl
-                                ctrl.update(filePath, wallpaperRevision, scaleMode, paused)
+                                ctrl.update(filePath, wallpaperRevision, scaleMode, effectivePaused)
                             }
                         },
                         update = {
-                            surfaceControllerHolder[0]?.update(filePath, wallpaperRevision, scaleMode, paused)
+                            surfaceControllerHolder[0]?.update(filePath, wallpaperRevision, scaleMode, effectivePaused)
                         },
                         onRelease = {
                             surfaceControllerHolder[0]?.destroy()
@@ -2069,7 +2090,7 @@ private fun LiveVideoWallpaperLayer(
                 }
             }
 
-            if (backingBitmap != null && (paused || !isVideoFrameVisible || playbackFailed)) {
+            if (backingBitmap != null && (effectivePaused || !isVideoFrameVisible || playbackFailed)) {
                 Image(
                     bitmap = backingBitmap,
                     contentDescription = null,
@@ -2094,7 +2115,7 @@ private fun LiveVideoWallpaperLayer(
                             controllerHolder[0]?.destroy()
                             TextureView(ctx).apply {
                                 isOpaque = false
-                                visibility = resolveLiveVideoTextureVisibility(paused)
+                                visibility = resolveLiveVideoTextureVisibility(effectivePaused)
                                 textureViewHolder[0] = this
                                 val ctrl = LiveVideoWallpaperController(
                                     textureView = this,
@@ -2105,15 +2126,15 @@ private fun LiveVideoWallpaperLayer(
                                     },
                                 )
                                 controllerHolder[0] = ctrl
-                                ctrl.update(filePath, wallpaperRevision, scaleMode, paused)
+                                ctrl.update(filePath, wallpaperRevision, scaleMode, effectivePaused)
                             }
                         },
                         update = { tv ->
-                            val targetVisibility = resolveLiveVideoTextureVisibility(paused)
+                            val targetVisibility = resolveLiveVideoTextureVisibility(effectivePaused)
                             if (tv.visibility != targetVisibility) {
                                 tv.visibility = targetVisibility
                             }
-                            controllerHolder[0]?.update(filePath, wallpaperRevision, scaleMode, paused)
+                            controllerHolder[0]?.update(filePath, wallpaperRevision, scaleMode, effectivePaused)
                         },
                         onRelease = {
                             controllerHolder[0]?.destroy()

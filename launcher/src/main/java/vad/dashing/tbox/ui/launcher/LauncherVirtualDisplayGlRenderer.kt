@@ -55,6 +55,8 @@ internal class VdRoundedGlRenderer(
     private var pendingTextureUpdate = false
     private var drawScheduled = false
     @Volatile
+    private var outputDetached = false
+    @Volatile
     private var released = false
 
     private val vertexBuffer: FloatBuffer = ByteBuffer
@@ -72,9 +74,9 @@ internal class VdRoundedGlRenderer(
         height: Int,
         radiusPx: Float,
     ) {
-        if (released || !outputSurface.isValid || width <= 0 || height <= 0) return
+        if (released || outputDetached || !outputSurface.isValid || width <= 0 || height <= 0) return
         glHandler.post {
-            if (released || !outputSurface.isValid) return@post
+            if (released || outputDetached || !outputSurface.isValid) return@post
             try {
                 val firstInit = eglContext == EGL14.EGL_NO_CONTEXT
                 currentWidth = width
@@ -85,7 +87,7 @@ internal class VdRoundedGlRenderer(
                     initEglAndGl(outputSurface, width, height)
                     val inputSurface = vdInputSurface ?: return@post
                     mainHandler.post {
-                        if (!released) {
+                        if (!released && !outputDetached) {
                             onInputSurfaceReady(inputSurface, width, height)
                         }
                     }
@@ -103,9 +105,9 @@ internal class VdRoundedGlRenderer(
     }
 
     fun updateCornerRadius(radiusPx: Float) {
-        if (released) return
+        if (released || outputDetached) return
         glHandler.post {
-            if (released || cornerRadiusPx == radiusPx) return@post
+            if (released || outputDetached || cornerRadiusPx == radiusPx) return@post
             cornerRadiusPx = radiusPx
             if (eglSurface != EGL14.EGL_NO_SURFACE) {
                 scheduleDrawLocked()
@@ -113,9 +115,47 @@ internal class VdRoundedGlRenderer(
         }
     }
 
+    /**
+     * Synchronously detaches the EGL window surface from the dying SurfaceView's SurfaceHolder
+     * while keeping the OES [surfaceTexture] alive until VdAgent finishes `setSurface(null)`.
+     */
+    fun detachOutputSurfaceBlocking(timeoutMs: Long = 500L) {
+        outputDetached = true
+        if (released) return
+        val latch = CountDownLatch(1)
+        val posted = glHandler.post {
+            try {
+                surfaceTexture?.setOnFrameAvailableListener(null)
+                destroyWindowSurface()
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (posted) {
+            runCatching { latch.await(timeoutMs, TimeUnit.MILLISECONDS) }
+        }
+    }
+
+    fun releaseAsync() {
+        if (released) return
+        released = true
+        outputDetached = true
+        val posted = glHandler.post {
+            try {
+                releaseInternal()
+            } finally {
+                runCatching { glThread.quitSafely() }
+            }
+        }
+        if (!posted) {
+            runCatching { glThread.quitSafely() }
+        }
+    }
+
     fun releaseBlocking(timeoutMs: Long = 1000L) {
         if (released) return
         released = true
+        outputDetached = true
         val latch = CountDownLatch(1)
         val posted = glHandler.post {
             try {
@@ -208,7 +248,7 @@ internal class VdRoundedGlRenderer(
             setDefaultBufferSize(width, height)
             setOnFrameAvailableListener(
                 {
-                    if (!released) {
+                    if (!released && !outputDetached) {
                         pendingTextureUpdate = true
                         scheduleDrawLocked()
                     }
@@ -270,14 +310,14 @@ internal class VdRoundedGlRenderer(
     }
 
     private fun scheduleDrawLocked() {
-        if (released || drawScheduled) return
+        if (released || outputDetached || drawScheduled) return
         drawScheduled = true
         glHandler.post(drawRunnable)
     }
 
     private val drawRunnable = Runnable {
         drawScheduled = false
-        if (!released) {
+        if (!released && !outputDetached) {
             drawFrame()
         }
     }
@@ -341,15 +381,22 @@ internal class VdRoundedGlRenderer(
     private fun releaseInternal() {
         surfaceTexture?.setOnFrameAvailableListener(null)
 
-        if (eglDisplay != EGL14.EGL_NO_DISPLAY && eglContext != EGL14.EGL_NO_CONTEXT && eglSurface != EGL14.EGL_NO_SURFACE) {
-            EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
-        }
-        if (program != 0) {
-            GLES20.glDeleteProgram(program)
+        if (eglDisplay != EGL14.EGL_NO_DISPLAY &&
+            eglContext != EGL14.EGL_NO_CONTEXT &&
+            eglSurface != EGL14.EGL_NO_SURFACE
+        ) {
+            if (EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+                if (program != 0) {
+                    GLES20.glDeleteProgram(program)
+                    program = 0
+                }
+                if (oesTexId != 0) {
+                    GLES20.glDeleteTextures(1, intArrayOf(oesTexId), 0)
+                    oesTexId = 0
+                }
+            }
+        } else {
             program = 0
-        }
-        if (oesTexId != 0) {
-            GLES20.glDeleteTextures(1, intArrayOf(oesTexId), 0)
             oesTexId = 0
         }
 

@@ -302,6 +302,15 @@ class LauncherLiveWallpaperTest {
     }
 
     @Test
+    fun resolveEffectiveLiveVideoPaused_pausesImmediatelyAndWaitsForResumeDebounce() {
+        assertEquals(500L, LIVE_VIDEO_RESUME_DEBOUNCE_MS)
+        assertTrue(resolveEffectiveLiveVideoPaused(paused = true, debouncedResumeReady = true))
+        assertTrue(resolveEffectiveLiveVideoPaused(paused = true, debouncedResumeReady = false))
+        assertTrue(resolveEffectiveLiveVideoPaused(paused = false, debouncedResumeReady = false))
+        assertFalse(resolveEffectiveLiveVideoPaused(paused = false, debouncedResumeReady = true))
+    }
+
+    @Test
     fun surfaceViewVideoLayout_matchesAllScaleModesWithoutBleedingOutsideContainer() {
         val fit = android.media.MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT
         val crop = android.media.MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING

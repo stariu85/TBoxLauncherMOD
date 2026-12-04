@@ -481,7 +481,7 @@ class LauncherVirtualDisplayPolicyTest {
 
     @Test
     fun dclwmProtocolAndWindowTask_supportVirtualDisplayIds() {
-        assertEquals(15, Protocol.VERSION)
+        assertEquals(16, Protocol.VERSION)
         assertEquals(8, Protocol.VD_TX_RELEASE_SLOT)
         assertEquals(9, Protocol.VD_TX_FOCUS_DISPLAY)
 

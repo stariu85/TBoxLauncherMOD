@@ -670,7 +670,14 @@ private class VirtualDisplayTextureView(
         val surf = boundSurface
         boundSurface = null
         if (surf != null) {
-            LauncherVirtualDisplayManager.detachSurfaceIfMatches(slot, surf)
+            val deferred = LauncherVirtualDisplayManager.detachSurfaceIfMatches(
+                slot = slot,
+                surface = surf,
+                onDetached = { runCatching { surfaceTexture.release() } },
+            )
+            if (deferred) {
+                return false
+            }
         }
         return true
     }
@@ -732,10 +739,27 @@ private class VirtualDisplaySurfaceView(
         boundSurface = null
         bufferWidth = 0
         bufferHeight = 0
-        if (surface != null) {
-            LauncherVirtualDisplayManager.detachSurfaceIfMatches(slot, surface)
+        if (renderer != null) {
+            renderer.detachOutputSurfaceBlocking()
+            if (surface != null) {
+                val deferred = LauncherVirtualDisplayManager.detachSurfaceIfMatches(
+                    slot = slot,
+                    surface = surface,
+                    onDetached = { renderer.releaseAsync() },
+                )
+                if (!deferred) {
+                    renderer.releaseAsync()
+                }
+            } else {
+                renderer.releaseAsync()
+            }
+        } else if (surface != null) {
+            LauncherVirtualDisplayManager.detachSurfaceIfMatches(
+                slot = slot,
+                surface = surface,
+                waitForSyncDetach = true,
+            )
         }
-        renderer?.releaseBlocking()
     }
 
     fun updateDensityDpi(dpi: Int) {

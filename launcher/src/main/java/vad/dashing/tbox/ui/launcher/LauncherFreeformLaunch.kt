@@ -1013,10 +1013,6 @@ internal fun ensureDclwmStartedWithCooldown(
         throw IllegalStateException("External storage is not mounted")
     }
     synchronized(vad.dashing.tbox.usbmount.RootOrchestrator.ROOT_LOCK) {
-        if (DclwmStarter.isCurrentVersionRunning()) {
-            lastDclwmEnsureFailedAtMs = 0L
-            return
-        }
         val now = SystemClock.elapsedRealtime()
         val failedAt = lastDclwmEnsureFailedAtMs
         if (respectCooldown && failedAt > 0L && now - failedAt < cooldownMs) {

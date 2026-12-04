@@ -6,14 +6,22 @@ public final class ArmScript {
     }
 
     public static String text(String dexPath) {
-        return text(dexPath, false, null);
+        return text(dexPath, false, false, null);
     }
 
     public static String text(String dexPath, boolean forceRestart) {
-        return text(dexPath, forceRestart, null);
+        return text(dexPath, forceRestart, forceRestart, null);
     }
 
     public static String text(String dexPath, boolean forceRestart, String nonce) {
+        return text(dexPath, forceRestart, forceRestart, nonce);
+    }
+
+    public static String text(
+            String dexPath,
+            boolean forceRestartHelper,
+            boolean forceRestartVdAgent,
+            String nonce) {
         String qdex = "'" + dexPath.replace("'", "'\\''") + "'";
         String cleanNonce = (nonce != null && !nonce.isEmpty())
                 ? nonce.replaceAll("[^A-Za-z0-9_-]", "")
@@ -26,7 +34,7 @@ public final class ArmScript {
                 + "LOG=" + Protocol.LOG_FILE + "\n"
                 + "MARK=" + Protocol.ARM_MARKER + "\n"
                 + (cleanNonce.isEmpty() ? "" : "rm -f \"$MARK\"\n")
-                + (forceRestart
+                + (forceRestartVdAgent
                     ? "if [ -f \"$VDPID\" ]; then\n"
                       + "  oldvd=`cat \"$VDPID\"`\n"
                       + "  if kill -0 \"$oldvd\" 2>/dev/null && grep -q \"vad.dashing.dclwm.VdAgent\" \"/proc/$oldvd/cmdline\" 2>/dev/null; then\n"
@@ -40,7 +48,7 @@ public final class ArmScript {
                 + "if [ -f \"$PID\" ]; then\n"
                 + "  old=`cat \"$PID\"`\n"
                 + "  if kill -0 \"$old\" 2>/dev/null && grep -q \"vad.dashing.dclwm.Helper\" \"/proc/$old/cmdline\" 2>/dev/null; then\n"
-                + (forceRestart
+                + (forceRestartHelper
                     ? "    kill \"$old\" 2>/dev/null || true\n"
                       + "    sleep 0.2\n"
                       + "    kill -9 \"$old\" 2>/dev/null || true\n"
@@ -58,6 +66,9 @@ public final class ArmScript {
                 + "  rm -f \"$0\" " + Protocol.AUTORUN_FLAG + "\n"
                 + "  setprop " + Protocol.AUTORUN_PROP + " ''\n"
                 + "  exit 1\n"
+                + "fi\n"
+                + "if [ -f \"$LOG\" ] && [ \"$(wc -c < \"$LOG\" 2>/dev/null || echo 0)\" -gt 1048576 ]; then\n"
+                + "  : > \"$LOG\"\n"
                 + "fi\n"
                 + ": >> \"$LOG\"\n"
                 + "chmod 644 \"$LOG\"\n"

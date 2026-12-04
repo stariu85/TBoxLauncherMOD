@@ -5,6 +5,7 @@ import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
@@ -23,9 +24,40 @@ public final class Session {
     private static final long VERIFY_RETRY_SLEEP_MS = 50L;
     private static final int DISPLAY_VERIFY_RETRIES = 3;
     private static final long DISPLAY_VERIFY_SLEEP_MS = 75L;
+    private static final String SERVICE_ATM = "android.app.ActivityTaskManager";
+    private static final String SERVICE_AM = "android.app.ActivityManager";
+    private static final long FOCUS_TARGET_CACHE_TTL_MS = 10_000L;
     private static final Object MISSING_METHOD = new Object();
+    private static final Object MISSING_FIELD = new Object();
     private static final Map<String, Object> METHOD_CACHE = new HashMap<String, Object>();
+    private static final Map<String, Object> FIELD_CACHE = new HashMap<String, Object>();
+    private static final Map<String, Object> SERVICE_GETTER_CACHE = new HashMap<String, Object>();
+    private static final Map<String, String> SERVICE_ERROR_CACHE = new HashMap<String, String>();
+    private static final Map<Integer, CachedFocusTarget> FOCUS_TARGET_CACHE =
+            new HashMap<Integer, CachedFocusTarget>();
+    private static volatile boolean atmUnavailable = false;
+    private static volatile boolean stackInfosBinderBroken = false;
+    private static volatile Method cachedWmGetServiceMethod;
+    private static volatile boolean wmGetServiceResolved = false;
     private static volatile Constructor<?> cachedRectCtor;
+    private static volatile boolean amShellReflectionResolved = false;
+    private static volatile Method cachedOsOpenMethod;
+    private static volatile Method cachedOsPipeMethod;
+    private static volatile Method cachedOsCloseMethod;
+    private static volatile int cachedOsRdOnly;
+    private static volatile Constructor<?> cachedResultReceiverCtor;
+
+    static final class CachedFocusTarget {
+        final int taskId;
+        final int stackId;
+        final long updatedAtMs;
+
+        CachedFocusTarget(int taskId, int stackId, long updatedAtMs) {
+            this.taskId = taskId;
+            this.stackId = stackId;
+            this.updatedAtMs = updatedAtMs;
+        }
+    }
 
     interface FocusDelegate {
         boolean focus(int taskId, int stackId);
@@ -37,6 +69,7 @@ public final class Session {
     private final TaskRemoveDelegate taskRemoveDelegate;
     private final FocusDelegate focusDelegate;
     private final Object amMutationLock = new Object();
+    private volatile boolean amStartWindowingModeUnsupported = false;
 
     public Session(Am am) {
         this(am, null, null, null, null);
@@ -649,6 +682,7 @@ public final class Session {
                 moveStackToDisplay(task.stackId, displayId);
             }
         }
+        invalidateFocusTargetCache(displayId);
         return "OK\n";
     }
 
@@ -682,6 +716,8 @@ public final class Session {
 
         SplitPlacement placement = verifySplitPlacement(left, right);
         if (placement.isOk()) {
+            invalidateFocusTargetCache(leftDisplayId);
+            invalidateFocusTargetCache(rightDisplayId);
             return "OK\n";
         }
         logSplitPlacement("placement_failed", placement.tasks, left, right);
@@ -697,6 +733,8 @@ public final class Session {
         }
 
         placement = verifySplitPlacement(left, right);
+        invalidateFocusTargetCache(leftDisplayId);
+        invalidateFocusTargetCache(rightDisplayId);
         if (!placement.isOk()) {
             logSplitPlacement("recreate_failed", placement.tasks, left, right);
             return "ERR split left=" + displayPlacement(placement.leftTask)
@@ -766,20 +804,52 @@ public final class Session {
         // 0x10200000 = FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         String flagsHex = "0x10200000";
         if (component != null) {
-            try {
-                am.run("am", "start", "--display", dispStr, "--windowingMode", "1", "-f", flagsHex, "-n", component);
-            } catch (AmFailure firstErr) {
-                am.run("am", "start", "--display", dispStr, "-f", flagsHex, "-n", component);
+            if (!amStartWindowingModeUnsupported) {
+                try {
+                    am.run("am", "start", "--display", dispStr, "--windowingMode", "1", "-f", flagsHex, "-n", component);
+                    return;
+                } catch (AmFailure firstErr) {
+                    if (isAmTimeoutOrInterrupt(firstErr)) {
+                        throw firstErr;
+                    }
+                    if (isWindowingModeUnsupportedError(firstErr)) {
+                        amStartWindowingModeUnsupported = true;
+                    }
+                }
             }
+            am.run("am", "start", "--display", dispStr, "-f", flagsHex, "-n", component);
         } else {
-            try {
-                am.run("am", "start", "--display", dispStr, "--windowingMode", "1", "-f", flagsHex,
-                        "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", pkg);
-            } catch (AmFailure firstErr) {
-                am.run("am", "start", "--display", dispStr, "-f", flagsHex,
-                        "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", pkg);
+            if (!amStartWindowingModeUnsupported) {
+                try {
+                    am.run("am", "start", "--display", dispStr, "--windowingMode", "1", "-f", flagsHex,
+                            "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", pkg);
+                    return;
+                } catch (AmFailure firstErr) {
+                    if (isAmTimeoutOrInterrupt(firstErr)) {
+                        throw firstErr;
+                    }
+                    if (isWindowingModeUnsupportedError(firstErr)) {
+                        amStartWindowingModeUnsupported = true;
+                    }
+                }
             }
+            am.run("am", "start", "--display", dispStr, "-f", flagsHex,
+                    "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", pkg);
         }
+    }
+
+    private static boolean isAmTimeoutOrInterrupt(AmFailure err) {
+        String msg = err == null ? null : err.getMessage();
+        return "timeout".equals(msg) || "interrupted".equals(msg);
+    }
+
+    private static boolean isWindowingModeUnsupportedError(AmFailure err) {
+        String msg = err == null ? null : err.getMessage();
+        if (msg == null || msg.isEmpty()) {
+            return false;
+        }
+        String lower = msg.toLowerCase(Locale.US);
+        return lower.contains("unknown option") || lower.contains("windowingmode");
     }
 
     private static WindowTask findTaskForPackage(List<WindowTask> tasks, String pkg) {
@@ -1187,6 +1257,10 @@ public final class Session {
     }
 
     private List<WindowTask> read() throws AmFailure {
+        List<WindowTask> shellTasks = fetchTasksViaAmShellCommand(null);
+        if (shellTasks != null && !shellTasks.isEmpty()) {
+            return shellTasks;
+        }
         List<WindowTask> binderTasks = readViaBinder();
         if (binderTasks != null) {
             return binderTasks;
@@ -1195,9 +1269,12 @@ public final class Session {
     }
 
     private static List<WindowTask> readViaBinder() {
-        List<?> infos = fetchAllStackInfos("android.app.ActivityTaskManager");
+        if (stackInfosBinderBroken) {
+            return null;
+        }
+        List<?> infos = atmUnavailable ? null : fetchAllStackInfos(SERVICE_ATM);
         if (infos == null) {
-            infos = fetchAllStackInfos("android.app.ActivityManager");
+            infos = fetchAllStackInfos(SERVICE_AM);
         }
         if (infos == null || infos.isEmpty()) {
             return null;
@@ -1210,34 +1287,29 @@ public final class Session {
                     continue;
                 }
                 Class<?> infoClass = info.getClass();
-                int stackId = infoClass.getField("stackId").getInt(info);
-                Object stackBoundsObj = infoClass.getField("bounds").get(info);
+                Field fStackId = findField(infoClass, "stackId");
+                Field fTaskIds = findField(infoClass, "taskIds");
+                if (fStackId == null || fTaskIds == null) {
+                    continue;
+                }
+                int stackId = fStackId.getInt(info);
+                Field fBounds = findField(infoClass, "bounds");
+                Object stackBoundsObj = fBounds != null ? fBounds.get(info) : null;
                 int[] sb = stackBoundsObj != null ? readRect(stackBoundsObj) : new int[]{0, 0, 0, 0};
-                int[] taskIds = (int[]) infoClass.getField("taskIds").get(info);
+                int[] taskIds = (int[]) fTaskIds.get(info);
                 if (taskIds == null || taskIds.length == 0) {
                     continue;
                 }
-                String[] taskNames = (String[]) infoClass.getField("taskNames").get(info);
-                Object[] taskBounds = null;
-                try {
-                    taskBounds = (Object[]) infoClass.getField("taskBounds").get(info);
-                } catch (Throwable ignored) {
-                }
-                boolean visible = false;
-                try {
-                    visible = infoClass.getField("visible").getBoolean(info);
-                } catch (Throwable ignored) {
-                }
-                int displayId = 0;
-                try {
-                    displayId = infoClass.getField("displayId").getInt(info);
-                } catch (Throwable ignored) {
-                }
-                Object topActivity = null;
-                try {
-                    topActivity = infoClass.getField("topActivity").get(info);
-                } catch (Throwable ignored) {
-                }
+                Field fTaskNames = findField(infoClass, "taskNames");
+                String[] taskNames = fTaskNames != null ? (String[]) fTaskNames.get(info) : null;
+                Field fTaskBounds = findField(infoClass, "taskBounds");
+                Object[] taskBounds = fTaskBounds != null ? (Object[]) fTaskBounds.get(info) : null;
+                Field fVisible = findField(infoClass, "visible");
+                boolean visible = fVisible != null && fVisible.getBoolean(info);
+                Field fDisplayId = findField(infoClass, "displayId");
+                int displayId = fDisplayId != null ? fDisplayId.getInt(info) : 0;
+                Field fTopActivity = findField(infoClass, "topActivity");
+                Object topActivity = fTopActivity != null ? fTopActivity.get(info) : null;
                 String mode = readWindowingMode(infoClass, info);
 
                 for (int j = 0; j < taskIds.length; j++) {
@@ -1254,8 +1326,14 @@ public final class Session {
                             pkg = rawName;
                         }
                     } else if (topActivity != null) {
-                        pkg = String.valueOf(topActivity.getClass().getMethod("getPackageName").invoke(topActivity));
-                        act = String.valueOf(topActivity.getClass().getMethod("getClassName").invoke(topActivity));
+                        Method mPkg = findNoArgMethod(topActivity.getClass(), "getPackageName");
+                        Method mCls = findNoArgMethod(topActivity.getClass(), "getClassName");
+                        if (mPkg != null) {
+                            pkg = String.valueOf(mPkg.invoke(topActivity));
+                        }
+                        if (mCls != null) {
+                            act = String.valueOf(mCls.invoke(topActivity));
+                        }
                     }
                     int[] tb = (taskBounds != null && j < taskBounds.length && taskBounds[j] != null)
                             ? readRect(taskBounds[j])
@@ -1283,13 +1361,24 @@ public final class Session {
     }
 
     private static List<?> fetchAllStackInfos(String serviceClass, String[] errorOut) {
+        if (stackInfosBinderBroken) {
+            if (errorOut != null) {
+                errorOut[0] = "disabled_after_parcel_failure";
+            }
+            return null;
+        }
         try {
             Object svc = getService(serviceClass, errorOut);
             if (svc == null) {
                 return null;
             }
-            Method m = svc.getClass().getMethod("getAllStackInfos");
-            m.setAccessible(true);
+            Method m = findNoArgMethod(svc.getClass(), "getAllStackInfos");
+            if (m == null) {
+                if (errorOut != null) {
+                    errorOut[0] = "getAllStackInfos_missing";
+                }
+                return null;
+            }
             Object result = m.invoke(svc);
             if (result instanceof List) {
                 return (List<?>) result;
@@ -1298,11 +1387,48 @@ public final class Session {
                 errorOut[0] = "unexpected_result=" + (result == null ? "null" : result.getClass().getName());
             }
         } catch (Throwable err) {
+            Throwable root = unwrapErr(err);
+            if (isBrokenStackInfosParcelFailure(err)) {
+                markStackInfosBinderBroken("getAllStackInfos", root);
+            }
             if (errorOut != null) {
-                errorOut[0] = String.valueOf(unwrapErr(err));
+                errorOut[0] = String.valueOf(root);
             }
         }
         return null;
+    }
+
+    static boolean isBrokenStackInfosParcelFailure(Throwable err) {
+        Throwable cur = err;
+        int depth = 0;
+        while (cur != null && depth++ < 8) {
+            if (cur instanceof OutOfMemoryError || cur instanceof ClassNotFoundException) {
+                return true;
+            }
+            String name = cur.getClass().getName();
+            if ("android.os.BadParcelableException".equals(name)) {
+                return true;
+            }
+            String msg = cur.getMessage();
+            if (msg != null && (msg.contains("Class not found when unmarshalling")
+                    || msg.contains("Failed to allocate"))) {
+                return true;
+            }
+            Throwable next = cur.getCause();
+            if (next == cur) {
+                break;
+            }
+            cur = next;
+        }
+        return false;
+    }
+
+    private static void markStackInfosBinderBroken(String methodName, Throwable root) {
+        if (!stackInfosBinderBroken) {
+            stackInfosBinderBroken = true;
+            System.err.println("dclwm: disabling StackInfo binder APIs after "
+                    + methodName + " parcel/oom failure: " + root);
+        }
     }
 
     private static String readWindowingMode(Class<?> infoClass, Object info) {
@@ -1348,9 +1474,40 @@ public final class Session {
     }
 
     private static Object getService(String serviceClass, String[] errorOut) {
+        Object cachedGetter;
+        String cachedErr = null;
+        synchronized (SERVICE_GETTER_CACHE) {
+            if (SERVICE_GETTER_CACHE.containsKey(serviceClass)) {
+                cachedGetter = SERVICE_GETTER_CACHE.get(serviceClass);
+                if (cachedGetter == MISSING_METHOD) {
+                    cachedErr = SERVICE_ERROR_CACHE.get(serviceClass);
+                }
+            } else {
+                try {
+                    Class<?> cls = Class.forName(serviceClass);
+                    Method m = cls.getMethod("getService");
+                    m.setAccessible(true);
+                    cachedGetter = m;
+                    SERVICE_GETTER_CACHE.put(serviceClass, m);
+                } catch (Throwable err) {
+                    cachedGetter = MISSING_METHOD;
+                    cachedErr = String.valueOf(unwrapErr(err));
+                    SERVICE_GETTER_CACHE.put(serviceClass, MISSING_METHOD);
+                    SERVICE_ERROR_CACHE.put(serviceClass, cachedErr);
+                    if (SERVICE_ATM.equals(serviceClass)) {
+                        atmUnavailable = true;
+                    }
+                }
+            }
+        }
+        if (cachedGetter == MISSING_METHOD) {
+            if (errorOut != null) {
+                errorOut[0] = cachedErr;
+            }
+            return null;
+        }
         try {
-            Class<?> cls = Class.forName(serviceClass);
-            Object svc = cls.getMethod("getService").invoke(null);
+            Object svc = ((Method) cachedGetter).invoke(null);
             if (svc == null && errorOut != null) {
                 errorOut[0] = "getService_returned_null";
             }
@@ -1360,6 +1517,56 @@ public final class Session {
                 errorOut[0] = String.valueOf(unwrapErr(err));
             }
             return null;
+        }
+    }
+
+    private static String[] getFocusServiceClasses() {
+        return atmUnavailable ? new String[]{SERVICE_AM} : new String[]{SERVICE_ATM, SERVICE_AM};
+    }
+
+    private static long monotonicMs() {
+        return System.nanoTime() / 1_000_000L;
+    }
+
+    static void putFocusTargetCache(int displayId, int taskId, int stackId) {
+        if (displayId <= 0 || taskId < 0) {
+            return;
+        }
+        synchronized (FOCUS_TARGET_CACHE) {
+            FOCUS_TARGET_CACHE.put(displayId, new CachedFocusTarget(taskId, stackId, monotonicMs()));
+        }
+    }
+
+    static CachedFocusTarget getFreshFocusTarget(int displayId) {
+        return getFreshFocusTarget(displayId, monotonicMs());
+    }
+
+    static CachedFocusTarget getFreshFocusTarget(int displayId, long nowMs) {
+        synchronized (FOCUS_TARGET_CACHE) {
+            CachedFocusTarget entry = FOCUS_TARGET_CACHE.get(displayId);
+            if (entry == null) {
+                return null;
+            }
+            if (nowMs - entry.updatedAtMs > FOCUS_TARGET_CACHE_TTL_MS) {
+                FOCUS_TARGET_CACHE.remove(displayId);
+                return null;
+            }
+            return entry;
+        }
+    }
+
+    static void invalidateFocusTargetCache(int displayId) {
+        if (displayId <= 0) {
+            return;
+        }
+        synchronized (FOCUS_TARGET_CACHE) {
+            FOCUS_TARGET_CACHE.remove(displayId);
+        }
+    }
+
+    static void invalidateAllFocusTargetCaches() {
+        synchronized (FOCUS_TARGET_CACHE) {
+            FOCUS_TARGET_CACHE.clear();
         }
     }
 
@@ -1415,7 +1622,7 @@ public final class Session {
             }
             return focusDelegate.focus(target.id, target.stackId) ? "OK\n" : "ERR failed\n";
         }
-        FocusResult res = focusDisplayWithDetails(displayId);
+        FocusResult res = focusDisplayWithDetails(displayId, false);
         if (!res.ok) {
             System.err.println("focusDisplayCommand failed display=" + displayId + " " + res.details);
             if (res.details.startsWith("no_task_on_display=")
@@ -1431,7 +1638,8 @@ public final class Session {
                         target.stackId,
                         "fallback",
                         describeCurrentFocusSnapshot(),
-                        true);
+                        true,
+                        null);
                 if (!fallback.ok) {
                     System.err.println("focusDisplayCommand fallback failed display=" + displayId
                             + " " + fallback.details);
@@ -1448,32 +1656,115 @@ public final class Session {
     }
 
     static FocusResult focusDisplayWithDetails(int displayId) {
+        return focusDisplayWithDetails(displayId, true);
+    }
+
+    static FocusResult focusDisplayWithDetails(int displayId, boolean allowCache) {
         if (displayId <= 0) {
             String msg = "invalid_displayId=" + displayId;
             System.err.println("focusDisplay " + msg);
             return new FocusResult(false, msg);
         }
-        FocusSnapshot beforeFocus = describeCurrentFocusSnapshot();
+        long startMs = monotonicMs();
+
+        if (allowCache) {
+            CachedFocusTarget cached = getFreshFocusTarget(displayId, startMs);
+            if (cached != null && cached.taskId >= 0) {
+                String directMethod = tryDirectSetFocusedTask(cached.taskId, null);
+                if (directMethod != null) {
+                    long elapsedMs = monotonicMs() - startMs;
+                    String msg = "method=" + directMethod
+                            + " task=" + cached.taskId
+                            + " stack=" + cached.stackId
+                            + " cached=true"
+                            + " elapsedMs=" + elapsedMs;
+                    return new FocusResult(true, msg);
+                }
+                invalidateFocusTargetCache(displayId);
+            }
+        }
+
+        // Prefer IBinder.shellCommand("stack", "list") before IActivityManager.getAllStackInfos()
+        // because vendor Android 9 ROMs (e.g. Jetour Configuration theme field) can fail in
+        // Configuration.readFromParcel() and allocate tens of MB to multi-GB garbage per call.
+        StringBuilder shellErr = new StringBuilder();
+        List<WindowTask> shellTasks = fetchTasksViaAmShellCommand(shellErr);
+        if (shellTasks != null && !shellTasks.isEmpty()) {
+            WindowTask top = findTopTaskForDisplay(shellTasks, displayId);
+            if (top != null) {
+                StringBuilder directAttempts = new StringBuilder();
+                String directMethod = tryDirectSetFocusedTask(top.id, directAttempts);
+                if (directMethod != null) {
+                    putFocusTargetCache(displayId, top.id, top.stackId);
+                    long elapsedMs = monotonicMs() - startMs;
+                    String msg = "method=" + directMethod
+                            + " task=" + top.id
+                            + " stack=" + top.stackId
+                            + " src=am_shell"
+                            + " cached=false"
+                            + " elapsedMs=" + elapsedMs;
+                    return new FocusResult(true, msg);
+                }
+                invalidateFocusTargetCache(displayId);
+                FocusSnapshot beforeFocus = describeCurrentFocusSnapshot();
+                return focusTaskOrStackWithDetails(
+                        displayId,
+                        top.id,
+                        top.stackId,
+                        summarizeWindowTasks(shellTasks) + " (src=am_shell count=" + shellTasks.size() + ")",
+                        beforeFocus,
+                        true,
+                        directAttempts);
+            }
+            invalidateFocusTargetCache(displayId);
+            String msg = "no_task_on_display=" + displayId
+                    + " stacks=[" + summarizeWindowTasks(shellTasks) + "]"
+                    + " amFallback=[src=am_shell count=" + shellTasks.size() + "]";
+            System.err.println("focusDisplay " + msg);
+            return new FocusResult(false, msg);
+        }
+
         String[] atmErr = new String[1];
-        List<?> infos = fetchAllStackInfos("android.app.ActivityTaskManager", atmErr);
+        List<?> infos = atmUnavailable ? null : fetchAllStackInfos(SERVICE_ATM, atmErr);
         String[] amErr = new String[1];
         if (infos == null) {
-            infos = fetchAllStackInfos("android.app.ActivityManager", amErr);
+            infos = fetchAllStackInfos(SERVICE_AM, amErr);
         }
         if (infos == null || infos.isEmpty()) {
+            invalidateFocusTargetCache(displayId);
+            FocusSnapshot beforeFocus = describeCurrentFocusSnapshot();
             StringBuilder fallbackDiag = new StringBuilder();
-            List<WindowTask> fallbackTasks = fetchTasksViaAmFallback(fallbackDiag);
+            if (shellErr.length() > 0) {
+                appendAttempt(fallbackDiag, "am_shell=" + shellErr);
+            }
+            StringBuilder execErr = new StringBuilder();
+            List<WindowTask> fallbackTasks = fetchTasksViaAmExec(execErr);
             if (fallbackTasks != null && !fallbackTasks.isEmpty()) {
+                appendAttempt(fallbackDiag, "src=am_exec count=" + fallbackTasks.size());
                 String fallbackSummary = summarizeWindowTasks(fallbackTasks);
                 WindowTask top = findTopTaskForDisplay(fallbackTasks, displayId);
                 if (top != null) {
+                    StringBuilder directAttempts = new StringBuilder();
+                    String directMethod = tryDirectSetFocusedTask(top.id, directAttempts);
+                    if (directMethod != null) {
+                        putFocusTargetCache(displayId, top.id, top.stackId);
+                        long elapsedMs = monotonicMs() - startMs;
+                        String msg = "method=" + directMethod
+                                + " task=" + top.id
+                                + " stack=" + top.stackId
+                                + " src=am_exec"
+                                + " cached=false"
+                                + " elapsedMs=" + elapsedMs;
+                        return new FocusResult(true, msg);
+                    }
                     return focusTaskOrStackWithDetails(
                             displayId,
                             top.id,
                             top.stackId,
                             fallbackSummary + " (" + fallbackDiag + ")",
                             beforeFocus,
-                            true);
+                            true,
+                            directAttempts);
                 }
                 String msg = "no_task_on_display=" + displayId
                         + " stacks=[" + fallbackSummary + "]"
@@ -1482,6 +1773,7 @@ public final class Session {
                 System.err.println("focusDisplay " + msg);
                 return new FocusResult(false, msg);
             }
+            appendAttempt(fallbackDiag, "am_exec=" + (execErr.length() > 0 ? execErr : "empty"));
             String prefix = infos == null ? "infos_null" : "infos_empty";
             String msg = prefix + " display=" + displayId
                     + (infos == null ? (" atm=" + atmErr[0] + " am=" + amErr[0]) : "")
@@ -1506,13 +1798,19 @@ public final class Session {
             }
             try {
                 Class<?> infoClass = info.getClass();
-                int infoDisplayId = infoClass.getField("displayId").getInt(info);
-                int stackId = infoClass.getField("stackId").getInt(info);
-                int[] taskIds = (int[]) infoClass.getField("taskIds").get(info);
+                Field fDisplayId = findField(infoClass, "displayId");
+                Field fStackId = findField(infoClass, "stackId");
+                Field fTaskIds = findField(infoClass, "taskIds");
+                if (fDisplayId == null || fStackId == null || fTaskIds == null) {
+                    continue;
+                }
+                int infoDisplayId = fDisplayId.getInt(info);
+                int stackId = fStackId.getInt(info);
+                int[] taskIds = (int[]) fTaskIds.get(info);
                 boolean visible = false;
-                try {
-                    visible = infoClass.getField("visible").getBoolean(info);
-                } catch (Throwable ignored) {
+                Field fVisible = findField(infoClass, "visible");
+                if (fVisible != null) {
+                    visible = fVisible.getBoolean(info);
                 }
                 if (stackSummary.length() > 0) {
                     stackSummary.append(", ");
@@ -1528,14 +1826,14 @@ public final class Session {
                     continue;
                 }
                 int position = Integer.MIN_VALUE;
-                try {
-                    position = infoClass.getField("position").getInt(info);
-                } catch (Throwable ignored) {
+                Field fPosition = findField(infoClass, "position");
+                if (fPosition != null) {
+                    position = fPosition.getInt(info);
                 }
                 String[] taskNames = null;
-                try {
-                    taskNames = (String[]) infoClass.getField("taskNames").get(info);
-                } catch (Throwable ignored) {
+                Field fTaskNames = findField(infoClass, "taskNames");
+                if (fTaskNames != null) {
+                    taskNames = (String[]) fTaskNames.get(info);
                 }
                 int candidateTaskId = -1;
                 for (int j = taskIds.length - 1; j >= 0; j--) {
@@ -1574,6 +1872,8 @@ public final class Session {
             }
         }
         if (bestTaskId < 0) {
+            invalidateFocusTargetCache(displayId);
+            FocusSnapshot beforeFocus = describeCurrentFocusSnapshot();
             String msg = "no_task_on_display=" + displayId
                     + " stacks=[" + stackSummary + "]"
                     + (stackErrors.length() > 0 ? " stackErrors=[" + stackErrors + "]" : "")
@@ -1581,13 +1881,41 @@ public final class Session {
             System.err.println("focusDisplay " + msg);
             return new FocusResult(false, msg);
         }
+
+        StringBuilder directAttempts = new StringBuilder();
+        String directMethod = tryDirectSetFocusedTask(bestTaskId, directAttempts);
+        if (directMethod != null) {
+            putFocusTargetCache(displayId, bestTaskId, bestStackId);
+            long elapsedMs = monotonicMs() - startMs;
+            String msg = "method=" + directMethod
+                    + " task=" + bestTaskId
+                    + " stack=" + bestStackId
+                    + " cached=false"
+                    + " elapsedMs=" + elapsedMs;
+            return new FocusResult(true, msg);
+        }
+
+        invalidateFocusTargetCache(displayId);
+        FocusSnapshot beforeFocus = describeCurrentFocusSnapshot();
         return focusTaskOrStackWithDetails(
                 displayId,
                 bestTaskId,
                 bestStackId,
                 stackSummary.toString(),
                 beforeFocus,
-                true);
+                true,
+                directAttempts);
+    }
+
+    private static String tryDirectSetFocusedTask(int taskId, StringBuilder attempts) {
+        String[] services = getFocusServiceClasses();
+        for (int s = 0; s < services.length; s++) {
+            String serviceClass = services[s];
+            if (invokeIntFocusMethod(serviceClass, "setFocusedTask", taskId, attempts)) {
+                return serviceClass + "#setFocusedTask(" + taskId + ")";
+            }
+        }
+        return null;
     }
 
     static WindowTask findTopTaskForDisplay(List<WindowTask> tasks, int targetDisplayId) {
@@ -1619,15 +1947,20 @@ public final class Session {
             int stackId,
             String stackSummary,
             FocusSnapshot beforeFocus,
-            boolean logFailures) {
+            boolean logFailures,
+            StringBuilder priorSetFocusedTaskAttempts) {
         StringBuilder attempts = new StringBuilder();
+        if (priorSetFocusedTaskAttempts != null && priorSetFocusedTaskAttempts.length() > 0) {
+            attempts.append(priorSetFocusedTaskAttempts);
+        }
         FocusSnapshot[] afterOut = new FocusSnapshot[]{beforeFocus};
         String methodUsed = null;
+        String[] focusServices = getFocusServiceClasses();
 
-        if (taskId >= 0) {
+        if (priorSetFocusedTaskAttempts == null && taskId >= 0) {
             methodUsed = tryFocusMethodsAndVerify(
                     targetDisplayId,
-                    new String[]{"android.app.ActivityTaskManager", "android.app.ActivityManager"},
+                    focusServices,
                     new String[]{"setFocusedTask"},
                     taskId,
                     attempts,
@@ -1636,7 +1969,7 @@ public final class Session {
         if (methodUsed == null && stackId >= 0) {
             methodUsed = tryFocusMethodsAndVerify(
                     targetDisplayId,
-                    new String[]{"android.app.ActivityTaskManager", "android.app.ActivityManager"},
+                    focusServices,
                     new String[]{"setFocusedStack", "setFocusedRootTask"},
                     stackId,
                     attempts,
@@ -1645,7 +1978,7 @@ public final class Session {
         if (methodUsed == null && taskId >= 0) {
             methodUsed = tryMoveTaskToFrontAndVerify(
                     targetDisplayId,
-                    new String[]{"android.app.ActivityTaskManager", "android.app.ActivityManager"},
+                    focusServices,
                     taskId,
                     attempts,
                     afterOut);
@@ -1674,8 +2007,8 @@ public final class Session {
                 + " after=[" + afterFocus.summary + "]"
                 + " attempts=[" + attempts + "]"
                 + " stacks=[" + stackSummary + "]"
-                + " amFocus=[" + describeFocusMethods("android.app.ActivityManager") + "]"
-                + " atmFocus=[" + describeFocusMethods("android.app.ActivityTaskManager") + "]"
+                + " amFocus=[" + describeFocusMethods(SERVICE_AM) + "]"
+                + (atmUnavailable ? "" : (" atmFocus=[" + describeFocusMethods(SERVICE_ATM) + "]"))
                 + " wmFocus=[" + describeWindowManagerFocusMethods() + "]";
         if (logFailures) {
             System.err.println("focusDisplay " + msg);
@@ -1793,59 +2126,71 @@ public final class Session {
         return null;
     }
 
-    private static List<WindowTask> fetchTasksViaAmFallback(StringBuilder diag) {
-        StringBuilder shellErr = new StringBuilder();
-        List<WindowTask> shellTasks = fetchTasksViaAmShellCommand(shellErr);
-        if (shellTasks != null && !shellTasks.isEmpty()) {
-            appendAttempt(diag, "src=am_shell count=" + shellTasks.size());
-            return shellTasks;
+    private static boolean ensureAmShellReflection() {
+        if (amShellReflectionResolved) {
+            return cachedOsOpenMethod != null && cachedOsPipeMethod != null && cachedResultReceiverCtor != null;
         }
-        appendAttempt(diag, "am_shell=" + (shellErr.length() > 0 ? shellErr : "empty"));
-
-        StringBuilder execErr = new StringBuilder();
-        List<WindowTask> execTasks = fetchTasksViaAmExec(execErr);
-        if (execTasks != null && !execTasks.isEmpty()) {
-            appendAttempt(diag, "src=am_exec count=" + execTasks.size());
-            return execTasks;
+        try {
+            Class<?> osClass = Class.forName("android.system.Os");
+            Class<?> osConstants = Class.forName("android.system.OsConstants");
+            cachedOsRdOnly = osConstants.getField("O_RDONLY").getInt(null);
+            cachedOsOpenMethod = osClass.getMethod("open", String.class, int.class, int.class);
+            cachedOsPipeMethod = osClass.getMethod("pipe");
+            cachedOsCloseMethod = osClass.getMethod("close", FileDescriptor.class);
+            Class<?> rrClass = Class.forName("android.os.ResultReceiver");
+            Class<?> handlerClass = Class.forName("android.os.Handler");
+            cachedResultReceiverCtor = rrClass.getConstructor(handlerClass);
+        } catch (Throwable ignored) {
+            cachedOsOpenMethod = null;
+            cachedOsPipeMethod = null;
+            cachedOsCloseMethod = null;
+            cachedResultReceiverCtor = null;
+        } finally {
+            amShellReflectionResolved = true;
         }
-        appendAttempt(diag, "am_exec=" + (execErr.length() > 0 ? execErr : "empty"));
-        return null;
+        return cachedOsOpenMethod != null && cachedOsPipeMethod != null && cachedResultReceiverCtor != null;
     }
 
     private static List<WindowTask> fetchTasksViaAmShellCommand(StringBuilder errOut) {
-        Class<?> osClass = null;
         FileDescriptor inFd = null;
         FileDescriptor outRead = null;
         FileDescriptor outWrite = null;
         try {
             String[] svcErr = new String[1];
-            Object iam = getService("android.app.ActivityManager", svcErr);
+            Object iam = getService(SERVICE_AM, svcErr);
             if (iam == null) {
-                errOut.append("iam=").append(svcErr[0]);
+                if (errOut != null) {
+                    errOut.append("iam=").append(svcErr[0]);
+                }
                 return null;
             }
-            Object binder = iam.getClass().getMethod("asBinder").invoke(iam);
+            Method asBinderMethod = findNoArgMethod(iam.getClass(), "asBinder");
+            Object binder = asBinderMethod != null ? asBinderMethod.invoke(iam) : null;
             if (binder == null) {
-                errOut.append("binder_null");
+                if (errOut != null) {
+                    errOut.append("binder_null");
+                }
                 return null;
             }
             Method shellMethod = findShellCommandMethod(binder.getClass());
             if (shellMethod == null) {
-                errOut.append("shellCommand_missing");
+                if (errOut != null) {
+                    errOut.append("shellCommand_missing");
+                }
                 return null;
             }
-            osClass = Class.forName("android.system.Os");
-            Class<?> osConstants = Class.forName("android.system.OsConstants");
-            int oRdOnly = osConstants.getField("O_RDONLY").getInt(null);
-            inFd = (FileDescriptor) osClass.getMethod("open", String.class, int.class, int.class)
-                    .invoke(null, "/dev/null", oRdOnly, 0);
-            FileDescriptor[] pipe = (FileDescriptor[]) osClass.getMethod("pipe").invoke(null);
+            if (!ensureAmShellReflection()) {
+                if (errOut != null) {
+                    errOut.append("os_reflection_missing");
+                }
+                return null;
+            }
+            inFd = (FileDescriptor) cachedOsOpenMethod.invoke(null, "/dev/null", cachedOsRdOnly, 0);
+            FileDescriptor[] pipe = (FileDescriptor[]) cachedOsPipeMethod.invoke(null);
             outRead = pipe[0];
             outWrite = pipe[1];
 
-            Class<?> rrClass = Class.forName("android.os.ResultReceiver");
-            Class<?> handlerClass = Class.forName("android.os.Handler");
-            Object resultReceiver = rrClass.getConstructor(handlerClass).newInstance((Object) null);
+            Object resultReceiver = cachedResultReceiverCtor.newInstance((Object) null);
             Object shellCallback = null;
             try {
                 shellCallback = shellMethod.getParameterTypes()[4].getConstructor().newInstance();
@@ -1881,13 +2226,13 @@ public final class Session {
                     new String[]{"stack", "list"},
                     shellCallback,
                     resultReceiver);
-            closeFdQuietly(osClass, outWrite);
+            closeFdQuietly(outWrite);
             outWrite = null;
             reader.join(1500L);
 
             String text = new String(outBuf.toByteArray(), Charset.forName("UTF-8"));
             List<WindowTask> parsed = StackListParser.parse(text);
-            if (parsed.isEmpty()) {
+            if (parsed.isEmpty() && errOut != null) {
                 errOut.append("parsed_empty len=").append(text.length());
                 if (!text.isEmpty()) {
                     errOut.append(" sample=").append(text.substring(0, Math.min(120, text.length())).replace('\n', '|'));
@@ -1895,12 +2240,14 @@ public final class Session {
             }
             return parsed;
         } catch (Throwable err) {
-            errOut.append(unwrapErr(err));
+            if (errOut != null) {
+                errOut.append(unwrapErr(err));
+            }
             return null;
         } finally {
-            closeFdQuietly(osClass, outWrite);
-            closeFdQuietly(osClass, outRead);
-            closeFdQuietly(osClass, inFd);
+            closeFdQuietly(outWrite);
+            closeFdQuietly(outRead);
+            closeFdQuietly(inFd);
         }
     }
 
@@ -1964,6 +2311,14 @@ public final class Session {
     }
 
     private static Method findShellCommandMethod(Class<?> binderClass) {
+        String key = binderClass.getName() + "#shellCommand";
+        synchronized (METHOD_CACHE) {
+            if (METHOD_CACHE.containsKey(key)) {
+                Object cached = METHOD_CACHE.get(key);
+                return cached == MISSING_METHOD ? null : (Method) cached;
+            }
+        }
+        Method found = null;
         for (Method m : binderClass.getMethods()) {
             if (!"shellCommand".equals(m.getName())) {
                 continue;
@@ -1975,18 +2330,23 @@ public final class Session {
                     && p[2] == FileDescriptor.class
                     && p[3] == String[].class) {
                 m.setAccessible(true);
-                return m;
+                found = m;
+                break;
             }
         }
-        return null;
+        synchronized (METHOD_CACHE) {
+            METHOD_CACHE.put(key, found != null ? found : MISSING_METHOD);
+        }
+        return found;
     }
 
-    private static void closeFdQuietly(Class<?> osClass, FileDescriptor fd) {
-        if (osClass == null || fd == null) {
+    private static void closeFdQuietly(FileDescriptor fd) {
+        Method closeMethod = cachedOsCloseMethod;
+        if (closeMethod == null || fd == null) {
             return;
         }
         try {
-            osClass.getMethod("close", FileDescriptor.class).invoke(null, fd);
+            closeMethod.invoke(null, fd);
         } catch (Throwable ignored) {
         }
     }
@@ -2009,11 +2369,11 @@ public final class Session {
 
     private static FocusSnapshot describeCurrentFocusSnapshot() {
         String[] atmErr = new String[1];
-        Object info = fetchFocusedStackInfo("android.app.ActivityTaskManager", atmErr);
+        Object info = atmUnavailable ? null : fetchFocusedStackInfo(SERVICE_ATM, atmErr);
         String source = "ATM";
         String[] amErr = new String[1];
-        if (info == null && atmErr[0] != null) {
-            info = fetchFocusedStackInfo("android.app.ActivityManager", amErr);
+        if (info == null && (atmUnavailable || atmErr[0] != null)) {
+            info = fetchFocusedStackInfo(SERVICE_AM, amErr);
             if (info != null || amErr[0] == null) {
                 source = "AM";
             }
@@ -2025,24 +2385,31 @@ public final class Session {
         if (info != null) {
             try {
                 Class<?> infoClass = info.getClass();
-                focusedDisplay = infoClass.getField("displayId").getInt(info);
-                focusedStack = infoClass.getField("stackId").getInt(info);
-                int[] taskIds = (int[]) infoClass.getField("taskIds").get(info);
+                Field fDisplayId = findField(infoClass, "displayId");
+                Field fStackId = findField(infoClass, "stackId");
+                Field fTaskIds = findField(infoClass, "taskIds");
+                if (fDisplayId != null) {
+                    focusedDisplay = fDisplayId.getInt(info);
+                }
+                if (fStackId != null) {
+                    focusedStack = fStackId.getInt(info);
+                }
+                int[] taskIds = fTaskIds != null ? (int[]) fTaskIds.get(info) : null;
                 if (taskIds != null && taskIds.length > 0) {
                     topTask = taskIds[taskIds.length - 1];
                 }
-                Object topActivity = null;
-                try {
-                    topActivity = infoClass.getField("topActivity").get(info);
-                } catch (Throwable ignored) {
-                }
+                Field fTopActivity = findField(infoClass, "topActivity");
+                Object topActivity = fTopActivity != null ? fTopActivity.get(info) : null;
                 sb.append(source)
                         .append(":d=").append(focusedDisplay)
                         .append(" s=").append(focusedStack)
                         .append(" t=").append(topTask);
                 if (topActivity != null) {
-                    String shortTop = String.valueOf(topActivity.getClass().getMethod("flattenToShortString").invoke(topActivity));
-                    sb.append(" top=").append(shortTop);
+                    Method flatten = findNoArgMethod(topActivity.getClass(), "flattenToShortString");
+                    if (flatten != null) {
+                        String shortTop = String.valueOf(flatten.invoke(topActivity));
+                        sb.append(" top=").append(shortTop);
+                    }
                 }
             } catch (Throwable err) {
                 sb.append(source).append(":err=").append(unwrapErr(err));
@@ -2064,17 +2431,32 @@ public final class Session {
     }
 
     private static Object fetchFocusedStackInfo(String serviceClass, String[] errorOut) {
+        if (stackInfosBinderBroken) {
+            if (errorOut != null) {
+                errorOut[0] = "disabled_after_parcel_failure";
+            }
+            return null;
+        }
         try {
             Object svc = getService(serviceClass, errorOut);
             if (svc == null) {
                 return null;
             }
-            Method m = svc.getClass().getMethod("getFocusedStackInfo");
-            m.setAccessible(true);
+            Method m = findNoArgMethod(svc.getClass(), "getFocusedStackInfo");
+            if (m == null) {
+                if (errorOut != null) {
+                    errorOut[0] = "getFocusedStackInfo_missing";
+                }
+                return null;
+            }
             return m.invoke(svc);
         } catch (Throwable err) {
+            Throwable root = unwrapErr(err);
+            if (isBrokenStackInfosParcelFailure(err)) {
+                markStackInfosBinderBroken("getFocusedStackInfo", root);
+            }
             if (errorOut != null) {
-                errorOut[0] = String.valueOf(unwrapErr(err));
+                errorOut[0] = String.valueOf(root);
             }
             return null;
         }
@@ -2087,25 +2469,24 @@ public final class Session {
                 return "";
             }
             StringBuilder sb = new StringBuilder();
-            for (Method m : wm.getClass().getMethods()) {
-                String name = m.getName();
-                if (m.getParameterTypes().length != 0) {
+            String[] names = new String[]{"getFocusedDisplayId", "getFocusedApp"};
+            for (int i = 0; i < names.length; i++) {
+                String name = names[i];
+                Method m = findNoArgMethod(wm.getClass(), name);
+                if (m == null) {
                     continue;
                 }
-                if ("getFocusedDisplayId".equals(name) || "getFocusedApp".equals(name)) {
-                    try {
-                        m.setAccessible(true);
-                        Object val = m.invoke(wm);
-                        if (sb.length() > 0) {
-                            sb.append(' ');
-                        }
-                        sb.append("wm.").append(name).append('=').append(val);
-                    } catch (Throwable err) {
-                        if (sb.length() > 0) {
-                            sb.append(' ');
-                        }
-                        sb.append("wm.").append(name).append("=err:").append(unwrapErr(err));
+                try {
+                    Object val = m.invoke(wm);
+                    if (sb.length() > 0) {
+                        sb.append(' ');
                     }
+                    sb.append("wm.").append(name).append('=').append(val);
+                } catch (Throwable err) {
+                    if (sb.length() > 0) {
+                        sb.append(' ');
+                    }
+                    sb.append("wm.").append(name).append("=err:").append(unwrapErr(err));
                 }
             }
             return sb.toString();
@@ -2116,8 +2497,20 @@ public final class Session {
 
     private static Object getWindowManagerService() {
         try {
-            Class<?> wmg = Class.forName("android.view.WindowManagerGlobal");
-            return wmg.getMethod("getWindowManagerService").invoke(null);
+            if (!wmGetServiceResolved) {
+                try {
+                    Class<?> wmg = Class.forName("android.view.WindowManagerGlobal");
+                    Method m = wmg.getMethod("getWindowManagerService");
+                    m.setAccessible(true);
+                    cachedWmGetServiceMethod = m;
+                } catch (Throwable ignored) {
+                    cachedWmGetServiceMethod = null;
+                } finally {
+                    wmGetServiceResolved = true;
+                }
+            }
+            Method m = cachedWmGetServiceMethod;
+            return m != null ? m.invoke(null) : null;
         } catch (Throwable ignored) {
             return null;
         }
@@ -2234,6 +2627,44 @@ public final class Session {
                 }
             }
             METHOD_CACHE.put(key, found != null ? found : MISSING_METHOD);
+            return found;
+        }
+    }
+
+    private static Method findNoArgMethod(Class<?> cls, String methodName) {
+        String key = cls.getName() + "#" + methodName + "()";
+        synchronized (METHOD_CACHE) {
+            if (METHOD_CACHE.containsKey(key)) {
+                Object cached = METHOD_CACHE.get(key);
+                return cached == MISSING_METHOD ? null : (Method) cached;
+            }
+            Method found = null;
+            try {
+                found = cls.getMethod(methodName);
+                found.setAccessible(true);
+            } catch (Throwable ignored) {
+                found = null;
+            }
+            METHOD_CACHE.put(key, found != null ? found : MISSING_METHOD);
+            return found;
+        }
+    }
+
+    private static Field findField(Class<?> cls, String fieldName) {
+        String key = cls.getName() + "#" + fieldName;
+        synchronized (FIELD_CACHE) {
+            if (FIELD_CACHE.containsKey(key)) {
+                Object cached = FIELD_CACHE.get(key);
+                return cached == MISSING_FIELD ? null : (Field) cached;
+            }
+            Field found = null;
+            try {
+                found = cls.getField(fieldName);
+                found.setAccessible(true);
+            } catch (Throwable ignored) {
+                found = null;
+            }
+            FIELD_CACHE.put(key, found != null ? found : MISSING_FIELD);
             return found;
         }
     }

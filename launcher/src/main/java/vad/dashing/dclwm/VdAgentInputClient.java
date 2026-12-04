@@ -2,7 +2,6 @@ package vad.dashing.dclwm;
 
 import android.os.IBinder;
 import android.os.Parcel;
-import android.os.SystemClock;
 import android.util.Log;
 import android.view.MotionEvent;
 
@@ -10,14 +9,19 @@ import java.util.ArrayDeque;
 
 /**
  * Asynchronous FIFO Binder client for forwarding touch and key events to the uid=1000
- * {@code VdAgent}. All Binder transactions execute synchronously on a single daemon writer
- * thread so UI touch events never block and event ordering is strictly preserved, while
- * consecutive {@code ACTION_MOVE} events for the same display are coalesced.
+ * {@code VdAgent}. Touch and key transactions execute synchronously on {@code dclwm-vd-input}
+ * so UI input never blocks and event ordering is strictly preserved, while consecutive
+ * {@code ACTION_MOVE} events for the same display are coalesced.
+ *
+ * <p>{@code VD_TX_FOCUS_DISPLAY} runs on a separate dedicated {@code dclwm-vd-focus} worker
+ * with a single coalesced latest-target slot so slow ActivityManager focus transitions never
+ * stall touch or key injection.
  */
 public final class VdAgentInputClient {
     private static final String TAG = "VdAgentInputClient";
     private static final int MAX_POINTERS = 10;
     private static final int MAX_QUEUE_SIZE = 128;
+    public static final int FOCUS_FLAG_REFRESH_CACHE = 1;
 
     public interface BinderSupplier {
         IBinder getBinder();
@@ -27,7 +31,13 @@ public final class VdAgentInputClient {
         void onFocusResult(int displayId, boolean ok, String details);
     }
 
-    private static final class Packet {
+    interface Transport {
+        void dispatchInput(Packet packet);
+
+        void dispatchFocus(int displayId, int focusFlags);
+    }
+
+    static final class Packet {
         final int txCode;
         final int displayId;
         final int action;
@@ -102,32 +112,13 @@ public final class VdAgentInputClient {
         }
 
         static Packet key(int displayId, int keyCode) {
-            long now = SystemClock.uptimeMillis();
             return new Packet(
                     Protocol.VD_TX_FORWARD_KEY,
                     displayId,
                     0,
                     keyCode,
-                    now,
-                    now,
-                    0,
-                    0,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null);
-        }
-
-        static Packet focusDisplay(int displayId) {
-            long now = SystemClock.uptimeMillis();
-            return new Packet(
-                    Protocol.VD_TX_FOCUS_DISPLAY,
-                    displayId,
-                    0,
-                    0,
-                    now,
-                    now,
+                    0L,
+                    0L,
                     0,
                     0,
                     null,
@@ -139,14 +130,25 @@ public final class VdAgentInputClient {
     }
 
     private final BinderSupplier binderSupplier;
+    private final Transport transport;
     private final Object queueLock = new Object();
     private final ArrayDeque<Packet> queue = new ArrayDeque<Packet>();
     private Thread writerThread;
     private volatile boolean started = false;
+    private final Object focusLock = new Object();
+    private Thread focusThread;
+    private volatile boolean focusStarted = false;
+    private int pendingFocusDisplayId = -1;
+    private int pendingFocusFlags = 0;
     private volatile FocusResultListener focusResultListener;
 
     public VdAgentInputClient(BinderSupplier binderSupplier) {
+        this(binderSupplier, null);
+    }
+
+    VdAgentInputClient(BinderSupplier binderSupplier, Transport customTransport) {
         this.binderSupplier = binderSupplier;
+        this.transport = customTransport != null ? customTransport : new BinderTransport();
     }
 
     public void setFocusResultListener(FocusResultListener listener) {
@@ -169,10 +171,24 @@ public final class VdAgentInputClient {
     }
 
     public void focusDisplay(int displayId) {
+        focusDisplay(displayId, false);
+    }
+
+    public void focusDisplay(int displayId, boolean refreshCache) {
         if (displayId <= 0) {
             return;
         }
-        enqueue(Packet.focusDisplay(displayId), false);
+        int flags = refreshCache ? FOCUS_FLAG_REFRESH_CACHE : 0;
+        synchronized (focusLock) {
+            ensureFocusWorkerStartedLocked();
+            if (pendingFocusDisplayId == displayId) {
+                pendingFocusFlags |= flags;
+            } else {
+                pendingFocusDisplayId = displayId;
+                pendingFocusFlags = flags;
+            }
+            focusLock.notifyAll();
+        }
     }
 
     public void close() {
@@ -180,6 +196,12 @@ public final class VdAgentInputClient {
             started = false;
             queue.clear();
             queueLock.notifyAll();
+        }
+        synchronized (focusLock) {
+            focusStarted = false;
+            pendingFocusDisplayId = -1;
+            pendingFocusFlags = 0;
+            focusLock.notifyAll();
         }
     }
 
@@ -218,6 +240,21 @@ public final class VdAgentInputClient {
         writerThread.start();
     }
 
+    private void ensureFocusWorkerStartedLocked() {
+        if (focusStarted && focusThread != null && focusThread.isAlive()) {
+            return;
+        }
+        focusStarted = true;
+        focusThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                runFocusLoop();
+            }
+        }, "dclwm-vd-focus");
+        focusThread.setDaemon(true);
+        focusThread.start();
+    }
+
     private void runWriterLoop() {
         while (true) {
             Packet packet;
@@ -239,77 +276,128 @@ public final class VdAgentInputClient {
             if (packet == null) {
                 continue;
             }
-            dispatchPacket(packet);
+            transport.dispatchInput(packet);
         }
     }
 
-    private void dispatchPacket(Packet p) {
-        IBinder binder = binderSupplier.getBinder();
-        if (binder == null || !binder.isBinderAlive()) {
-            if (p.txCode == Protocol.VD_TX_FOCUS_DISPLAY) {
-                notifyFocusResult(p.displayId, false, "binder_unavailable binderNull=" + (binder == null));
+    private void runFocusLoop() {
+        while (true) {
+            int displayId;
+            int flags;
+            synchronized (focusLock) {
+                while (focusStarted && pendingFocusDisplayId <= 0) {
+                    try {
+                        focusLock.wait();
+                    } catch (InterruptedException ignored) {
+                        if (!focusStarted) {
+                            break;
+                        }
+                    }
+                }
+                if (!focusStarted) {
+                    break;
+                }
+                displayId = pendingFocusDisplayId;
+                flags = pendingFocusFlags;
+                pendingFocusDisplayId = -1;
+                pendingFocusFlags = 0;
             }
-            if (p.txCode == Protocol.VD_TX_FORWARD_KEY
-                    || p.txCode == Protocol.VD_TX_FOCUS_DISPLAY
-                    || (p.action & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_DOWN) {
-                Log.w(TAG, "Cannot dispatch input: VdAgent binder unavailable");
+            if (displayId <= 0) {
+                continue;
             }
-            return;
+            transport.dispatchFocus(displayId, flags);
         }
-        Parcel data = Parcel.obtain();
-        Parcel reply = Parcel.obtain();
-        try {
-            data.writeInterfaceToken(Protocol.VD_BINDER_DESCRIPTOR);
-            if (p.txCode == Protocol.VD_TX_FORWARD_MOTION) {
-                data.writeInt(p.displayId);
-                data.writeInt(p.action);
-                data.writeLong(p.downTime);
-                data.writeLong(p.eventTime);
-                data.writeInt(p.metaState);
-                data.writeInt(p.pointerCount);
-                for (int i = 0; i < p.pointerCount; i++) {
-                    data.writeInt(p.pointerIds[i]);
-                    data.writeFloat(p.xs[i]);
-                    data.writeFloat(p.ys[i]);
-                    data.writeFloat(p.pressures[i]);
-                    data.writeFloat(p.sizes[i]);
+    }
+
+    private final class BinderTransport implements Transport {
+        @Override
+        public void dispatchInput(Packet p) {
+            IBinder binder = binderSupplier.getBinder();
+            if (binder == null || !binder.isBinderAlive()) {
+                if (p.txCode == Protocol.VD_TX_FORWARD_KEY
+                        || (p.action & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_DOWN) {
+                    Log.w(TAG, "Cannot dispatch input: VdAgent binder unavailable");
                 }
-            } else if (p.txCode == Protocol.VD_TX_FORWARD_KEY) {
-                data.writeInt(p.displayId);
-                data.writeInt(p.keyCode);
-            } else if (p.txCode == Protocol.VD_TX_FOCUS_DISPLAY) {
-                data.writeInt(p.displayId);
+                return;
             }
-            boolean transacted = binder.transact(p.txCode, data, reply, 0);
-            if (transacted) {
-                reply.readException();
-                boolean ok = reply.readInt() != 0;
-                if (p.txCode == Protocol.VD_TX_FOCUS_DISPLAY) {
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(Protocol.VD_BINDER_DESCRIPTOR);
+                if (p.txCode == Protocol.VD_TX_FORWARD_MOTION) {
+                    data.writeInt(p.displayId);
+                    data.writeInt(p.action);
+                    data.writeLong(p.downTime);
+                    data.writeLong(p.eventTime);
+                    data.writeInt(p.metaState);
+                    data.writeInt(p.pointerCount);
+                    for (int i = 0; i < p.pointerCount; i++) {
+                        data.writeInt(p.pointerIds[i]);
+                        data.writeFloat(p.xs[i]);
+                        data.writeFloat(p.ys[i]);
+                        data.writeFloat(p.pressures[i]);
+                        data.writeFloat(p.sizes[i]);
+                    }
+                } else if (p.txCode == Protocol.VD_TX_FORWARD_KEY) {
+                    data.writeInt(p.displayId);
+                    data.writeInt(p.keyCode);
+                }
+                boolean transacted = binder.transact(p.txCode, data, reply, 0);
+                if (transacted) {
+                    reply.readException();
+                    boolean ok = reply.readInt() != 0;
+                    if (!ok && (p.txCode == Protocol.VD_TX_FORWARD_KEY
+                            || (p.action & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_DOWN)) {
+                        Log.w(TAG, "VdAgent rejected input tx=" + p.txCode + " displayId=" + p.displayId);
+                    }
+                } else {
+                    Log.w(TAG, "VdAgent transact returned false tx=" + p.txCode + " displayId=" + p.displayId);
+                }
+            } catch (Exception err) {
+                Log.w(TAG, "VdAgent transact failed tx=" + p.txCode + " displayId=" + p.displayId + ": " + err.getMessage());
+            } finally {
+                reply.recycle();
+                data.recycle();
+            }
+        }
+
+        @Override
+        public void dispatchFocus(int displayId, int focusFlags) {
+            IBinder binder = binderSupplier.getBinder();
+            if (binder == null || !binder.isBinderAlive()) {
+                notifyFocusResult(displayId, false, "binder_unavailable binderNull=" + (binder == null));
+                Log.w(TAG, "Cannot dispatch focus: VdAgent binder unavailable");
+                return;
+            }
+            Parcel data = Parcel.obtain();
+            Parcel reply = Parcel.obtain();
+            try {
+                data.writeInterfaceToken(Protocol.VD_BINDER_DESCRIPTOR);
+                data.writeInt(displayId);
+                data.writeInt(focusFlags);
+                boolean transacted = binder.transact(Protocol.VD_TX_FOCUS_DISPLAY, data, reply, 0);
+                if (transacted) {
+                    reply.readException();
+                    boolean ok = reply.readInt() != 0;
                     String details = reply.dataAvail() > 0 ? reply.readString() : "";
-                    notifyFocusResult(p.displayId, ok, details != null ? details : "");
+                    notifyFocusResult(displayId, ok, details != null ? details : "");
+                    if (!ok) {
+                        Log.w(TAG, "VdAgent rejected focus displayId=" + displayId);
+                    }
+                } else {
+                    notifyFocusResult(displayId, false, "transact_returned_false");
+                    Log.w(TAG, "VdAgent focus transact returned false displayId=" + displayId);
                 }
-                if (!ok && (p.txCode == Protocol.VD_TX_FORWARD_KEY
-                        || p.txCode == Protocol.VD_TX_FOCUS_DISPLAY
-                        || (p.action & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_DOWN)) {
-                    Log.w(TAG, "VdAgent rejected input tx=" + p.txCode + " displayId=" + p.displayId);
-                }
-            } else {
-                if (p.txCode == Protocol.VD_TX_FOCUS_DISPLAY) {
-                    notifyFocusResult(p.displayId, false, "transact_returned_false");
-                }
-                Log.w(TAG, "VdAgent transact returned false tx=" + p.txCode + " displayId=" + p.displayId);
-            }
-        } catch (Exception err) {
-            if (p.txCode == Protocol.VD_TX_FOCUS_DISPLAY) {
+            } catch (Exception err) {
                 notifyFocusResult(
-                        p.displayId,
+                        displayId,
                         false,
                         "transact_exception:" + err.getClass().getSimpleName() + ":" + err.getMessage());
+                Log.w(TAG, "VdAgent focus transact failed displayId=" + displayId + ": " + err.getMessage());
+            } finally {
+                reply.recycle();
+                data.recycle();
             }
-            Log.w(TAG, "VdAgent transact failed tx=" + p.txCode + " displayId=" + p.displayId + ": " + err.getMessage());
-        } finally {
-            reply.recycle();
-            data.recycle();
         }
     }
 

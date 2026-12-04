@@ -492,6 +492,7 @@ public final class VdAgent {
             }
         }
         if (displayId > 0) {
+            Session.invalidateFocusTargetCache(displayId);
             if (newlyCreated) {
                 Session.applyDontOverrideDisplayInfo(displayId);
                 inputBridge.warmUp(displayId);
@@ -506,8 +507,14 @@ public final class VdAgent {
         if (slotIndex < 0 || slotIndex >= MAX_SLOTS) {
             return;
         }
+        int displayId;
         synchronized (lock) {
-            detachSurfaceLocked(slots[slotIndex]);
+            SlotState slot = slots[slotIndex];
+            displayId = slot.displayId;
+            detachSurfaceLocked(slot);
+        }
+        if (displayId > 0) {
+            Session.invalidateFocusTargetCache(displayId);
         }
     }
 
@@ -553,6 +560,7 @@ public final class VdAgent {
                 releaseSlotLocked(slots[i]);
             }
         }
+        Session.invalidateAllFocusTargetCaches();
         System.err.println("vdagent releaseAllSlots");
     }
 
@@ -560,6 +568,7 @@ public final class VdAgent {
         detachSurfaceLocked(slot);
         if (slot.displayId > 0) {
             inputBridge.evictDisplay(slot.displayId);
+            Session.invalidateFocusTargetCache(slot.displayId);
         }
         if (slot.virtualDisplay != null) {
             try {
@@ -582,6 +591,7 @@ public final class VdAgent {
                 detachSurfaceLocked(slots[i]);
             }
         }
+        Session.invalidateAllFocusTargetCaches();
     }
 
     private void detachSurfaceLocked(SlotState slot) {
@@ -906,7 +916,9 @@ public final class VdAgent {
                 case Protocol.VD_TX_FOCUS_DISPLAY: {
                     data.enforceInterface(Protocol.VD_BINDER_DESCRIPTOR);
                     int displayId = data.readInt();
-                    Session.FocusResult res = Session.focusDisplayWithDetails(displayId);
+                    int focusFlags = data.dataAvail() > 0 ? data.readInt() : 0;
+                    boolean allowCache = (focusFlags & 1) == 0;
+                    Session.FocusResult res = Session.focusDisplayWithDetails(displayId, allowCache);
                     System.err.println("vdagent focusDisplay display=" + displayId
                             + " ok=" + res.ok + " " + res.details);
                     if ((flags & IBinder.FLAG_ONEWAY) == 0 && reply != null) {

@@ -1,0 +1,6 @@
+12-04 10:55:10.480  1058  1058 F linker  : CANNOT LINK EXECUTABLE "xtra-daemon": library "libloc_core.so" not found
+12-04 10:55:10.500  1113  1113 F linker  : CANNOT LINK EXECUTABLE "xtra-daemon": library "libloc_core.so" not found
+12-04 10:55:10.547  1122  1122 F linker  : CANNOT LINK EXECUTABLE "xtra-daemon": library "libloc_core.so" not found
+12-04 10:55:10.563  1132  1132 F linker  : CANNOT LINK EXECUTABLE "xtra-daemon": library "libloc_core.so" not found
+12-04 10:55:10.571  1135  1135 F linker  : CANNOT LINK EXECUTABLE "xtra-daemon": library "libloc_core.so" not found
+12-04 10:55:10.584  1136  1136 F linker  : CANNOT LINK EXECUTABLE "xtra-daemon": library "libloc_core.so" not found

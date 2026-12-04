@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 /** ProcessBuilder wrapper. The argument list is executed as-is, with no shell. */
 public final class ProcessAm implements Am {
     private static final long TIMEOUT_MS = 8000L;
+    private static final int MAX_OUTPUT_BYTES = 512 * 1024;
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
     @Override
@@ -74,15 +75,18 @@ public final class ProcessAm implements Am {
 
         @Override
         public void run() {
-            byte[] buf = new byte[1024];
+            byte[] buf = new byte[4096];
             try {
                 int n;
                 while ((n = in.read(buf)) >= 0) {
                     synchronized (out) {
-                        out.write(buf, 0, n);
+                        int remaining = MAX_OUTPUT_BYTES - out.size();
+                        if (remaining > 0) {
+                            out.write(buf, 0, Math.min(n, remaining));
+                        }
                     }
                 }
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 // The process was destroyed or the pipe closed.
             }
         }

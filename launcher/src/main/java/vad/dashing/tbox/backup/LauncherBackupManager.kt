@@ -696,6 +696,7 @@ object LauncherBackupManager {
                 "exp_pin_service_bg_threads_cpu05", "exp_pin_light_pollers_cpu05",
                 "exp_enable_api28_render_node_compat",
                 "exp_live_wallpaper_surface_view",
+                "exp_vulkan_render",
                 "exp_never_hide_left_car_model",
                 "exp_hide_apps_on_home",
                 "exp_home_move_task_to_back",

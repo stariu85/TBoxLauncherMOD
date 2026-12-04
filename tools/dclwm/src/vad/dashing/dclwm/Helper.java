@@ -13,8 +13,9 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -32,6 +33,51 @@ public final class Helper {
     private static final long VD_AGENT_START_TIMEOUT_MS = 4000L;
     private static final Object UID_LOCK = new Object();
 
+    private static final class ClientTask implements Runnable {
+        final LocalSocket client;
+        final Session session;
+        final Am am;
+        final InputBridge inputBridge;
+
+        ClientTask(LocalSocket client, Session session, Am am, InputBridge inputBridge) {
+            this.client = client;
+            this.session = session;
+            this.am = am;
+            this.inputBridge = inputBridge;
+        }
+
+        @Override
+        public void run() {
+            boolean handedOff = false;
+            try {
+                client.setSoTimeout(SOCKET_TIMEOUT_MS);
+                handedOff = serve(client, session, am, inputBridge);
+            } catch (Throwable error) {
+                System.err.println("client " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                if (error instanceof OutOfMemoryError || error instanceof VirtualMachineError) {
+                    System.err.println("fatal VM error in dclwm worker, exiting for clean restart");
+                    System.err.flush();
+                    System.exit(1);
+                }
+            } finally {
+                if (!handedOff) {
+                    closeSocketQuietly(client);
+                }
+            }
+        }
+    }
+
+    private static void closeSocketQuietly(LocalSocket socket) {
+        if (socket == null) {
+            return;
+        }
+        try {
+            socket.close();
+        } catch (Exception ignored) {
+            // The client already went away.
+        }
+    }
+
     public static void main(String[] args) {
         final ProcessAm am = new ProcessAm();
         final InputBridge inputBridge = new InputBridge();
@@ -46,11 +92,11 @@ public final class Helper {
             return;
         }
         final ExecutorService workers = new ThreadPoolExecutor(
-                2,
+                4,
                 16,
                 60L,
                 TimeUnit.SECONDS,
-                new SynchronousQueue<Runnable>(),
+                new ArrayBlockingQueue<Runnable>(32),
                 new ThreadFactory() {
                     private final AtomicInteger seq = new AtomicInteger(1);
 
@@ -61,15 +107,35 @@ public final class Helper {
                         return t;
                     }
                 },
-                new ThreadPoolExecutor.CallerRunsPolicy());
+                new RejectedExecutionHandler() {
+                    @Override
+                    public void rejectedExecution(Runnable r, ThreadPoolExecutor executor) {
+                        System.err.println("worker queue full, rejecting connection");
+                        if (r instanceof ClientTask) {
+                            LocalSocket rejected = ((ClientTask) r).client;
+                            try {
+                                rejected.setSoTimeout(200);
+                                rejected.getOutputStream().write("ERR busy\n".getBytes(UTF8));
+                                rejected.shutdownOutput();
+                            } catch (Exception ignored) {
+                            } finally {
+                                closeSocketQuietly(rejected);
+                            }
+                        }
+                    }
+                });
         writePid();
         System.err.println("listening uid=" + android.os.Process.myUid());
         while (true) {
             final LocalSocket client;
             try {
                 client = server.accept();
-            } catch (Exception error) {
-                System.err.println("accept " + error.getMessage());
+            } catch (Throwable error) {
+                System.err.println("accept " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                if (error instanceof OutOfMemoryError || error instanceof VirtualMachineError) {
+                    System.exit(1);
+                    return;
+                }
                 try {
                     Thread.sleep(50L);
                 } catch (InterruptedException interrupted) {
@@ -77,26 +143,7 @@ public final class Helper {
                 }
                 continue;
             }
-            workers.execute(new Runnable() {
-                @Override
-                public void run() {
-                    boolean handedOff = false;
-                    try {
-                        client.setSoTimeout(SOCKET_TIMEOUT_MS);
-                        handedOff = serve(client, session, am, inputBridge);
-                    } catch (Exception error) {
-                        System.err.println("client " + error.getMessage());
-                    } finally {
-                        if (!handedOff) {
-                            try {
-                                client.close();
-                            } catch (Exception ignored) {
-                                // The client already went away.
-                            }
-                        }
-                    }
-                }
-            });
+            workers.execute(new ClientTask(client, session, am, inputBridge));
         }
     }
 

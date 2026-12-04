@@ -38,7 +38,9 @@ import vad.dashing.tbox.R
 import vad.dashing.tbox.api.DclUiStateNotifier
 import vad.dashing.tbox.ui.LaunchableAppEntry
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "LauncherVirtualDisplay"
@@ -181,6 +183,10 @@ internal object LauncherVirtualDisplayManager {
         var surfaceSeq: Long = 0L
         var currentSurface: Surface? = null
         var attachedToAgent: Boolean = false
+        var agentHasSurface: Boolean = false
+        var pendingDetachSurface: Surface? = null
+        var pendingDetachSeq: Long = 0L
+        val pendingDetachCallbacks = mutableListOf<() -> Unit>()
         var displayId: Int = -1
         var width: Int = 0
         var height: Int = 0
@@ -194,6 +200,37 @@ internal object LauncherVirtualDisplayManager {
         fun hasPackage(packageName: String): Boolean = packageName in packages
 
         fun packageNames(): List<String> = packages.keys.toList()
+    }
+
+    private fun scheduleHolderDetachLocked(
+        holder: SlotHolder,
+        slotsToDetach: MutableList<Pair<VirtualDisplaySlot, Long>>,
+    ) {
+        val needsDetach = holder.attachedToAgent ||
+            holder.currentSurface != null ||
+            (holder.agentHasSurface && holder.pendingDetachSeq == 0L)
+        if (!needsDetach) return
+        holder.surfaceSeq++
+        val detachSeq = holder.surfaceSeq
+        holder.pendingDetachSurface = holder.currentSurface ?: holder.pendingDetachSurface
+        holder.pendingDetachSeq = detachSeq
+        holder.currentSurface = null
+        holder.attachedToAgent = false
+        slotsToDetach += holder.slot to detachSeq
+    }
+
+    private fun drainPendingDetachLocked(
+        holder: SlotHolder,
+        surfacesOut: MutableList<Surface>,
+        callbacksOut: MutableList<() -> Unit>,
+    ) {
+        holder.pendingDetachSurface?.let { surfacesOut += it }
+        holder.pendingDetachSurface = null
+        holder.pendingDetachSeq = 0L
+        if (holder.pendingDetachCallbacks.isNotEmpty()) {
+            callbacksOut += holder.pendingDetachCallbacks
+            holder.pendingDetachCallbacks.clear()
+        }
     }
 
     private val lock = Any()
@@ -281,6 +318,8 @@ internal object LauncherVirtualDisplayManager {
 
     @Volatile
     private var lastFocusedDisplayId: Int = -1
+
+    private val dirtyFocusCacheDisplays = ConcurrentHashMap.newKeySet<Int>()
 
     @Volatile
     private var appContext: Context? = null
@@ -629,31 +668,20 @@ internal object LauncherVirtualDisplayManager {
     private fun requestDisplayFocus(displayId: Int, slot: VirtualDisplaySlot, reason: String) {
         val prevFocused = lastFocusedDisplayId
         lastFocusedDisplayId = displayId
+        val refreshCache = dirtyFocusCacheDisplays.remove(displayId) ||
+            (reason != "touch_slot_changed" && reason != "touch_display_unfocused")
         DclLogRecorder.log(
             "VD_FOCUS",
-            "focusRequest reason=$reason slot=$slot displayId=$displayId prevFocusedDisplayId=$prevFocused lastTouchedSlot=$lastTouchedSlot",
+            "focusRequest reason=$reason slot=$slot displayId=$displayId prevFocusedDisplayId=$prevFocused lastTouchedSlot=$lastTouchedSlot refreshCache=$refreshCache",
         )
-        vdInputClient.focusDisplay(displayId)
+        vdInputClient.focusDisplay(displayId, refreshCache)
     }
 
     fun onVdBinderRegistered(binder: IBinder, version: Int) {
         runCatching {
             binder.linkToDeath(
                 IBinder.DeathRecipient {
-                    Log.w(TAG, "VdAgent binder died (version=$version)")
-                    DclLogRecorder.log("VD", "VdAgent binder died (version=$version)")
-                    synchronized(vdBinderLock) {
-                        if (vdBinder === binder) {
-                            vdBinder = null
-                            vdBinderVersion = 0
-                        }
-                    }
-                    synchronized(lock) {
-                        slots.values.forEach { holder ->
-                            holder.attachedToAgent = false
-                            holder.displayId = -1
-                        }
-                    }
+                    handleVdBinderDied(binder, version)
                 },
                 0,
             )
@@ -666,6 +694,86 @@ internal object LauncherVirtualDisplayManager {
         resetFreeformFallback()
         Log.w(TAG, "Registered VdAgent binder version=$version alive=${binder.isBinderAlive}")
         DclLogRecorder.log("VD", "Registered VdAgent binder version=$version")
+    }
+
+    private fun handleVdBinderDied(deadBinder: IBinder, version: Int) {
+        val wasCurrentBinder = synchronized(vdBinderLock) {
+            if (vdBinder === deadBinder) {
+                vdBinder = null
+                vdBinderVersion = 0
+                true
+            } else {
+                false
+            }
+        }
+        if (!wasCurrentBinder) {
+            Log.w(TAG, "Stale VdAgent binder died (version=$version), active binder unchanged")
+            DclLogRecorder.log("VD", "Stale VdAgent binder died (version=$version)")
+            return
+        }
+
+        val hadVisible = _uiState.value.hasAnyVisible || _uiState.value.splitPickerVisible
+        val surfacesToRelease = mutableListOf<Surface>()
+        val callbacksToRun = mutableListOf<() -> Unit>()
+        synchronized(lock) {
+            pendingFallbackLaunch = null
+            slots.values.forEach { holder ->
+                holder.pendingLaunch = null
+                holder.activeLaunchJob?.cancel()
+                holder.activeLaunchJob = null
+                holder.surfaceSeq++
+                holder.currentSurface?.let { surfacesToRelease += it }
+                holder.currentSurface = null
+                holder.attachedToAgent = false
+                holder.agentHasSurface = false
+                drainPendingDetachLocked(holder, surfacesToRelease, callbacksToRun)
+                holder.displayId = -1
+                holder.width = 0
+                holder.height = 0
+                holder.densityDpi = 0
+                holder.appliedDensityDpi = 0
+                holder.packages.clear()
+                holder.currentPackage = null
+            }
+            groupLastAllocatedSlot.clear()
+        }
+        LauncherVdPauseController.clearAll(source = "vd_agent_died")
+        stateBeforeAvm = null
+        interactiveSplitOriginalState = null
+        _visibleSplitResizeInProgress.value = false
+        lastFocusedDisplayId = -1
+        dirtyFocusCacheDisplays.clear()
+        taskMonitorJob?.cancel()
+        taskMonitorJob = null
+        packagesOnVirtualDisplays.clear()
+        vdInputClient.close()
+
+        if (hadVisible) {
+            _uiState.value = VirtualDisplayUiState(
+                mode = VirtualDisplayLayoutMode.HIDDEN,
+                revision = seqGen.incrementAndGet(),
+            )
+        }
+        val appCtx = appContext
+        if (appCtx != null) {
+            if (hadVisible) {
+                DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
+            }
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(appCtx, reason = "vd_agent_died")
+        } else {
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "vd_agent_died")
+        }
+        mainHandler.post {
+            LauncherVirtualDisplaySplitHandleOverlay.hide()
+        }
+        if (surfacesToRelease.isNotEmpty() || callbacksToRun.isNotEmpty()) {
+            vdExecutor.execute {
+                surfacesToRelease.forEach { surf -> runCatching { surf.release() } }
+                callbacksToRun.forEach { cb -> runCatching { cb() } }
+            }
+        }
+        Log.w(TAG, "VdAgent binder died (version=$version) -> reset VD overlay (hadVisible=$hadVisible)")
+        DclLogRecorder.log("VD", "VdAgent binder died (version=$version) -> reset VD overlay (hadVisible=$hadVisible)")
     }
 
     /**
@@ -697,10 +805,8 @@ internal object LauncherVirtualDisplayManager {
         var allocationFailed = false
         var targetExistingDisplayId = -1
         var readyDisplayId = -1
-        var secondarySurfaceToRelease: Surface? = null
         var secondaryDisplayIdToPause = -1
-        var secondarySurfaceSeq = 0L
-        var needDetachSecondary = false
+        val secondarySlotsToDetach = mutableListOf<Pair<VirtualDisplaySlot, Long>>()
         synchronized(lock) {
             if (oneAppPerDisplay) {
                 val alloc = selectVirtualDisplaySlotForGroupSingleLaunch(
@@ -728,12 +834,7 @@ internal object LauncherVirtualDisplayManager {
                 secondary.activeLaunchJob = null
                 secondary.packages.clear()
                 secondary.currentPackage = null
-                secondary.surfaceSeq++
-                secondarySurfaceSeq = secondary.surfaceSeq
-                secondarySurfaceToRelease = secondary.currentSurface
-                needDetachSecondary = secondary.attachedToAgent || secondary.currentSurface != null
-                secondary.currentSurface = null
-                secondary.attachedToAgent = false
+                scheduleHolderDetachLocked(secondary, secondarySlotsToDetach)
             }
 
             if (!allocationFailed) {
@@ -793,14 +894,9 @@ internal object LauncherVirtualDisplayManager {
             false
         }
 
-        if (needDetachSecondary || secondarySurfaceToRelease != null) {
+        if (secondarySlotsToDetach.isNotEmpty()) {
             scheduleSurfaceDetachAfterPause(
-                slotsToDetach = if (needDetachSecondary) {
-                    listOf(VirtualDisplaySlot.SECONDARY to secondarySurfaceSeq)
-                } else {
-                    emptyList()
-                },
-                surfacesToRelease = listOfNotNull(secondarySurfaceToRelease),
+                slotsToDetach = secondarySlotsToDetach,
                 delayForPause = secondaryPaused,
             )
         }
@@ -1058,7 +1154,6 @@ internal object LauncherVirtualDisplayManager {
         val oldState = _uiState.value
         var updatedState = oldState
         val slotsToDetach = mutableListOf<Pair<VirtualDisplaySlot, Long>>()
-        val surfacesToRelease = mutableListOf<Surface>()
         val displayIdsToPause = mutableListOf<Int>()
         synchronized(lock) {
             pendingFallbackLaunch = null
@@ -1091,15 +1186,7 @@ internal object LauncherVirtualDisplayManager {
                 if (hasHostedApp && holder.displayId > 0) {
                     displayIdsToPause += holder.displayId
                 }
-                if (holder.attachedToAgent || holder.currentSurface != null) {
-                    holder.surfaceSeq++
-                    slotsToDetach += holder.slot to holder.surfaceSeq
-                } else {
-                    holder.surfaceSeq++
-                }
-                holder.currentSurface?.let { surfacesToRelease += it }
-                holder.currentSurface = null
-                holder.attachedToAgent = false
+                scheduleHolderDetachLocked(holder, slotsToDetach)
             }
         }
         val appCtx = appContext
@@ -1129,10 +1216,9 @@ internal object LauncherVirtualDisplayManager {
                 LauncherVirtualDisplayFocusController.syncHostWindowFocus(it, reason = "hide_all:$source")
             } ?: LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "hide_all:$source")
         }
-        if (slotsToDetach.isNotEmpty() || surfacesToRelease.isNotEmpty()) {
+        if (slotsToDetach.isNotEmpty()) {
             scheduleSurfaceDetachAfterPause(
                 slotsToDetach = slotsToDetach,
-                surfacesToRelease = surfacesToRelease,
                 delayForPause = launchedAnyPause,
                 afterDetach = if (launchedAnyPause && appCtx != null) {
                     {
@@ -1157,22 +1243,31 @@ internal object LauncherVirtualDisplayManager {
 
     private fun hideInactiveSurfaces(visibleSlots: Set<VirtualDisplaySlot>) {
         val slotsToHide = mutableListOf<Pair<VirtualDisplaySlot, Long>>()
-        val surfacesToRelease = mutableListOf<Surface>()
         val displayIdsToPause = mutableListOf<Int>()
         synchronized(lock) {
             slots.values.forEach { holder ->
                 if (holder.slot !in visibleSlots) {
+                    val pendingPkg = holder.pendingLaunch?.packageName
+                    val hadCancelled = holder.pendingLaunch != null || holder.activeLaunchJob != null
+                    holder.pendingLaunch = null
+                    holder.activeLaunchJob?.cancel()
+                    holder.activeLaunchJob = null
+                    if (hadCancelled) {
+                        val rollbackPkg = pendingPkg ?: holder.currentPackage
+                        val rollbackState = rollbackPkg?.let { holder.packages[it] }
+                        if (rollbackState != null && rollbackState.launchFinishedAtMs == 0L && !rollbackState.taskObserved) {
+                            holder.packages.remove(rollbackPkg)
+                            holder.currentPackage = holder.packages.keys.lastOrNull()
+                            if (slots.values.none { it.slot != holder.slot && it.hasPackage(rollbackPkg) }) {
+                                packagesOnVirtualDisplays.remove(rollbackPkg)
+                            }
+                        }
+                    }
                     val hasHostedApp = holder.currentPackage != null || holder.packages.isNotEmpty()
                     if (hasHostedApp && holder.displayId > 0) {
                         displayIdsToPause += holder.displayId
                     }
-                    if (holder.currentSurface != null || holder.attachedToAgent) {
-                        holder.surfaceSeq++
-                        holder.currentSurface?.let(surfacesToRelease::add)
-                        holder.currentSurface = null
-                        holder.attachedToAgent = false
-                        slotsToHide += holder.slot to holder.surfaceSeq
-                    }
+                    scheduleHolderDetachLocked(holder, slotsToHide)
                 }
             }
         }
@@ -1191,7 +1286,7 @@ internal object LauncherVirtualDisplayManager {
                 }
             }
         }
-        if (slotsToHide.isEmpty() && surfacesToRelease.isEmpty()) {
+        if (slotsToHide.isEmpty()) {
             if (launchedAnyPause) {
                 mainHandler.postDelayed(
                     {
@@ -1206,7 +1301,6 @@ internal object LauncherVirtualDisplayManager {
         }
         scheduleSurfaceDetachAfterPause(
             slotsToDetach = slotsToHide,
-            surfacesToRelease = surfacesToRelease,
             delayForPause = launchedAnyPause,
             afterDetach = if (launchedAnyPause) {
                 {
@@ -1222,23 +1316,39 @@ internal object LauncherVirtualDisplayManager {
 
     private fun scheduleSurfaceDetachAfterPause(
         slotsToDetach: List<Pair<VirtualDisplaySlot, Long>>,
-        surfacesToRelease: List<Surface>,
         delayForPause: Boolean,
         afterDetach: (() -> Unit)? = null,
     ) {
         val executeDetach = Runnable {
             vdExecutor.execute {
-                val activeToDetach = synchronized(lock) {
+                val matched = synchronized(lock) {
                     slotsToDetach.filter { (slot, expectedSeq) ->
-                        slots.getValue(slot).surfaceSeq == expectedSeq
-                    }.map { it.first }
+                        val h = slots.getValue(slot)
+                        h.pendingDetachSeq == expectedSeq &&
+                            h.currentSurface == null &&
+                            !h.attachedToAgent
+                    }
                 }
-                if (activeToDetach.isNotEmpty()) {
+                if (matched.isNotEmpty()) {
                     activeVdBinder()?.let { binder ->
-                        activeToDetach.forEach { slot -> transactSetSurfaceNull(binder, slot.ordinal) }
+                        matched.forEach { (slot, _) ->
+                            transactSetSurfaceNull(binder, slot.ordinal)
+                        }
+                    }
+                }
+                val surfacesToRelease = mutableListOf<Surface>()
+                val callbacksToRun = mutableListOf<() -> Unit>()
+                synchronized(lock) {
+                    matched.forEach { (slot, expectedSeq) ->
+                        val h = slots.getValue(slot)
+                        if (h.pendingDetachSeq == expectedSeq) {
+                            h.agentHasSurface = false
+                            drainPendingDetachLocked(h, surfacesToRelease, callbacksToRun)
+                        }
                     }
                 }
                 surfacesToRelease.forEach { surface -> runCatching { surface.release() } }
+                callbacksToRun.forEach { cb -> runCatching { cb() } }
                 if (afterDetach != null) {
                     mainHandler.post(afterDetach)
                 }
@@ -1403,7 +1513,8 @@ internal object LauncherVirtualDisplayManager {
         expectedPackage: String? = null,
     ) {
         interactiveSplitOriginalState = null
-        var surfaceToRelease: Surface? = null
+        val surfacesToRelease = mutableListOf<Surface>()
+        val callbacksToRun = mutableListOf<() -> Unit>()
         var releasedPackage: String? = null
         val oldState = _uiState.value
         val newState: VirtualDisplayUiState
@@ -1416,7 +1527,13 @@ internal object LauncherVirtualDisplayManager {
                 return
             }
             releasedPackage = holder.currentPackage ?: holder.packages.keys.lastOrNull()
-            if (releasedPackage == null && holder.packages.isEmpty() && holder.displayId <= 0 && holder.currentSurface == null) {
+            if (releasedPackage == null &&
+                holder.packages.isEmpty() &&
+                holder.displayId <= 0 &&
+                holder.currentSurface == null &&
+                holder.pendingDetachSurface == null &&
+                !holder.agentHasSurface
+            ) {
                 return
             }
             val releasedDisplayId = holder.displayId
@@ -1425,9 +1542,11 @@ internal object LauncherVirtualDisplayManager {
             holder.activeLaunchJob?.cancel()
             holder.activeLaunchJob = null
             holder.surfaceSeq++
-            surfaceToRelease = holder.currentSurface
+            holder.currentSurface?.let { surfacesToRelease += it }
             holder.currentSurface = null
             holder.attachedToAgent = false
+            holder.agentHasSurface = false
+            drainPendingDetachLocked(holder, surfacesToRelease, callbacksToRun)
             holder.displayId = -1
             if (releasedDisplayId > 0) {
                 LauncherVdPauseController.onDisplayReleased(releasedDisplayId, source = "release_slot:$slot")
@@ -1490,7 +1609,8 @@ internal object LauncherVirtualDisplayManager {
         }
         vdExecutor.execute {
             activeVdBinder()?.let { transactReleaseSlot(it, slot.ordinal) }
-            surfaceToRelease?.let { surface -> runCatching { surface.release() } }
+            surfacesToRelease.forEach { surface -> runCatching { surface.release() } }
+            callbacksToRun.forEach { cb -> runCatching { cb() } }
         }
         if (packagesOnVirtualDisplays.isEmpty()) {
             taskMonitorJob?.cancel()
@@ -1585,6 +1705,7 @@ internal object LauncherVirtualDisplayManager {
         interactiveSplitOriginalState = null
         lastFocusedDisplayId = -1
         val surfacesToRelease = mutableListOf<Surface>()
+        val callbacksToRun = mutableListOf<() -> Unit>()
         synchronized(lock) {
             pendingFallbackLaunch = null
             slots.values.forEach { holder ->
@@ -1595,6 +1716,8 @@ internal object LauncherVirtualDisplayManager {
                 holder.currentSurface?.let { surfacesToRelease += it }
                 holder.currentSurface = null
                 holder.attachedToAgent = false
+                holder.agentHasSurface = false
+                drainPendingDetachLocked(holder, surfacesToRelease, callbacksToRun)
                 holder.displayId = -1
                 holder.width = 0
                 holder.height = 0
@@ -1615,6 +1738,7 @@ internal object LauncherVirtualDisplayManager {
         vdExecutor.execute {
             activeVdBinder()?.let { binder -> transactReleaseAll(binder) }
             surfacesToRelease.forEach { surf -> runCatching { surf.release() } }
+            callbacksToRun.forEach { cb -> runCatching { cb() } }
         }
         Log.w(TAG, "releaseAll")
         DclLogRecorder.log("VD", "releaseAll")
@@ -1636,11 +1760,13 @@ internal object LauncherVirtualDisplayManager {
         val height = normalizeDimension(rawHeight)
         val densityDpi = densityDpiForSlot(appCtx, slot)
 
-        val prevSurface: Surface?
+        val prevSurfaces = mutableListOf<Surface>()
+        val prevCallbacks = mutableListOf<() -> Unit>()
         val mySeq: Long
         synchronized(lock) {
             val holder = slots.getValue(slot)
-            prevSurface = holder.currentSurface
+            holder.currentSurface?.takeIf { it !== surface }?.let { prevSurfaces += it }
+            drainPendingDetachLocked(holder, prevSurfaces, prevCallbacks)
             holder.currentSurface = surface
             holder.attachedToAgent = false
             holder.width = width
@@ -1650,15 +1776,44 @@ internal object LauncherVirtualDisplayManager {
         }
 
         vdExecutor.execute {
-            if (prevSurface != null && prevSurface !== surface) {
-                runCatching { prevSurface.release() }
+            fun releaseReplacedResources(detachAgentFirst: Boolean) {
+                if (detachAgentFirst && (prevSurfaces.isNotEmpty() || prevCallbacks.isNotEmpty())) {
+                    val shouldNull = synchronized(lock) {
+                        val h = slots.getValue(slot)
+                        h.currentSurface == null && !h.attachedToAgent && h.agentHasSurface
+                    }
+                    if (shouldNull) {
+                        activeVdBinder()?.let { binder ->
+                            transactSetSurfaceNull(binder, slot.ordinal)
+                        }
+                        synchronized(lock) {
+                            val h = slots.getValue(slot)
+                            if (h.currentSurface == null && !h.attachedToAgent) {
+                                h.agentHasSurface = false
+                            }
+                        }
+                    }
+                }
+                prevSurfaces.forEach { prev ->
+                    if (prev !== surface) {
+                        runCatching { prev.release() }
+                    }
+                }
+                prevCallbacks.forEach { cb -> runCatching { cb() } }
             }
-            val stillValid = synchronized(lock) {
+
+            val stillValid: Boolean
+            val ownedByPendingDetach: Boolean
+            synchronized(lock) {
                 val holder = slots.getValue(slot)
-                holder.surfaceSeq == mySeq && holder.currentSurface === surface
+                stillValid = holder.surfaceSeq == mySeq && holder.currentSurface === surface
+                ownedByPendingDetach = holder.pendingDetachSurface === surface
             }
             if (!stillValid) {
-                runCatching { surface.release() }
+                releaseReplacedResources(detachAgentFirst = true)
+                if (!ownedByPendingDetach) {
+                    runCatching { surface.release() }
+                }
                 return@execute
             }
 
@@ -1670,6 +1825,7 @@ internal object LauncherVirtualDisplayManager {
                 null
             }
             if (binder == null) {
+                releaseReplacedResources(detachAgentFirst = false)
                 val shouldFallback = synchronized(lock) {
                     val holder = slots.getValue(slot)
                     holder.surfaceSeq == mySeq &&
@@ -1704,6 +1860,7 @@ internal object LauncherVirtualDisplayManager {
                     if (displayId > 0) {
                         holder.displayId = displayId
                         holder.attachedToAgent = true
+                        holder.agentHasSurface = true
                         holder.appliedDensityDpi = densityDpi
                         pending = holder.pendingLaunch
                     } else {
@@ -1715,6 +1872,9 @@ internal object LauncherVirtualDisplayManager {
                     staleAfterAttach = true
                 }
             }
+
+            // VdAgent has now replaced any previous Surface on this slot (or failed).
+            releaseReplacedResources(detachAgentFirst = displayId <= 0)
 
             if (shouldFallbackAfterAttachFailure) {
                 DclLogRecorder.log("VD", "ERROR attachSurface failed slot=$slot displayId=$displayId")
@@ -1728,9 +1888,16 @@ internal object LauncherVirtualDisplayManager {
             if (staleAfterAttach) {
                 if (displayId > 0) {
                     transactSetSurfaceNull(binder, slot.ordinal)
+                    synchronized(lock) {
+                        val holder = slots.getValue(slot)
+                        if (holder.currentSurface == null && !holder.attachedToAgent) {
+                            holder.agentHasSurface = false
+                        }
+                    }
                 }
                 val stillReferenced = synchronized(lock) {
-                    slots.getValue(slot).currentSurface === surface
+                    val holder = slots.getValue(slot)
+                    holder.currentSurface === surface || holder.pendingDetachSurface === surface
                 }
                 if (!stillReferenced) {
                     runCatching { surface.release() }
@@ -1816,27 +1983,77 @@ internal object LauncherVirtualDisplayManager {
     }
 
     /**
-     * Called when a hosting surface is destroyed so we detach only if [surface] is still active.
+     * Called when a hosting surface is destroyed so we detach only if [surface] is still active
+     * or waiting in a delayed hide-after-pause window.
+     *
+     * @return `true` when [onDetached] ownership was taken and will be invoked after VdAgent
+     * finishes `setSurface(null)`.
      */
-    fun detachSurfaceIfMatches(slot: VirtualDisplaySlot, surface: Surface) {
-        val wasActive: Boolean
+    fun detachSurfaceIfMatches(
+        slot: VirtualDisplaySlot,
+        surface: Surface,
+        onDetached: (() -> Unit)? = null,
+        waitForSyncDetach: Boolean = false,
+    ): Boolean {
+        val extraSurfaces = mutableListOf<Surface>()
+        val extraCallbacks = mutableListOf<() -> Unit>()
+        val detachNow: Boolean
         synchronized(lock) {
             val holder = slots.getValue(slot)
-            wasActive = holder.currentSurface === surface
-            if (wasActive) {
-                holder.surfaceSeq++
-                holder.currentSurface = null
-                holder.attachedToAgent = false
+            when {
+                holder.currentSurface === surface -> {
+                    holder.surfaceSeq++
+                    holder.currentSurface = null
+                    holder.attachedToAgent = false
+                    drainPendingDetachLocked(holder, extraSurfaces, extraCallbacks)
+                    detachNow = true
+                }
+                holder.pendingDetachSurface === surface && holder.pendingDetachSeq != 0L -> {
+                    if (onDetached != null && !waitForSyncDetach) {
+                        holder.pendingDetachCallbacks += onDetached
+                        return true
+                    }
+                    drainPendingDetachLocked(holder, extraSurfaces, extraCallbacks)
+                    detachNow = true
+                }
+                else -> {
+                    detachNow = false
+                }
             }
         }
+        if (!detachNow) {
+            return false
+        }
+        val latch = if (waitForSyncDetach) CountDownLatch(1) else null
         vdExecutor.execute {
-            if (wasActive) {
+            try {
                 activeVdBinder()?.let { binder ->
                     transactSetSurfaceNull(binder, slot.ordinal)
                 }
+                synchronized(lock) {
+                    val holder = slots.getValue(slot)
+                    if (holder.currentSurface == null && !holder.attachedToAgent) {
+                        holder.agentHasSurface = false
+                    }
+                }
+            } finally {
+                latch?.countDown()
             }
-            runCatching { surface.release() }
+            if (!waitForSyncDetach) {
+                runCatching { surface.release() }
+            }
+            extraSurfaces.forEach { surf ->
+                if (surf !== surface) {
+                    runCatching { surf.release() }
+                }
+            }
+            extraCallbacks.forEach { cb -> runCatching { cb() } }
+            onDetached?.let { cb -> runCatching { cb() } }
         }
+        if (latch != null) {
+            runCatching { latch.await(200L, TimeUnit.MILLISECONDS) }
+        }
+        return true
     }
 
     /**
@@ -1911,10 +2128,10 @@ internal object LauncherVirtualDisplayManager {
     private fun ensureTaskMonitor(appCtx: Context) {
         if (!isOneAppPerDisplayEnabled(appCtx) || taskMonitorJob?.isActive == true) return
         taskMonitorJob = scope.launch {
-            delay(1_500L)
+            delay(3_000L)
             while (isActive && isOneAppPerDisplayEnabled(appCtx) && packagesOnVirtualDisplays.isNotEmpty()) {
                 reconcileClosedDisplays(appCtx)
-                delay(1_500L)
+                delay(3_000L)
             }
         }
     }
@@ -2026,6 +2243,13 @@ internal object LauncherVirtualDisplayManager {
         }
 
         val job = scope.launch(start = CoroutineStart.LAZY) {
+            fun isSplitCurrent(): Boolean = synchronized(lock) {
+                val primary = slots.getValue(request.leftSlot)
+                val secondary = slots.getValue(request.rightSlot)
+                primary.pendingLaunch?.token == request.left.token &&
+                    secondary.pendingLaunch?.token == request.right.token
+            }
+            if (!isSplitCurrent()) return@launch
             LauncherVdPauseController.resumeDisplay(
                 displayId = request.leftDisplayId,
                 reason = null,
@@ -2038,9 +2262,14 @@ internal object LauncherVirtualDisplayManager {
             )
             var ensureSucceeded = false
             var failureError: Throwable? = null
+            var cancelledBeforeLaunch = false
             val initialResult = runCatching {
                 ensureDclwmReady(appCtx)
                 ensureSucceeded = true
+                if (!isSplitCurrent()) {
+                    cancelledBeforeLaunch = true
+                    return@runCatching null
+                }
                 ensureSlotDensityDpiBeforeLaunch(appCtx, request.leftSlot, request.left.packageName)
                 ensureSlotDensityDpiBeforeLaunch(appCtx, request.rightSlot, request.right.packageName)
                 DclwmClient().launchSplitOnDisplays(
@@ -2052,7 +2281,14 @@ internal object LauncherVirtualDisplayManager {
                     request.right.componentName,
                 )
             }
-            val result = if (initialResult.isSuccess || !ensureSucceeded) {
+            if (cancelledBeforeLaunch) {
+                Log.i(
+                    TAG,
+                    "launchSplitOnDisplays skipped stale left=${request.left.packageName} right=${request.right.packageName}",
+                )
+                return@launch
+            }
+            val result = if (initialResult.isSuccess || !ensureSucceeded || !isSplitCurrent()) {
                 initialResult
             } else {
                 val firstErr = initialResult.exceptionOrNull()
@@ -2063,6 +2299,10 @@ internal object LauncherVirtualDisplayManager {
                 )
                 runCatching {
                     ensureDclwmReady(appCtx, respectCooldown = false)
+                    if (!isSplitCurrent()) {
+                        cancelledBeforeLaunch = true
+                        return@runCatching null
+                    }
                     ensureSlotDensityDpiBeforeLaunch(appCtx, request.leftSlot, request.left.packageName)
                     ensureSlotDensityDpiBeforeLaunch(appCtx, request.rightSlot, request.right.packageName)
                     DclwmClient().launchSplitOnDisplays(
@@ -2088,19 +2328,28 @@ internal object LauncherVirtualDisplayManager {
                         "right=${request.right.packageName}: ${err.message}",
                 )
             }.getOrNull()
+            if (cancelledBeforeLaunch) {
+                Log.i(
+                    TAG,
+                    "launchSplitOnDisplays skipped stale before retry left=${request.left.packageName} right=${request.right.packageName}",
+                )
+                return@launch
+            }
 
             var triggerFallback = false
+            var anyCurrent = false
             synchronized(lock) {
                 val now = SystemClock.elapsedRealtime()
                 val primary = slots.getValue(request.leftSlot)
                 val secondary = slots.getValue(request.rightSlot)
                 val leftCurrent = primary.pendingLaunch?.token == request.left.token
                 val rightCurrent = secondary.pendingLaunch?.token == request.right.token
+                anyCurrent = leftCurrent || rightCurrent
                 if (result != null && pendingFallbackLaunch?.token == request.right.token) {
                     pendingFallbackLaunch = null
                 }
                 if (result == null &&
-                    (leftCurrent || rightCurrent || pendingFallbackLaunch?.token == request.right.token)
+                    (anyCurrent || pendingFallbackLaunch?.token == request.right.token)
                 ) {
                     triggerFallback = true
                 }
@@ -2122,18 +2371,27 @@ internal object LauncherVirtualDisplayManager {
                 }
             }
             if (result != null) {
-                lastFocusedDisplayId = -1
-                if (LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(appCtx)) {
-                    requestDisplayFocus(
-                        displayId = request.leftDisplayId,
-                        slot = request.leftSlot,
-                        reason = "split_launch_complete",
-                    )
+                dirtyFocusCacheDisplays.add(request.leftDisplayId)
+                dirtyFocusCacheDisplays.add(request.rightDisplayId)
+                val stateNow = _uiState.value
+                val stillShowingSplit = anyCurrent &&
+                    stateNow.mode == VirtualDisplayLayoutMode.SPLIT &&
+                    stateNow.primarySlot == request.leftSlot &&
+                    stateNow.secondarySlot == request.rightSlot
+                if (stillShowingSplit) {
+                    lastFocusedDisplayId = -1
+                    if (LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(appCtx)) {
+                        requestDisplayFocus(
+                            displayId = request.leftDisplayId,
+                            slot = request.leftSlot,
+                            reason = "split_launch_complete",
+                        )
+                    }
                 }
                 Log.w(
                     TAG,
                     "launchSplitOnDisplays $result left=${request.left.packageName} " +
-                        "right=${request.right.packageName}",
+                        "right=${request.right.packageName} current=$anyCurrent",
                 )
                 DclLogRecorder.log(
                     "VD",
@@ -2179,16 +2437,29 @@ internal object LauncherVirtualDisplayManager {
             source = "dispatch_single:${launch.packageName}",
         )
         val job = scope.launch {
+            fun isLaunchCurrent(): Boolean = synchronized(lock) {
+                slots.getValue(slot).pendingLaunch?.token == launch.token
+            }
+            if (!isLaunchCurrent()) return@launch
             var ensureSucceeded = false
             var failureError: Throwable? = null
+            var cancelledBeforeLaunch = false
             val initialOk = runCatching {
                 ensureDclwmReady(appCtx)
                 ensureSucceeded = true
+                if (!isLaunchCurrent()) {
+                    cancelledBeforeLaunch = true
+                    return@runCatching false
+                }
                 ensureSlotDensityDpiBeforeLaunch(appCtx, slot, launch.packageName)
                 DclwmClient().launchOnDisplay(displayId, launch.packageName, launch.componentName)
                 true
             }
-            val ok = if (initialOk.isSuccess || !ensureSucceeded) {
+            if (cancelledBeforeLaunch) {
+                Log.i(TAG, "launchOnDisplay skipped stale slot=$slot displayId=$displayId pkg=${launch.packageName}")
+                return@launch
+            }
+            val ok = if (initialOk.isSuccess || !ensureSucceeded || !isLaunchCurrent()) {
                 initialOk
             } else {
                 val firstErr = initialOk.exceptionOrNull()
@@ -2198,6 +2469,10 @@ internal object LauncherVirtualDisplayManager {
                 )
                 runCatching {
                     ensureDclwmReady(appCtx, respectCooldown = false)
+                    if (!isLaunchCurrent()) {
+                        cancelledBeforeLaunch = true
+                        return@runCatching false
+                    }
                     ensureSlotDensityDpiBeforeLaunch(appCtx, slot, launch.packageName)
                     DclwmClient().launchOnDisplay(displayId, launch.packageName, launch.componentName)
                     true
@@ -2214,11 +2489,16 @@ internal object LauncherVirtualDisplayManager {
                     "ERROR launchOnDisplay FAILED slot=$slot displayId=$displayId pkg=${launch.packageName}: ${err.message}",
                 )
             }.getOrDefault(false)
+            if (cancelledBeforeLaunch) {
+                Log.i(TAG, "launchOnDisplay skipped stale before retry slot=$slot displayId=$displayId pkg=${launch.packageName}")
+                return@launch
+            }
 
             var triggerFallback = false
+            var isCurrent = false
             synchronized(lock) {
                 val holder = slots.getValue(slot)
-                val isCurrent = holder.pendingLaunch?.token == launch.token
+                isCurrent = holder.pendingLaunch?.token == launch.token
                 if (ok && pendingFallbackLaunch?.token == launch.token) {
                     pendingFallbackLaunch = null
                 }
@@ -2235,15 +2515,23 @@ internal object LauncherVirtualDisplayManager {
                 }
             }
             if (ok) {
-                lastFocusedDisplayId = -1
-                if (LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(appCtx)) {
-                    requestDisplayFocus(
-                        displayId = displayId,
-                        slot = slot,
-                        reason = "single_launch_complete",
-                    )
+                dirtyFocusCacheDisplays.add(displayId)
+                val stateNow = _uiState.value
+                val stillShowingSlot = isCurrent &&
+                    stateNow.hasAnyVisible &&
+                    stateNow.mode != VirtualDisplayLayoutMode.SPLIT &&
+                    stateNow.primarySlot == slot
+                if (stillShowingSlot) {
+                    lastFocusedDisplayId = -1
+                    if (LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(appCtx)) {
+                        requestDisplayFocus(
+                            displayId = displayId,
+                            slot = slot,
+                            reason = "single_launch_complete",
+                        )
+                    }
                 }
-                Log.w(TAG, "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName}")
+                Log.w(TAG, "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName} current=$isCurrent")
                 DclLogRecorder.log("VD", "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName}")
             } else if (triggerFallback) {
                 triggerFreeformFallback(
@@ -2265,6 +2553,7 @@ internal object LauncherVirtualDisplayManager {
     ) {
         val prevUiState = _uiState.value
         val surfacesToRelease = mutableListOf<Surface>()
+        val callbacksToRun = mutableListOf<() -> Unit>()
         val fallbackAction: PendingFallbackLaunch?
         synchronized(lock) {
             fallbackAction = pendingFallbackLaunch ?: when {
@@ -2299,6 +2588,8 @@ internal object LauncherVirtualDisplayManager {
                 holder.currentSurface?.let { surfacesToRelease += it }
                 holder.currentSurface = null
                 holder.attachedToAgent = false
+                holder.agentHasSurface = false
+                drainPendingDetachLocked(holder, surfacesToRelease, callbacksToRun)
                 holder.displayId = -1
                 holder.width = 0
                 holder.height = 0
@@ -2332,6 +2623,7 @@ internal object LauncherVirtualDisplayManager {
         vdExecutor.execute {
             activeVdBinder()?.let { binder -> transactReleaseAll(binder) }
             surfacesToRelease.forEach { surf -> runCatching { surf.release() } }
+            callbacksToRun.forEach { cb -> runCatching { cb() } }
         }
 
         Log.w(TAG, "triggerFreeformFallback reason=$reason action=$fallbackAction")

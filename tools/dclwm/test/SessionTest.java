@@ -20,6 +20,7 @@ public final class SessionTest {
         failed += check("launcher", launcherProtected());
         failed += check("arm", arm());
         failed += check("arm_force_restart", armForceRestart());
+        failed += check("arm_restart_helper_only", armRestartHelperOnly());
         failed += check("version", versionTest());
         failed += check("restore_freeform", restoreFreeformTest());
         failed += check("restore_freeform_already_freeform", restoreFreeformAlreadyFreeformTest());
@@ -30,6 +31,8 @@ public final class SessionTest {
         failed += check("set_windowing_mode_already_target", setWindowingModeAlreadyTargetTest());
         failed += check("set_windowing_mode_batch", setWindowingModeBatchTest());
         failed += check("launch_on_display", launchOnDisplayTest());
+        failed += check("launch_on_display_timeout_no_retry", launchOnDisplayTimeoutNoRetryTest());
+        failed += check("launch_on_display_caches_windowing_mode_unsupported", launchOnDisplayCachesWindowingModeUnsupportedTest());
         failed += check("launch_on_display_launcher_rejected", launchOnDisplayLauncherRejectedTest());
         failed += check("launch_split_on_displays", launchSplitOnDisplaysTest());
         failed += check("launch_split_recreate_only_misplaced", launchSplitRecreateOnlyMisplacedTest());
@@ -37,7 +40,9 @@ public final class SessionTest {
         failed += check("send_key", sendKeyTest());
         failed += check("focus_display", focusDisplayTest());
         failed += check("focus_display_bad_args_and_missing", focusDisplayBadArgsAndMissingTest());
+        failed += check("focus_target_cache", focusTargetCacheTest());
         failed += check("register_vd_agent", registerVdAgentTest());
+        failed += check("broken_stack_infos_detection", brokenStackInfosFailureDetectionTest());
         if (failed != 0) {
             System.exit(1);
         }
@@ -172,8 +177,19 @@ public final class SessionTest {
         return script.indexOf('\r') < 0
                 && !script.contains("echo already > \"$MARK\"")
                 && script.contains("VDPID=" + Protocol.VD_PID_FILE)
+                && script.contains("kill \"$oldvd\"")
                 && script.contains("kill \"$old\"")
                 && script.contains("kill -9 \"$old\"");
+    }
+
+    private static boolean armRestartHelperOnly() {
+        String script = ArmScript.text("/data/local/tmp/dclwm.dex", true, false, "abc123");
+        return script.indexOf('\r') < 0
+                && !script.contains("echo already")
+                && !script.contains("kill \"$oldvd\"")
+                && script.contains("kill \"$old\"")
+                && script.contains("kill -9 \"$old\"")
+                && script.contains("echo started abc123 > \"$MARK\"");
     }
 
     private static boolean versionTest() {
@@ -303,6 +319,59 @@ public final class SessionTest {
                 && am.calls.get(3).equals(Arrays.asList(
                         "am", "start", "--display", "7", "--windowingMode", "1", "-f", "0x10200000",
                         "-n", "vad.dashing.tbox/vad.dashing.tbox.MainActivity"));
+    }
+
+    private static boolean launchOnDisplayTimeoutNoRetryTest() {
+        final List<List<String>> calls = new ArrayList<List<String>>();
+        Am failingAm = new Am() {
+            @Override
+            public String run(String... args) throws AmFailure {
+                calls.add(Arrays.asList(args));
+                if (args.length >= 2 && "start".equals(args[1])) {
+                    throw new AmFailure("timeout");
+                }
+                return homeOnly();
+            }
+        };
+        String response = new Session(failingAm).handle(
+                "LAUNCH_ON_DISPLAY 7 ru.vk.store ru.vk.store/ru.vk.store.DefaultIconAlias",
+                10098,
+                10098);
+        return "ERR am timeout\n".equals(response)
+                && calls.size() == 2
+                && calls.get(1).equals(Arrays.asList(
+                        "am", "start", "--display", "7", "--windowingMode", "1", "-f", "0x10200000",
+                        "-n", "ru.vk.store/ru.vk.store.DefaultIconAlias"));
+    }
+
+    private static boolean launchOnDisplayCachesWindowingModeUnsupportedTest() {
+        final List<List<String>> calls = new ArrayList<List<String>>();
+        Am rejectingWindowingModeAm = new Am() {
+            @Override
+            public String run(String... args) throws AmFailure {
+                List<String> list = Arrays.asList(args);
+                calls.add(list);
+                if (list.contains("--windowingMode")) {
+                    throw new AmFailure("Error: Unknown option: --windowingMode");
+                }
+                if (args.length >= 2 && "start".equals(args[1])) {
+                    return "";
+                }
+                return homeOnly();
+            }
+        };
+        Session s = new Session(rejectingWindowingModeAm);
+        String first = s.handle("LAUNCH_ON_DISPLAY 7 ru.vk.store ru.vk.store/Main", 10098, 10098);
+        int afterFirst = calls.size();
+        String second = s.handle("LAUNCH_ON_DISPLAY 7 ru.vk.store ru.vk.store/Main", 10098, 10098);
+        // First launch: list, start(--windowingMode -> fail), start(fallback), list = 4 calls.
+        // Second launch: list, start(direct without --windowingMode), list = 3 calls.
+        return "OK\n".equals(first)
+                && "OK\n".equals(second)
+                && afterFirst == 4
+                && calls.size() == 7
+                && calls.get(5).equals(Arrays.asList(
+                        "am", "start", "--display", "7", "-f", "0x10200000", "-n", "ru.vk.store/Main"));
     }
 
     private static boolean launchOnDisplayLauncherRejectedTest() {
@@ -439,6 +508,32 @@ public final class SessionTest {
                 && invalidRes.details.contains("invalid_displayId=0");
     }
 
+    private static boolean focusTargetCacheTest() {
+        Session.invalidateAllFocusTargetCaches();
+        Session.putFocusTargetCache(4, 31, 14);
+        Session.putFocusTargetCache(5, 32, 15);
+        Session.CachedFocusTarget hit = Session.getFreshFocusTarget(4);
+        if (hit == null || hit.taskId != 31 || hit.stackId != 14) {
+            return false;
+        }
+        // Expired lookup evicts entry
+        Session.CachedFocusTarget expired = Session.getFreshFocusTarget(4, hit.updatedAtMs + 20_000L);
+        if (expired != null || Session.getFreshFocusTarget(4) != null) {
+            return false;
+        }
+        // Display 5 still present until invalidated
+        if (Session.getFreshFocusTarget(5) == null) {
+            return false;
+        }
+        Session.invalidateFocusTargetCache(5);
+        if (Session.getFreshFocusTarget(5) != null) {
+            return false;
+        }
+        Session.putFocusTargetCache(6, 33, 16);
+        Session.invalidateAllFocusTargetCaches();
+        return Session.getFreshFocusTarget(6) == null;
+    }
+
     private static boolean registerVdAgentTest() {
         Fake am = new Fake();
         final int[] calls = new int[1];
@@ -451,6 +546,13 @@ public final class SessionTest {
         });
         String response = s.handle(Protocol.REGISTER_VD_AGENT_CMD, 10098, 10098);
         return "OK\n".equals(response) && calls[0] == 1;
+    }
+
+    private static boolean brokenStackInfosFailureDetectionTest() {
+        return Session.isBrokenStackInfosParcelFailure(new OutOfMemoryError("Failed to allocate 31195592 byte allocation"))
+                && Session.isBrokenStackInfosParcelFailure(new RuntimeException(new ClassNotFoundException("Invalid name:")))
+                && Session.isBrokenStackInfosParcelFailure(new RuntimeException("Class not found when unmarshalling: foo"))
+                && !Session.isBrokenStackInfosParcelFailure(new IllegalStateException("transient binder busy"));
     }
 
     private static String sample(
