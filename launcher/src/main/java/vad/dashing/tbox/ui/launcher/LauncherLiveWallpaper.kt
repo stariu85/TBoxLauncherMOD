@@ -1607,6 +1607,9 @@ internal fun LauncherDesktopWallpaperLayer(
                 isDarkTheme = isDarkTheme,
                 scaleMode = scaleMode,
                 paused = shouldPause,
+                hasVisibleVirtualDisplays = animState.hasVisibleVirtualDisplays,
+                isActivityStarted = animState.isActivityStarted,
+                hiddenForExternalApp = animState.hiddenForExternalApp,
                 blurAlphaState = blurAlphaState,
                 modifier = modifier,
             )
@@ -1628,10 +1631,28 @@ internal fun LauncherDesktopWallpaperLayer(
 private const val LIVE_AMBILIGHT_SAMPLE_INTERVAL_MS = 125L
 internal const val LIVE_VIDEO_RESUME_DEBOUNCE_MS = 500L
 
+internal fun nextPausedByVirtualDisplay(
+    currentlyPausedByVirtualDisplay: Boolean,
+    paused: Boolean,
+    hasVisibleVirtualDisplays: Boolean,
+    isActivityStarted: Boolean,
+    hiddenForExternalApp: Boolean,
+): Boolean {
+    if (!paused) return false
+    if (hasVisibleVirtualDisplays) return true
+    if (!isActivityStarted || hiddenForExternalApp) return false
+    return currentlyPausedByVirtualDisplay
+}
+
+internal fun resolveLiveVideoResumeDelayMs(
+    pausedByVirtualDisplay: Boolean,
+): Long = if (pausedByVirtualDisplay) 0L else LIVE_VIDEO_RESUME_DEBOUNCE_MS
+
 internal fun resolveEffectiveLiveVideoPaused(
     paused: Boolean,
     debouncedResumeReady: Boolean,
-): Boolean = paused || !debouncedResumeReady
+    skipResumeDebounce: Boolean = false,
+): Boolean = paused || (!debouncedResumeReady && !skipResumeDebounce)
 
 @Composable
 private fun LiveVideoWallpaperLayer(
@@ -1640,6 +1661,9 @@ private fun LiveVideoWallpaperLayer(
     isDarkTheme: Boolean,
     scaleMode: WallpaperScaleMode,
     paused: Boolean,
+    hasVisibleVirtualDisplays: Boolean,
+    isActivityStarted: Boolean,
+    hiddenForExternalApp: Boolean,
     blurAlphaState: State<Float>,
     modifier: Modifier = Modifier,
 ) {
@@ -1647,19 +1671,34 @@ private fun LiveVideoWallpaperLayer(
     var playbackFailed by remember { mutableStateOf(false) }
     var isVideoFrameVisible by remember { mutableStateOf(false) }
     var debouncedResumeReady by remember { mutableStateOf(!paused) }
+    var pausedByVirtualDisplay by remember { mutableStateOf(paused && hasVisibleVirtualDisplays) }
 
-    LaunchedEffect(paused) {
+    LaunchedEffect(paused, hasVisibleVirtualDisplays, isActivityStarted, hiddenForExternalApp) {
         if (paused) {
             debouncedResumeReady = false
-        } else if (!debouncedResumeReady) {
-            delay(LIVE_VIDEO_RESUME_DEBOUNCE_MS)
+            pausedByVirtualDisplay = nextPausedByVirtualDisplay(
+                currentlyPausedByVirtualDisplay = pausedByVirtualDisplay,
+                paused = true,
+                hasVisibleVirtualDisplays = hasVisibleVirtualDisplays,
+                isActivityStarted = isActivityStarted,
+                hiddenForExternalApp = hiddenForExternalApp,
+            )
+        } else {
+            val resumeDelayMs = resolveLiveVideoResumeDelayMs(
+                pausedByVirtualDisplay = pausedByVirtualDisplay,
+            )
+            if (!debouncedResumeReady && resumeDelayMs > 0L) {
+                delay(resumeDelayMs)
+            }
             debouncedResumeReady = true
+            pausedByVirtualDisplay = false
         }
     }
 
     val effectivePaused = resolveEffectiveLiveVideoPaused(
         paused = paused,
         debouncedResumeReady = debouncedResumeReady,
+        skipResumeDebounce = pausedByVirtualDisplay,
     )
 
     val posterBitmap by produceState<ImageBitmap?>(

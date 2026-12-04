@@ -308,6 +308,66 @@ class LauncherLiveWallpaperTest {
         assertTrue(resolveEffectiveLiveVideoPaused(paused = true, debouncedResumeReady = false))
         assertTrue(resolveEffectiveLiveVideoPaused(paused = false, debouncedResumeReady = false))
         assertFalse(resolveEffectiveLiveVideoPaused(paused = false, debouncedResumeReady = true))
+        assertFalse(
+            resolveEffectiveLiveVideoPaused(
+                paused = false,
+                debouncedResumeReady = false,
+                skipResumeDebounce = true,
+            ),
+        )
+        assertTrue(
+            resolveEffectiveLiveVideoPaused(
+                paused = true,
+                debouncedResumeReady = false,
+                skipResumeDebounce = true,
+            ),
+        )
+    }
+
+    @Test
+    fun virtualDisplayClose_skipsResumeDebounceWhileExternalAppKeepsIt() {
+        assertEquals(0L, resolveLiveVideoResumeDelayMs(pausedByVirtualDisplay = true))
+        assertEquals(LIVE_VIDEO_RESUME_DEBOUNCE_MS, resolveLiveVideoResumeDelayMs(pausedByVirtualDisplay = false))
+
+        // VD opened -> marked as paused by VD
+        val whileVdOpen = nextPausedByVirtualDisplay(
+            currentlyPausedByVirtualDisplay = false,
+            paused = true,
+            hasVisibleVirtualDisplays = true,
+            isActivityStarted = true,
+            hiddenForExternalApp = false,
+        )
+        assertTrue(whileVdOpen)
+
+        // Intermediate frame on VD close before activeAppPackage clears -> keeps VD flag
+        val closingIntermediate = nextPausedByVirtualDisplay(
+            currentlyPausedByVirtualDisplay = whileVdOpen,
+            paused = true,
+            hasVisibleVirtualDisplays = false,
+            isActivityStarted = true,
+            hiddenForExternalApp = false,
+        )
+        assertTrue(closingIntermediate)
+
+        // Fullscreen external app takes over after VD -> resets VD flag so debounce applies on return
+        val afterFullscreenTakeover = nextPausedByVirtualDisplay(
+            currentlyPausedByVirtualDisplay = whileVdOpen,
+            paused = true,
+            hasVisibleVirtualDisplays = false,
+            isActivityStarted = false,
+            hiddenForExternalApp = false,
+        )
+        assertFalse(afterFullscreenTakeover)
+
+        // Resumed -> resets VD flag
+        val resumed = nextPausedByVirtualDisplay(
+            currentlyPausedByVirtualDisplay = whileVdOpen,
+            paused = false,
+            hasVisibleVirtualDisplays = false,
+            isActivityStarted = true,
+            hiddenForExternalApp = false,
+        )
+        assertFalse(resumed)
     }
 
     @Test

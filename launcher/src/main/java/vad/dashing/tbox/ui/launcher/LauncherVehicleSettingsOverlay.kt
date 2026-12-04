@@ -939,8 +939,6 @@ internal fun LauncherVehicleSettingsContent(
             Spacer(modifier = Modifier.height(8.dp))
             LauncherExpLiveWallpaperSurfaceViewSettings()
             Spacer(modifier = Modifier.height(12.dp))
-            LauncherExpVulkanRenderSettings()
-            Spacer(modifier = Modifier.height(12.dp))
             LauncherExpVirtualDisplaySettings()
             Spacer(modifier = Modifier.height(12.dp))
             LauncherExpFloatingCornersSettings()

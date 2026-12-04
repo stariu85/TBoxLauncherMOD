@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.util.Log
 import android.view.Display
 import android.view.Surface
 import android.view.TextureView
@@ -50,7 +49,6 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.android.filament.Engine
-import com.google.android.filament.Filament
 import com.google.android.filament.Renderer
 import com.google.android.filament.SwapChain
 import com.google.android.filament.View as FilamentView
@@ -58,8 +56,6 @@ import com.google.android.filament.View.BlendMode
 import com.google.android.filament.Viewport
 import com.google.android.filament.android.DisplayHelper
 import com.google.android.filament.android.UiHelper
-import com.google.android.filament.gltfio.Gltfio
-import com.google.android.filament.utils.Utils
 import dev.romainguy.kotlin.math.Float3
 import dev.romainguy.kotlin.math.Quaternion
 import io.github.sceneview.EngineDestroyQueue
@@ -67,8 +63,6 @@ import io.github.sceneview.RenderQuality
 import io.github.sceneview.SceneAutoCenterState
 import io.github.sceneview.SceneNodeManager
 import io.github.sceneview.applyRenderQuality
-import io.github.sceneview.createEglContext
-import io.github.sceneview.createEngine
 import io.github.sceneview.drainFramePipeline
 import io.github.sceneview.loaders.ModelLoader
 import io.github.sceneview.math.Position
@@ -80,6 +74,7 @@ import io.github.sceneview.node.ModelNode
 import io.github.sceneview.node.Node
 import io.github.sceneview.rememberCameraNode
 import io.github.sceneview.rememberCollisionSystem
+import io.github.sceneview.rememberEngine
 import io.github.sceneview.rememberEnvironment
 import io.github.sceneview.rememberEnvironmentLoader
 import io.github.sceneview.rememberFillLightNode
@@ -88,8 +83,6 @@ import io.github.sceneview.rememberModelLoader
 import io.github.sceneview.rememberRenderer
 import io.github.sceneview.rememberScene
 import io.github.sceneview.rememberView
-import io.github.sceneview.safeDestroy
-import io.github.sceneview.utils.destroy
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -105,95 +98,6 @@ import kotlin.math.exp
 // Calibrated against the GLB's authored forward axis so the nose points to screen top.
 private const val MODEL_YAW_DEG = 0f
 private const val SETTINGS_YAW_DEG = -90f
-private const val CAR_3D_TAG = "LauncherCar3DModel"
-
-private val ensureFilamentInitialized: Unit by lazy {
-    Gltfio.init()
-    Filament.init()
-    Utils.init()
-}
-
-internal fun resolveCar3dEngineBackend(vulkanRenderEnabled: Boolean): Engine.Backend =
-    if (vulkanRenderEnabled) Engine.Backend.VULKAN else Engine.Backend.OPENGL
-
-internal data class Car3dEngineHandle<E, C>(
-    val engine: E,
-    val eglContext: C?,
-    val usedVulkan: Boolean,
-)
-
-internal inline fun <E, C> createCar3dEngineWithFallback(
-    vulkanRenderEnabled: Boolean,
-    createVulkanEngine: () -> E,
-    createOpenGlEngine: () -> Pair<E, C>,
-    onVulkanFallback: (Throwable) -> Unit = {},
-): Car3dEngineHandle<E, C> {
-    if (vulkanRenderEnabled) {
-        try {
-            return Car3dEngineHandle(
-                engine = createVulkanEngine(),
-                eglContext = null,
-                usedVulkan = true,
-            )
-        } catch (t: Throwable) {
-            onVulkanFallback(t)
-        }
-    }
-    val (glEngine, eglContext) = createOpenGlEngine()
-    return Car3dEngineHandle(
-        engine = glEngine,
-        eglContext = eglContext,
-        usedVulkan = false,
-    )
-}
-
-@Composable
-private fun rememberCar3dEngine(useVulkan: Boolean): Engine {
-    val handle = remember(useVulkan) {
-        createCar3dEngineWithFallback(
-            vulkanRenderEnabled = useVulkan,
-            createVulkanEngine = {
-                ensureFilamentInitialized
-                Engine.Builder()
-                    .backend(resolveCar3dEngineBackend(vulkanRenderEnabled = true))
-                    .build()
-                    .also { engine ->
-                        val msg = "3D car Filament Engine created: requested=VULKAN actual=${engine.backend}"
-                        Log.i(CAR_3D_TAG, msg)
-                        DclLogRecorder.log("CAR3D", msg)
-                    }
-            },
-            createOpenGlEngine = {
-                val eglContext = createEglContext()
-                try {
-                    val engine = createEngine(eglContext)
-                    val msg = "3D car Filament Engine created: requested=OPENGL actual=${engine.backend}"
-                    Log.i(CAR_3D_TAG, msg)
-                    DclLogRecorder.log("CAR3D", msg)
-                    engine to eglContext
-                } catch (t: Throwable) {
-                    runCatching { eglContext.destroy() }
-                    throw t
-                }
-            },
-            onVulkanFallback = { t ->
-                val msg = "3D car Vulkan Engine init failed, falling back to OPENGL: " +
-                    "${t.javaClass.simpleName}: ${t.message}"
-                Log.w(CAR_3D_TAG, msg, t)
-                DclLogRecorder.log("CAR3D", msg)
-            },
-        )
-    }
-    DisposableEffect(handle) {
-        onDispose {
-            handle.engine.safeDestroy()
-            handle.eglContext?.let { egl ->
-                runCatching { egl.destroy() }
-            }
-        }
-    }
-    return handle.engine
-}
 
 object LauncherCar3DModelTrigger {
     private val _homePressedEvent = MutableStateFlow(0L)
@@ -583,15 +487,10 @@ private fun LauncherCarFilamentModel(
     lowPowerPreview: Boolean = false,
     syncedClock: LauncherSynced30FpsClock,
 ) {
-    val context = LocalContext.current
-    val vulkanRenderRevision by LauncherAppConfigStore.experimentalVulkanRenderRevisionFlow
-        .collectAsStateWithLifecycle()
-    val vulkanRenderEnabled = remember(context, vulkanRenderRevision) {
-        LauncherAppConfigStore.experimentalVulkanRender(context)
-    }
+    val contentKey = modelRevision.hashCode()
 
     Box(modifier = modifier) {
-        key(modelRevision, vulkanRenderEnabled) {
+        key(contentKey) {
             LauncherCarFilamentContent(
                 modifier = Modifier.fillMaxSize(),
                 onClick = onClick,
@@ -627,7 +526,6 @@ private fun LauncherCarFilamentModel(
                 pauseRender = pauseRender,
                 neverFreezeRender = neverFreezeRender,
                 lowPowerPreview = lowPowerPreview,
-                vulkanRenderEnabled = vulkanRenderEnabled,
                 syncedClock = syncedClock,
             )
         }
@@ -670,7 +568,6 @@ private fun LauncherCarFilamentContent(
     pauseRender: Boolean = false,
     neverFreezeRender: Boolean = false,
     lowPowerPreview: Boolean = false,
-    vulkanRenderEnabled: Boolean = false,
     syncedClock: LauncherSynced30FpsClock,
 ) {
     val context = LocalContext.current
@@ -699,7 +596,7 @@ private fun LauncherCarFilamentContent(
     } else {
         Modifier
     }
-    val engine = rememberCar3dEngine(useVulkan = vulkanRenderEnabled)
+    val engine = rememberEngine()
     val pin3dRenderRevision by LauncherAppConfigStore.experimentalPin3dRenderCpu45RevisionFlow
         .collectAsStateWithLifecycle()
     val pin3dRenderCpu45 = remember(context, pin3dRenderRevision) {
