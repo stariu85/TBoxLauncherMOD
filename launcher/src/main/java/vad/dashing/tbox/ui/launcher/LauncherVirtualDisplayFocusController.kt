@@ -43,6 +43,17 @@ internal fun shouldPreserveVdFocusOnHostFocusGain(
     return isImeVisible || isAnyLauncherOverlayOpen
 }
 
+internal fun shouldReFocusVdOnHostWindowSync(
+    unfocusImeEnabled: Boolean,
+    vdVisible: Boolean,
+    desiredNotFocusable: Boolean,
+    wasNotFocusable: Boolean,
+    reason: String,
+): Boolean {
+    return unfocusImeEnabled && vdVisible && desiredNotFocusable &&
+        (!wasNotFocusable || reason == "home_on_resume")
+}
+
 internal object LauncherVirtualDisplayFocusController {
     private const val TAG = "VdFocusCtrl"
 
@@ -116,6 +127,41 @@ internal object LauncherVirtualDisplayFocusController {
         )
     }
 
+    fun restoreHostWindowFocusAfterVdFailure(displayId: Int, source: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { restoreHostWindowFocusAfterVdFailure(displayId, source) }
+            return
+        }
+        val home = LauncherHomeActivityHolder.instance
+        if (home == null || home.isFinishing || home.isDestroyed) return
+
+        val reason = "vd_focus_failed:$source:$displayId"
+        if (!shouldLauncherWindowBeNotFocusable(
+                LauncherWindowFocusInput(
+                    inAppViewOnDefaultDisplay = false,
+                    unfocusInVdModeEnabled = LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(home),
+                    hasVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays(),
+                    isInteractiveSplitPickerVisible = LauncherVirtualDisplayManager.isInteractiveSplitPickerVisible(),
+                    isImeVisible = LauncherNavAccessibilityService.isImeVisible(),
+                    isAnyLauncherOverlayOpen = isAnyLauncherOverlayOpen(),
+                    isAvmBlankShowing = LauncherAvmBlankActivity.isShowing(),
+                ),
+            )
+        ) {
+            syncHostWindowFocus(home, reason)
+            return
+        }
+
+        home.window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        restoreHomeWindow(home, requestDecorFocus = true)
+        lastLoggedSummary = null
+        Log.w(TAG, "restoreHostWindowFocusAfterVdFailure displayId=$displayId source=$source")
+        DclLogRecorder.log(
+            "VD_FOCUS",
+            "restoreHostWindowFocusAfterVdFailure displayId=$displayId source=$source",
+        )
+    }
+
     fun syncHostWindowFocus(context: Context? = null, reason: String) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post { syncHostWindowFocus(context, reason) }
@@ -160,16 +206,10 @@ internal object LauncherVirtualDisplayFocusController {
                 home.window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
             }
             if (!inAppView) {
-                val restoreDecorFocus = !vdVisible || overlayOpen || splitPickerVisible
-                if (restoreDecorFocus) {
-                    home.window.decorView.isFocusable = true
-                    home.window.decorView.isFocusableInTouchMode = true
-                    home.window.decorView.requestFocus()
-                }
-                LauncherForegroundHandoff.restoreLauncherWindow()
-                if (home.window.decorView.visibility != View.VISIBLE) {
-                    home.window.decorView.visibility = View.VISIBLE
-                }
+                restoreHomeWindow(
+                    home = home,
+                    requestDecorFocus = !vdVisible || overlayOpen || splitPickerVisible,
+                )
             }
         }
 
@@ -183,8 +223,30 @@ internal object LauncherVirtualDisplayFocusController {
             DclLogRecorder.log("VD_FOCUS", "syncHostWindowFocus reason=$reason $summary")
         }
 
-        if (unfocusImeEnabled && vdVisible && desiredNotFocusable && !wasNotFocusable) {
-            LauncherVirtualDisplayManager.reFocusActiveDisplay("host_unfocused:$reason")
+        if (shouldReFocusVdOnHostWindowSync(
+                unfocusImeEnabled = unfocusImeEnabled,
+                vdVisible = vdVisible,
+                desiredNotFocusable = desiredNotFocusable,
+                wasNotFocusable = wasNotFocusable,
+                reason = reason,
+            )
+        ) {
+            LauncherVirtualDisplayManager.reFocusActiveDisplay(
+                reason = "host_unfocused:$reason",
+                retryOnNextTouch = wasNotFocusable && reason == "home_on_resume",
+            )
+        }
+    }
+
+    private fun restoreHomeWindow(home: LauncherHomeActivity, requestDecorFocus: Boolean) {
+        if (requestDecorFocus) {
+            home.window.decorView.isFocusable = true
+            home.window.decorView.isFocusableInTouchMode = true
+            home.window.decorView.requestFocus()
+        }
+        LauncherForegroundHandoff.restoreLauncherWindow()
+        if (home.window.decorView.visibility != View.VISIBLE) {
+            home.window.decorView.visibility = View.VISIBLE
         }
     }
 }

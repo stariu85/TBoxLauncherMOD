@@ -24,7 +24,10 @@
 | :--- | :--- | :--- |
 | `status` | String | `"ok"` при успешном вызове. |
 | `screenMode` | String | `"home"` \| `"single"` \| `"full_width"` \| `"fullscreen"` \| `"split"` |
-| `foregroundPackage` | String | Имя пакета текущего активного стороннего приложения (или `""`). |
+| `foregroundPackage` | String | Имя пакета текущего активного стороннего приложения (или `""`). В split для совместимости содержит пакет левой панели. |
+| `leftPackage` | String | Пакет левой панели активного VD split, иначе `""`. |
+| `rightPackage` | String | Пакет правой панели активного VD split, иначе `""`. |
+| `splitRatio` | Float | Доля ширины левой панели активного VD split; вне split равна `0.5`. |
 | `adasPanelVisible` | Boolean | Реальная видимость панели ADAS на экране (`false` при fullscreen или открытых настройках). |
 | `topBarVisible` | Boolean | Реальная видимость верхнего бара на экране (`false` при fullscreen или открытых настройках). |
 | `bottomBarVisible` | Boolean | Реальная видимость нижнего бара (`true` на рабочем столе, в `app_area` и в окне настроек; `false` в fullscreen). |
@@ -74,6 +77,12 @@
 - `screenMode` = `"full_width"`, `foregroundPackage` = `"pkg.name"`, `immersive` = `false`
 - `adasPanelVisible` = `false`, `topBarVisible` = `true`, `bottomBarVisible` = `true`
 - `adasPanelBounds` = `"0,0,0,0"`, `appAreaBounds` = `"0,51,1920,998"` (на всю ширину экрана между верхним и нижним барами)
+
+### 6. Два приложения на виртуальных дисплеях (`split`)
+- `screenMode` = `"split"` только когда VD-режим активен и обе панели содержат приложения.
+- `leftPackage` и `rightPackage` содержат реальные пакеты панелей, `splitRatio` — текущую долю левой панели.
+- `foregroundPackage` сохраняет пакет левой панели для обратной совместимости.
+- `appAreaBounds` описывает общую рабочую зону, а не отдельную панель split.
 
 ---
 
@@ -224,6 +233,8 @@ fun launchApp(
     }
 }
 ```
+
+Если в VD-режиме уже открыт split, повторный `launchApp` с режимом `app_area` для любого из двух видимых пакетов сохраняет текущий split и не переводит приложение в одиночный режим. В ответе возвращаются `status = "ok"`, `ignored = true`, `reason = "already_in_split"` и `screenMode = "split"`. Это позволяет безопасно повторно применять предпочтительный режим из `onResume`/`onNewIntent`, не разрушая split. Запуск другого пакета, а также явные режимы `full_width` и `fullscreen`, выполняются как обычно.
 
 ---
 

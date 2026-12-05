@@ -39,6 +39,7 @@ public final class SessionTest {
         failed += check("move_pkg_to_display", movePackageToDisplayTest());
         failed += check("send_key", sendKeyTest());
         failed += check("focus_display", focusDisplayTest());
+        failed += check("focus_display_snapshot", focusDisplaySnapshotTest());
         failed += check("focus_display_bad_args_and_missing", focusDisplayBadArgsAndMissingTest());
         failed += check("focus_target_cache", focusTargetCacheTest());
         failed += check("register_vd_agent", registerVdAgentTest());
@@ -488,6 +489,13 @@ public final class SessionTest {
         });
         String response = s.handle("FOCUS_DISPLAY 7", 10098, 10098);
         return "OK\n".equals(response) && focused[0] == 409 && focused[1] == 12;
+    }
+
+    private static boolean focusDisplaySnapshotTest() {
+        return Session.isFocusDisplayCompatible(7, 7)
+                && Session.isFocusDisplayCompatible(-1, 7)
+                && !Session.isFocusDisplayCompatible(0, 7)
+                && !Session.isFocusDisplayCompatible(8, 7);
     }
 
     private static boolean focusDisplayBadArgsAndMissingTest() {

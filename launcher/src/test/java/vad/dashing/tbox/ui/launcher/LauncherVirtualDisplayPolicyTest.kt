@@ -659,6 +659,87 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
+    fun shouldReFocusVdOnHostWindowSync_retriesRepeatedHomeResume() {
+        assertTrue(
+            shouldReFocusVdOnHostWindowSync(
+                unfocusImeEnabled = true,
+                vdVisible = true,
+                desiredNotFocusable = true,
+                wasNotFocusable = true,
+                reason = "home_on_resume",
+            ),
+        )
+        assertFalse(
+            shouldReFocusVdOnHostWindowSync(
+                unfocusImeEnabled = true,
+                vdVisible = true,
+                desiredNotFocusable = true,
+                wasNotFocusable = true,
+                reason = "ime_hidden",
+            ),
+        )
+        assertTrue(
+            shouldReFocusVdOnHostWindowSync(
+                unfocusImeEnabled = true,
+                vdVisible = true,
+                desiredNotFocusable = true,
+                wasNotFocusable = false,
+                reason = "ime_hidden",
+            ),
+        )
+        assertFalse(
+            shouldReFocusVdOnHostWindowSync(
+                unfocusImeEnabled = true,
+                vdVisible = true,
+                desiredNotFocusable = false,
+                wasNotFocusable = true,
+                reason = "home_on_resume",
+            ),
+        )
+        assertFalse(
+            shouldReFocusVdOnHostWindowSync(
+                unfocusImeEnabled = false,
+                vdVisible = true,
+                desiredNotFocusable = true,
+                wasNotFocusable = true,
+                reason = "home_on_resume",
+            ),
+        )
+    }
+
+    @Test
+    fun shouldRequestDisplayFocusOnTouch_retriesInvalidatedCache() {
+        assertFalse(
+            shouldRequestDisplayFocusOnTouch(
+                slotChanged = false,
+                lastFocusedDisplayId = 7,
+                displayId = 7,
+            ),
+        )
+        assertTrue(
+            shouldRequestDisplayFocusOnTouch(
+                slotChanged = false,
+                lastFocusedDisplayId = -1,
+                displayId = 7,
+            ),
+        )
+        assertTrue(
+            shouldRequestDisplayFocusOnTouch(
+                slotChanged = false,
+                lastFocusedDisplayId = 8,
+                displayId = 7,
+            ),
+        )
+        assertTrue(
+            shouldRequestDisplayFocusOnTouch(
+                slotChanged = true,
+                lastFocusedDisplayId = 7,
+                displayId = 7,
+            ),
+        )
+    }
+
+    @Test
     fun resolveEffectiveVirtualDisplayMode_respectsFallbackState() {
         assertFalse(resolveEffectiveVirtualDisplayMode(settingEnabled = false, freeformFallbackActive = false))
         assertFalse(resolveEffectiveVirtualDisplayMode(settingEnabled = false, freeformFallbackActive = true))

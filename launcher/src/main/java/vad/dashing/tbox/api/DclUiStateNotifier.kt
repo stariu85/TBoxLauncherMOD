@@ -15,6 +15,7 @@ import vad.dashing.tbox.ui.launcher.LauncherRightPanelOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherTopShadeWindow
 import vad.dashing.tbox.ui.launcher.LauncherVehicleSettingsOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherVehicleSettingsUiState
+import vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayManager
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -82,6 +83,14 @@ object DclUiStateNotifier {
         val appCtx = context?.applicationContext
         val activePkg = LauncherActiveAppTracker.activeAppPackage().orEmpty()
         val hasActiveApp = activePkg.isNotBlank()
+        val vdApiState = if (appCtx != null) {
+            resolveDclVirtualDisplayApiState(
+                virtualDisplayModeEffective = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(appCtx),
+                state = LauncherVirtualDisplayManager.uiState.value,
+            )
+        } else {
+            DclVirtualDisplayApiState.INACTIVE
+        }
 
         val trackerLaunchMode = LauncherActiveAppTracker.launchMode()
         val isFullscreenApp = hasActiveApp && (
@@ -102,6 +111,7 @@ object DclUiStateNotifier {
         val isOverlayOpen = isVehicleSettingsOpen || isTopShadeOpen || isRightPanelOpen
 
         val screenMode = when {
+            vdApiState.splitVisible -> "split"
             isFullscreenApp -> "fullscreen"
             isFullWidthApp -> "full_width"
             isVehicleSettingsOpen -> if (hasActiveApp) "single" else "home"
@@ -187,8 +197,8 @@ object DclUiStateNotifier {
             putBoolean("bottomBarVisible", isBottomBarVisibleOnScreen)
             putString("screenMode", screenMode)
             putString("foregroundPackage", activePkg)
-            putString("leftPackage", "")
-            putString("rightPackage", "")
+            putString("leftPackage", vdApiState.leftPackage)
+            putString("rightPackage", vdApiState.rightPackage)
             putLong("revision", currentRevision)
             putLong("updatedAtEpochMs", System.currentTimeMillis())
             putBoolean("immersive", isImmersiveMode)
@@ -203,7 +213,7 @@ object DclUiStateNotifier {
 
             // Split and Overlay metrics
             putString("splitFocusSide", "unknown")
-            putFloat("splitRatio", 0.5f)
+            putFloat("splitRatio", vdApiState.splitRatio)
             putString("focusedPackage", activePkg)
             putBoolean("notificationShadeExpanded", isTopShadeOpen)
             putBoolean("overlayOpen", isOverlayOpen)
@@ -306,8 +316,11 @@ object DclUiStateNotifier {
         val bottomVisible = bundle.getBoolean("bottomBarVisible")
         val adasBounds = bundle.getString("adasPanelBounds").orEmpty()
         val appBounds = bundle.getString("appAreaBounds").orEmpty()
+        val leftPackage = bundle.getString("leftPackage").orEmpty()
+        val rightPackage = bundle.getString("rightPackage").orEmpty()
+        val splitRatio = bundle.getFloat("splitRatio")
         val smartAcc = bundle.getBoolean("smartAccActive")
         val cruise = bundle.getString("cruiseState").orEmpty()
-        return (mode + "|" + pkg + "|" + overlay + "|" + adasVisible + "|" + topVisible + "|" + bottomVisible + "|" + adasBounds + "|" + appBounds + "|" + smartAcc + "|" + cruise).hashCode()
+        return (mode + "|" + pkg + "|" + overlay + "|" + adasVisible + "|" + topVisible + "|" + bottomVisible + "|" + adasBounds + "|" + appBounds + "|" + leftPackage + "|" + rightPackage + "|" + splitRatio + "|" + smartAcc + "|" + cruise).hashCode()
     }
 }

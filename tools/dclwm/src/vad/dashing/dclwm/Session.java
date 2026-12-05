@@ -1670,7 +1670,7 @@ public final class Session {
         if (allowCache) {
             CachedFocusTarget cached = getFreshFocusTarget(displayId, startMs);
             if (cached != null && cached.taskId >= 0) {
-                String directMethod = tryDirectSetFocusedTask(cached.taskId, null);
+                String directMethod = tryDirectSetFocusedTask(displayId, cached.taskId, null);
                 if (directMethod != null) {
                     long elapsedMs = monotonicMs() - startMs;
                     String msg = "method=" + directMethod
@@ -1693,7 +1693,7 @@ public final class Session {
             WindowTask top = findTopTaskForDisplay(shellTasks, displayId);
             if (top != null) {
                 StringBuilder directAttempts = new StringBuilder();
-                String directMethod = tryDirectSetFocusedTask(top.id, directAttempts);
+                String directMethod = tryDirectSetFocusedTask(displayId, top.id, directAttempts);
                 if (directMethod != null) {
                     putFocusTargetCache(displayId, top.id, top.stackId);
                     long elapsedMs = monotonicMs() - startMs;
@@ -1745,7 +1745,7 @@ public final class Session {
                 WindowTask top = findTopTaskForDisplay(fallbackTasks, displayId);
                 if (top != null) {
                     StringBuilder directAttempts = new StringBuilder();
-                    String directMethod = tryDirectSetFocusedTask(top.id, directAttempts);
+                    String directMethod = tryDirectSetFocusedTask(displayId, top.id, directAttempts);
                     if (directMethod != null) {
                         putFocusTargetCache(displayId, top.id, top.stackId);
                         long elapsedMs = monotonicMs() - startMs;
@@ -1883,7 +1883,7 @@ public final class Session {
         }
 
         StringBuilder directAttempts = new StringBuilder();
-        String directMethod = tryDirectSetFocusedTask(bestTaskId, directAttempts);
+        String directMethod = tryDirectSetFocusedTask(displayId, bestTaskId, directAttempts);
         if (directMethod != null) {
             putFocusTargetCache(displayId, bestTaskId, bestStackId);
             long elapsedMs = monotonicMs() - startMs;
@@ -1907,15 +1907,17 @@ public final class Session {
                 directAttempts);
     }
 
-    private static String tryDirectSetFocusedTask(int taskId, StringBuilder attempts) {
-        String[] services = getFocusServiceClasses();
-        for (int s = 0; s < services.length; s++) {
-            String serviceClass = services[s];
-            if (invokeIntFocusMethod(serviceClass, "setFocusedTask", taskId, attempts)) {
-                return serviceClass + "#setFocusedTask(" + taskId + ")";
-            }
-        }
-        return null;
+    private static String tryDirectSetFocusedTask(
+            int targetDisplayId,
+            int taskId,
+            StringBuilder attempts) {
+        return tryFocusMethodsAndVerify(
+                targetDisplayId,
+                getFocusServiceClasses(),
+                new String[]{"setFocusedTask"},
+                taskId,
+                attempts,
+                new FocusSnapshot[1]);
     }
 
     static WindowTask findTopTaskForDisplay(List<WindowTask> tasks, int targetDisplayId) {
@@ -2016,6 +2018,10 @@ public final class Session {
         return new FocusResult(false, msg);
     }
 
+    static boolean isFocusDisplayCompatible(int snapshotDisplayId, int targetDisplayId) {
+        return snapshotDisplayId < 0 || snapshotDisplayId == targetDisplayId;
+    }
+
     private static String tryFocusMethodsAndVerify(
             int targetDisplayId,
             String[] serviceClasses,
@@ -2029,7 +2035,7 @@ public final class Session {
                     String candidate = serviceClasses[s] + "#" + methodNames[m] + "(" + arg + ")";
                     FocusSnapshot snapshot = describeCurrentFocusSnapshot();
                     afterOut[0] = snapshot;
-                    if (snapshot.displayId < 0 || snapshot.displayId == targetDisplayId) {
+                    if (isFocusDisplayCompatible(snapshot.displayId, targetDisplayId)) {
                         return candidate;
                     }
                     appendAttempt(attempts, candidate + "->afterDisplay=" + snapshot.displayId);

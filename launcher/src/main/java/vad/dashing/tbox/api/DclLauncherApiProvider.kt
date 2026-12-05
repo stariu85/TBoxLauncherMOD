@@ -177,12 +177,39 @@ class DclLauncherApiProvider : ContentProvider() {
             putString("message", "Application context is null")
         }
 
+        val launchMode = when {
+            isFullscreen -> LauncherAppLaunchMode.FULLSCREEN
+            isFullWidth -> LauncherAppLaunchMode.FULL_WIDTH
+            else -> LauncherAppLaunchMode.EMBEDDED
+        }
+        val callingUid = Binder.getCallingUid()
+        Log.d(TAG, "launchApp pkg=$pkg mode=$mode activity=$activityClass callerUid=$callingUid")
+
+        fun shouldPreserveSplit(): Boolean {
+            val vdState = resolveDclVirtualDisplayApiState(
+                virtualDisplayModeEffective = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(appCtx),
+                state = LauncherVirtualDisplayManager.uiState.value,
+            )
+            return shouldPreserveVirtualDisplaySplit(pkg, launchMode, vdState)
+        }
+
+        if (shouldPreserveSplit()) {
+            Log.d(TAG, "Ignored app_area launch for split participant $pkg callerUid=$callingUid")
+            return Bundle().apply {
+                putString("status", "ok")
+                putString("mode", mode)
+                putString("packageName", pkg)
+                putBoolean("ignored", true)
+                putString("reason", "already_in_split")
+                putString("screenMode", "split")
+            }
+        }
+
         mainHandler.post {
             try {
-                val launchMode = when {
-                    isFullscreen -> LauncherAppLaunchMode.FULLSCREEN
-                    isFullWidth -> LauncherAppLaunchMode.FULL_WIDTH
-                    else -> LauncherAppLaunchMode.EMBEDDED
+                if (shouldPreserveSplit()) {
+                    Log.d(TAG, "Ignored delayed app_area launch for split participant $pkg")
+                    return@post
                 }
                 val launchCtx = vad.dashing.tbox.LauncherHomeActivityHolder.instance ?: appCtx
                 when (launchMode) {

@@ -114,6 +114,12 @@ internal fun resolveVirtualDisplayStateAfterAvm(
     return savedState.copy(revision = revision)
 }
 
+internal fun shouldRequestDisplayFocusOnTouch(
+    slotChanged: Boolean,
+    lastFocusedDisplayId: Int,
+    displayId: Int,
+): Boolean = slotChanged || lastFocusedDisplayId != displayId
+
 /**
  * Experimental Virtual Display host controller backed by root {@code dclwm} + uid=1000 {@code VdAgent}.
  *
@@ -270,34 +276,45 @@ internal object LauncherVirtualDisplayManager {
                     details.startsWith("no_task_on_display") ||
                     details.startsWith("binder_unavailable") ||
                     details.startsWith("transact_")
-                if (shouldFallbackToHelper && displayId > 0 && focusFallbackInFlight.add(displayId)) {
-                    scope.launch {
-                        try {
-                            val fallbackRes = runCatching {
-                                DclwmClient().focusDisplay(displayId)
-                            }
-                            if (fallbackRes.isSuccess) {
-                                val currentTargetDisplayId = synchronized(lock) {
-                                    slots.getValue(lastTouchedSlot).displayId
+                if (shouldFallbackToHelper && displayId > 0) {
+                    if (focusFallbackInFlight.add(displayId)) {
+                        scope.launch {
+                            try {
+                                val fallbackRes = runCatching {
+                                    DclwmClient().focusDisplay(displayId)
                                 }
-                                if (currentTargetDisplayId == displayId) {
-                                    lastFocusedDisplayId = displayId
+                                if (fallbackRes.isSuccess) {
+                                    val currentTargetDisplayId = synchronized(lock) {
+                                        slots.getValue(lastTouchedSlot).displayId
+                                    }
+                                    if (currentTargetDisplayId == displayId) {
+                                        lastFocusedDisplayId = displayId
+                                    }
+                                    DclLogRecorder.log(
+                                        "VD_FOCUS",
+                                        "focusFallbackDclwm displayId=$displayId ok=true",
+                                    )
+                                } else {
+                                    val err = fallbackRes.exceptionOrNull()
+                                    DclLogRecorder.log(
+                                        "VD_FOCUS",
+                                        "focusFallbackDclwm displayId=$displayId ok=false err=${err?.javaClass?.simpleName}:${err?.message}",
+                                    )
+                                    LauncherVirtualDisplayFocusController.restoreHostWindowFocusAfterVdFailure(
+                                        displayId = displayId,
+                                        source = "dclwm_fallback",
+                                    )
                                 }
-                                DclLogRecorder.log(
-                                    "VD_FOCUS",
-                                    "focusFallbackDclwm displayId=$displayId ok=true",
-                                )
-                            } else {
-                                val err = fallbackRes.exceptionOrNull()
-                                DclLogRecorder.log(
-                                    "VD_FOCUS",
-                                    "focusFallbackDclwm displayId=$displayId ok=false err=${err?.javaClass?.simpleName}:${err?.message}",
-                                )
+                            } finally {
+                                focusFallbackInFlight.remove(displayId)
                             }
-                        } finally {
-                            focusFallbackInFlight.remove(displayId)
                         }
                     }
+                } else if (displayId > 0 && !focusFallbackInFlight.contains(displayId)) {
+                    LauncherVirtualDisplayFocusController.restoreHostWindowFocusAfterVdFailure(
+                        displayId = displayId,
+                        source = "agent_result",
+                    )
                 }
             }
         }
@@ -646,7 +663,7 @@ internal object LauncherVirtualDisplayManager {
         }
     }
 
-    fun reFocusActiveDisplay(reason: String = "manual") {
+    fun reFocusActiveDisplay(reason: String = "manual", retryOnNextTouch: Boolean = false) {
         val state = _uiState.value
         if (!state.hasAnyVisible || state.splitPickerVisible) return
         val targetSlot = if (lastTouchedSlot == state.secondarySlot && state.isSecondaryVisible) {
@@ -663,6 +680,13 @@ internal object LauncherVirtualDisplayManager {
             return
         }
         requestDisplayFocus(displayId = displayId, slot = targetSlot, reason = reason)
+        if (retryOnNextTouch) {
+            lastFocusedDisplayId = -1
+            DclLogRecorder.log(
+                "VD_FOCUS",
+                "touchFocusRetryArmed reason=$reason slot=$targetSlot displayId=$displayId",
+            )
+        }
     }
 
     private fun requestDisplayFocus(displayId: Int, slot: VirtualDisplaySlot, reason: String) {
@@ -2076,7 +2100,7 @@ internal object LauncherVirtualDisplayManager {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val slotChanged = lastTouchedSlot != slot
             lastTouchedSlot = slot
-            if (slotChanged || lastFocusedDisplayId != displayId) {
+            if (shouldRequestDisplayFocusOnTouch(slotChanged, lastFocusedDisplayId, displayId)) {
                 requestDisplayFocus(
                     displayId = displayId,
                     slot = slot,
