@@ -220,6 +220,63 @@ class LauncherSynced30FpsClockTest {
     }
 
     @Test
+    fun yandexNavOptimization_keepsRoad30FpsCapsUi15FpsAndPreservesStaticCar1Fps() {
+        val clock = LauncherSynced30FpsClock(frameIntervalNs = VIRTUAL_ROAD_FRAME_INTERVAL_NS)
+        val roadTicks = mutableListOf<Long>()
+        val uiTicks = mutableListOf<Long>()
+        val carTicks = mutableListOf<Long>()
+
+        val unregRoad = clock.registerListener(keepFullRateForRoad = true) { frameNs, _ ->
+            roadTicks.add(frameNs)
+        }
+        val unregUi = clock.registerListener(tickDivisor = 1) { frameNs, _ ->
+            uiTicks.add(frameNs)
+        }
+        val unregCar = clock.registerListener(tickDivisor = CAR_3D_STATIC_TICK_DIVISOR) { frameNs, _ ->
+            carTicks.add(frameNs)
+        }
+        clock.setYandexNavOptimizationActive(true)
+        assertEquals(VIRTUAL_ROAD_FRAME_INTERVAL_NS, clock.effectiveIntervalNs)
+
+        val vsyncStepNs = 16_666_667L
+        val t0 = 12_000_000_000L
+        assertFalse(clock.stepFrame(t0, t0))
+        repeat(60) { index ->
+            val frameNs = t0 + (index + 1) * 2 * vsyncStepNs
+            assertTrue(clock.stepFrame(frameNs, frameNs))
+        }
+
+        assertEquals(60, roadTicks.size)
+        assertEquals(30, uiTicks.size)
+        assertEquals(2, carTicks.size)
+        assertEquals(roadTicks[1], uiTicks[0])
+        assertEquals(roadTicks[29], carTicks[0])
+
+        clock.setYandexNavOptimizationActive(false)
+        repeat(2) { index ->
+            val frameNs = t0 + (61 + index) * 2 * vsyncStepNs
+            assertTrue(clock.stepFrame(frameNs, frameNs))
+        }
+        assertEquals(62, roadTicks.size)
+        assertEquals(32, uiTicks.size)
+        assertEquals(2, carTicks.size)
+
+        unregRoad()
+        unregUi()
+        assertEquals(
+            VIRTUAL_ROAD_FRAME_INTERVAL_NS * CAR_3D_STATIC_TICK_DIVISOR,
+            clock.effectiveIntervalNs,
+        )
+        clock.setYandexNavOptimizationActive(false)
+        assertEquals(
+            VIRTUAL_ROAD_FRAME_INTERVAL_NS * CAR_3D_STATIC_TICK_DIVISOR,
+            clock.effectiveIntervalNs,
+        )
+        unregCar()
+        assertFalse(clock.hasActiveListeners)
+    }
+
+    @Test
     fun resolveCar3dTickDivisor_selects30FpsForTransitionOrWarmupOrBodyAnim15FpsForWakeupAnd1FpsForStatic() {
         assertEquals(
             CAR_3D_TRANSITION_TICK_DIVISOR,

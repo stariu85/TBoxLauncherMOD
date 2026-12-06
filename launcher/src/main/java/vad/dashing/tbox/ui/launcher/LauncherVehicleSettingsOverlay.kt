@@ -941,6 +941,8 @@ internal fun LauncherVehicleSettingsContent(
             Spacer(modifier = Modifier.height(12.dp))
             LauncherExpVirtualDisplaySettings()
             Spacer(modifier = Modifier.height(12.dp))
+            LauncherExpYandexNavUiOptimizationSettings()
+            Spacer(modifier = Modifier.height(12.dp))
             LauncherExpFloatingCornersSettings()
             Spacer(modifier = Modifier.height(12.dp))
             Text(

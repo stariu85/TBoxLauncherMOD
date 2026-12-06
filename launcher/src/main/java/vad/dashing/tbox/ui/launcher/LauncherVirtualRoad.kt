@@ -434,7 +434,7 @@ fun LauncherVirtualRoad(
         if (!isVirtualRoadTicking || !canAnimate) {
             return@DisposableEffect onDispose {}
         }
-        val unregister = activeClock.registerListener { frameNs, deltaNs ->
+        val unregister = activeClock.registerListener(keepFullRateForRoad = true) { frameNs, deltaNs ->
             val dtSec = (deltaNs / 1_000_000_000f).coerceIn(0f, 0.1f)
             val spd = currentSpeedKmh
 

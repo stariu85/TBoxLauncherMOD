@@ -104,6 +104,20 @@ internal fun nextManualMotionDriveViewState(
     return currentActive
 }
 
+internal fun shouldHoldTopViewForAvm(
+    holdRequested: Boolean,
+    isAvmActive: Boolean,
+    rawDriveView: Boolean,
+    speedKmh: Float,
+    accActive: Boolean,
+    racing: Boolean,
+    forceTopView: Boolean,
+): Boolean {
+    if (!holdRequested) return false
+    if (isAvmActive) return true
+    return rawDriveView && !forceTopView && speedKmh <= 0.5f && !accActive && !racing
+}
+
 internal fun isDriveViewActive(
     speedKmh: Float,
     pasObstacle: Boolean = false,
@@ -725,8 +739,41 @@ fun LauncherLeftPanel(
 
     // Hold drive view for up to 5000ms (5s) to prevent camera view jumping when stopping or CAN speed/gear drops
     var showDriveView by remember { mutableStateOf(false) }
-    LaunchedEffect(rawDriveView, activeGear, hasBodyOpen, isStartupGracePeriod, isManualMotionMode, isParkingBrakeOn) {
-        if (isStartupGracePeriod || activeGear == 'P' || hasBodyOpen || (isManualMotionMode && isParkingBrakeOn)) {
+    var holdTopViewForAvm by remember { mutableStateOf(false) }
+    LaunchedEffect(isAvmActive) {
+        if (isAvmActive) holdTopViewForAvm = !showDriveView
+    }
+    LaunchedEffect(
+        rawDriveView,
+        activeGear,
+        hasBodyOpen,
+        isStartupGracePeriod,
+        isManualMotionMode,
+        isParkingBrakeOn,
+        isAvmActive,
+        effectiveSpeed,
+        accActive,
+        racing,
+        holdTopViewForAvm,
+    ) {
+        val forceTopView = isStartupGracePeriod || activeGear == 'P' || hasBodyOpen ||
+            (isManualMotionMode && isParkingBrakeOn)
+        if (shouldHoldTopViewForAvm(
+                holdRequested = holdTopViewForAvm,
+                isAvmActive = isAvmActive,
+                rawDriveView = rawDriveView,
+                speedKmh = effectiveSpeed,
+                accActive = accActive,
+                racing = racing,
+                forceTopView = forceTopView,
+            )
+        ) {
+            showDriveView = false
+            return@LaunchedEffect
+        }
+        holdTopViewForAvm = false
+        if (isAvmActive) return@LaunchedEffect
+        if (forceTopView) {
             showDriveView = false
         } else if (rawDriveView) {
             showDriveView = true

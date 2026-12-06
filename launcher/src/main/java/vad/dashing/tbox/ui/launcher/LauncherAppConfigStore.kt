@@ -39,6 +39,7 @@ private const val KEY_EXPERIMENTAL_PIN_LIGHT_POLLERS_CPU05 = "exp_pin_light_poll
 private const val KEY_EXPERIMENTAL_ENABLE_API28_RENDER_NODE_COMPAT = "exp_enable_api28_render_node_compat"
 private const val KEY_EXPERIMENTAL_LIVE_WALLPAPER_SURFACE_VIEW = "exp_live_wallpaper_surface_view"
 private const val KEY_EXPERIMENTAL_NEVER_HIDE_LEFT_CAR_MODEL = "exp_never_hide_left_car_model"
+private const val KEY_EXPERIMENTAL_YANDEX_NAV_UI_OPTIMIZATION = "exp_yandex_nav_ui_optimization"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE = "exp_virtual_display_mode"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY = "exp_virtual_display_one_app_per_display"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW = "exp_virtual_display_surface_view"
@@ -736,6 +737,9 @@ internal object LauncherAppConfigStore {
     private val experimentalNeverHideLeftCarModelRevision = registeredRevisionFlow()
     internal val experimentalNeverHideLeftCarModelRevisionFlow: StateFlow<Int> =
         experimentalNeverHideLeftCarModelRevision
+    private val experimentalYandexNavUiOptimizationRevision = registeredRevisionFlow()
+    internal val experimentalYandexNavUiOptimizationRevisionFlow: StateFlow<Int> =
+        experimentalYandexNavUiOptimizationRevision
     private val experimentalVirtualDisplayModeRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplayModeRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplayModeRevision
@@ -1304,6 +1308,14 @@ internal object LauncherAppConfigStore {
     fun setExperimentalNeverHideLeftCarModel(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_NEVER_HIDE_LEFT_CAR_MODEL, enabled).apply()
         experimentalNeverHideLeftCarModelRevision.value++
+    }
+
+    fun experimentalYandexNavUiOptimization(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_YANDEX_NAV_UI_OPTIMIZATION, false)
+
+    fun setExperimentalYandexNavUiOptimization(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_YANDEX_NAV_UI_OPTIMIZATION, enabled).apply()
+        experimentalYandexNavUiOptimizationRevision.value++
     }
 
     fun experimentalPinCanBusCpu45(context: Context): Boolean =

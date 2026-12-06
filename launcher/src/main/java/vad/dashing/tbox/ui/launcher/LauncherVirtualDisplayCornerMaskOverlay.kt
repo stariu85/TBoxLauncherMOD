@@ -14,7 +14,9 @@ import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -125,6 +127,9 @@ internal suspend fun loadCornerMaskWallpaperBitmap(
 
 internal object LauncherVirtualDisplayCornerMaskOverlay {
 
+    private const val ADD_VIEW_RETRY_DELAY_MS = 50L
+    private const val ADD_VIEW_MAX_RETRIES = 3
+
     private class SlotMaskEntry {
         var view: CornerMaskView? = null
         var attachedToken: IBinder? = null
@@ -132,9 +137,24 @@ internal object LauncherVirtualDisplayCornerMaskOverlay {
         var lastWinY: Int = Int.MIN_VALUE
         var lastWinW: Int = -1
         var lastWinH: Int = -1
+        var pendingAddViewRetry: Runnable? = null
     }
 
+    private data class SlotUpdateRequest(
+        val context: Context,
+        val slot: VirtualDisplaySlot,
+        val cardBounds: Rect?,
+        val screenBounds: Rect?,
+        val cornerRadiusPx: Float,
+        val borderEnabled: Boolean,
+        val isDarkTheme: Boolean,
+        val wallpaperBitmap: Bitmap?,
+        val isPreCroppedToScreen: Boolean,
+        val visible: Boolean,
+    )
+
     private val entries = VirtualDisplaySlot.entries.associateWith { SlotMaskEntry() }
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun updateSlot(
         context: Context,
@@ -148,9 +168,34 @@ internal object LauncherVirtualDisplayCornerMaskOverlay {
         isPreCroppedToScreen: Boolean,
         visible: Boolean,
     ) {
+        updateSlot(
+            request = SlotUpdateRequest(
+                context = context,
+                slot = slot,
+                cardBounds = cardBounds,
+                screenBounds = screenBounds,
+                cornerRadiusPx = cornerRadiusPx,
+                borderEnabled = borderEnabled,
+                isDarkTheme = isDarkTheme,
+                wallpaperBitmap = wallpaperBitmap,
+                isPreCroppedToScreen = isPreCroppedToScreen,
+                visible = visible,
+            ),
+            addViewRetryCount = 0,
+        )
+    }
+
+    private fun updateSlot(request: SlotUpdateRequest, addViewRetryCount: Int) {
+        val context = request.context
+        val slot = request.slot
+        val cardBounds = request.cardBounds
+        val cornerRadiusPx = request.cornerRadiusPx
+        val entry = entries.getValue(slot)
+        cancelAddViewRetry(entry)
+
         val activity = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity)
         val token = activity?.window?.decorView?.windowToken
-        if (!visible ||
+        if (!request.visible ||
             activity == null ||
             activity.isFinishing ||
             activity.isDestroyed ||
@@ -165,16 +210,19 @@ internal object LauncherVirtualDisplayCornerMaskOverlay {
         }
 
         val density = activity.resources.displayMetrics.density
-        val borderWidthPx = if (borderEnabled) FLOATING_CARD_BORDER_WIDTH.value * density else 0f
+        val borderWidthPx = if (request.borderEnabled) {
+            FLOATING_CARD_BORDER_WIDTH.value * density
+        } else {
+            0f
+        }
         val shadowSpreadPx = FLOATING_CARD_SHADOW_SPREAD.value * density
-        val padPx = if (borderEnabled) ceil(borderWidthPx).toInt().coerceAtLeast(1) else 0
+        val padPx = if (request.borderEnabled) ceil(borderWidthPx).toInt().coerceAtLeast(1) else 0
 
         val winLeft = cardBounds.left - padPx
         val winTop = cardBounds.top - padPx
         val winWidth = cardBounds.width() + padPx * 2
         val winHeight = cardBounds.height() + padPx * 2
 
-        val entry = entries.getValue(slot)
         val wm = activity.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
         if (entry.view != null && entry.attachedToken !== token) {
@@ -196,11 +244,14 @@ internal object LauncherVirtualDisplayCornerMaskOverlay {
                     android.util.Log.w("VdCornerMask", "addView failed slot=$slot: ${err.message}", err)
                     vad.dashing.tbox.DclLogRecorder.log(
                         "VD_MASK",
-                        "addView failed slot=$slot: ${err.message}",
+                        "addView failed slot=$slot retry=$addViewRetryCount: ${err.message}",
                     )
                 }
                 .isSuccess
-            if (!added) return
+            if (!added) {
+                scheduleAddViewRetry(request, addViewRetryCount, entry)
+                return
+            }
             entry.view = created
             entry.attachedToken = token
             entry.lastWinX = winLeft
@@ -255,8 +306,8 @@ internal object LauncherVirtualDisplayCornerMaskOverlay {
             }
         }
 
-        val resolvedScreenBounds = screenBounds ?: cardBounds
-        val fallbackBgArgb = if (isDarkTheme) {
+        val resolvedScreenBounds = request.screenBounds ?: cardBounds
+        val fallbackBgArgb = if (request.isDarkTheme) {
             Color(0xFF0B1120).toArgb()
         } else {
             Color(0xFFF1F5F9).toArgb()
@@ -266,12 +317,12 @@ internal object LauncherVirtualDisplayCornerMaskOverlay {
             cardHeight = cardBounds.height().toFloat(),
             padPx = padPx.toFloat(),
             cornerRadiusPx = cornerRadiusPx,
-            borderEnabled = borderEnabled,
+            borderEnabled = request.borderEnabled,
             borderWidthPx = borderWidthPx,
             shadowSpreadPx = shadowSpreadPx,
-            isDarkTheme = isDarkTheme,
-            wallpaperBitmap = wallpaperBitmap,
-            isPreCroppedToScreen = isPreCroppedToScreen,
+            isDarkTheme = request.isDarkTheme,
+            wallpaperBitmap = request.wallpaperBitmap,
+            isPreCroppedToScreen = request.isPreCroppedToScreen,
             screenLeftPx = resolvedScreenBounds.left.toFloat(),
             screenTopPx = resolvedScreenBounds.top.toFloat(),
             screenWidthPx = resolvedScreenBounds.width().toFloat(),
@@ -284,6 +335,7 @@ internal object LauncherVirtualDisplayCornerMaskOverlay {
 
     fun hideSlot(slot: VirtualDisplaySlot) {
         val entry = entries[slot] ?: return
+        cancelAddViewRetry(entry)
         val view = entry.view ?: return
         val wm = view.context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         if (wm != null) {
@@ -296,6 +348,29 @@ internal object LauncherVirtualDisplayCornerMaskOverlay {
 
     fun hideAll() {
         VirtualDisplaySlot.entries.forEach { hideSlot(it) }
+    }
+
+    private fun scheduleAddViewRetry(
+        request: SlotUpdateRequest,
+        addViewRetryCount: Int,
+        entry: SlotMaskEntry,
+    ) {
+        if (addViewRetryCount >= ADD_VIEW_MAX_RETRIES) return
+        val retry = Runnable {
+            entry.pendingAddViewRetry = null
+            updateSlot(request, addViewRetryCount + 1)
+        }
+        entry.pendingAddViewRetry = retry
+        mainHandler.postDelayed(retry, ADD_VIEW_RETRY_DELAY_MS)
+        vad.dashing.tbox.DclLogRecorder.log(
+            "VD_MASK",
+            "addView retry scheduled slot=${request.slot} attempt=${addViewRetryCount + 1}",
+        )
+    }
+
+    private fun cancelAddViewRetry(entry: SlotMaskEntry) {
+        entry.pendingAddViewRetry?.let(mainHandler::removeCallbacks)
+        entry.pendingAddViewRetry = null
     }
 
     private fun removeEntryView(wm: WindowManager, entry: SlotMaskEntry) {

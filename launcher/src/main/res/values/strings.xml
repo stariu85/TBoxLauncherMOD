@@ -771,6 +771,8 @@
     <string name="launcher_vs_exp_virtual_display_dpi_desc">120 — крупный интерфейс, 240 — мелкий. По умолчанию — 160. DPI меняет только масштаб содержимого VD и не влияет на основной экран; разрешение VD остаётся равным доступной области. В режиме «Одно приложение — один экран» DPI можно переопределить в настройках ярлыка</string>
     <string name="launcher_vs_exp_virtual_display_unfocus_ime_title">Снимать фокус в режиме VD (клавиатура)</string>
     <string name="launcher_vs_exp_virtual_display_unfocus_ime_desc">Экспериментально: при открытых виртуальных дисплеях снимать фокус с окна лаунчера (FLAG_NOT_FOCUSABLE), чтобы тапы в сплите и приложениях переключали фокус и кнопки навигации; возвращать фокус лаунчеру при открытии оверлеев лаунчера и появлении штатной клавиатуры (через Спец. возможности)</string>
+    <string name="launcher_vs_exp_yandex_nav_ui_optimization_title">Оптимизация интерфейса при ЯН</string>
+    <string name="launcher_vs_exp_yandex_nav_ui_optimization_desc">Когда Яндекс Навигатор виден в виртуальном дисплее: дорога, снег и дождь обновляются с частотой 30 FPS, остальные синхронизированные анимации — не чаще 15 FPS. Статичная 3D-модель сохраняет частоту около 1 FPS, при движении — до 15 FPS</string>
     <string name="launcher_interface_style_title">Стиль интерфейса</string>
     <string name="launcher_interface_style_desc">Современный стиль включает парящие карточки, скругление углов окон (вариант 2) без обводки и настройку прозрачности панелей. Классический отключает парящие карточки</string>
     <string name="launcher_interface_style_classic">Классический</string>

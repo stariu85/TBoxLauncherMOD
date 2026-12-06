@@ -1599,6 +1599,8 @@
     <string name="launcher_vs_exp_virtual_display_dpi_desc">120 makes the UI larger; 240 makes it smaller. Default is 160. DPI changes only the VD content scale, not the main display; VD resolution still matches the available area. In One app per display mode, DPI can be overridden in the shortcut settings</string>
     <string name="launcher_vs_exp_virtual_display_unfocus_ime_title">Unfocus launcher in VD mode (IME tracking)</string>
     <string name="launcher_vs_exp_virtual_display_unfocus_ime_desc">Experimental: clear launcher window focus (FLAG_NOT_FOCUSABLE) while virtual displays are visible so taps and navigation keys follow the active VD, and restore launcher focus when launcher overlays or the virtual keyboard (via Accessibility) appear</string>
+    <string name="launcher_vs_exp_yandex_nav_ui_optimization_title">Optimize UI with Yandex Navigator</string>
+    <string name="launcher_vs_exp_yandex_nav_ui_optimization_desc">While Yandex Navigator is visible on a virtual display, road, snow, and rain update at 30 FPS; other synchronized animations are capped at 15 FPS. A static 3D car keeps rendering at about 1 FPS, increasing to at most 15 FPS during motion</string>
     <string name="launcher_interface_style_title">Interface style</string>
     <string name="launcher_interface_style_desc">Modern style enables floating cards, rounded window corners (option 2) without borders, and panel transparency sliders. Classic disables floating cards</string>
     <string name="launcher_interface_style_classic">Classic</string>

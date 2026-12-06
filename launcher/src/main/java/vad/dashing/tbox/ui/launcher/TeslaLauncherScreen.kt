@@ -203,8 +203,21 @@ fun TeslaLauncherScreen(
             )
         }
 
+        val yandexNavOptimizationRevision by LauncherAppConfigStore.experimentalYandexNavUiOptimizationRevisionFlow
+            .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+        val yandexNavOptimizationEnabled = remember(context, yandexNavOptimizationRevision) {
+            LauncherAppConfigStore.experimentalYandexNavUiOptimization(context)
+        }
+        val virtualDisplayState by LauncherVirtualDisplayManager.uiState
+            .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+        val yandexNavOptimizationActive = yandexNavOptimizationEnabled &&
+            isYandexNavigationOnVirtualDisplay(virtualDisplayState)
+
         val synced30FpsClock = remember { LauncherSynced30FpsClock() }
-        LauncherSynced30FpsClockHost(synced30FpsClock)
+        LauncherSynced30FpsClockHost(
+            clock = synced30FpsClock,
+            yandexNavOptimizationActive = yandexNavOptimizationActive,
+        )
 
         CompositionLocalProvider(
             LocalLauncherSynced30FpsClock provides synced30FpsClock,

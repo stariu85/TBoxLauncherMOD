@@ -71,7 +71,11 @@ import kotlin.math.sqrt
  * - Enforces a monotonic wall-clock guard alongside VSYNC `frameNs` so delayed VSYNCs
  *   after a slow little-core `DrawFrame` cannot fire back-to-back ticks ~21 ms apart.
  * - Stops completely (0 frame callbacks) when zero listeners are registered.
+ * - Optionally caps non-road listeners at 15 FPS while Yandex Navigator is visible in VD.
+ *   Listeners with larger divisors, including the static 3D car at ~1 FPS, keep their rate.
  */
+internal const val YANDEX_NAV_UI_TICK_DIVISOR = 2
+
 class LauncherSynced30FpsClock(
     internal val frameIntervalNs: Long = VIRTUAL_ROAD_FRAME_INTERVAL_NS,
     private val wallClockNanos: () -> Long = { System.nanoTime() },
@@ -85,6 +89,7 @@ class LauncherSynced30FpsClock(
     private class ListenerEntry(
         var tickDivisor: Int,
         val keepRunningWhenStopped: Boolean,
+        val keepFullRateForRoad: Boolean,
         val onTick: (frameNs: Long, deltaNs: Long) -> Unit,
         var ticksSinceDispatch: Int = 0,
         var accumulatedDeltaNs: Long = 0L,
@@ -95,6 +100,7 @@ class LauncherSynced30FpsClock(
     private val hasUnstoppableListenersState = mutableStateOf(false)
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
     private var minActiveDivisor: Int = 1
+    private var yandexNavOptimizationActive: Boolean = false
     private var lastTickFrameNs: Long = 0L
     private var lastTickWallNs: Long = 0L
 
@@ -107,11 +113,13 @@ class LauncherSynced30FpsClock(
     fun registerListener(
         tickDivisor: Int = 1,
         keepRunningWhenStopped: Boolean = false,
+        keepFullRateForRoad: Boolean = false,
         onTick: (frameNs: Long, deltaNs: Long) -> Unit,
     ): () -> Unit {
         val handle = registerListenerWithHandle(
             tickDivisor = tickDivisor,
             keepRunningWhenStopped = keepRunningWhenStopped,
+            keepFullRateForRoad = keepFullRateForRoad,
             onTick = onTick,
         )
         return handle::unregister
@@ -120,11 +128,13 @@ class LauncherSynced30FpsClock(
     fun registerListenerWithHandle(
         tickDivisor: Int = 1,
         keepRunningWhenStopped: Boolean = false,
+        keepFullRateForRoad: Boolean = false,
         onTick: (frameNs: Long, deltaNs: Long) -> Unit,
     ): ListenerHandle {
         val entry = ListenerEntry(
             tickDivisor = tickDivisor.coerceAtLeast(1),
             keepRunningWhenStopped = keepRunningWhenStopped,
+            keepFullRateForRoad = keepFullRateForRoad,
             onTick = onTick,
         )
         val prevMinDiv = minActiveDivisor
@@ -158,17 +168,35 @@ class LauncherSynced30FpsClock(
         }
     }
 
+    fun setYandexNavOptimizationActive(active: Boolean) {
+        if (yandexNavOptimizationActive == active) return
+        val previousMinDivisor = minActiveDivisor
+        yandexNavOptimizationActive = active
+        recomputeListenerState()
+        if (minActiveDivisor < previousMinDivisor) {
+            wakeNow()
+        }
+    }
+
     internal fun wakeNow() {
         wakeSignal.trySend(Unit)
     }
+
+    private fun effectiveTickDivisor(entry: ListenerEntry): Int =
+        if (yandexNavOptimizationActive && !entry.keepFullRateForRoad) {
+            maxOf(entry.tickDivisor, YANDEX_NAV_UI_TICK_DIVISOR)
+        } else {
+            entry.tickDivisor
+        }
 
     private fun recomputeListenerState() {
         hasActiveListenersState.value = listeners.isNotEmpty()
         var minDiv = Int.MAX_VALUE
         var hasUnstoppable = false
         for (entry in listeners) {
-            if (entry.tickDivisor < minDiv) {
-                minDiv = entry.tickDivisor
+            val effectiveDivisor = effectiveTickDivisor(entry)
+            if (effectiveDivisor < minDiv) {
+                minDiv = effectiveDivisor
             }
             if (entry.keepRunningWhenStopped) {
                 hasUnstoppable = true
@@ -233,7 +261,7 @@ class LauncherSynced30FpsClock(
         for (entry in snapshot) {
             entry.ticksSinceDispatch += stepTicks
             entry.accumulatedDeltaNs += deltaFrameNs
-            if (entry.ticksSinceDispatch >= entry.tickDivisor) {
+            if (entry.ticksSinceDispatch >= effectiveTickDivisor(entry)) {
                 val listenerDeltaNs = entry.accumulatedDeltaNs
                 entry.ticksSinceDispatch = 0
                 entry.accumulatedDeltaNs = 0L
@@ -312,7 +340,11 @@ internal fun shouldRunSynced30FpsClock(
 internal fun LauncherSynced30FpsClockHost(
     clock: LauncherSynced30FpsClock,
     paused: Boolean = false,
+    yandexNavOptimizationActive: Boolean = false,
 ) {
+    SideEffect {
+        clock.setYandexNavOptimizationActive(yandexNavOptimizationActive)
+    }
     val isAvmActive by LauncherAvmRepository.isAvmActive
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val active = shouldRunSynced30FpsClock(

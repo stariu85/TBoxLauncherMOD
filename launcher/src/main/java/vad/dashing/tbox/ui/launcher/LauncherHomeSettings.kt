@@ -879,6 +879,32 @@ internal fun LauncherExpFloatingCornersSettings() {
 }
 
 @Composable
+internal fun LauncherExpYandexNavUiOptimizationSettings() {
+    val context = LocalContext.current
+    val optimizationRevision by LauncherAppConfigStore.experimentalYandexNavUiOptimizationRevisionFlow
+        .collectAsStateWithLifecycle()
+    val optimizationEnabled = remember(context, optimizationRevision) {
+        LauncherAppConfigStore.experimentalYandexNavUiOptimization(context)
+    }
+
+    LauncherSettingsToggleRow(
+        label = stringResource(R.string.launcher_vs_exp_yandex_nav_ui_optimization_title),
+        active = optimizationEnabled,
+        onClick = {
+            LauncherAppConfigStore.setExperimentalYandexNavUiOptimization(
+                context,
+                !optimizationEnabled,
+            )
+        },
+    )
+    Text(
+        text = stringResource(R.string.launcher_vs_exp_yandex_nav_ui_optimization_desc),
+        color = LauncherColors.TextMuted,
+        fontSize = 12.sp,
+    )
+}
+
+@Composable
 internal fun LauncherExpNeverHideLeftCarModelSettings() {
     val context = LocalContext.current
     val neverHideRevision by LauncherAppConfigStore.experimentalNeverHideLeftCarModelRevisionFlow

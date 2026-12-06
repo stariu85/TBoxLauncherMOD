@@ -450,6 +450,12 @@ internal fun LauncherTopShadeContent(
     var iconScaleOffset by remember(appearanceRevision) {
         mutableFloatStateOf(LauncherTopShadeConfigStore.getIconScaleOffset(context))
     }
+    var numCols by remember(appearanceRevision) {
+        mutableIntStateOf(LauncherTopShadeConfigStore.getGridCols(context))
+    }
+    var numRows by remember(appearanceRevision) {
+        mutableIntStateOf(LauncherTopShadeConfigStore.getGridRows(context))
+    }
     val fontScale = 1.0f + (fontScaleOffset / 100f)
     val iconScale = 1.0f + (iconScaleOffset / 100f)
     var isEditMode by remember { mutableStateOf(false) }
@@ -509,7 +515,7 @@ internal fun LauncherTopShadeContent(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = if (isEditMode) "Перетаскивайте плитки по сетке ячеек (12x12)" else currentTimeStr,
+                        text = if (isEditMode) "Перетаскивайте плитки по сетке ячеек (${numCols}x${numRows})" else currentTimeStr,
                         color = if (isEditMode) LauncherColors.AccentBlue else textSecondaryColor,
                         fontSize = 13.sp,
                         fontWeight = if (isEditMode) FontWeight.SemiBold else FontWeight.Normal,
@@ -604,35 +610,98 @@ internal fun LauncherTopShadeContent(
                 }
             }
 
-            // --- 12x12 FIXED OVAL GRID EVENLY STRETCHED OVER SHADE AREA ---
+            AnimatedVisibility(visible = isEditMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TopShadeGridSlider(
+                        label = "Количество столбцов",
+                        value = numCols,
+                        isDark = isDark,
+                        onValueChange = { numCols = it },
+                        onValueChangeFinished = {
+                            LauncherTopShadeConfigStore.setGridCols(context, numCols)
+                            val next = LauncherTopShadeConfigStore.ensureValidGridCoordinates(tiles, numCols, numRows)
+                            LauncherTopShadeConfigStore.setTiles(context, next)
+                        },
+                        onReset = {
+                            numCols = LauncherTopShadeConfigStore.GRID_COLS
+                            LauncherTopShadeConfigStore.setGridCols(context, numCols)
+                            val next = LauncherTopShadeConfigStore.ensureValidGridCoordinates(tiles, numCols, numRows)
+                            LauncherTopShadeConfigStore.setTiles(context, next)
+                        },
+                        modifier = Modifier.width(280.dp),
+                    )
+                    Spacer(modifier = Modifier.width(32.dp))
+                    TopShadeGridSlider(
+                        label = "Количество строк",
+                        value = numRows,
+                        isDark = isDark,
+                        onValueChange = { numRows = it },
+                        onValueChangeFinished = {
+                            LauncherTopShadeConfigStore.setGridRows(context, numRows)
+                            val next = LauncherTopShadeConfigStore.ensureValidGridCoordinates(tiles, numCols, numRows)
+                            LauncherTopShadeConfigStore.setTiles(context, next)
+                        },
+                        onReset = {
+                            numRows = LauncherTopShadeConfigStore.GRID_ROWS
+                            LauncherTopShadeConfigStore.setGridRows(context, numRows)
+                            val next = LauncherTopShadeConfigStore.ensureValidGridCoordinates(tiles, numCols, numRows)
+                            LauncherTopShadeConfigStore.setTiles(context, next)
+                        },
+                        modifier = Modifier.width(280.dp),
+                    )
+                }
+            }
+
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
                 val density = LocalDensity.current
-                val numCols = LauncherTopShadeConfigStore.GRID_COLS
-                val numRows = LauncherTopShadeConfigStore.GRID_ROWS
-
                 val gapDp = 6.dp
                 val gapPx = with(density) { gapDp.toPx() }
 
                 val availableWidthPx = constraints.maxWidth.toFloat()
                 val availableHeightPx = constraints.maxHeight.toFloat()
 
-                val cellWidthPx = ((availableWidthPx - (numCols - 1) * gapPx) / numCols.toFloat()).coerceAtLeast(10f)
-                val cellHeightPx = ((availableHeightPx - (numRows - 1) * gapPx) / numRows.toFloat()).coerceAtLeast(10f)
+                val horizontalMetrics = calculateTopShadeGridAxisMetrics(
+                    availableSizePx = availableWidthPx,
+                    cellCount = numCols,
+                    maxCellCount = LauncherTopShadeConfigStore.GRID_COLS,
+                    baseGapPx = gapPx,
+                )
+                val verticalMetrics = calculateTopShadeGridAxisMetrics(
+                    availableSizePx = availableHeightPx,
+                    cellCount = numRows,
+                    maxCellCount = LauncherTopShadeConfigStore.GRID_ROWS,
+                    baseGapPx = gapPx,
+                )
+                val cellWidthPx = horizontalMetrics.cellSizePx
+                val cellHeightPx = verticalMetrics.cellSizePx
+                val outerXPx = horizontalMetrics.outerMarginPx
+                val outerYPx = verticalMetrics.outerMarginPx
+                val columnGapPx = horizontalMetrics.gapPx
+                val rowGapPx = verticalMetrics.gapPx
 
                 val cellWidthDp = with(density) { cellWidthPx.toDp() }
                 val cellHeightDp = with(density) { cellHeightPx.toDp() }
+                val positionedTiles = remember(tiles, numCols, numRows) {
+                    LauncherTopShadeConfigStore.ensureValidGridCoordinates(tiles, numCols, numRows)
+                }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     // 1. Grid Cell Background Guides (Shown in Edit Mode)
                     if (isEditMode) {
                         for (r in 0 until numRows) {
                             for (c in 0 until numCols) {
-                                val cellXPx = c * (cellWidthPx + gapPx)
-                                val cellYPx = r * (cellHeightPx + gapPx)
+                                val cellXPx = outerXPx + c * (cellWidthPx + columnGapPx)
+                                val cellYPx = outerYPx + r * (cellHeightPx + rowGapPx)
                                 Box(
                                     modifier = Modifier
                                         .offset { IntOffset(cellXPx.roundToInt(), cellYPx.roundToInt()) }
@@ -645,19 +714,24 @@ internal fun LauncherTopShadeContent(
                     }
 
                     // 2. Render Placed Tiles
-                    tiles.forEachIndexed { index, item ->
+                    positionedTiles.forEachIndexed { index, item ->
                         key(item.id) {
-                            val xPx = item.col * (cellWidthPx + gapPx)
-                            val yPx = item.row * (cellHeightPx + gapPx)
-                            val wDp = with(density) { (item.spanX * cellWidthPx + (item.spanX - 1) * gapPx).toDp() }
-                            val hDp = with(density) { (item.spanY * cellHeightPx + (item.spanY - 1) * gapPx).toDp() }
+                            val xPx = outerXPx + item.col * (cellWidthPx + columnGapPx)
+                            val yPx = outerYPx + item.row * (cellHeightPx + rowGapPx)
+                            val wDp = with(density) { (item.spanX * cellWidthPx + (item.spanX - 1) * columnGapPx).toDp() }
+                            val hDp = with(density) { (item.spanY * cellHeightPx + (item.spanY - 1) * rowGapPx).toDp() }
 
                             TopShadeTileCanvasItemView(
                                 spec = item,
                                 index = index,
                                 cellWidthPx = cellWidthPx,
                                 cellHeightPx = cellHeightPx,
-                                gapPx = gapPx,
+                                gapPx = columnGapPx,
+                                rowGapPx = rowGapPx,
+                                startXPx = outerXPx,
+                                startYPx = outerYPx,
+                                numCols = numCols,
+                                numRows = numRows,
                                 wDp = wDp,
                                 hDp = hDp,
                                 xPx = xPx,
@@ -723,8 +797,12 @@ internal fun LauncherTopShadeContent(
                 isDark = isDark,
                 onDismiss = { showAddModal = false },
                 onAdd = { newTile ->
-                    val current = LauncherTopShadeConfigStore.getTiles(context).toMutableList()
-                    val (c, r) = findFirstAvailableCell(current, newTile.spanX, newTile.spanY)
+                    val current = LauncherTopShadeConfigStore.ensureValidGridCoordinates(
+                        LauncherTopShadeConfigStore.getTiles(context),
+                        numCols,
+                        numRows,
+                    ).toMutableList()
+                    val (c, r) = findFirstAvailableCell(current, newTile.spanX, newTile.spanY, numCols, numRows)
                     current.add(newTile.copy(col = c, row = r))
                     LauncherTopShadeConfigStore.setTiles(context, current)
                     showAddModal = false
@@ -1079,6 +1157,11 @@ private fun TopShadeTileCanvasItemView(
     cellWidthPx: Float,
     cellHeightPx: Float,
     gapPx: Float,
+    rowGapPx: Float,
+    startXPx: Float,
+    startYPx: Float,
+    numCols: Int,
+    numRows: Int,
     wDp: Dp,
     hDp: Dp,
     xPx: Float,
@@ -1101,16 +1184,13 @@ private fun TopShadeTileCanvasItemView(
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
 
-    val numCols = LauncherTopShadeConfigStore.GRID_COLS
-    val numRows = LauncherTopShadeConfigStore.GRID_ROWS
-
     val targetCol = remember(dragOffsetX, spec.col, cellWidthPx, gapPx) {
         val colShift = (dragOffsetX / (cellWidthPx + gapPx)).roundToInt()
-        (spec.col + colShift).coerceIn(0, numCols - spec.spanX)
+        (spec.col + colShift).coerceIn(0, (numCols - spec.spanX).coerceAtLeast(0))
     }
-    val targetRow = remember(dragOffsetY, spec.row, cellHeightPx, gapPx) {
-        val rowShift = (dragOffsetY / (cellHeightPx + gapPx)).roundToInt()
-        (spec.row + rowShift).coerceIn(0, numRows - spec.spanY)
+    val targetRow = remember(dragOffsetY, spec.row, cellHeightPx, rowGapPx) {
+        val rowShift = (dragOffsetY / (cellHeightPx + rowGapPx)).roundToInt()
+        (spec.row + rowShift).coerceIn(0, (numRows - spec.spanY).coerceAtLeast(0))
     }
 
     val renderXPx = if (isDragging) xPx + dragOffsetX else xPx
@@ -1144,8 +1224,8 @@ private fun TopShadeTileCanvasItemView(
             .zIndex(if (isDragging) 100f else 1f),
     ) {
         if (isDragging) {
-            val targetXPx = targetCol * (cellWidthPx + gapPx)
-            val targetYPx = targetRow * (cellHeightPx + gapPx)
+            val targetXPx = startXPx + targetCol * (cellWidthPx + gapPx)
+            val targetYPx = startYPx + targetRow * (cellHeightPx + rowGapPx)
             val relTargetXPx = targetXPx - renderXPx
             val relTargetYPx = targetYPx - renderYPx
             Box(
@@ -1164,7 +1244,7 @@ private fun TopShadeTileCanvasItemView(
                 .clip(tileShape)
                 .then(
                     if (isEditMode) {
-                        Modifier.pointerInput(spec, index, cellWidthPx, cellHeightPx, gapPx) {
+                        Modifier.pointerInput(spec, index, cellWidthPx, cellHeightPx, gapPx, rowGapPx) {
                             detectDragGestures(
                                 onDragStart = {
                                     isDragging = true
@@ -1178,9 +1258,9 @@ private fun TopShadeTileCanvasItemView(
                                 },
                                 onDragEnd = {
                                     val colShift = (dragOffsetX / (cellWidthPx + gapPx)).roundToInt()
-                                    val rowShift = (dragOffsetY / (cellHeightPx + gapPx)).roundToInt()
-                                    val finalCol = (spec.col + colShift).coerceIn(0, numCols - spec.spanX)
-                                    val finalRow = (spec.row + rowShift).coerceIn(0, numRows - spec.spanY)
+                                    val rowShift = (dragOffsetY / (cellHeightPx + rowGapPx)).roundToInt()
+                                    val finalCol = (spec.col + colShift).coerceIn(0, (numCols - spec.spanX).coerceAtLeast(0))
+                                    val finalRow = (spec.row + rowShift).coerceIn(0, (numRows - spec.spanY).coerceAtLeast(0))
 
                                     isDragging = false
                                     dragOffsetX = 0f
@@ -1598,6 +1678,59 @@ private fun ChannelVolumeTileContent(
                 modifier = Modifier.weight(1f),
             )
         }
+    }
+}
+
+@Composable
+private fun TopShadeGridSlider(
+    label: String,
+    value: Int,
+    isDark: Boolean,
+    onValueChange: (Int) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val textSecColor = if (isDark) Color.White.copy(alpha = 0.7f) else Color(0xFF4B5563)
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            modifier = Modifier.clickable(onClick = onReset),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = label,
+                color = textSecColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = value.toString(),
+                color = if (value == LauncherTopShadeConfigStore.GRID_COLS) textSecColor else LauncherColors.AccentBlue,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onValueChange(it.roundToInt()) },
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = LauncherTopShadeConfigStore.GRID_SIZE_MIN.toFloat()..LauncherTopShadeConfigStore.GRID_COLS.toFloat(),
+            steps = LauncherTopShadeConfigStore.GRID_COLS - LauncherTopShadeConfigStore.GRID_SIZE_MIN - 1,
+            colors = SliderDefaults.colors(
+                thumbColor = if (isDark) Color.White else LauncherColors.AccentBlue,
+                activeTrackColor = LauncherColors.AccentBlue,
+                inactiveTrackColor = if (isDark) Color.White.copy(alpha = 0.2f) else Color.Black.copy(alpha = 0.12f),
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp),
+        )
     }
 }
 
@@ -2791,9 +2924,9 @@ private fun findFirstAvailableCell(
     tiles: List<TopShadeTileSpec>,
     spanX: Int,
     spanY: Int,
+    numCols: Int,
+    numRows: Int,
 ): Pair<Int, Int> {
-    val numCols = LauncherTopShadeConfigStore.GRID_COLS
-    val numRows = LauncherTopShadeConfigStore.GRID_ROWS
     val occupied = Array(numRows) { BooleanArray(numCols) }
 
     for (t in tiles) {

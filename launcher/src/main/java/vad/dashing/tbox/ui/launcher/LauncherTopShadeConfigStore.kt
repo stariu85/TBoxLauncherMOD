@@ -27,15 +27,39 @@ data class TopShadeTileSpec(
     val row: Int = -1,
 )
 
+internal data class TopShadeGridAxisMetrics(
+    val cellSizePx: Float,
+    val outerMarginPx: Float,
+    val gapPx: Float,
+)
+
+internal fun calculateTopShadeGridAxisMetrics(
+    availableSizePx: Float,
+    cellCount: Int,
+    maxCellCount: Int,
+    baseGapPx: Float,
+): TopShadeGridAxisMetrics {
+    val cellSizePx = ((availableSizePx - (maxCellCount - 1) * baseGapPx) / maxCellCount).coerceAtLeast(10f)
+    val outerMarginPx = ((availableSizePx - cellCount * cellSizePx - (cellCount - 1) * baseGapPx) / (cellCount + 1)).coerceAtLeast(0f)
+    return TopShadeGridAxisMetrics(
+        cellSizePx = cellSizePx,
+        outerMarginPx = outerMarginPx,
+        gapPx = baseGapPx + outerMarginPx,
+    )
+}
+
 internal object LauncherTopShadeConfigStore {
     private const val TAG = "TopShadeConfigStore"
     private const val PREFS_NAME = "launcher_top_shade_prefs"
     private const val KEY_TILES_JSON = "top_shade_tiles_json"
     private const val KEY_FONT_SCALE_OFFSET = "top_shade_font_scale_offset"
     private const val KEY_ICON_SCALE_OFFSET = "top_shade_icon_scale_offset"
+    private const val KEY_GRID_COLS = "top_shade_grid_cols"
+    private const val KEY_GRID_ROWS = "top_shade_grid_rows"
 
     const val GRID_COLS = 12
     const val GRID_ROWS = 12
+    const val GRID_SIZE_MIN = 6
 
     private val tilesRevision = MutableStateFlow(0)
     val tilesRevisionFlow: StateFlow<Int> = tilesRevision
@@ -66,6 +90,22 @@ internal object LauncherTopShadeConfigStore {
 
     fun iconScale(context: Context): Float =
         1.0f + (getIconScaleOffset(context) / 100f)
+
+    fun getGridCols(context: Context): Int =
+        prefs(context).getInt(KEY_GRID_COLS, GRID_COLS).coerceIn(GRID_SIZE_MIN, GRID_COLS)
+
+    fun setGridCols(context: Context, cols: Int) {
+        prefs(context).edit().putInt(KEY_GRID_COLS, cols.coerceIn(GRID_SIZE_MIN, GRID_COLS)).apply()
+        appearanceRevision.value++
+    }
+
+    fun getGridRows(context: Context): Int =
+        prefs(context).getInt(KEY_GRID_ROWS, GRID_ROWS).coerceIn(GRID_SIZE_MIN, GRID_ROWS)
+
+    fun setGridRows(context: Context, rows: Int) {
+        prefs(context).edit().putInt(KEY_GRID_ROWS, rows.coerceIn(GRID_SIZE_MIN, GRID_ROWS)).apply()
+        appearanceRevision.value++
+    }
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -163,12 +203,14 @@ internal object LauncherTopShadeConfigStore {
             .remove(KEY_TILES_JSON)
             .remove(KEY_FONT_SCALE_OFFSET)
             .remove(KEY_ICON_SCALE_OFFSET)
+            .remove(KEY_GRID_COLS)
+            .remove(KEY_GRID_ROWS)
             .apply()
         tilesRevision.value++
         appearanceRevision.value++
     }
 
-    private fun ensureValidGridCoordinates(
+    internal fun ensureValidGridCoordinates(
         tiles: List<TopShadeTileSpec>,
         numCols: Int,
         numRows: Int,
@@ -177,8 +219,8 @@ internal object LauncherTopShadeConfigStore {
         var currentCol = 0
 
         return tiles.map { tile ->
-            val clampedSpanX = tile.spanX.coerceIn(1, numCols)
-            val clampedSpanY = tile.spanY.coerceIn(1, numRows)
+            val clampedSpanX = tile.spanX.coerceAtLeast(1)
+            val clampedSpanY = tile.spanY.coerceAtLeast(1)
 
             if (tile.col >= 0 && tile.row >= 0 &&
                 tile.col + clampedSpanX <= numCols &&
