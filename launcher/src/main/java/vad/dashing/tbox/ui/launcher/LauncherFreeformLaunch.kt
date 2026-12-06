@@ -28,6 +28,7 @@ import vad.dashing.dclwm.Client as DclwmClient
 import vad.dashing.dclwm.Protocol as DclwmProtocol
 import vad.dashing.dclwm.Starter as DclwmStarter
 import vad.dashing.dclwm.WindowTask as DclwmWindowTask
+import vad.dashing.rootsvc.client.RootSvcClient
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
@@ -1004,10 +1005,21 @@ internal fun ensureDclwmStartedWithCooldown(
     context: Context,
     cooldownMs: Long = DCLWM_ENSURE_FAILURE_COOLDOWN_MS,
     respectCooldown: Boolean = true,
-) {
+): Boolean {
+    val rootSvcProbe = RootSvcDclwmBridge.probe(context, waitForBoot = true)
+    if (rootSvcProbe.compatible) {
+        lastDclwmEnsureFailedAtMs = 0L
+        Log.i("LauncherAppLaunch", "Using shared rootsvc for dclwm: ${rootSvcProbe.detail}")
+        return true
+    }
+    if (!rootSvcProbe.allowFallback) {
+        throw IllegalStateException("rootsvc rejected dclwm integration: ${rootSvcProbe.detail}")
+    }
+    RootSvcClient.kick(context.applicationContext)
+
     if (DclwmStarter.isCurrentVersionRunning()) {
         lastDclwmEnsureFailedAtMs = 0L
-        return
+        return false
     }
     if (!DclwmStarter.isStorageMounted()) {
         throw IllegalStateException("External storage is not mounted")
@@ -1029,6 +1041,7 @@ internal fun ensureDclwmStartedWithCooldown(
             throw t
         }
     }
+    return false
 }
 
 /**
@@ -1051,6 +1064,20 @@ internal fun startDclwmStorageWatcher(context: Context) {
                 Log.i("LauncherAppLaunch", "dclwm watcher stopped: dclwm features are disabled")
                 break
             }
+
+            val rootSvcProbe = RootSvcDclwmBridge.probe(appCtx, waitForBoot = attempt == 1)
+            if (rootSvcProbe.compatible) {
+                Log.i("LauncherAppLaunch", "rootsvc is compatible, legacy dclwm will not be started: ${rootSvcProbe.detail}")
+                vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Using shared rootsvc: ${rootSvcProbe.detail}")
+                LauncherVirtualDisplayManager.onDclwmAvailable()
+                break
+            }
+            if (!rootSvcProbe.allowFallback) {
+                Log.w("LauncherAppLaunch", "rootsvc integration rejected: ${rootSvcProbe.detail}")
+                delay(1000L)
+                continue
+            }
+            RootSvcClient.kick(appCtx)
 
             if (DclwmStarter.isCurrentVersionRunning()) {
                 Log.i("LauncherAppLaunch", "dclwm v${vad.dashing.dclwm.Protocol.VERSION} is already running, storage watcher finished")
@@ -1159,8 +1186,8 @@ internal fun minimizeForeignFreeformTasksViaDclwm(
     val tasks = runCatching {
         client.list()
     }.recoverCatching { err ->
-        Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, trying Starter.ensure")
-        DclwmStarter.ensure(context.applicationContext)
+        Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, checking rootsvc before legacy fallback")
+        ensureDclwmStartedWithCooldown(context, respectCooldown = false)
         client.list()
     }.getOrNull() ?: return false
 
@@ -1204,8 +1231,8 @@ internal fun moveForeignFreeformTasksToBackViaDclwm(
     val tasks = runCatching {
         client.list()
     }.recoverCatching { err ->
-        Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, trying Starter.ensure")
-        DclwmStarter.ensure(context.applicationContext)
+        Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, checking rootsvc before legacy fallback")
+        ensureDclwmStartedWithCooldown(context, respectCooldown = false)
         client.list()
     }.getOrNull() ?: return false
 
@@ -1272,8 +1299,8 @@ private fun switchForeignFreeformTasksToFullscreenViaDclwmDetailed(
     val tasks = runCatching {
         client.list()
     }.recoverCatching { err ->
-        Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, trying Starter.ensure")
-        DclwmStarter.ensure(context.applicationContext)
+        Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, checking rootsvc before legacy fallback")
+        ensureDclwmStartedWithCooldown(context, respectCooldown = false)
         client.list()
     }.getOrNull() ?: return null
 

@@ -131,6 +131,7 @@
         <intent>
             <action android:name="android.settings.SETTINGS" />
         </intent>
+        <package android:name="vad.dashing.rootsvc" />
         <package android:name="com.wt.launcher3" />
         <package android:name="ru.yandex.yandexnavi" />
         <package android:name="com.mengbo.acsettings" />

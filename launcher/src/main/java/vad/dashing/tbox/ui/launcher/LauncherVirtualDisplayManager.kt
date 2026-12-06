@@ -2704,12 +2704,10 @@ internal object LauncherVirtualDisplayManager {
     private fun ensureDclwmReady(
         appCtx: Context,
         respectCooldown: Boolean = true,
-    ) {
-        ensureDclwmStartedWithCooldown(
-            context = appCtx,
-            respectCooldown = respectCooldown,
-        )
-    }
+    ): Boolean = ensureDclwmStartedWithCooldown(
+        context = appCtx,
+        respectCooldown = respectCooldown,
+    )
 
     private fun activeVdBinder(): IBinder? =
         vdBinder?.takeIf { it.isBinderAlive && vdBinderVersion == Protocol.VERSION }
@@ -2720,12 +2718,21 @@ internal object LauncherVirtualDisplayManager {
                 return existing
             }
         }
-        ensureDclwmReady(appCtx)
+        fun ensureAgent(useRootSvc: Boolean) {
+            if (useRootSvc) {
+                val binder = RootSvcDclwmBridge.acquireVdAgent(appCtx)
+                onVdBinderRegistered(binder, Protocol.VERSION)
+            } else {
+                DclwmClient().registerVdAgent()
+            }
+        }
+
+        var useRootSvc = ensureDclwmReady(appCtx)
         runCatching {
-            DclwmClient().registerVdAgent()
+            ensureAgent(useRootSvc)
         }.recoverCatching {
-            ensureDclwmReady(appCtx, respectCooldown = false)
-            DclwmClient().registerVdAgent()
+            useRootSvc = ensureDclwmReady(appCtx, respectCooldown = false)
+            ensureAgent(useRootSvc)
         }.getOrThrow()
 
         val deadline = System.currentTimeMillis() + 1000L
