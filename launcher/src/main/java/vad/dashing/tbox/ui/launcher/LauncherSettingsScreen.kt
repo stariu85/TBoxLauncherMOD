@@ -3,6 +3,7 @@ package vad.dashing.tbox.ui.launcher
 import android.app.Application
 import android.os.Build
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -36,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,7 +49,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.BuildConfig
-import vad.dashing.tbox.DonationLinks
 import vad.dashing.tbox.R
 import vad.dashing.tbox.SettingsManager
 import vad.dashing.tbox.ui.rememberWrappedOnClick
@@ -478,18 +480,20 @@ fun LauncherSystemAndAboutSettingsContent(
             }
         }
 
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            LauncherDonationsSection(
-                entries = remember { DonationLinks.entries },
-                modifier = Modifier.weight(1f),
+            Image(
+                painter = painterResource(R.drawable.group_telegram_qr),
+                contentDescription = stringResource(R.string.launcher_telegram_group),
+                modifier = Modifier.size(180.dp),
             )
-            LauncherDonationsSection(
-                entries = remember { DonationLinks.feedbackEntries },
-                modifier = Modifier.weight(1f),
-                titleRes = R.string.launcher_feedback_title,
+            Text(
+                text = stringResource(R.string.launcher_telegram_group),
+                style = MaterialTheme.typography.tboxTitle,
+                color = LauncherColors.TextPrimary,
             )
         }
     }

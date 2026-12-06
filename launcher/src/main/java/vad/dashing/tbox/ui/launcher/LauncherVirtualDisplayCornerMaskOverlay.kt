@@ -220,11 +220,38 @@ internal object LauncherVirtualDisplayCornerMaskOverlay {
                 params.y = winTop
                 params.width = winWidth
                 params.height = winHeight
-                runCatching { wm.updateViewLayout(maskView, params) }
-                entry.lastWinX = winLeft
-                entry.lastWinY = winTop
-                entry.lastWinW = winWidth
-                entry.lastWinH = winHeight
+                val applyWindowLayout = {
+                    val applied = runCatching { wm.updateViewLayout(maskView, params) }
+                        .onFailure { err ->
+                            android.util.Log.w(
+                                "VdCornerMask",
+                                "updateViewLayout failed slot=$slot: ${err.message}",
+                                err,
+                            )
+                            vad.dashing.tbox.DclLogRecorder.log(
+                                "VD_MASK",
+                                "updateViewLayout failed slot=$slot: ${err.message}",
+                            )
+                        }
+                        .isSuccess
+                    if (applied) {
+                        entry.lastWinX = params.x
+                        entry.lastWinY = params.y
+                        entry.lastWinW = params.width
+                        entry.lastWinH = params.height
+                    }
+                    applied
+                }
+                if (!applyWindowLayout()) {
+                    maskView.postOnAnimation {
+                        if (entry.view === maskView &&
+                            maskView.isAttachedToWindow &&
+                            maskView.layoutParams === params
+                        ) {
+                            applyWindowLayout()
+                        }
+                    }
+                }
             }
         }
 

@@ -85,6 +85,7 @@ internal object LauncherTopBarDescriptors {
         LauncherTopBarItemDescriptor("gearbox_temp", "Температура коробки передач", isButton = false, iconRes = R.drawable.ic_launcher_gearbox_temp),
         LauncherTopBarItemDescriptor("fuel", "Бензин / Запас хода", isButton = false, iconRes = R.drawable.ic_launcher_fuel),
         LauncherTopBarItemDescriptor("avg_fuel", "Средний расход", isButton = false, iconRes = R.drawable.ic_launcher_fuel_drop),
+        LauncherTopBarItemDescriptor("instant_fuel", "Моментальный расход", isButton = false, iconRes = R.drawable.ic_launcher_fuel_drops),
         LauncherTopBarItemDescriptor("trip_cost", "Стоимость поездки", isButton = false, iconRes = R.drawable.ic_launcher_trip_cost),
         LauncherTopBarItemDescriptor("trip_duration", "Время поездки", isButton = false, iconRes = R.drawable.ic_launcher_trip_duration),
         LauncherTopBarItemDescriptor("trip_distance", "Пробег", isButton = false, iconRes = R.drawable.ic_launcher_trip_distance),

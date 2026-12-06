@@ -155,6 +155,13 @@ object MbCanRepository {
         .associate { it.widgetKey to it.signal }
     private const val INTERESTS_DEBOUNCE_MS = 350L
     private const val POST_COMMAND_VERIFY_DELAY_MS = 500L
+    private const val POST_MFS_CRUISE_PULSE_DELAY_MS = 50L
+    private val MFS_CRUISE_PULSE_PROPERTIES = setOf(
+        MbCanKnownVehiclePropertyId.MFS_CRUISE_CONTROL,
+        MbCanKnownVehiclePropertyId.MFS_CANCEL,
+        MbCanKnownVehiclePropertyId.MFS_RES_PLUS,
+        MbCanKnownVehiclePropertyId.MFS_SET_MINUS,
+    )
     private const val VEHICLE_CFG_MODULAR = 2
     private const val CFG_VEHICLE_DATA_TYPE = "eMBCAN_CFG_VEHICLE"
     private const val CFG_AUDIO_DATA_TYPE = "eMBCAN_CFG_AUDIO"
@@ -863,6 +870,10 @@ object MbCanRepository {
                     MbCanDiagnostics.log("ERROR", "set failed propertyId=$propertyId value=$targetValue")
                 }
         MbCanDiagnostics.log("DEBUG", "set result=$setResult propertyId=$propertyId value=$targetValue")
+        if (setResult >= 0 && propertyId in MFS_CRUISE_PULSE_PROPERTIES) {
+            delay(POST_MFS_CRUISE_PULSE_DELAY_MS)
+            return MbCanCommandResult(true, "MFS pulse set result: $setResult")
+        }
         if (setResult >= 0) {
             when (propertyId) {
                 MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE -> _carSettingsDriveMode.value = targetValue

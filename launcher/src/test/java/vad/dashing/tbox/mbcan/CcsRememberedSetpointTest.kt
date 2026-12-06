@@ -140,4 +140,17 @@ class CcsRememberedSetpointTest {
             ),
         )
     }
+
+    @Test
+    fun shouldReconcileStableSpeed_keepsPresetOwnedSetpoint() {
+        assertFalse(
+            CcsRememberedSetpoint.shouldReconcileStableSpeed(
+                rememberedKmh = 109,
+                roundedSpeedKmh = 97,
+                stableForMs = 12000L,
+                withinOurPulse = false,
+                presetOwned = true,
+            ),
+        )
+    }
 }

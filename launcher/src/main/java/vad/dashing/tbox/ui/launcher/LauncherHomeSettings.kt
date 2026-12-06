@@ -1635,7 +1635,7 @@ private fun WindowManagerModeSelector() {
 }
 
 @Composable
-private fun virtualDisplayDpiScaleWord(dpi: Int): String =
+internal fun virtualDisplayDpiScaleWord(dpi: Int): String =
     when (resolveVirtualDisplayDpiScaleLabel(dpi)) {
         VirtualDisplayDpiScaleLabel.SMALL -> stringResource(R.string.launcher_vd_ui_scale_small)
         VirtualDisplayDpiScaleLabel.MEDIUM -> stringResource(R.string.launcher_vd_ui_scale_medium)
@@ -2815,9 +2815,6 @@ fun CruiseControlSettingsContent() {
 
     val cruisePresetsRevision by LauncherAppConfigStore.cruisePresetsRevisionFlow
         .collectAsStateWithLifecycle()
-    val ccsPulseOnMs = remember(context, cruisePresetsRevision) {
-        LauncherAppConfigStore.ccsPulseOnMs(context)
-    }
     val ccsPulseOffMs = remember(context, cruisePresetsRevision) {
         LauncherAppConfigStore.ccsPulseOffMs(context)
     }
@@ -2905,13 +2902,6 @@ fun CruiseControlSettingsContent() {
                     text = stringResource(R.string.launcher_ccs_pulse_timing_desc),
                     color = LauncherColors.TextMuted,
                     fontSize = 12.sp,
-                )
-                CruiseIntervalSliderRow(
-                    title = stringResource(R.string.launcher_ccs_pulse_on_title),
-                    valueMs = ccsPulseOnMs,
-                    onChange = { next ->
-                        LauncherAppConfigStore.setCcsPulseOnMs(context, next)
-                    },
                 )
                 CruiseIntervalSliderRow(
                     title = stringResource(R.string.launcher_ccs_pulse_off_title),

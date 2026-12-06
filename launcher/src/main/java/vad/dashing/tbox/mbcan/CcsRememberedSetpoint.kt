@@ -22,7 +22,7 @@ import vad.dashing.tbox.CanDataRepository
  * 1. Widget / MFS pulses ([markOurPulse] / [nudgeBy] / capture),
  * 2. A9 hardkey left joystick (RES+ = 29, SET− = 30),
  * 3. Fallback status+speed heuristics when hardkey is missing,
- * 4. Stable-speed reconcile when live speed holds far from remembered.
+ * 4. Stable-speed reconcile for externally controlled setpoints; preset-owned targets stay fixed.
  *
  * Cleared on full Off (status 0). Does not survive process/app restart.
  * TBox `cruiseSetSpeed` is intentionally ignored. ACC path is unaffected.
@@ -81,6 +81,7 @@ object CcsRememberedSetpoint {
     private val _kmh = MutableStateFlow<Int?>(null)
     val kmh: StateFlow<Int?> = _kmh.asStateFlow()
 
+    private var presetOwned = false
     private var ourPulseUntilElapsed: Long = 0L
 
     private var lastStatus: Int? = null
@@ -167,18 +168,20 @@ object CcsRememberedSetpoint {
             if (_kmh.value == null) return
             debug("clear reason=$reason was=${_kmh.value}")
             _kmh.value = null
+            presetOwned = false
             cancelNudgeLocked()
             hardkeyOwnedEnterActive = false
             resetStabilityLocked(reason)
         }
     }
 
-    fun remember(kmh: Int, reason: String) {
+    fun remember(kmh: Int, reason: String, presetOwned: Boolean = false) {
         ensureStarted()
         val normalized = normalizeTargetKmh(kmh)
         synchronized(stateLock) {
+            this.presetOwned = presetOwned
             if (_kmh.value == normalized) return
-            debug("set reason=$reason kmh=$normalized was=${_kmh.value}")
+            debug("set reason=$reason kmh=$normalized was=${_kmh.value} presetOwned=$presetOwned")
             _kmh.value = normalized
             cancelNudgeLocked()
             resetStabilityLocked(reason)
@@ -186,20 +189,20 @@ object CcsRememberedSetpoint {
     }
 
     /** Capture rounded vehicle speed as remembered setpoint. */
-    fun captureFromVehicleSpeed(reason: String): Boolean {
+    fun captureFromVehicleSpeed(reason: String, presetOwned: Boolean = false): Boolean {
         val speed = currentVehicleSpeedKmh()
         val rounded = roundSpeedKmh(speed) ?: return false
-        remember(rounded, reason)
+        remember(rounded, reason, presetOwned)
         return true
     }
 
-    fun nudgeBy(delta: Int, reason: String) {
+    fun nudgeBy(delta: Int, reason: String, presetOwned: Boolean = false) {
         val current = _kmh.value
         if (current == null) {
-            captureFromVehicleSpeed(reason)
+            captureFromVehicleSpeed(reason, presetOwned)
             return
         }
-        remember(current + delta, reason)
+        remember(current + delta, reason, presetOwned)
     }
 
     /**
@@ -317,8 +320,9 @@ object CcsRememberedSetpoint {
         roundedSpeedKmh: Int?,
         stableForMs: Long,
         withinOurPulse: Boolean,
+        presetOwned: Boolean = false,
     ): Boolean {
-        if (withinOurPulse) return false
+        if (withinOurPulse || presetOwned) return false
         val remembered = rememberedKmh ?: return false
         val rounded = roundedSpeedKmh ?: return false
         if (stableForMs < STABLE_RECONCILE_MS) return false
@@ -356,6 +360,7 @@ object CcsRememberedSetpoint {
             debug("clear reason=$reason was=${_kmh.value}")
             _kmh.value = null
         }
+        presetOwned = false
         cancelNudgeLocked()
         hardkeyOwnedEnterActive = false
         resetStabilityLocked(reason)
@@ -392,6 +397,7 @@ object CcsRememberedSetpoint {
 
     private fun rememberLocked(kmh: Int, reason: String) {
         val normalized = normalizeTargetKmh(kmh)
+        presetOwned = false
         if (_kmh.value == normalized) return
         debug("set reason=$reason kmh=$normalized was=${_kmh.value}")
         _kmh.value = normalized
@@ -419,6 +425,11 @@ object CcsRememberedSetpoint {
                 resetStabilityLocked("no_speed")
                 return
             }
+            if (presetOwned) {
+                cancelNudgeLocked()
+                resetStabilityLocked("preset_owned")
+                return
+            }
 
             val delta = abs(rounded - remembered)
             when {
@@ -441,7 +452,7 @@ object CcsRememberedSetpoint {
                     cancelNudgeLocked()
                     updateStabilityLocked(speed, now)
                     val stableFor = currentStableDurationMsLocked(now)
-                    if (shouldReconcileStableSpeed(remembered, rounded, stableFor, false)) {
+                    if (shouldReconcileStableSpeed(remembered, rounded, stableFor, false, presetOwned)) {
                         rememberLocked(rounded, "stable_reconcile")
                     }
                 }
@@ -499,7 +510,7 @@ object CcsRememberedSetpoint {
                 if (abs(liveSpeed - anchor) > STABLE_SPEED_BAND_KMH) return@synchronized
                 val rounded = roundSpeedKmh(liveSpeed) ?: return@synchronized
                 val stableFor = currentStableDurationMsLocked(now)
-                if (shouldReconcileStableSpeed(_kmh.value, rounded, stableFor, false)) {
+                if (shouldReconcileStableSpeed(_kmh.value, rounded, stableFor, false, presetOwned)) {
                     rememberLocked(rounded, "stable_reconcile")
                 }
             }

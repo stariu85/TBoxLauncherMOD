@@ -1793,7 +1793,11 @@ private fun LauncherBottomDockButtonContent(
                     LauncherAppConfigStore.setButtonInUnifiedSlot(context, index, "seat_heat_left")
                 },
             ) {
-                LauncherSeatHeatIcon(raw = rearLeftRaw, badgeText = "REAR")
+                LauncherSeatHeatIcon(
+                    raw = rearLeftRaw,
+                    badgeText = "REAR",
+                    modifier = Modifier.scale(0.9f),
+                )
             }
         }
         "seat_heat_rear_right" -> {
@@ -1807,7 +1811,12 @@ private fun LauncherBottomDockButtonContent(
                     LauncherAppConfigStore.setButtonInUnifiedSlot(context, index, "seat_heat_right")
                 },
             ) {
-                LauncherSeatHeatIcon(raw = rearRightRaw, mirrored = true, badgeText = "REAR")
+                LauncherSeatHeatIcon(
+                    raw = rearRightRaw,
+                    mirrored = true,
+                    badgeText = "REAR",
+                    modifier = Modifier.scale(0.9f),
+                )
             }
         }
         "steering_heat" -> {

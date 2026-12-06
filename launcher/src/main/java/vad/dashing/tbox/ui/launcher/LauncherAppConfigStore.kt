@@ -156,7 +156,7 @@ private const val KEY_TOP_BAR_RIGHT_ITEMS = "top_bar_right_items"
 internal val DEFAULT_TOP_BAR_ITEMS = listOf(
     "headlights", "trunk", "mirrors", "rear_fog", "hdc", "pdc", "avm",
     "spacer_small_1794639492605", "gps", "combined_temp", "air_quality",
-    "spacer_small_1794639527728", "avg_fuel", "fuel", "trip_cost", "trip_distance",
+    "spacer_small_1794639527728", "avg_fuel", "instant_fuel", "fuel", "trip_cost", "trip_distance",
     "spacer_small_1794639591091", "engine_temp", "gearbox_temp", "voltage",
     "spacer_small_1794639626549", "vehicle_status", "maintenance"
 )
@@ -593,9 +593,7 @@ private const val KEY_NGP_ENABLED = "ngp_enabled"
 private const val KEY_TIME_GAP_LEVEL = "time_gap_level"
 private const val KEY_CRUISE_INCREASE_INTERVAL = "cruise_increase_interval"
 private const val KEY_CRUISE_DECREASE_INTERVAL = "cruise_decrease_interval"
-private const val KEY_CCS_PULSE_ON_MS = "ccs_pulse_on_ms"
 private const val KEY_CCS_PULSE_OFF_MS = "ccs_pulse_off_ms"
-internal const val CCS_PULSE_ON_DEFAULT_MS = 150L
 internal const val CCS_PULSE_OFF_DEFAULT_MS = 250L
 internal const val CCS_PULSE_MIN_MS = 50L
 internal const val CCS_PULSE_MAX_MS = 1500L
@@ -3708,17 +3706,6 @@ internal object LauncherAppConfigStore {
         val valid = intervalMs.coerceIn(50L, 1500L)
         if (cruiseDecreaseIntervalMs(context) == valid) return
         prefs(context).edit().putLong(KEY_CRUISE_DECREASE_INTERVAL, valid).apply()
-        cruisePresetsRevision.value++
-    }
-
-    fun ccsPulseOnMs(context: Context): Long =
-        prefs(context).getLong(KEY_CCS_PULSE_ON_MS, CCS_PULSE_ON_DEFAULT_MS)
-            .coerceIn(CCS_PULSE_MIN_MS, CCS_PULSE_MAX_MS)
-
-    fun setCcsPulseOnMs(context: Context, durationMs: Long) {
-        val valid = durationMs.coerceIn(CCS_PULSE_MIN_MS, CCS_PULSE_MAX_MS)
-        if (ccsPulseOnMs(context) == valid) return
-        prefs(context).edit().putLong(KEY_CCS_PULSE_ON_MS, valid).apply()
         cruisePresetsRevision.value++
     }
 

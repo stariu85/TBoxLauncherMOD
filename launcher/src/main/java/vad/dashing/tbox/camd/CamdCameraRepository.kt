@@ -1525,9 +1525,9 @@ object CamdCameraRepository {
         }
 
         val colLeftX1 = leftEdge
-        val colLeftX2 = leftEdge + appWidth * 0.30f
+        val colLeftX2 = leftEdge + appWidth * 0.25f
 
-        val colRightX1 = rightEdge - appWidth * 0.30f
+        val colRightX1 = rightEdge - appWidth * 0.25f
         val colRightX2 = rightEdge
 
         val colMidX1 = colLeftX2

@@ -159,6 +159,7 @@
     <string name="launcher_egg_race_score">%1$d</string>
     <string name="launcher_egg_race_steer">Lane</string>
     <string name="action_configure">Configure</string>
+    <string name="launcher_telegram_group">Группа в Telagram</string>
     <string name="launcher_donate_title">Support the project</string>
     <string name="launcher_donate_subtitle">If the launcher is useful, you can support development in any convenient way. Point your phone camera at the QR code.</string>
     <string name="launcher_feedback_title">Feedback / Setup guide</string>
@@ -174,7 +175,7 @@
     <string name="launcher_icon_menu_mode_full_width_desc">Full screen width between top and bottom bars</string>
     <string name="launcher_icon_menu_mode_fullscreen">Fullscreen</string>
     <string name="launcher_icon_menu_mode_fullscreen_desc">Fullscreen over all panels</string>
-    <string name="launcher_icon_menu_virtual_display_dpi_title">App DPI</string>
+    <string name="launcher_icon_menu_virtual_display_dpi_title">App scale</string>
     <string name="launcher_icon_menu_virtual_display_dpi_desc">Only for this app\'s virtual display. 120 makes the UI larger; 240 makes it smaller. The global DPI is used until changed here</string>
     <string name="launcher_icon_menu_change_app">Change app</string>
     <string name="launcher_icon_menu_autostart">Launch on startup</string>
@@ -423,9 +424,8 @@
     <string name="launcher_cruise_type_adaptive">Adaptive</string>
     <string name="launcher_cruise_type_conventional">Standard</string>
     <string name="launcher_ccs_pulse_timing_title">Standard cruise pulse timing</string>
-    <string name="launcher_ccs_pulse_timing_desc">Button press duration (ON) and pause between presses (OFF) when stepping speed on standard cruise control</string>
-    <string name="launcher_ccs_pulse_on_title">Send duration ON</string>
-    <string name="launcher_ccs_pulse_off_title">Send pause OFF</string>
+    <string name="launcher_ccs_pulse_timing_desc">Pause between RES+ and SET− commands when stepping speed on standard cruise control</string>
+    <string name="launcher_ccs_pulse_off_title">Pause between commands</string>
     <string name="launcher_cruise_engage_action_title">Action on cruise activation</string>
     <string name="launcher_cruise_engage_action_desc">Switch sub-panel in ADAS zone when cruise control activates</string>
     <string name="launcher_cruise_engage_action_none">None</string>

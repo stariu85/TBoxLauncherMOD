@@ -596,23 +596,19 @@ object MbCanCommandRegistry {
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.MFS_CRUISE_CONTROL,
-            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(0, 1)),
-            refreshSignal = MbCanSignal.CarSettingsVehicleParams
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1)),
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.MFS_CANCEL,
-            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(0, 1)),
-            refreshSignal = MbCanSignal.CarSettingsVehicleParams
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1)),
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.MFS_RES_PLUS,
-            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(0, 1)),
-            refreshSignal = MbCanSignal.CarSettingsVehicleParams
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1)),
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.MFS_SET_MINUS,
-            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(0, 1)),
-            refreshSignal = MbCanSignal.CarSettingsVehicleParams
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1)),
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.MFS_TIME_GAP,

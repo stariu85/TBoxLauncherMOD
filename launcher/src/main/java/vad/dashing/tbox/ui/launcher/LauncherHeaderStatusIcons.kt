@@ -139,7 +139,7 @@ private fun isSpacerSmall(itemId: String): Boolean = itemId == "spacer_small" ||
 private fun isTimeSignalIndicator(itemId: String): Boolean = itemId in setOf("time", "date", "connectivity")
 
 private fun isStandardIndicator(itemId: String): Boolean = itemId in setOf(
-    "temp", "inside_temp", "combined_temp", "engine_temp", "gearbox_temp", "fuel", "avg_fuel", "trip_cost", "trip_duration", "trip_distance", "air_quality", "voltage", "cpu", "ram", "gps", "maintenance", "vehicle_status", "camd_rec"
+    "temp", "inside_temp", "combined_temp", "engine_temp", "gearbox_temp", "fuel", "avg_fuel", "instant_fuel", "trip_cost", "trip_duration", "trip_distance", "air_quality", "voltage", "cpu", "ram", "gps", "maintenance", "vehicle_status", "camd_rec"
 )
 
 private enum class TopBarGroupType {
@@ -976,6 +976,35 @@ private fun RenderTopBarItemContent(
                 )
             }
         }
+        itemId == "instant_fuel" -> {
+            val instantFuel by canViewModel.currentFuelConsumption.collectAsStateWithLifecycle()
+            val instantNum = instantFuel?.let { valueToString(it, 1) } ?: "—"
+            val unitStr = stringResource(R.string.unit_liter)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_fuel_drops),
+                    contentDescription = "Моментальный расход",
+                    modifier = Modifier.size(indicatorIconSizeDp),
+                    colorFilter = ColorFilter.tint(IndicatorIconTint),
+                )
+                Text(
+                    text = instantNum,
+                    style = indicatorTextStyle,
+                    color = LauncherColors.TextPrimary,
+                )
+                Text(
+                    text = unitStr,
+                    style = indicatorTextStyle.copy(
+                        fontSize = (indicatorFontSizeSp / 2f),
+                        lineHeight = (indicatorFontSizeSp / 2f),
+                    ),
+                    color = LauncherColors.TextPrimary.copy(alpha = 0.8f),
+                )
+            }
+        }
         itemId == "trip_cost" -> {
             val displayedAvgFuel by canViewModel.averageFuelConsumption.collectAsStateWithLifecycle()
             val tbmRepo = remember(context) { TbmRepositoryProvider.get(context) }
@@ -1284,6 +1313,7 @@ private fun RenderTopBarItemContent(
                 locValues = locValues,
             )
             val satPainter = when {
+                satInfo.isImo -> painterResource(R.drawable.ic_launcher_satellite_outline)
                 satInfo.hasFix -> painterResource(R.drawable.ic_launcher_satellite)
                 satInfo.isInertial -> painterResource(R.drawable.ic_launcher_satellite_outline)
                 else -> painterResource(R.drawable.ic_launcher_satellite_off)
@@ -1298,9 +1328,9 @@ private fun RenderTopBarItemContent(
                     modifier = Modifier.size(indicatorIconSizeDp),
                     colorFilter = ColorFilter.tint(IndicatorIconTint),
                 )
-                if (satInfo.hasFix || satInfo.isInertial) {
+                if (satInfo.isImo || satInfo.hasFix || satInfo.isInertial) {
                     Text(
-                        text = "${satInfo.visibleSatellites}/${satInfo.usingSatellites}",
+                        text = if (satInfo.isImo) "IMO" else "${satInfo.visibleSatellites}/${satInfo.usingSatellites}",
                         style = indicatorTextStyle,
                         color = LauncherColors.TextPrimary,
                     )
@@ -1877,7 +1907,13 @@ internal data class SatelliteInfo(
     val usingSatellites: Int = 0,
     val hasFix: Boolean = false,
     val isInertial: Boolean = false,
+    val isImo: Boolean = false,
 )
+
+internal const val SATELLITE_COUNT_STALE_TIMEOUT_MS = 180_000L
+
+internal fun isSatelliteCountStale(lastChangeTime: Long?, now: Long): Boolean =
+    lastChangeTime != null && now - lastChangeTime >= SATELLITE_COUNT_STALE_TIMEOUT_MS
 
 internal fun resolveSatelliteInfo(
     isTbmGeoAvailable: Boolean,
@@ -1888,6 +1924,7 @@ internal fun resolveSatelliteInfo(
     tbmSpeedSource: String?,
     isTboxLocFresh: Boolean,
     locValues: LocValues,
+    isSatelliteCountStale: Boolean = false,
 ): SatelliteInfo {
     return when {
         isTbmGeoAvailable -> {
@@ -1903,6 +1940,7 @@ internal fun resolveSatelliteInfo(
                     usingSatellites = used,
                     hasFix = false,
                     isInertial = true,
+                    isImo = isSatelliteCountStale,
                 )
             } else {
                 SatelliteInfo(
@@ -1910,6 +1948,7 @@ internal fun resolveSatelliteInfo(
                     usingSatellites = used,
                     hasFix = hasLocFix,
                     isInertial = false,
+                    isImo = isSatelliteCountStale,
                 )
             }
         }
@@ -1922,6 +1961,7 @@ internal fun resolveSatelliteInfo(
                 usingSatellites = used,
                 hasFix = locValues.hasGpsFix,
                 isInertial = false,
+                isImo = isSatelliteCountStale,
             )
         }
         else -> {
@@ -1968,6 +2008,35 @@ private fun rememberSatelliteInfo(
         }
     }
 
+    val satelliteCounts = when {
+        isTbmGeoAvailable -> (tbmSatVisible ?: tbmSatUsed ?: 0) to (tbmSatUsed ?: 0)
+        isTboxLocFresh -> locValues.visibleSatellites to locValues.usingSatellites
+        else -> null
+    }
+    var previousSatelliteCounts by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var lastSatelliteCountChangeTime by remember { mutableStateOf<Long?>(null) }
+    var satelliteClock by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(satelliteCounts) {
+        val currentTime = System.currentTimeMillis()
+        satelliteClock = currentTime
+        if (satelliteCounts == null) {
+            previousSatelliteCounts = null
+            lastSatelliteCountChangeTime = null
+        } else if (satelliteCounts != previousSatelliteCounts) {
+            previousSatelliteCounts = satelliteCounts
+            lastSatelliteCountChangeTime = currentTime
+        }
+    }
+    LaunchedEffect(satelliteCounts != null, lastSatelliteCountChangeTime) {
+        if (satelliteCounts != null) {
+            while (true) {
+                delay(1_000L)
+                satelliteClock = System.currentTimeMillis()
+            }
+        }
+    }
+
     return resolveSatelliteInfo(
         isTbmGeoAvailable = isTbmGeoAvailable,
         tbmSatVisible = tbmSatVisible,
@@ -1977,6 +2046,7 @@ private fun rememberSatelliteInfo(
         tbmSpeedSource = tbmSpeedSource,
         isTboxLocFresh = isTboxLocFresh,
         locValues = locValues,
+        isSatelliteCountStale = isSatelliteCountStale(lastSatelliteCountChangeTime, satelliteClock),
     )
 }
 

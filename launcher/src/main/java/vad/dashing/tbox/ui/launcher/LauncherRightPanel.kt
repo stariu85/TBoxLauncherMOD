@@ -473,7 +473,7 @@ fun LauncherRightPanel(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     if (selected) LauncherColors.AccentCyan.copy(alpha = 0.15f)
-                                    else Color(0xFF1E222A),
+                                    else LauncherColors.CardDark,
                                 )
                                 .border(
                                     width = 1.dp,
@@ -561,7 +561,7 @@ fun LauncherRightPanel(
                                 fontSize = 14.sp,
                             )
                             Text(
-                                text = dpiOptions[dpiPosition.roundToInt()].toString(),
+                                text = virtualDisplayDpiScaleWord(dpiOptions[dpiPosition.roundToInt()]),
                                 color = LauncherColors.TextSecondary,
                                 fontSize = 14.sp,
                             )
@@ -582,8 +582,25 @@ fun LauncherRightPanel(
                             colors = SliderDefaults.colors(
                                 thumbColor = LauncherColors.AccentCyan,
                                 activeTrackColor = LauncherColors.AccentCyan,
+                                inactiveTrackColor = LauncherColors.TextMuted,
                             ),
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            dpiOptions.forEach { optionDpi ->
+                                val isSelected = optionDpi == dpiOptions[dpiPosition.roundToInt()]
+                                Text(
+                                    text = virtualDisplayDpiScaleWord(optionDpi),
+                                    color = if (isSelected) LauncherColors.AccentCyan else LauncherColors.TextMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                )
+                            }
+                        }
                         Text(
                             text = stringResource(R.string.launcher_icon_menu_virtual_display_dpi_desc),
                             color = LauncherColors.TextMuted,

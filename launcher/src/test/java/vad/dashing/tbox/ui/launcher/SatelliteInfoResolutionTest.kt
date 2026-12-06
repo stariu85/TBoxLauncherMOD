@@ -144,4 +144,41 @@ class SatelliteInfoResolutionTest {
         assertEquals(0, satInfo.visibleSatellites)
         assertEquals(0, satInfo.usingSatellites)
     }
+
+    @Test
+    fun satelliteCountsAreNotStaleBeforeThreeMinutes() {
+        assertFalse(isSatelliteCountStale(lastChangeTime = 10_000L, now = 189_999L))
+    }
+
+    @Test
+    fun satelliteCountsAreStaleAfterThreeMinutes() {
+        assertTrue(isSatelliteCountStale(lastChangeTime = 10_000L, now = 190_000L))
+    }
+
+    @Test
+    fun missingSatelliteCountsAreNotStale() {
+        assertFalse(isSatelliteCountStale(lastChangeTime = null, now = 190_000L))
+    }
+
+    @Test
+    fun changedSatelliteCountsResetStaleTimeout() {
+        assertFalse(isSatelliteCountStale(lastChangeTime = 190_000L, now = 190_000L))
+    }
+
+    @Test
+    fun staleSatelliteCountsEnableImoVisualization() {
+        val satInfo = resolveSatelliteInfo(
+            isTbmGeoAvailable = true,
+            tbmSatVisible = 12,
+            tbmSatUsed = 8,
+            tbmFixValid = true,
+            tbmLocateStatus = true,
+            tbmSpeedSource = "gps",
+            isTboxLocFresh = false,
+            locValues = LocValues(),
+            isSatelliteCountStale = true,
+        )
+
+        assertTrue(satInfo.isImo)
+    }
 }

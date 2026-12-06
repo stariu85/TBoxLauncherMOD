@@ -146,6 +146,7 @@
     <string name="launcher_settings_android_btn">Настройки Android</string>
     <string name="launcher_media_no_track">Нет воспроизведения</string>
     <string name="launcher_footer_apps">Приложения</string>
+    <string name="launcher_telegram_group">Группа в Telagram</string>
     <string name="launcher_donate_title">Поддержать проект</string>
     <string name="launcher_donate_subtitle">Если лаунчер оказался полезен — поддержите разработку любым удобным способом. Наведите камеру телефона на QR-код.</string>
     <string name="launcher_feedback_title">Обратная связь / Инструкции</string>
@@ -413,7 +414,7 @@
     <string name="launcher_icon_menu_mode_full_width_desc">Во всю ширину экрана между верхней и нижней панелями</string>
     <string name="launcher_icon_menu_mode_fullscreen">Полноэкранный</string>
     <string name="launcher_icon_menu_mode_fullscreen_desc">Во весь экран поверх всех панелей</string>
-    <string name="launcher_icon_menu_virtual_display_dpi_title">DPI приложения</string>
+    <string name="launcher_icon_menu_virtual_display_dpi_title">Масштаб приложения</string>
     <string name="launcher_icon_menu_virtual_display_dpi_desc">Только для виртуального дисплея этого приложения. 120 — крупнее интерфейс, 240 — мельче. До первого изменения используется общий DPI</string>
     <string name="launcher_icon_menu_change_app">Сменить приложение</string>
     <string name="launcher_icon_menu_autostart">Автозапуск при старте</string>
@@ -668,9 +669,8 @@
     <string name="launcher_cruise_type_adaptive">Адаптивный</string>
     <string name="launcher_cruise_type_conventional">Обычный</string>
     <string name="launcher_ccs_pulse_timing_title">Тайминги импульсов обычного круиза</string>
-    <string name="launcher_ccs_pulse_timing_desc">Время нажатия (ON) и пауза между нажатиями (OFF) при наборе скорости на обычном круиз-контроле</string>
-    <string name="launcher_ccs_pulse_on_title">Время отправки ON</string>
-    <string name="launcher_ccs_pulse_off_title">Пауза отправки OFF</string>
+    <string name="launcher_ccs_pulse_timing_desc">Пауза между командами RES+ и SET− при наборе скорости на обычном круиз-контроле</string>
+    <string name="launcher_ccs_pulse_off_title">Пауза между командами</string>
     <string name="launcher_cruise_engage_action_title">Действие при активации круиз-контроля</string>
     <string name="launcher_cruise_engage_action_desc">Переключение подпанели в зоне ADAS при включении круиз-контроля</string>
     <string name="launcher_cruise_engage_action_none">Нет</string>
