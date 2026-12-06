@@ -505,6 +505,7 @@ private fun VirtualDisplaySurfaceHost(
     val cornerRadiusPx = with(density) { cornerRadius.toPx() }
     var cardBounds by remember { mutableStateOf<Rect?>(null) }
     val currentCardBounds = cardBounds
+    val surfaceViewHolder = remember(slot) { arrayOfNulls<VirtualDisplaySurfaceView>(1) }
 
     SideEffect {
         LauncherVirtualDisplayCornerMaskOverlay.updateSlot(
@@ -520,8 +521,12 @@ private fun VirtualDisplaySurfaceHost(
             visible = useOverlayMask,
         )
     }
-    DisposableEffect(slot) {
-        onDispose { LauncherVirtualDisplayCornerMaskOverlay.hideSlot(slot) }
+    DisposableEffect(slot, useSurfaceView, useGlesShader) {
+        onDispose {
+            surfaceViewHolder[0]?.setHostActive(false)
+            surfaceViewHolder[0] = null
+            LauncherVirtualDisplayCornerMaskOverlay.hideSlot(slot)
+        }
     }
 
     val cardModifier = modifier
@@ -558,7 +563,7 @@ private fun VirtualDisplaySurfaceHost(
                             densityDpi = densityDpi,
                             useGlesShader = useGlesShader,
                             cornerRadiusPx = cornerRadiusPx,
-                        )
+                        ).also { surfaceViewHolder[0] = it }
                     },
                     modifier = Modifier
                         .fillMaxSize()
@@ -566,6 +571,7 @@ private fun VirtualDisplaySurfaceHost(
                             if (floatingUiEnabled) base else base.surfaceViewBottomOverlap1Px()
                         },
                     update = { view ->
+                        view.setHostActive(true)
                         view.updateDensityDpi(densityDpi)
                         view.setResizeSuspended(splitResizeInProgress)
                         view.updateCornerRadiusPx(cornerRadiusPx)
@@ -710,7 +716,7 @@ private class VirtualDisplaySurfaceView(
     private var resizeSuspended = false
 
     init {
-        holder.setFormat(if (useGlesShader) PixelFormat.TRANSLUCENT else PixelFormat.OPAQUE)
+        holder.setFormat(PixelFormat.TRANSLUCENT)
         setZOrderOnTop(true)
         isFocusable = true
         isFocusableInTouchMode = true
@@ -760,6 +766,14 @@ private class VirtualDisplaySurfaceView(
                 waitForSyncDetach = true,
             )
         }
+    }
+
+    fun setHostActive(active: Boolean) {
+        isEnabled = active
+        isFocusable = active
+        isFocusableInTouchMode = active
+        if (!active) clearFocus()
+        visibility = if (active) VISIBLE else GONE
     }
 
     fun updateDensityDpi(dpi: Int) {

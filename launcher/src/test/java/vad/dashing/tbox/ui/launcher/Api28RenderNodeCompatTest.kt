@@ -200,8 +200,8 @@ class Api28RenderNodeCompatTest {
     fun modernInterfaceStyleDefaultMigration_enablesOnceAndPreservesManualClassicSwitch() {
         val prefs = mutableMapOf(
             LauncherFirstInstallDefaults.KEY_EXP_FLOATING_UI to false,
-            LauncherFirstInstallDefaults.KEY_EXP_FLOATING_CORNERS_GLES to false,
-            LauncherFirstInstallDefaults.KEY_EXP_FLOATING_CORNERS_OVERLAY to true,
+            LauncherFirstInstallDefaults.KEY_EXP_FLOATING_CORNERS_GLES to true,
+            LauncherFirstInstallDefaults.KEY_EXP_FLOATING_CORNERS_OVERLAY to false,
             LauncherFirstInstallDefaults.KEY_FLOATING_UI_CARD_BORDER to true,
         )
 
@@ -212,8 +212,8 @@ class Api28RenderNodeCompatTest {
 
         assertTrue(firstRunChanged)
         assertTrue(prefs[LauncherFirstInstallDefaults.KEY_EXP_FLOATING_UI]!!)
-        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_EXP_FLOATING_CORNERS_GLES]!!)
-        assertFalse(prefs[LauncherFirstInstallDefaults.KEY_EXP_FLOATING_CORNERS_OVERLAY]!!)
+        assertFalse(prefs[LauncherFirstInstallDefaults.KEY_EXP_FLOATING_CORNERS_GLES]!!)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_EXP_FLOATING_CORNERS_OVERLAY]!!)
         assertFalse(prefs[LauncherFirstInstallDefaults.KEY_FLOATING_UI_CARD_BORDER]!!)
         assertTrue(prefs[LauncherFirstInstallDefaults.KEY_MIGRATION_ENABLE_MODERN_INTERFACE_STYLE_DEFAULT]!!)
 

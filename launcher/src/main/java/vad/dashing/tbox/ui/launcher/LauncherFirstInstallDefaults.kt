@@ -107,8 +107,8 @@ object LauncherFirstInstallDefaults {
             return false
         }
         putBoolean(KEY_EXP_FLOATING_UI, true)
-        putBoolean(KEY_EXP_FLOATING_CORNERS_GLES, true)
-        putBoolean(KEY_EXP_FLOATING_CORNERS_OVERLAY, false)
+        putBoolean(KEY_EXP_FLOATING_CORNERS_GLES, false)
+        putBoolean(KEY_EXP_FLOATING_CORNERS_OVERLAY, true)
         putBoolean(KEY_FLOATING_UI_CARD_BORDER, false)
         putBoolean(KEY_MIGRATION_ENABLE_MODERN_INTERFACE_STYLE_DEFAULT, true)
         return true
@@ -316,8 +316,8 @@ object LauncherFirstInstallDefaults {
         putIfMissing("floating_ui_panel_transparency_light", FLOATING_PANEL_TRANSPARENCY_DEFAULT)
         putIfMissing("floating_ui_panel_transparency_dark", FLOATING_PANEL_TRANSPARENCY_DEFAULT)
         putIfMissing("floating_ui_card_border", false)
-        putIfMissing("exp_floating_corners_overlay", false)
-        putIfMissing("exp_floating_corners_gles", true)
+        putIfMissing("exp_floating_corners_overlay", true)
+        putIfMissing("exp_floating_corners_gles", false)
         putIfMissing("wallpaper_ambilight_animate_live", false)
         putIfMissing("dock_icon_scale", 1.0f)
         putIfMissing("top_bar_cellular_network_type_visible", true)
@@ -428,7 +428,7 @@ object LauncherFirstInstallDefaults {
             appChanged = true
         }
 
-        // One-time migration to enable Modern interface style (floating cards, GLES2 corner rounding,
+        // One-time migration to enable Modern interface style (floating cards, overlay corner rounding,
         // borders off) by default while preserving any subsequent user choice (e.g., Classic style).
         if (applyModernInterfaceStyleDefaultMigration(
                 getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },

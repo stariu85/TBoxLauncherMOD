@@ -2622,21 +2622,27 @@ internal fun LauncherDockIcon(
                 val down = awaitFirstDown(requireUnconsumed = false)
                 var totalDragY = 0f
                 var isDrag = false
+                var wasConsumed = false
                 val touchSlop = viewConfiguration.touchSlop
+                val longPressTimeout = viewConfiguration.longPressTimeoutMillis
 
                 while (true) {
                     val event = awaitPointerEvent()
                     val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+                    val isLongPress = pointer.uptimeMillis - down.uptimeMillis >= longPressTimeout
+                    wasConsumed = wasConsumed || pointer.isConsumed
                     if (!pointer.pressed) {
-                        if (!isDrag) {
-                            latestWrappedOnClick()
-                        } else if (totalDragY > swipeThresholdPx) {
-                            latestPlaySound()
-                            vad.dashing.tbox.DclLogRecorder.logUiClick("DockIcon", label = "swipeDown")
-                            latestOnSwipeDown?.invoke()
+                        if (!wasConsumed && !isLongPress) {
+                            if (!isDrag) {
+                                latestWrappedOnClick()
+                            } else if (totalDragY > swipeThresholdPx) {
+                                latestPlaySound()
+                                vad.dashing.tbox.DclLogRecorder.logUiClick("DockIcon", label = "swipeDown")
+                                latestOnSwipeDown?.invoke()
+                            }
                         }
                         break
-                    } else {
+                    } else if (!wasConsumed && !isLongPress) {
                         val dragY = pointer.position.y - down.position.y
                         totalDragY = dragY
                         if (abs(dragY) > touchSlop) {

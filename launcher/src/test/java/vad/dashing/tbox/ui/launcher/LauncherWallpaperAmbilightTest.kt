@@ -804,8 +804,8 @@ class LauncherWallpaperAmbilightTest {
             prefs[key] = value
         }
         assertEquals(true, prefs["exp_floating_ui"])
-        assertEquals(true, prefs["exp_floating_corners_gles"])
-        assertEquals(false, prefs["exp_floating_corners_overlay"])
+        assertEquals(false, prefs["exp_floating_corners_gles"])
+        assertEquals(true, prefs["exp_floating_corners_overlay"])
         assertEquals(false, prefs["floating_ui_card_border"])
     }
 }

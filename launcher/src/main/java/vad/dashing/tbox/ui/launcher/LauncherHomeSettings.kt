@@ -157,10 +157,10 @@ private fun InterfaceStyleSettings() {
             LauncherAppConfigStore.floatingUiPanelTransparencyDark(context).toFloat(),
         )
     }
-    val glesCornersRevision by LauncherAppConfigStore.experimentalFloatingCornersGlesRevisionFlow
+    val overlayCornersRevision by LauncherAppConfigStore.experimentalFloatingCornersOverlayRevisionFlow
         .collectAsStateWithLifecycle()
-    val glesCornersEnabled = remember(context, glesCornersRevision) {
-        LauncherAppConfigStore.experimentalFloatingCornersGles(context)
+    val overlayCornersEnabled = remember(context, overlayCornersRevision) {
+        LauncherAppConfigStore.experimentalFloatingCornersOverlay(context)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -239,11 +239,11 @@ private fun InterfaceStyleSettings() {
             )
             LauncherSettingsToggleRow(
                 label = stringResource(R.string.launcher_floating_ui_corners_title),
-                active = glesCornersEnabled,
+                active = overlayCornersEnabled,
                 onClick = {
-                    LauncherAppConfigStore.setExperimentalFloatingCornersGles(
+                    LauncherAppConfigStore.setExperimentalFloatingCornersOverlay(
                         context,
-                        !glesCornersEnabled,
+                        !overlayCornersEnabled,
                     )
                 },
             )
@@ -835,32 +835,12 @@ internal fun LauncherExpVirtualDisplaySettings() {
 @Composable
 internal fun LauncherExpFloatingCornersSettings() {
     val context = LocalContext.current
-    val overlayRevision by LauncherAppConfigStore.experimentalFloatingCornersOverlayRevisionFlow
-        .collectAsStateWithLifecycle()
     val glesRevision by LauncherAppConfigStore.experimentalFloatingCornersGlesRevisionFlow
         .collectAsStateWithLifecycle()
-    val overlayEnabled = remember(context, overlayRevision) {
-        LauncherAppConfigStore.experimentalFloatingCornersOverlay(context)
-    }
     val glesEnabled = remember(context, glesRevision) {
         LauncherAppConfigStore.experimentalFloatingCornersGles(context)
     }
 
-    LauncherSettingsToggleRow(
-        label = stringResource(R.string.launcher_vs_exp_floating_corners_overlay_title),
-        active = overlayEnabled,
-        onClick = {
-            LauncherAppConfigStore.setExperimentalFloatingCornersOverlay(
-                context,
-                !overlayEnabled,
-            )
-        },
-    )
-    Text(
-        text = stringResource(R.string.launcher_vs_exp_floating_corners_overlay_desc),
-        color = LauncherColors.TextMuted,
-        fontSize = 12.sp,
-    )
     LauncherSettingsToggleRow(
         label = stringResource(R.string.launcher_vs_exp_floating_corners_gles_title),
         active = glesEnabled,

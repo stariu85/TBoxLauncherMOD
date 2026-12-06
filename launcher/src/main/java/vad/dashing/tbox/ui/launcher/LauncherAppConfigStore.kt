@@ -86,8 +86,8 @@ internal fun applyInterfaceStyleModePrefs(
         }
         InterfaceStyleMode.MODERN -> {
             putBoolean(KEY_EXPERIMENTAL_FLOATING_UI, true)
-            putBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_GLES, true)
-            putBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_OVERLAY, false)
+            putBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_GLES, false)
+            putBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_OVERLAY, true)
             putBoolean(KEY_FLOATING_UI_CARD_BORDER, false)
         }
     }
@@ -1311,7 +1311,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun experimentalYandexNavUiOptimization(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_EXPERIMENTAL_YANDEX_NAV_UI_OPTIMIZATION, false)
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_YANDEX_NAV_UI_OPTIMIZATION, true)
 
     fun setExperimentalYandexNavUiOptimization(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_YANDEX_NAV_UI_OPTIMIZATION, enabled).apply()
@@ -1656,7 +1656,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun experimentalFloatingCornersOverlay(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_OVERLAY, false)
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_OVERLAY, true)
 
     fun setExperimentalFloatingCornersOverlay(context: Context, enabled: Boolean) {
         val editor = prefs(context).edit()
@@ -1672,7 +1672,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun experimentalFloatingCornersGles(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_GLES, true)
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_GLES, false)
 
     fun setExperimentalFloatingCornersGles(context: Context, enabled: Boolean) {
         val editor = prefs(context).edit()

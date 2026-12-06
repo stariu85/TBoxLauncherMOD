@@ -303,8 +303,15 @@ object YandexNavRepository {
                     }
                     val item = pendingMinimapJpeg.getAndSet(null) ?: break
                     val (bytes, routeFlag, ts) = item
+                    val decodeStartedMs = elapsedRealtimeProvider()
                     val bmp = decodeMinimapWithPool(bytes)
-                    lastMinimapDecodeElapsedMs = elapsedRealtimeProvider()
+                    val decodeFinishedMs = elapsedRealtimeProvider()
+                    lastMinimapDecodeElapsedMs = decodeFinishedMs
+                    DclLogRecorder.log(
+                        "YandexNav",
+                        "MINIMAP_DECODE bytes=${bytes.size} hasRoute=$routeFlag " +
+                            "decodeMs=${decodeFinishedMs - decodeStartedMs} success=${bmp != null}",
+                    )
                     if (bmp != null) {
                         _minimapFrame.value = MinimapFrame(
                             bitmap = bmp,
@@ -579,6 +586,10 @@ object YandexNavRepository {
                     }
                     val jpeg = intent.getByteArrayExtra("minimap_jpeg")
                     val hasRoute = intent.getBooleanExtra("minimap_has_route", false)
+                    DclLogRecorder.log(
+                        "YandexNav",
+                        "MINIMAP_RX bytes=${jpeg?.size ?: 0} hasRoute=$hasRoute",
+                    )
                     if (jpeg != null && jpeg.isNotEmpty()) {
                         enqueueMinimapDecode(jpeg, hasRoute, now)
                     }
