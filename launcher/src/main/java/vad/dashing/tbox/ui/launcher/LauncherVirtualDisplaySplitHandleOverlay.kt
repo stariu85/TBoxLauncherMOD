@@ -11,6 +11,8 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +25,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -31,10 +34,13 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import vad.dashing.tbox.LauncherHomeActivity
+import vad.dashing.tbox.R
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.ui.theme.TboxAppTheme
 import kotlin.math.roundToInt
@@ -86,6 +92,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
         CENTER_LEFT,
         CENTER_RIGHT,
         CENTER_BAR,
+        SWAP,
     }
 
     private class HandleState(val kind: HandleKind) {
@@ -172,7 +179,8 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
             handles.getValue(HandleKind.RIGHT).window.isShowing
         val hadSplit = handles.getValue(HandleKind.CENTER_LEFT).window.isShowing ||
             handles.getValue(HandleKind.CENTER_RIGHT).window.isShowing ||
-            handles.getValue(HandleKind.CENTER_BAR).window.isShowing
+            handles.getValue(HandleKind.CENTER_BAR).window.isShowing ||
+            handles.getValue(HandleKind.SWAP).window.isShowing
         if ((singleVisible && !hadSingle) || (splitVisible && !hadSplit)) {
             revealAndScheduleHide()
         }
@@ -189,6 +197,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
         }
 
         if (singleVisible) {
+            hideHandle(HandleKind.SWAP)
             hideHandle(HandleKind.CENTER_LEFT)
             hideHandle(HandleKind.CENTER_RIGHT)
             hideHandle(HandleKind.CENTER_BAR)
@@ -309,6 +318,30 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                     y = pos.y,
                 )
             }
+            val swapSizePx = (60f * density).roundToInt()
+            val swapTopInsetPx = (8f * density).roundToInt()
+            val swapPos = computeFloatingCenterHandlePosition(
+                displayBounds = hostBounds,
+                splitLeftRatio = state.splitLeftRatio,
+                splitGapPx = splitGapPx,
+                handleWidthPx = swapSizePx,
+                handleHeightPx = swapSizePx,
+            )
+            val swapY = (hostBounds.top + swapTopInsetPx).coerceIn(
+                hostBounds.top,
+                (hostBounds.bottom - swapSizePx).coerceAtLeast(hostBounds.top),
+            )
+            showOrUpdate(
+                activity = activity,
+                kind = HandleKind.SWAP,
+                availableWidthPx = swapPos.availableWidthPx,
+                floatingBarMode = false,
+                barCenterInWindowPx = Float.NaN,
+                widthPx = swapSizePx,
+                heightPx = swapSizePx,
+                x = swapPos.windowX,
+                y = swapY,
+            )
         }
     }
 
@@ -378,7 +411,11 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
             viewModelStoreOwner = activity,
             content = {
                 TboxAppTheme(theme = if (LauncherThemeState.darkTheme) 2 else 1) {
-                    SplitHandleContent(handle, activity)
+                    if (kind == HandleKind.SWAP) {
+                        SwapSplitDisplaysContent()
+                    } else {
+                        SplitHandleContent(handle, activity)
+                    }
                 }
             },
         )
@@ -443,6 +480,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                                 HandleKind.CENTER_RIGHT,
                                 HandleKind.CENTER_BAR,
                                 -> LauncherVirtualDisplayManager.beginVisibleSplitResize()
+                                HandleKind.SWAP -> false
                             }
                             handle.dragging = started && handles.values.none { it !== handle && it.dragging }
                             gestureInProgress.value = handle.dragging
@@ -491,6 +529,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                                 HandleKind.CENTER_RIGHT,
                                 HandleKind.CENTER_BAR,
                                 -> dragStartRatio + accumulatedDx / availableWidthPx
+                                HandleKind.SWAP -> dragStartRatio
                             }
                             val now = SystemClock.uptimeMillis()
                             if (now - lastUpdateAtMs >= DRAG_UPDATE_INTERVAL_MS) {
@@ -518,6 +557,36 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+            }
+        }
+    }
+
+    @Composable
+    private fun SwapSplitDisplaysContent() {
+        val gestureActive by gestureInProgress.collectAsStateWithLifecycle()
+        val chevronsShown by chevronsVisible.collectAsStateWithLifecycle()
+        val chevronAlpha by rememberSyncedFloatAsState(
+            targetValue = if (chevronsShown) 1f else 0f,
+            durationMillis = if (chevronsShown) CHEVRON_FADE_IN_DURATION_MS else CHEVRON_FADE_OUT_DURATION_MS,
+            tickDivisor = 1,
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable {
+                    onUserInteraction(MotionEvent.ACTION_DOWN)
+                    LauncherVirtualDisplayManager.swapVisibleSplitDisplays()
+                    onUserInteraction(MotionEvent.ACTION_UP)
+                },
+        ) {
+            if (!gestureActive && chevronAlpha > 0.005f) {
+                val baseColor = splitHandleChevronColor(LauncherThemeState.darkTheme)
+                Image(
+                    painter = painterResource(R.drawable.ic_swap_horizontal_circle),
+                    contentDescription = stringResource(R.string.launcher_vd_swap_split_displays),
+                    colorFilter = ColorFilter.tint(baseColor.copy(alpha = baseColor.alpha * chevronAlpha)),
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
         }
     }

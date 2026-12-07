@@ -229,6 +229,7 @@
     <string name="launcher_split_pick_left">Приложение слева</string>
     <string name="launcher_split_pick_right">Приложение справа</string>
     <string name="launcher_vd_split_picker_title">Открыть рядом</string>
+    <string name="launcher_vd_swap_split_displays">Поменять приложения местами</string>
     <string name="launcher_split_launch">Запустить</string>
     <string name="launcher_split_freeform_required">Включите freeform: adb shell settings put global enable_freeform_support 1</string>
     <string name="launcher_split_bounds_unavailable">Не удалось определить область экрана</string>
@@ -373,6 +374,17 @@
     <string name="launcher_home_add_title">Добавить</string>
     <string name="launcher_home_add_app">Приложение</string>
     <string name="launcher_home_add_split">Сплит-пресет</string>
+    <string name="launcher_home_add_destination">Пункт назначения</string>
+    <string name="launcher_destination_dialog_title">Пункт назначения</string>
+    <string name="launcher_destination_default_name">Дом</string>
+    <string name="launcher_destination_icon">Значок</string>
+    <string name="launcher_destination_color">Цвет иконки и текста</string>
+    <string name="launcher_destination_name">Название</string>
+    <string name="launcher_destination_link">Ссылка на адрес</string>
+    <string name="launcher_destination_paste">Вставить</string>
+    <string name="launcher_destination_link_hint">https://yandex.ru/maps/…</string>
+    <string name="launcher_destination_invalid_link">Введите корректную ссылку на адрес</string>
+    <string name="launcher_destination_open_failed">Не удалось открыть Яндекс Навигатор или Яндекс Карты</string>
     <string name="launcher_home_add_tbm_automation">Автоматизации TBM</string>
     <string name="launcher_tbm_automations_title">Автоматизации TBox Monitor</string>
     <string name="launcher_tbm_automations_empty">Автоматизации не найдены в TBox Monitor</string>

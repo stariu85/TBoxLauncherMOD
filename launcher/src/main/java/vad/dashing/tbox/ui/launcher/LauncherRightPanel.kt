@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -104,6 +105,7 @@ private sealed class HomeDockEntry(val key: String) {
     data class App(val entry: LaunchableAppEntry, val index: Int) : HomeDockEntry("app_${entry.packageName}_$index")
     data class Split(val preset: LauncherSplitPreset, val index: Int) : HomeDockEntry("split_${preset.id}_$index")
     data class TbmAuto(val automationId: String, val name: String, val iconName: String, val index: Int) : HomeDockEntry("tbm_auto_${automationId}_$index")
+    data class Destination(val item: LauncherHomeItem.Destination) : HomeDockEntry("destination_${item.slotIndex}")
     data class Empty(val index: Int) : HomeDockEntry("empty_$index")
 }
 
@@ -181,6 +183,8 @@ fun LauncherRightPanel(
     var appPickerVisible by remember { mutableStateOf(false) }
     var splitCreateVisible by remember { mutableStateOf(false) }
     var splitEditPreset by remember { mutableStateOf<LauncherSplitPreset?>(null) }
+    var destinationDialogVisible by remember { mutableStateOf(false) }
+    var destinationEditSlot by remember { mutableIntStateOf(-1) }
     var contextMenuIndex by remember { mutableIntStateOf(-1) }
     var replaceIndex by remember { mutableIntStateOf(-1) }
     var settingsIndex by remember { mutableIntStateOf(-1) }
@@ -229,8 +233,9 @@ fun LauncherRightPanel(
         LauncherAppConfigStore.wallpaperScaleMode(context)
     }
 
-    val anyLocalDialog = addMenuVisible || appPickerVisible || splitCreateVisible || showHiddenDialogVisible ||
-        vehicleStatusDialogVisible || wallpaperDialogVisible || tbmAutomationPickerVisible || tbmIconPickerVisible ||
+    val anyLocalDialog = addMenuVisible || appPickerVisible || splitCreateVisible || destinationDialogVisible ||
+        destinationEditSlot >= 0 || showHiddenDialogVisible || vehicleStatusDialogVisible || wallpaperDialogVisible ||
+        tbmAutomationPickerVisible || tbmIconPickerVisible ||
         contextMenuIndex >= 0 || replaceIndex >= 0 || settingsIndex >= 0
     LaunchedEffect(anyLocalDialog) {
         LauncherOverlayElevator.setHoldSource("right_panel_dialog", anyLocalDialog)
@@ -241,31 +246,38 @@ fun LauncherRightPanel(
     val totalGridSlots = gridColumns * gridRows
     val itemsBySlot = remember(homeItems) { homeItems.associateBy { it.slotIndex } }
 
-    val dockEntries = remember(itemsBySlot, splitPresets, appsByPackage, totalGridSlots) {
-        List(totalGridSlots) { slotIdx ->
+    val dockEntries = remember(itemsBySlot, splitPresets, appsByPackage, totalGridSlots, gridColumns) {
+        val entries = mutableListOf<HomeDockEntry>()
+        var slotIdx = 0
+        while (slotIdx < totalGridSlots) {
             val item = itemsBySlot[slotIdx]
+            var advance = 1
             when {
                 item is LauncherHomeItem.App -> {
                     val app = appsByPackage[item.packageName]
-                    if (app != null) HomeDockEntry.App(app, slotIdx)
-                    else HomeDockEntry.Empty(slotIdx)
+                    entries.add(if (app != null) HomeDockEntry.App(app, slotIdx) else HomeDockEntry.Empty(slotIdx))
                 }
                 item is LauncherHomeItem.Split -> {
                     val preset = splitPresets.firstOrNull { it.id == item.presetId }
-                    if (preset != null) HomeDockEntry.Split(preset, slotIdx)
-                    else HomeDockEntry.Empty(slotIdx)
+                    entries.add(if (preset != null) HomeDockEntry.Split(preset, slotIdx) else HomeDockEntry.Empty(slotIdx))
                 }
-                item is LauncherHomeItem.TbmAutomation -> {
+                item is LauncherHomeItem.TbmAutomation -> entries.add(
                     HomeDockEntry.TbmAuto(
                         automationId = item.automationId,
                         name = item.automationName,
                         iconName = item.iconName,
                         index = slotIdx,
-                    )
+                    ),
+                )
+                item is LauncherHomeItem.Destination -> {
+                    entries.add(HomeDockEntry.Destination(item))
+                    if (slotIdx % gridColumns < gridColumns - 1 && slotIdx + 1 < totalGridSlots) advance = 2
                 }
-                else -> HomeDockEntry.Empty(slotIdx)
+                else -> entries.add(HomeDockEntry.Empty(slotIdx))
             }
+            slotIdx += advance
         }
+        entries
     }
 
     LauncherAppPickerDialog(
@@ -308,6 +320,41 @@ fun LauncherRightPanel(
             }
             onConfigChanged()
             pickerSlotIndex = -1
+        },
+    )
+
+    LauncherDestinationShortcutDialog(
+        visible = destinationDialogVisible || destinationEditSlot >= 0,
+        initialItem = homeItems.firstOrNull { it.slotIndex == destinationEditSlot } as? LauncherHomeItem.Destination,
+        onDismiss = {
+            destinationDialogVisible = false
+            destinationEditSlot = -1
+            pickerSlotIndex = -1
+        },
+        onSave = { iconName, title, url, colorHue ->
+            if (destinationEditSlot >= 0) {
+                LauncherHomeStore.updateDestination(
+                    context = context,
+                    slotIndex = destinationEditSlot,
+                    title = title,
+                    url = url,
+                    iconName = iconName,
+                    colorHue = colorHue,
+                )
+            } else {
+                LauncherHomeStore.addDestination(
+                    context = context,
+                    title = title,
+                    url = url,
+                    iconName = iconName,
+                    colorHue = colorHue,
+                    targetSlot = pickerSlotIndex,
+                )
+            }
+            destinationDialogVisible = false
+            destinationEditSlot = -1
+            pickerSlotIndex = -1
+            onConfigChanged()
         },
     )
 
@@ -390,6 +437,18 @@ fun LauncherRightPanel(
                                 addMenuVisible = false
                                 splitEditPreset = null
                                 splitCreateVisible = true
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.TextPrimary,
+                    )
+                    Text(
+                        text = stringResource(R.string.launcher_home_add_destination),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                addMenuVisible = false
+                                destinationDialogVisible = true
                             }
                             .padding(12.dp),
                         color = LauncherColors.TextPrimary,
@@ -824,6 +883,15 @@ fun LauncherRightPanel(
                         onClick = {},
                         onLongClick = {},
                     )
+                    is HomeDockEntry.Destination -> LauncherDestinationDockIcon(
+                        item = entry.item,
+                        iconScale = homeIconScale,
+                        isDragMode = true,
+                        borderEnabled = desktopCardBorderEnabled,
+                        onClick = {},
+                        onLongClick = {},
+                        modifier = Modifier.width((124 * homeIconScale).dp),
+                    )
                     else -> {}
                 }
             }
@@ -1116,7 +1184,10 @@ fun LauncherRightPanel(
             Spacer(modifier = Modifier.height(if (floatingUiEnabled) 2.dp else 10.dp))
 
             val hasShortcuts = remember(dockEntries) {
-                dockEntries.any { it is HomeDockEntry.App || it is HomeDockEntry.Split || it is HomeDockEntry.TbmAuto }
+                dockEntries.any {
+                    it is HomeDockEntry.App || it is HomeDockEntry.Split ||
+                        it is HomeDockEntry.TbmAuto || it is HomeDockEntry.Destination
+                }
             }
 
             Box(
@@ -1145,11 +1216,20 @@ fun LauncherRightPanel(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(gridRowSpacingDp.dp),
                 ) {
-                    itemsIndexed(dockEntries, key = { _, entry -> entry.key }) { _, entry ->
+                    itemsIndexed(
+                        items = dockEntries,
+                        key = { _, entry -> entry.key },
+                        span = { _, entry ->
+                            val spansTwo = entry is HomeDockEntry.Destination &&
+                                entry.item.slotIndex % gridColumns < gridColumns - 1
+                            GridItemSpan(if (spansTwo) 2 else 1)
+                        },
+                    ) { _, entry ->
                         val slotIdx = when (entry) {
                             is HomeDockEntry.App -> entry.index
                             is HomeDockEntry.Split -> entry.index
                             is HomeDockEntry.TbmAuto -> entry.index
+                            is HomeDockEntry.Destination -> entry.item.slotIndex
                             is HomeDockEntry.Empty -> entry.index
                         }
                         LauncherDraggableHomeDockEntry(
@@ -1327,6 +1407,19 @@ fun LauncherRightPanel(
                                 color = LauncherColors.TextPrimary,
                             )
                         }
+                        if (item is LauncherHomeItem.Destination) {
+                            Text(
+                                text = stringResource(R.string.launcher_icon_menu_configure),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        destinationEditSlot = contextMenuIndex
+                                        contextMenuIndex = -1
+                                    }
+                                    .padding(12.dp),
+                                color = LauncherColors.TextPrimary,
+                            )
+                        }
                         if (item is LauncherHomeItem.TbmAutomation) {
                             Text(
                                 text = stringResource(R.string.launcher_icon_menu_change_icon),
@@ -1430,7 +1523,9 @@ private fun LauncherDraggableHomeDockEntry(
     var itemTopPx by remember { mutableFloatStateOf(0f) }
     var itemLeftX by remember { mutableFloatStateOf(0f) }
 
-    val isInteractive = entry is HomeDockEntry.App || entry is HomeDockEntry.Split || entry is HomeDockEntry.TbmAuto
+    val isInteractive = entry is HomeDockEntry.App || entry is HomeDockEntry.Split ||
+        entry is HomeDockEntry.TbmAuto || entry is HomeDockEntry.Destination
+    val itemSpan = if (entry is HomeDockEntry.Destination && slotIndex % gridColumns < gridColumns - 1) 2 else 1
     val isBeingDragged = activeDraggingKey == entry.key
 
     Box(
@@ -1440,7 +1535,7 @@ private fun LauncherDraggableHomeDockEntry(
                 val bounds = coordinates.boundsInWindow()
                 itemTopPx = bounds.top
                 itemLeftX = bounds.left
-                cellWidthPx = coordinates.size.width.toFloat().coerceAtLeast(1f)
+                cellWidthPx = (coordinates.size.width.toFloat() / itemSpan).coerceAtLeast(1f)
                 cellHeightPx = coordinates.size.height.toFloat().coerceAtLeast(1f)
             }
             .then(
@@ -1472,7 +1567,7 @@ private fun LauncherDraggableHomeDockEntry(
                                     val currentColumn = slotIndex % gridColumns
                                     val currentRow = slotIndex / gridColumns
 
-                                    val targetColumn = (currentColumn + colShift).coerceIn(0, gridColumns - 1)
+                                    val targetColumn = (currentColumn + colShift).coerceIn(0, gridColumns - itemSpan)
                                     val targetRow = currentRow + rowShift
 
                                     val isDraggedAboveGrid = targetRow < 0 && offsetY < -cellHeightPx * (currentRow + 0.6f)
@@ -1575,6 +1670,22 @@ private fun LauncherDraggableHomeDockEntry(
                 },
                 onLongClick = onEnableDragMode,
             )
+            is HomeDockEntry.Destination -> LauncherDestinationDockIcon(
+                item = entry.item,
+                autostart = homeItems.firstOrNull { it.slotIndex == slotIndex }?.key == autostartKey,
+                iconScale = iconScale,
+                isDragMode = isDragMode,
+                borderEnabled = borderEnabled,
+                onClick = {
+                    if (!isDragMode) {
+                        launchDestinationShortcut(context, entry.item.url)
+                    } else {
+                        onOpenContextMenu(slotIndex)
+                    }
+                },
+                onLongClick = onEnableDragMode,
+                modifier = Modifier.fillMaxWidth(),
+            )
             is HomeDockEntry.Empty -> Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1600,6 +1711,95 @@ private fun LauncherDraggableHomeDockEntry(
                     )
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LauncherDestinationDockIcon(
+    item: LauncherHomeItem.Destination,
+    autostart: Boolean = false,
+    iconScale: Float = 1f,
+    isDragMode: Boolean = false,
+    borderEnabled: Boolean = true,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = LauncherThemeState.darkTheme
+    val contentColor = destinationHueColor(item.colorHue)
+    val ambilightState = LocalLauncherAmbilightState.current
+    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
+    val cornerRadius = (16 * iconScale).dp
+    val cardBg = if (isDark) {
+        LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
+    } else {
+        Color.White.copy(alpha = 0.75f)
+    }
+    val cardBorder = if (isDark) {
+        LauncherColors.TextMuted.copy(alpha = 0.25f)
+    } else {
+        Color.Black.copy(alpha = 0.15f)
+    }
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+
+    Box(
+        modifier = modifier
+            .height((60 * iconScale).dp)
+            .onGloballyPositioned { coordinates ->
+                cardBounds = coordinates.boundsInWindow()
+            }
+            .floatingDesktopCardSurface(
+                floatingUiEnabled = floatingUiEnabled,
+                isDarkTheme = isDark,
+                ambilightState = ambilightState,
+                cardBoundsProvider = { cardBounds },
+                cornerRadius = cornerRadius,
+                borderEnabled = borderEnabled,
+                classicBackgroundColor = cardBg,
+                classicBorderColor = cardBorder,
+            )
+            .then(
+                if (isDragMode) {
+                    Modifier.clickableWithSound(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier.combinedClickableWithSound(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    )
+                }
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(destinationIconRes(item.iconName)),
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size((32 * iconScale).dp),
+            )
+            Text(
+                text = item.title,
+                color = contentColor,
+                fontSize = (14 * iconScale).sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (autostart) {
+            LauncherAutostartBadge(Modifier.align(Alignment.TopEnd).padding((3 * iconScale).dp))
         }
     }
 }

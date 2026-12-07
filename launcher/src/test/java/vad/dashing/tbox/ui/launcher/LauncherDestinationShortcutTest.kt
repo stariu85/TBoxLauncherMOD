@@ -1,0 +1,112 @@
+package vad.dashing.tbox.ui.launcher
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import vad.dashing.tbox.R
+
+class LauncherDestinationShortcutTest {
+
+    @Test
+    fun destinationLink_normalizesSupportedSchemes() {
+        assertEquals(
+            "https://maps.yandex.ru/?ll=37.61,55.75",
+            normalizeDestinationLink("maps.yandex.ru/?ll=37.61,55.75"),
+        )
+        assertEquals(
+            "https://yandex.ru/maps/org/1",
+            normalizeDestinationLink("https://yandex.ru/maps/org/1"),
+        )
+        assertEquals(
+            "geo:55.751244,37.618423",
+            normalizeDestinationLink("geo:55.751244,37.618423"),
+        )
+        assertEquals(
+            "yandexnavi://show_point_on_map?lat=55.75&lon=37.61",
+            normalizeDestinationLink("yandexnavi://show_point_on_map?lat=55.75&lon=37.61"),
+        )
+        assertEquals(
+            "yandexmaps://maps.yandex.ru/?ll=37.61,55.75",
+            normalizeDestinationLink("yandexmaps://maps.yandex.ru/?ll=37.61,55.75"),
+        )
+    }
+
+    @Test
+    fun destinationLink_normalizesAndValidatesCoordinatePairs() {
+        assertEquals(
+            "geo:55.806361,37.584887",
+            normalizeDestinationLink("55.806361, 37.584887"),
+        )
+        assertEquals("geo:0,0", normalizeDestinationLink("0, 0"))
+        assertEquals(
+            "geo:-55.806361,-37.584887",
+            normalizeDestinationLink("-55.806361,-37.584887"),
+        )
+        assertNull(normalizeDestinationLink("90.1, 37.584887"))
+        assertNull(normalizeDestinationLink("55.806361, 180.1"))
+    }
+
+    @Test
+    fun destinationLink_rejectsInvalidOrUnsupportedValues() {
+        assertNull(normalizeDestinationLink(""))
+        assertNull(normalizeDestinationLink("https://"))
+        assertNull(normalizeDestinationLink("ftp://example.com/address"))
+        assertNull(normalizeDestinationLink("https://yandex.ru/maps/address with spaces"))
+    }
+
+    @Test
+    fun destinationIconSet_containsAllUniqueChoices() {
+        assertEquals(19, LAUNCHER_DESTINATION_ICONS.size)
+        assertEquals(19, LAUNCHER_DESTINATION_ICONS.map { it.key }.toSet().size)
+        assertEquals(R.drawable.ic_destination_location, destinationIconRes("unknown"))
+        assertEquals(LAUNCHER_DESTINATION_DEFAULT_HUE, destination().colorHue, 0.0001f)
+    }
+
+    @Test
+    fun destinationPlacement_reservesTwoSlotsAndDoesNotWrapRows() {
+        val destination = destination(0)
+        assertEquals(listOf(0, 1), homeItemOccupiedSlots(destination))
+        assertEquals(2, homeItemSpan(destination))
+
+        val items = listOf(destination, LauncherHomeItem.App("app", 2))
+        assertEquals(3, findDestinationHomeSlot(items, targetSlot = 2, gridColumns = 6))
+        val occupiedRow = (0 until 5).map { LauncherHomeItem.App("app$it", it) }
+        assertEquals(6, findDestinationHomeSlot(occupiedRow, targetSlot = 5, gridColumns = 6))
+    }
+
+    @Test
+    fun destinationMove_swapsWithSingleItemWhenBothFit() {
+        val destination = destination(0)
+        val app = LauncherHomeItem.App("app", 2)
+        val moved = moveHomeItems(listOf(destination, app), fromSlot = 0, toSlot = 2, gridColumns = 6)
+
+        assertEquals(0, moved.filterIsInstance<LauncherHomeItem.App>().single().slotIndex)
+        assertEquals(2, moved.filterIsInstance<LauncherHomeItem.Destination>().single().slotIndex)
+    }
+
+    @Test
+    fun destinationMove_rejectsOverlapAndAllowsMovingSingleOutOfItsWay() {
+        val destination = destination(0)
+        val blocked = listOf(
+            destination,
+            LauncherHomeItem.App("first", 2),
+            LauncherHomeItem.App("second", 3),
+        )
+        assertEquals(blocked, moveHomeItems(blocked, fromSlot = 0, toSlot = 2, gridColumns = 6))
+
+        val app = LauncherHomeItem.App("app", 4)
+        val moved = moveHomeItems(listOf(destination, app), fromSlot = 4, toSlot = 1, gridColumns = 6)
+        assertEquals(1, moved.filterIsInstance<LauncherHomeItem.App>().single().slotIndex)
+        assertEquals(4, moved.filterIsInstance<LauncherHomeItem.Destination>().single().slotIndex)
+
+        val relocated = moveHomeItems(listOf(destination(4)), fromSlot = 4, toSlot = 6, gridColumns = 6)
+        assertEquals(6, relocated.filterIsInstance<LauncherHomeItem.Destination>().single().slotIndex)
+    }
+
+    private fun destination(slot: Int = 0) = LauncherHomeItem.Destination(
+        title = "Дом",
+        url = "https://maps.yandex.ru/",
+        iconName = "house",
+        slotIndex = slot,
+    )
+}

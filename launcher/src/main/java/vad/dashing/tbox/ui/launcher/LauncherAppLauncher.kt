@@ -9,12 +9,14 @@ import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Process
 import android.provider.Settings
 import android.util.Log
 import android.view.Display
 import android.widget.Toast
 import vad.dashing.tbox.BackgroundService
+import vad.dashing.tbox.R
 import vad.dashing.tbox.LastAppTracker
 import vad.dashing.tbox.LauncherHomeActivity
 import vad.dashing.tbox.LauncherHomeActivityHolder
@@ -196,6 +198,64 @@ internal fun launchLauncherApp(
         LauncherAppLaunchMode.FULLSCREEN -> launchLauncherAppFullscreen(context, packageName, activityName)
         LauncherAppLaunchMode.FULL_WIDTH -> launchLauncherAppFullWidth(context, packageName, activityName)
         LauncherAppLaunchMode.EMBEDDED -> launchLauncherAppEmbedded(context, packageName, activityName)
+    }
+}
+
+internal fun launchDestinationShortcut(context: Context, rawUrl: String) {
+    val normalizedUrl = normalizeDestinationLink(rawUrl)
+    if (normalizedUrl == null) {
+        Toast.makeText(context, R.string.launcher_destination_invalid_link, Toast.LENGTH_SHORT).show()
+        return
+    }
+    val activity = LauncherHomeActivityHolder.instance
+        ?.takeUnless { it.isFinishing || it.isDestroyed }
+    val packages = listOf("ru.yandex.yandexnavi", "ru.yandex.yandexmaps")
+
+    fun recordLaunch(packageName: String, intent: Intent, launchMode: LauncherAppLaunchMode) {
+        LastAppTracker.recordLaunch(context, packageName)
+        LauncherActiveAppTracker.recordAppLaunchedAndResolveTaskId(
+            context = context,
+            packageName = packageName,
+            topActivityClass = intent.component?.className,
+            isFullscreen = launchMode == LauncherAppLaunchMode.FULLSCREEN,
+            launchMode = launchMode,
+        )
+    }
+
+    fun attemptLaunch(index: Int): Boolean {
+        val packageName = packages.getOrNull(index) ?: return false
+        if (resolveLaunchIntent(context, packageName) == null) return attemptLaunch(index + 1)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(normalizedUrl)).apply {
+            setPackage(packageName)
+            applyHomeLauncherLaunchFlags(this)
+        }
+        if (LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
+            val launched = LauncherVirtualDisplayManager.launchSingleApp(
+                context = context,
+                packageName = packageName,
+                componentName = null,
+                fullWidth = false,
+                viewUri = normalizedUrl,
+            )
+            return launched || attemptLaunch(index + 1)
+        }
+        if (activity != null && isFreeformEnabled(context)) {
+            val bounds = LauncherEmbeddedBoundsState.embeddedBounds()
+            if (bounds != null && tryLaunchIntentInBounds(activity, packageName, intent, bounds)) {
+                recordLaunch(packageName, intent, LauncherAppLaunchMode.EMBEDDED)
+                return true
+            }
+        }
+        val launched = runCatching {
+            (activity ?: context).startActivity(intent)
+            recordLaunch(packageName, intent, LauncherAppLaunchMode.FULLSCREEN)
+            true
+        }.getOrDefault(false)
+        return launched || attemptLaunch(index + 1)
+    }
+
+    if (!attemptLaunch(0)) {
+        Toast.makeText(context, R.string.launcher_destination_open_failed, Toast.LENGTH_SHORT).show()
     }
 }
 

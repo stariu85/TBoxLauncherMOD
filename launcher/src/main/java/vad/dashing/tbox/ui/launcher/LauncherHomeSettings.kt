@@ -2282,6 +2282,7 @@ private fun EdgeGestureActionPicker(
                         val preset = presets.firstOrNull { it.id == item.presetId }
                         preset?.name?.ifBlank { null } ?: "Сплит: ${item.presetId}"
                     }
+                    is LauncherHomeItem.Destination -> item.title
                     is LauncherHomeItem.TbmAutomation -> {
                         item.automationName.ifBlank { "TBM: ${item.automationId}" }
                     }

@@ -61,6 +61,17 @@ internal fun launchAutostartShortcut(context: Context) {
             runCatching { launchSplitPreset(launchContext, preset, stubApps) }
                 .onFailure { Log.w(TAG, "autostart split failed id=$presetId ${it.message}") }
         }
+        key.startsWith("destination@") -> {
+            val destination = LauncherHomeStore.loadItems(launchContext)
+                .filterIsInstance<LauncherHomeItem.Destination>()
+                .firstOrNull { it.key == key }
+            if (destination == null) {
+                LauncherHomeStore.setAutostartKey(launchContext, null)
+            } else {
+                runCatching { launchDestinationShortcut(launchContext, destination.url) }
+                    .onFailure { Log.w(TAG, "autostart destination failed ${it.message}") }
+            }
+        }
         key.startsWith("tbm_auto:") -> {
             val autoId = key.removePrefix("tbm_auto:").substringBefore('@')
             val tbmRepo = TbmRepositoryProvider.get(launchContext)

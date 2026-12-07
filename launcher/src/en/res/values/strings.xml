@@ -1408,6 +1408,17 @@
     <string name="launcher_grid_remove_cd">Remove from screen</string>
     <string name="launcher_home_add_app">Application</string>
     <string name="launcher_home_add_split">Split Preset</string>
+    <string name="launcher_home_add_destination">Destination</string>
+    <string name="launcher_destination_dialog_title">Destination</string>
+    <string name="launcher_destination_default_name">Home</string>
+    <string name="launcher_destination_icon">Icon</string>
+    <string name="launcher_destination_color">Icon and text color</string>
+    <string name="launcher_destination_name">Name</string>
+    <string name="launcher_destination_link">Address link</string>
+    <string name="launcher_destination_paste">Paste</string>
+    <string name="launcher_destination_link_hint">https://yandex.com/maps/…</string>
+    <string name="launcher_destination_invalid_link">Enter a valid address link</string>
+    <string name="launcher_destination_open_failed">Could not open Yandex Navigator or Yandex Maps</string>
     <string name="launcher_home_add_tbm_automation">TBM Automations</string>
     <string name="launcher_home_add_title">Add</string>
     <string name="launcher_tbm_automations_title">TBox Monitor Automations</string>
@@ -1487,6 +1498,7 @@
     <string name="launcher_split_freeform_required">Enable freeform support: adb shell settings put global enable_freeform_support 1</string>
     <string name="launcher_split_hint">Two apps side-by-side in freeform mode above the bottom bar.</string>
     <string name="launcher_vd_split_picker_title">Open alongside</string>
+    <string name="launcher_vd_swap_split_displays">Swap apps</string>
     <string name="launcher_split_launch">Launch</string>
     <string name="launcher_split_left">Left</string>
     <string name="launcher_split_left_failed">Left app failed to launch</string>

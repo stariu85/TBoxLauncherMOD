@@ -25,10 +25,86 @@ sealed class LauncherHomeItem {
         override val key: String = "tbm_auto:$automationId@$slotIndex"
     }
 
+    data class Destination(
+        val title: String,
+        val url: String,
+        val iconName: String,
+        override val slotIndex: Int,
+        val colorHue: Float = LAUNCHER_DESTINATION_DEFAULT_HUE,
+    ) : LauncherHomeItem() {
+        override val key: String = "destination@$slotIndex"
+    }
+
     fun withSlot(newSlot: Int): LauncherHomeItem = when (this) {
         is App -> copy(slotIndex = newSlot)
         is Split -> copy(presetId = presetId, slotIndex = newSlot)
         is TbmAutomation -> copy(slotIndex = newSlot)
+        is Destination -> copy(slotIndex = newSlot)
+    }
+}
+
+internal fun homeItemSpan(item: LauncherHomeItem): Int =
+    if (item is LauncherHomeItem.Destination) 2 else 1
+
+internal fun homeItemOccupiedSlots(item: LauncherHomeItem): List<Int> =
+    item.slotIndex.let { start -> List(homeItemSpan(item)) { offset -> start + offset } }
+
+internal fun findDestinationHomeSlot(
+    items: List<LauncherHomeItem>,
+    targetSlot: Int,
+    gridColumns: Int,
+    maxSlot: Int = 1000,
+): Int? {
+    val columns = gridColumns.coerceAtLeast(2)
+    val occupied = items.flatMap(::homeItemOccupiedSlots).toSet()
+    val candidates = buildList {
+        if (targetSlot >= 0) add(targetSlot)
+        addAll(0..maxSlot)
+    }
+    return candidates.firstOrNull { slot ->
+        slot / columns == (slot + 1) / columns && slot !in occupied && slot + 1 !in occupied
+    }
+}
+
+private fun canPlaceHomeItem(
+    item: LauncherHomeItem,
+    slot: Int,
+    gridColumns: Int,
+    items: List<LauncherHomeItem>,
+    excluded: Set<LauncherHomeItem>,
+): Boolean {
+    if (slot < 0 || gridColumns <= 0) return false
+    val span = homeItemSpan(item)
+    if (slot / gridColumns != (slot + span - 1) / gridColumns) return false
+    val targetSlots = List(span) { offset -> slot + offset }
+    return items.asSequence()
+        .filter { it !in excluded }
+        .flatMap { homeItemOccupiedSlots(it).asSequence() }
+        .none { it in targetSlots }
+}
+
+internal fun moveHomeItems(
+    items: List<LauncherHomeItem>,
+    fromSlot: Int,
+    toSlot: Int,
+    gridColumns: Int,
+): List<LauncherHomeItem> {
+    if (fromSlot == toSlot) return items
+    val fromItem = items.firstOrNull { it.slotIndex == fromSlot } ?: return items
+    val targetItem = items.firstOrNull { it != fromItem && toSlot in homeItemOccupiedSlots(it) }
+    val excluded = setOfNotNull(fromItem, targetItem)
+    if (!canPlaceHomeItem(fromItem, toSlot, gridColumns, items, excluded)) return items
+    if (targetItem != null &&
+        !canPlaceHomeItem(targetItem, fromSlot, gridColumns, items, excluded)
+    ) {
+        return items
+    }
+    return items.map { item ->
+        when (item) {
+            fromItem -> item.withSlot(toSlot)
+            targetItem -> item.withSlot(fromSlot)
+            else -> item
+        }
     }
 }
 
@@ -83,6 +159,15 @@ internal object LauncherHomeStore {
                         .put("icon", item.iconName)
                         .put("slot", item.slotIndex),
                 )
+                is LauncherHomeItem.Destination -> array.put(
+                    JSONObject()
+                        .put("type", "destination")
+                        .put("title", item.title)
+                        .put("url", item.url)
+                        .put("icon", item.iconName)
+                        .put("color_hue", item.colorHue.toDouble())
+                        .put("slot", item.slotIndex),
+                )
             }
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -91,9 +176,12 @@ internal object LauncherHomeStore {
             .apply()
     }
 
+    private fun occupiedSlots(items: List<LauncherHomeItem>): Set<Int> =
+        items.flatMap(::homeItemOccupiedSlots).toSet()
+
     fun addApp(context: Context, packageName: String, targetSlot: Int = -1) {
         val items = loadItems(context).toMutableList()
-        val occupiedSlots = items.map { it.slotIndex }.toSet()
+        val occupiedSlots = occupiedSlots(items)
         val slot = if (targetSlot >= 0 && targetSlot !in occupiedSlots) {
             targetSlot
         } else {
@@ -105,7 +193,7 @@ internal object LauncherHomeStore {
 
     fun addSplit(context: Context, presetId: String, targetSlot: Int = -1) {
         val items = loadItems(context).toMutableList()
-        val occupiedSlots = items.map { it.slotIndex }.toSet()
+        val occupiedSlots = occupiedSlots(items)
         val slot = if (targetSlot >= 0 && targetSlot !in occupiedSlots) {
             targetSlot
         } else {
@@ -123,7 +211,7 @@ internal object LauncherHomeStore {
         targetSlot: Int = -1,
     ) {
         val items = loadItems(context).toMutableList()
-        val occupiedSlots = items.map { it.slotIndex }.toSet()
+        val occupiedSlots = occupiedSlots(items)
         val slot = if (targetSlot >= 0 && targetSlot !in occupiedSlots) {
             targetSlot
         } else {
@@ -131,6 +219,46 @@ internal object LauncherHomeStore {
         }
         items.add(LauncherHomeItem.TbmAutomation(automationId, automationName, iconName, slot))
         saveItems(context, items)
+    }
+
+    fun addDestination(
+        context: Context,
+        title: String,
+        url: String,
+        iconName: String,
+        colorHue: Float = LAUNCHER_DESTINATION_DEFAULT_HUE,
+        targetSlot: Int = -1,
+    ) {
+        val items = loadItems(context).toMutableList()
+        val slot = findDestinationHomeSlot(
+            items = items,
+            targetSlot = targetSlot,
+            gridColumns = LauncherAppConfigStore.gridColumns(context),
+        ) ?: return
+        items.add(LauncherHomeItem.Destination(title.trim(), url.trim(), iconName, slot, colorHue))
+        saveItems(context, items)
+    }
+
+    fun updateDestination(
+        context: Context,
+        slotIndex: Int,
+        title: String,
+        url: String,
+        iconName: String,
+        colorHue: Float,
+    ) {
+        val items = loadItems(context).toMutableList()
+        val index = items.indexOfFirst { it.slotIndex == slotIndex && it is LauncherHomeItem.Destination }
+        if (index >= 0) {
+            val current = items[index] as LauncherHomeItem.Destination
+            items[index] = current.copy(
+                title = title.trim(),
+                url = url.trim(),
+                iconName = iconName,
+                colorHue = colorHue,
+            )
+            saveItems(context, items)
+        }
     }
 
     fun updateTbmAutomation(
@@ -168,7 +296,7 @@ internal object LauncherHomeStore {
 
     fun removeAtSlot(context: Context, slotIndex: Int) {
         val items = loadItems(context).toMutableList()
-        val item = items.firstOrNull { it.slotIndex == slotIndex } ?: return
+        val item = items.firstOrNull { slotIndex in homeItemOccupiedSlots(it) } ?: return
         items.remove(item)
         saveItems(context, items)
         if (autostartKey(context) == item.key) setAutostartKey(context, null)
@@ -187,34 +315,23 @@ internal object LauncherHomeStore {
     }
 
     fun moveItem(context: Context, fromSlot: Int, toSlot: Int) {
-        val items = loadItems(context).toMutableList()
+        val items = loadItems(context)
         val fromItem = items.firstOrNull { it.slotIndex == fromSlot } ?: return
-        val targetItem = items.firstOrNull { it.slotIndex == toSlot }
+        val targetItem = items.firstOrNull { it != fromItem && toSlot in homeItemOccupiedSlots(it) }
+        val updated = moveHomeItems(
+            items = items,
+            fromSlot = fromSlot,
+            toSlot = toSlot,
+            gridColumns = LauncherAppConfigStore.gridColumns(context),
+        )
+        if (updated == items) return
         val currentAutostart = autostartKey(context)
-
-        if (targetItem != null) {
-            val idxFrom = items.indexOf(fromItem)
-            val idxTarget = items.indexOf(targetItem)
-            val newFrom = fromItem.withSlot(toSlot)
-            val newTarget = targetItem.withSlot(fromSlot)
-            items[idxFrom] = newFrom
-            items[idxTarget] = newTarget
-
-            if (currentAutostart == fromItem.key) {
-                setAutostartKey(context, newFrom.key)
-            } else if (currentAutostart == targetItem.key) {
-                setAutostartKey(context, newTarget.key)
-            }
-        } else {
-            val idxFrom = items.indexOf(fromItem)
-            val newFrom = fromItem.withSlot(toSlot)
-            items[idxFrom] = newFrom
-
-            if (currentAutostart == fromItem.key) {
-                setAutostartKey(context, newFrom.key)
-            }
+        if (currentAutostart == fromItem.key) {
+            setAutostartKey(context, fromItem.withSlot(toSlot).key)
+        } else if (targetItem != null && currentAutostart == targetItem.key) {
+            setAutostartKey(context, targetItem.withSlot(fromSlot).key)
         }
-        saveItems(context, items)
+        saveItems(context, updated)
     }
 
     private fun parseItems(raw: String): List<LauncherHomeItem> =
@@ -233,6 +350,26 @@ internal object LauncherHomeStore {
                             val autoIcon = obj.optString("icon", "bolt")
                             if (autoId.isNotBlank()) {
                                 add(LauncherHomeItem.TbmAutomation(autoId, autoName, autoIcon, slot))
+                            }
+                        }
+                        "destination" -> {
+                            val title = obj.optString("title").trim()
+                            val url = obj.optString("url").trim()
+                            if (title.isNotBlank() && url.isNotBlank()) {
+                                add(
+                                    LauncherHomeItem.Destination(
+                                        title = title,
+                                        url = url,
+                                        iconName = obj.optString("icon", "house"),
+                                        slotIndex = slot,
+                                        colorHue = obj.optDouble(
+                                            "color_hue",
+                                            LAUNCHER_DESTINATION_DEFAULT_HUE.toDouble(),
+                                        ).toFloat().takeIf { it.isFinite() }
+                                            ?.coerceIn(0f, 360f)
+                                            ?: LAUNCHER_DESTINATION_DEFAULT_HUE,
+                                    ),
+                                )
                             }
                         }
                     }

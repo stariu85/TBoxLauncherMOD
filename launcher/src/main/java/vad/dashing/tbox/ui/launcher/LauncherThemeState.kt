@@ -137,8 +137,8 @@ object LauncherThemeState {
     /**
      * Synchronizes current launcher theme state to the head unit system.
      * Called during Stage 2 Warmup when the system is ready to receive broadcasts.
-     * Ensures that if manual light or dark mode is selected, the system UI
-     * matches the launcher state.
+     * System synchronization is independent from launcher state changes so a failed
+     * startup write is retried even when the launcher already has the target theme.
      */
     fun syncThemeToSystem(context: Context) {
         if (autoThemeSystemEnabled) {
@@ -153,9 +153,9 @@ object LauncherThemeState {
                     darkTheme = targetDark
                     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                         .edit().putBoolean(KEY_DARK, targetDark).apply()
-                    HeadUnitDayNightRepository.setSystemDark(context, darkTheme)
                     LauncherHomeSnapshotHolder.onThemeChanged(targetDark)
                 }
+                HeadUnitDayNightRepository.setSystemDark(context, targetDark)
             }
         } else {
             val systemDark = HeadUnitDayNightRepository.isSystemDark(context)

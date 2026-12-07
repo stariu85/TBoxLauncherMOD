@@ -99,6 +99,31 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
+    fun splitSwap_exchangesAppsAndPreservesTheirWidths() {
+        val split = VirtualDisplayUiState(
+            mode = VirtualDisplayLayoutMode.SPLIT,
+            splitLeftRatio = 0.65f,
+            primaryPackage = "ru.yandex.yandexnavi",
+            secondaryPackage = "com.vk.vkvideo",
+            primarySlot = VirtualDisplaySlot.APP_2,
+            secondarySlot = VirtualDisplaySlot.APP_3,
+            revision = 4L,
+        )
+
+        val swapped = resolveVirtualDisplaySplitSwap(split, revision = 9L)!!
+
+        assertEquals(0.35f, swapped.splitLeftRatio, 0.0001f)
+        assertEquals("com.vk.vkvideo", swapped.primaryPackage)
+        assertEquals("ru.yandex.yandexnavi", swapped.secondaryPackage)
+        assertEquals(VirtualDisplaySlot.APP_3, swapped.primarySlot)
+        assertEquals(VirtualDisplaySlot.APP_2, swapped.secondarySlot)
+        assertEquals(9L, swapped.revision)
+        assertEquals(0.65f, 1f - swapped.splitLeftRatio, 0.0001f)
+        assertNull(resolveVirtualDisplaySplitSwap(split.copy(mode = VirtualDisplayLayoutMode.EMBEDDED), 10L))
+        assertNull(resolveVirtualDisplaySplitSwap(split.copy(splitPickerVisible = true), 11L))
+    }
+
+    @Test
     fun experimentalVirtualDisplayDpi_supportsGlobalAndPerAppValues() {
         assertEquals(listOf(120, 160, 200, 240), EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS)
         assertEquals(160, DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI)
@@ -361,9 +386,9 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
-    fun interactiveSplitRatio_clampsPreviewAndRequiresEnoughSpaceForPicker() {
+    fun interactiveSplitRatio_clampsPreviewToExistingAppMinimum() {
         assertEquals(0.95f, normalizeInteractiveSplitRatio(1.1f), 0.0001f)
-        assertEquals(0.35f, normalizeInteractiveSplitRatio(0.1f), 0.0001f)
+        assertEquals(0.2f, normalizeInteractiveSplitRatio(0.1f), 0.0001f)
         assertEquals(0.6f, normalizeInteractiveSplitRatio(0.6f), 0.0001f)
         assertFalse(shouldCommitInteractiveSplit(0.8f))
         assertTrue(shouldCommitInteractiveSplit(0.75f))

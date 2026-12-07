@@ -21,16 +21,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import vad.dashing.tbox.LauncherHomeActivity
 import vad.dashing.tbox.api.DclUiStateNotifier
 import vad.dashing.tbox.LauncherHomeActivityHolder
@@ -116,6 +123,7 @@ internal object LauncherTopShadeWindow {
                 TboxAppTheme(theme = if (LauncherThemeState.darkTheme) 2 else 1) {
                     TopShadeWrapperContent(
                         heightDp = (targetHeightPx / density).dp,
+                        backdrop = LauncherHomeSnapshotHolder.validSnapshotForCurrentTheme()?.asImageBitmap(),
                         onClose = { hide() },
                     )
                 }
@@ -143,12 +151,24 @@ internal object LauncherTopShadeWindow {
 @Composable
 private fun TopShadeWrapperContent(
     heightDp: Dp,
+    backdrop: ImageBitmap?,
     onClose: () -> Unit,
 ) {
     val density = LocalDensity.current
     val heightPx = with(density) { heightDp.toPx() }
     val coroutineScope = rememberCoroutineScope()
     val offsetYAnim = remember { Animatable(-heightPx) }
+    val blurredBackdrop by produceState<ImageBitmap?>(initialValue = null, key1 = backdrop) {
+        val source = backdrop ?: return@produceState
+        value = withContext(LauncherCpuAffinity.lightPollersDispatcher) {
+            createSubtleBlurredWallpaperBitmap(
+                source = source,
+                maxDimPx = 320,
+                radius = 8,
+                passes = 3,
+            )
+        }
+    }
 
     LaunchedEffect(heightPx) {
         if (heightPx > 0f) {
@@ -167,7 +187,7 @@ private fun TopShadeWrapperContent(
         dismissWithAnimation()
     }
 
-    // Dynamic backdrop effect deferred to draw phase to avoid 60 FPS recomposition during drag
+    // Dynamic matte backdrop deferred to draw phase to avoid 60 FPS recomposition during drag
     val backdropColor = if (LauncherThemeState.darkTheme) Color.Black else Color.White
 
     Box(
@@ -180,7 +200,19 @@ private fun TopShadeWrapperContent(
                     0f
                 }
                 if (openFraction > 0f) {
-                    drawRect(backdropColor.copy(alpha = 0.6f * openFraction))
+                    blurredBackdrop?.let { bitmap ->
+                        drawImage(
+                            image = bitmap,
+                            dstSize = IntSize(
+                                size.width.roundToInt().coerceAtLeast(1),
+                                size.height.roundToInt().coerceAtLeast(1),
+                            ),
+                            alpha = openFraction,
+                            filterQuality = FilterQuality.Low,
+                        )
+                    }
+                    val scrimAlpha = if (blurredBackdrop == null) 0.88f else 0.62f
+                    drawRect(backdropColor.copy(alpha = scrimAlpha * openFraction))
                 }
             }
             .clickable(

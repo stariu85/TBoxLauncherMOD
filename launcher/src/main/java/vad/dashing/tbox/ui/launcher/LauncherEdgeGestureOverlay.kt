@@ -505,6 +505,9 @@ private fun launchHomeItem(context: Context, item: LauncherHomeItem) {
                 launchSplitApps(context, leftApp, rightApp, preset.leftRatio)
             }
         }
+        is LauncherHomeItem.Destination -> {
+            launchDestinationShortcut(context, item.url)
+        }
         is LauncherHomeItem.TbmAutomation -> {
             val tbmRepo = TbmRepositoryProvider.get(context)
             LauncherEdgeGestureOverlay.overlayScope.launch {

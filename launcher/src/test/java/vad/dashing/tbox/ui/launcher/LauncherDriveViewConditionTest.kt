@@ -286,6 +286,13 @@ class LauncherDriveViewConditionTest {
     }
 
     @Test
+    fun avmDoesNotDeferForcedTopViewWhenParkEngagedFromDriveView() {
+        assertTrue(shouldDeferDriveViewForAvm(isAvmActive = true, forceTopView = false))
+        assertFalse(shouldDeferDriveViewForAvm(isAvmActive = true, forceTopView = true))
+        assertFalse(shouldDeferDriveViewForAvm(isAvmActive = false, forceTopView = true))
+    }
+
+    @Test
     fun avmReleasesTopViewWhenDriveConditionClearsOrTopViewIsForced() {
         assertFalse(
             shouldHoldTopViewForAvm(

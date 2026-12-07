@@ -1,10 +1,12 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
@@ -114,6 +116,25 @@ internal fun resolveVirtualDisplayStateAfterAvm(
     return savedState.copy(revision = revision)
 }
 
+internal fun resolveVirtualDisplaySplitSwap(
+    state: VirtualDisplayUiState,
+    revision: Long,
+): VirtualDisplayUiState? {
+    if (state.mode != VirtualDisplayLayoutMode.SPLIT || state.splitPickerVisible ||
+        state.primaryPackage.isNullOrBlank() || state.secondaryPackage.isNullOrBlank()
+    ) {
+        return null
+    }
+    return state.copy(
+        splitLeftRatio = 1f - state.splitLeftRatio,
+        primaryPackage = state.secondaryPackage,
+        secondaryPackage = state.primaryPackage,
+        primarySlot = state.secondarySlot,
+        secondarySlot = state.primarySlot,
+        revision = revision,
+    )
+}
+
 internal fun shouldRequestDisplayFocusOnTouch(
     slotChanged: Boolean,
     lastFocusedDisplayId: Int,
@@ -141,6 +162,7 @@ internal object LauncherVirtualDisplayManager {
         val token: Long,
         val packageName: String,
         val componentName: String?,
+        val viewUri: String? = null,
     )
 
     private data class SplitLaunchRequest(
@@ -160,6 +182,7 @@ internal object LauncherVirtualDisplayManager {
             val packageName: String,
             val componentName: String?,
             val fullWidth: Boolean,
+            val viewUri: String? = null,
         ) : PendingFallbackLaunch
 
         data class Split(
@@ -558,6 +581,45 @@ internal object LauncherVirtualDisplayManager {
         }
     }
 
+    fun swapVisibleSplitDisplays(): Boolean {
+        val current = _uiState.value
+        if (_visibleSplitResizeInProgress.value) return false
+        val updated = resolveVirtualDisplaySplitSwap(
+            state = current,
+            revision = seqGen.incrementAndGet(),
+        ) ?: return false
+        val leftPackage = updated.primaryPackage ?: return false
+        val displaysReady = synchronized(lock) {
+            val primary = slots.getValue(current.primarySlot)
+            val secondary = slots.getValue(current.secondarySlot)
+            primary.displayId > 0 && secondary.displayId > 0 &&
+                primary.pendingLaunch == null && secondary.pendingLaunch == null
+        }
+        if (!displaysReady) return false
+
+        val touchedSlot = lastTouchedSlot
+        lastTouchedSlot = when (touchedSlot) {
+            current.primarySlot -> current.secondarySlot
+            current.secondarySlot -> current.primarySlot
+            else -> touchedSlot
+        }
+        lastFocusedDisplayId = -1
+        _uiState.value = updated
+        LauncherActiveAppTracker.onAppLaunched(
+            packageName = leftPackage,
+            topActivityClass = null,
+            isFullscreen = false,
+            launchMode = LauncherAppLaunchMode.EMBEDDED,
+        )
+        DclLogRecorder.log(
+            "VD",
+            "swapVisibleSplitDisplays left=$leftPackage slot=${updated.primarySlot} " +
+                "right=${updated.secondaryPackage} slot=${updated.secondarySlot} ratio=${updated.splitLeftRatio}",
+        )
+        appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+        return true
+    }
+
     private fun collapseVisibleSplit(state: VirtualDisplayUiState, keepPrimary: Boolean) {
         val survivorSlot = if (keepPrimary) state.primarySlot else state.secondarySlot
         val hiddenSlot = if (keepPrimary) state.secondarySlot else state.primarySlot
@@ -805,12 +867,14 @@ internal object LauncherVirtualDisplayManager {
      *
      * @param fullWidth true for FULL_WIDTH (full screen width between top & bottom bars),
      *                  false for EMBEDDED (work zone right of the left ADAS panel).
+     * @param viewUri optional ACTION_VIEW URI delivered to the same virtual display after launch.
      */
     fun launchSingleApp(
         context: Context,
         packageName: String,
         componentName: String?,
         fullWidth: Boolean,
+        viewUri: String? = null,
     ): Boolean {
         if (packageName.isBlank()) return false
         val appCtx = context.applicationContext
@@ -823,7 +887,7 @@ internal object LauncherVirtualDisplayManager {
             VirtualDisplayLayoutMode.EMBEDDED
         }
         val token = seqGen.incrementAndGet()
-        val launch = PendingLaunch(token, packageName, componentName)
+        val launch = PendingLaunch(token, packageName, componentName, viewUri)
 
         var targetSlot = VirtualDisplaySlot.PRIMARY
         var allocationFailed = false
@@ -884,6 +948,7 @@ internal object LauncherVirtualDisplayManager {
                     packageName = packageName,
                     componentName = componentName,
                     fullWidth = fullWidth,
+                    viewUri = viewUri,
                 )
                 lastTouchedSlot = targetSlot
                 lastFocusedDisplayId = -1
@@ -2449,6 +2514,23 @@ internal object LauncherVirtualDisplayManager {
         }
     }
 
+    private fun launchPendingIntentOnDisplay(
+        appCtx: Context,
+        displayId: Int,
+        launch: PendingLaunch,
+    ) {
+        DclwmClient().launchOnDisplay(displayId, launch.packageName, launch.componentName)
+        val viewUri = launch.viewUri ?: return
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(viewUri)).apply {
+            setPackage(launch.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        }
+        val options = ActivityOptions.makeBasic()
+            .setLaunchDisplayId(displayId)
+            .toBundle()
+        appCtx.startActivity(intent, options)
+    }
+
     private fun dispatchLaunchOnDisplay(
         appCtx: Context,
         slot: VirtualDisplaySlot,
@@ -2476,7 +2558,7 @@ internal object LauncherVirtualDisplayManager {
                     return@runCatching false
                 }
                 ensureSlotDensityDpiBeforeLaunch(appCtx, slot, launch.packageName)
-                DclwmClient().launchOnDisplay(displayId, launch.packageName, launch.componentName)
+                launchPendingIntentOnDisplay(appCtx, displayId, launch)
                 true
             }
             if (cancelledBeforeLaunch) {
@@ -2498,7 +2580,7 @@ internal object LauncherVirtualDisplayManager {
                         return@runCatching false
                     }
                     ensureSlotDensityDpiBeforeLaunch(appCtx, slot, launch.packageName)
-                    DclwmClient().launchOnDisplay(displayId, launch.packageName, launch.componentName)
+                    launchPendingIntentOnDisplay(appCtx, displayId, launch)
                     true
                 }
             }.onFailure { err ->
@@ -2666,12 +2748,16 @@ internal object LauncherVirtualDisplayManager {
                 ?: appCtx
             when (fallbackAction) {
                 is PendingFallbackLaunch.Single -> {
-                    launchSingleAppInClassicFreeform(
-                        context = launchContext,
-                        packageName = fallbackAction.packageName,
-                        componentName = fallbackAction.componentName,
-                        fullWidth = fallbackAction.fullWidth,
-                    )
+                    if (fallbackAction.viewUri != null) {
+                        launchDestinationShortcut(launchContext, fallbackAction.viewUri)
+                    } else {
+                        launchSingleAppInClassicFreeform(
+                            context = launchContext,
+                            packageName = fallbackAction.packageName,
+                            componentName = fallbackAction.componentName,
+                            fullWidth = fallbackAction.fullWidth,
+                        )
+                    }
                 }
                 is PendingFallbackLaunch.Split -> {
                     val leftApp = LaunchableAppEntry(
@@ -2957,7 +3043,7 @@ internal fun resolveVirtualDisplaySplitCollapse(ratio: Float): VirtualDisplaySpl
     else -> VirtualDisplaySplitCollapse.NONE
 }
 
-internal fun normalizeInteractiveSplitRatio(ratio: Float): Float = ratio.coerceIn(0.35f, 0.95f)
+internal fun normalizeInteractiveSplitRatio(ratio: Float): Float = ratio.coerceIn(0.2f, 0.95f)
 
 internal fun shouldCommitInteractiveSplit(ratio: Float): Boolean = ratio <= 0.75f
 

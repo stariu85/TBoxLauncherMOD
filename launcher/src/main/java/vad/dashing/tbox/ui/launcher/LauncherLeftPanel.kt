@@ -118,6 +118,11 @@ internal fun shouldHoldTopViewForAvm(
     return rawDriveView && !forceTopView && speedKmh <= 0.5f && !accActive && !racing
 }
 
+internal fun shouldDeferDriveViewForAvm(
+    isAvmActive: Boolean,
+    forceTopView: Boolean,
+): Boolean = isAvmActive && !forceTopView
+
 internal fun isDriveViewActive(
     speedKmh: Float,
     pasObstacle: Boolean = false,
@@ -772,7 +777,7 @@ fun LauncherLeftPanel(
             return@LaunchedEffect
         }
         holdTopViewForAvm = false
-        if (isAvmActive) return@LaunchedEffect
+        if (shouldDeferDriveViewForAvm(isAvmActive, forceTopView)) return@LaunchedEffect
         if (forceTopView) {
             showDriveView = false
         } else if (rawDriveView) {
