@@ -6,9 +6,41 @@ import vad.dashing.tbox.R
 import java.net.URI
 
 internal const val LAUNCHER_DESTINATION_DEFAULT_HUE = 190f
+internal const val LAUNCHER_DESTINATION_GRAPHITE = -1f
+internal const val LAUNCHER_DESTINATION_LIGHT_GRAY = -2f
 
 internal fun destinationHueColor(hue: Float): Color =
     Color.hsv(hue.coerceIn(0f, 360f), 0.72f, 0.95f)
+
+internal fun destinationContentColor(colorValue: Float?, darkTheme: Boolean): Color = when (colorValue) {
+    null -> if (darkTheme) Color(0xFFD1D5DB) else Color(0xFF374151)
+    LAUNCHER_DESTINATION_GRAPHITE -> Color(0xFF374151)
+    LAUNCHER_DESTINATION_LIGHT_GRAY -> Color(0xFFD1D5DB)
+    else -> destinationHueColor(colorValue)
+}
+
+internal fun normalizeDestinationColorValue(value: Float?): Float? = when {
+    value == null -> null
+    value == LAUNCHER_DESTINATION_GRAPHITE || value == LAUNCHER_DESTINATION_LIGHT_GRAY -> value
+    value.isFinite() -> value.coerceIn(0f, 360f)
+    else -> null
+}
+
+internal data class LauncherDestinationSystemColorOption(
+    val value: Float,
+    val color: Color,
+)
+
+internal val LAUNCHER_DESTINATION_SYSTEM_COLORS = listOf(
+    LauncherDestinationSystemColorOption(LAUNCHER_DESTINATION_GRAPHITE, Color(0xFF374151)),
+    LauncherDestinationSystemColorOption(LAUNCHER_DESTINATION_LIGHT_GRAY, Color(0xFFD1D5DB)),
+    LauncherDestinationSystemColorOption(190f, destinationHueColor(190f)),
+    LauncherDestinationSystemColorOption(217f, destinationHueColor(217f)),
+    LauncherDestinationSystemColorOption(145f, destinationHueColor(145f)),
+    LauncherDestinationSystemColorOption(40f, destinationHueColor(40f)),
+    LauncherDestinationSystemColorOption(0f, destinationHueColor(0f)),
+    LauncherDestinationSystemColorOption(275f, destinationHueColor(275f)),
+)
 
 internal data class LauncherDestinationIconOption(
     val key: String,

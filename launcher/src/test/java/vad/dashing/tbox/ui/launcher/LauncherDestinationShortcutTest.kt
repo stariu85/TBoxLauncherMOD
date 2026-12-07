@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -59,7 +60,19 @@ class LauncherDestinationShortcutTest {
         assertEquals(19, LAUNCHER_DESTINATION_ICONS.size)
         assertEquals(19, LAUNCHER_DESTINATION_ICONS.map { it.key }.toSet().size)
         assertEquals(R.drawable.ic_destination_location, destinationIconRes("unknown"))
-        assertEquals(LAUNCHER_DESTINATION_DEFAULT_HUE, destination().colorHue, 0.0001f)
+        assertNull(destination().colorHue)
+    }
+
+    @Test
+    fun destinationColor_defaultsByThemeAndCustomValueOverridesBothThemes() {
+        assertEquals(Color(0xFF374151), destinationContentColor(null, darkTheme = false))
+        assertEquals(Color(0xFFD1D5DB), destinationContentColor(null, darkTheme = true))
+        assertEquals(Color(0xFF374151), destinationContentColor(LAUNCHER_DESTINATION_GRAPHITE, true))
+        assertEquals(Color(0xFFD1D5DB), destinationContentColor(LAUNCHER_DESTINATION_LIGHT_GRAY, false))
+
+        val customColor = destinationHueColor(25f)
+        assertEquals(customColor, destinationContentColor(25f, darkTheme = false))
+        assertEquals(customColor, destinationContentColor(25f, darkTheme = true))
     }
 
     @Test

@@ -1728,7 +1728,7 @@ private fun LauncherDestinationDockIcon(
     modifier: Modifier = Modifier,
 ) {
     val isDark = LauncherThemeState.darkTheme
-    val contentColor = destinationHueColor(item.colorHue)
+    val contentColor = destinationContentColor(item.colorHue, isDark)
     val ambilightState = LocalLauncherAmbilightState.current
     val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
     val cornerRadius = (16 * iconScale).dp
@@ -1779,8 +1779,10 @@ private fun LauncherDestinationDockIcon(
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(

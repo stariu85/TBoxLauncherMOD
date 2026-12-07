@@ -30,7 +30,7 @@ sealed class LauncherHomeItem {
         val url: String,
         val iconName: String,
         override val slotIndex: Int,
-        val colorHue: Float = LAUNCHER_DESTINATION_DEFAULT_HUE,
+        val colorHue: Float? = null,
     ) : LauncherHomeItem() {
         override val key: String = "destination@$slotIndex"
     }
@@ -165,7 +165,7 @@ internal object LauncherHomeStore {
                         .put("title", item.title)
                         .put("url", item.url)
                         .put("icon", item.iconName)
-                        .put("color_hue", item.colorHue.toDouble())
+                        .put("color_hue", item.colorHue?.toDouble() ?: JSONObject.NULL)
                         .put("slot", item.slotIndex),
                 )
             }
@@ -226,7 +226,7 @@ internal object LauncherHomeStore {
         title: String,
         url: String,
         iconName: String,
-        colorHue: Float = LAUNCHER_DESTINATION_DEFAULT_HUE,
+        colorHue: Float? = null,
         targetSlot: Int = -1,
     ) {
         val items = loadItems(context).toMutableList()
@@ -245,7 +245,7 @@ internal object LauncherHomeStore {
         title: String,
         url: String,
         iconName: String,
-        colorHue: Float,
+        colorHue: Float?,
     ) {
         val items = loadItems(context).toMutableList()
         val index = items.indexOfFirst { it.slotIndex == slotIndex && it is LauncherHomeItem.Destination }
@@ -362,12 +362,13 @@ internal object LauncherHomeStore {
                                         url = url,
                                         iconName = obj.optString("icon", "house"),
                                         slotIndex = slot,
-                                        colorHue = obj.optDouble(
-                                            "color_hue",
-                                            LAUNCHER_DESTINATION_DEFAULT_HUE.toDouble(),
-                                        ).toFloat().takeIf { it.isFinite() }
-                                            ?.coerceIn(0f, 360f)
-                                            ?: LAUNCHER_DESTINATION_DEFAULT_HUE,
+                                        colorHue = if (
+                                            obj.has("color_hue") && !obj.isNull("color_hue")
+                                        ) {
+                                            normalizeDestinationColorValue(obj.optDouble("color_hue").toFloat())
+                                        } else {
+                                            null
+                                        },
                                     ),
                                 )
                             }

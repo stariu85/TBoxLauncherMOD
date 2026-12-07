@@ -47,7 +47,7 @@ internal fun LauncherDestinationShortcutDialog(
     visible: Boolean,
     initialItem: LauncherHomeItem.Destination? = null,
     onDismiss: () -> Unit,
-    onSave: (iconName: String, title: String, url: String, colorHue: Float) -> Unit,
+    onSave: (iconName: String, title: String, url: String, colorHue: Float?) -> Unit,
 ) {
     if (!visible) return
     val defaultTitle = stringResource(R.string.launcher_destination_default_name)
@@ -58,7 +58,7 @@ internal fun LauncherDestinationShortcutDialog(
         mutableStateOf(initialItem?.iconName ?: "house")
     }
     var colorHue by remember(visible, initialItem) {
-        mutableStateOf(initialItem?.colorHue ?: LAUNCHER_DESTINATION_DEFAULT_HUE)
+        mutableStateOf(initialItem?.colorHue)
     }
     var title by remember(visible, initialItem) {
         mutableStateOf(initialItem?.title ?: defaultTitle)
@@ -68,7 +68,13 @@ internal fun LauncherDestinationShortcutDialog(
     }
     val normalizedUrl = normalizeDestinationLink(url)
     val canSave = title.isNotBlank() && normalizedUrl != null
-    val selectedColor = destinationHueColor(colorHue)
+    val darkTheme = LauncherThemeState.darkTheme
+    val selectedColor = destinationContentColor(colorHue, darkTheme)
+    val automaticColorValue = if (darkTheme) {
+        LAUNCHER_DESTINATION_LIGHT_GRAY
+    } else {
+        LAUNCHER_DESTINATION_GRAPHITE
+    }
     val hueGradient = remember {
         (0..360 step 60).map { hue -> destinationHueColor(hue.toFloat()) }
     }
@@ -148,12 +154,34 @@ internal fun LauncherDestinationShortcutDialog(
                         fontSize = 12.sp,
                         modifier = Modifier.weight(1f),
                     )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LAUNCHER_DESTINATION_SYSTEM_COLORS.forEach { option ->
+                            val selected = colorHue == option.value ||
+                                (colorHue == null && option.value == automaticColorValue)
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(option.color)
+                                    .border(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) LauncherColors.AccentCyan
+                                        else LauncherColors.TextMuted.copy(alpha = 0.4f),
+                                        shape = RoundedCornerShape(6.dp),
+                                    )
+                                    .clickable { colorHue = option.value },
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .size(20.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(selectedColor)
-                            .border(1.dp, LauncherColors.TextMuted.copy(alpha = 0.4f), RoundedCornerShape(6.dp)),
+                            .border(2.dp, LauncherColors.AccentCyan, RoundedCornerShape(6.dp)),
                     )
                 }
                 Box(
@@ -170,7 +198,7 @@ internal fun LauncherDestinationShortcutDialog(
                             .background(Brush.horizontalGradient(hueGradient)),
                     )
                     Slider(
-                        value = colorHue,
+                        value = colorHue?.takeIf { it >= 0f } ?: LAUNCHER_DESTINATION_DEFAULT_HUE,
                         onValueChange = { colorHue = it },
                         valueRange = 0f..360f,
                         modifier = Modifier.fillMaxWidth(),
