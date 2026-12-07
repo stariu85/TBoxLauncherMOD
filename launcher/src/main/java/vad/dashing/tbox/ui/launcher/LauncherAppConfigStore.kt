@@ -155,13 +155,12 @@ private const val KEY_IGNORE_IDLE_FUEL = "ignore_idle_fuel"
 private const val KEY_TOP_BAR_ITEMS = "top_bar_items"
 private const val KEY_TOP_BAR_RIGHT_ITEMS = "top_bar_right_items"
 internal val DEFAULT_TOP_BAR_ITEMS = listOf(
-    "headlights", "trunk", "mirrors", "rear_fog", "hdc", "pdc", "avm",
-    "spacer_small_1794639492605", "gps", "combined_temp", "air_quality",
-    "spacer_small_1794639527728", "avg_fuel", "instant_fuel", "fuel", "trip_cost", "trip_distance",
-    "spacer_small_1794639591091", "engine_temp", "gearbox_temp", "voltage",
-    "spacer_small_1794639626549", "vehicle_status", "maintenance"
+    "headlights", "mirrors", "rear_fog", "hdc", "pdc", "avm",
+    "spacer_small_1794639492605", "combined_temp", "air_quality",
+    "spacer_small_1794639527728", "avg_fuel", "fuel", "trip_cost", "trip_distance",
+    "spacer_small_1794639591091", "engine_temp", "voltage"
 )
-internal val DEFAULT_TOP_BAR_RIGHT_ITEMS = listOf("camd_rec", "connectivity", "time", "date")
+internal val DEFAULT_TOP_BAR_RIGHT_ITEMS = listOf("connectivity", "time", "date")
 private const val KEY_BOTTOM_BAR_HEIGHT = "bottom_bar_height_dp"
 private const val KEY_CAR_MODEL_SCALE = "car_model_scale"
 private const val KEY_CAR_MODEL_DRIVE_SCALE = "car_model_drive_scale"
@@ -449,7 +448,7 @@ internal const val NAV_BG_MINIMAP_RESOLUTION_MAX_PERCENT = 100
 internal const val NAV_BG_MINIMAP_RESOLUTION_STEP_PERCENT = 5
 internal const val NAV_BG_MINIMAP_FILTER_QUALITY_LOW = 0
 internal const val NAV_BG_MINIMAP_FILTER_QUALITY_HIGH = 1
-internal const val NAV_BG_MINIMAP_FILTER_QUALITY_DEFAULT = NAV_BG_MINIMAP_FILTER_QUALITY_HIGH
+internal const val NAV_BG_MINIMAP_FILTER_QUALITY_DEFAULT = NAV_BG_MINIMAP_FILTER_QUALITY_LOW
 internal const val NAV_BG_LANES_OR_TURN_SCALE_DEFAULT_PERCENT = 0
 internal const val NAV_BG_LANES_OR_TURN_SCALE_MIN_PERCENT = -50
 internal const val NAV_BG_LANES_OR_TURN_SCALE_MAX_PERCENT = 100
@@ -473,8 +472,8 @@ internal const val CAR_MODEL_SCALE_DEFAULT = 1.804931f
 internal const val CAR_MODEL_SCALE_MIN = 1.00f
 internal const val CAR_MODEL_SCALE_MAX = 2.50f
 internal const val CAR_MODEL_DRIVE_SCALE_DEFAULT = 1.10f
-internal const val CAR_MODEL_DRIVE_SCALE_MIN = 0.70f
-internal const val CAR_MODEL_DRIVE_SCALE_MAX = 1.30f
+internal const val CAR_MODEL_DRIVE_SCALE_MIN = 1.00f
+internal const val CAR_MODEL_DRIVE_SCALE_MAX = 2.00f
 internal const val SIDEBAR_WIDTH_DEFAULT = 300
 internal const val SIDEBAR_WIDTH_MIN = 240
 internal const val SIDEBAR_WIDTH_MAX = 400
@@ -1099,6 +1098,9 @@ internal object LauncherAppConfigStore {
         val defaults = ALL_ADAS_PANEL_IDS.toMutableSet()
         if (!carColorPanelVisible(context)) {
             defaults.remove("car_color")
+        }
+        if (!camdControlsPanelVisible(context)) {
+            defaults.remove("camd_controls")
         }
         return defaults
     }
@@ -3313,7 +3315,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun camdControlsPanelVisible(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_CAMD_CONTROLS_PANEL_VISIBLE, true)
+        prefs(context).getBoolean(KEY_CAMD_CONTROLS_PANEL_VISIBLE, false)
 
     fun setCamdControlsPanelVisible(context: Context, visible: Boolean) {
         prefs(context).edit().putBoolean(KEY_CAMD_CONTROLS_PANEL_VISIBLE, visible).apply()
@@ -3383,7 +3385,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun navSpeedVisible(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_NAV_SPEED_VISIBLE, true)
+        prefs(context).getBoolean(KEY_NAV_SPEED_VISIBLE, false)
 
     fun setNavSpeedVisible(context: Context, visible: Boolean) {
         val editor = prefs(context).edit().putBoolean(KEY_NAV_SPEED_VISIBLE, visible)
@@ -3398,7 +3400,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun navTrafficLightVisible(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_NAV_TRAFFIC_LIGHT_VISIBLE, true)
+        prefs(context).getBoolean(KEY_NAV_TRAFFIC_LIGHT_VISIBLE, false)
 
     fun setNavTrafficLightVisible(context: Context, visible: Boolean) {
         prefs(context).edit().putBoolean(KEY_NAV_TRAFFIC_LIGHT_VISIBLE, visible).apply()
@@ -3414,7 +3416,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun navBgManeuverVisible(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_NAV_BG_MANEUVER_VISIBLE, true)
+        prefs(context).getBoolean(KEY_NAV_BG_MANEUVER_VISIBLE, false)
 
     fun setNavBgManeuverVisible(context: Context, visible: Boolean) {
         prefs(context).edit().putBoolean(KEY_NAV_BG_MANEUVER_VISIBLE, visible).apply()
@@ -3422,7 +3424,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun navBgEtaVisible(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_NAV_BG_ETA_VISIBLE, true)
+        prefs(context).getBoolean(KEY_NAV_BG_ETA_VISIBLE, false)
 
     fun setNavBgEtaVisible(context: Context, visible: Boolean) {
         prefs(context).edit().putBoolean(KEY_NAV_BG_ETA_VISIBLE, visible).apply()
@@ -3430,7 +3432,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun navBgLanesVisible(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_NAV_BG_LANES_VISIBLE, true)
+        prefs(context).getBoolean(KEY_NAV_BG_LANES_VISIBLE, false)
 
     fun setNavBgLanesVisible(context: Context, visible: Boolean) {
         prefs(context).edit().putBoolean(KEY_NAV_BG_LANES_VISIBLE, visible).apply()
@@ -3438,7 +3440,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun navBgTrafficLightVisible(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_NAV_BG_TRAFFIC_LIGHT_VISIBLE, true)
+        prefs(context).getBoolean(KEY_NAV_BG_TRAFFIC_LIGHT_VISIBLE, false)
 
     fun setNavBgTrafficLightVisible(context: Context, visible: Boolean) {
         prefs(context).edit().putBoolean(KEY_NAV_BG_TRAFFIC_LIGHT_VISIBLE, visible).apply()

@@ -22,6 +22,8 @@ class LauncherDefaultConfigTest {
         assertEquals(65, FLOATING_HOME_SIZE_DEFAULT)
         assertEquals(1.804931f, CAR_MODEL_SCALE_DEFAULT, 0.001f)
         assertEquals(1.10f, CAR_MODEL_DRIVE_SCALE_DEFAULT, 0.001f)
+        assertEquals(1.00f, CAR_MODEL_DRIVE_SCALE_MIN, 0.001f)
+        assertEquals(2.00f, CAR_MODEL_DRIVE_SCALE_MAX, 0.001f)
         assertEquals(1.3485069f, CLIMATE_SCALE_DEFAULT, 0.001f)
         assertEquals(1.25f, HOME_ICON_SCALE_DEFAULT, 0.001f)
         assertEquals(0.79613615f, MEDIA_CARD_ALPHA_DEFAULT, 0.001f)
@@ -32,14 +34,18 @@ class LauncherDefaultConfigTest {
     }
 
     @Test
+    fun verifyDefaultMinimapFilterQuality() {
+        assertEquals(NAV_BG_MINIMAP_FILTER_QUALITY_LOW, NAV_BG_MINIMAP_FILTER_QUALITY_DEFAULT)
+    }
+
+    @Test
     fun verifyDefaultTopBarItems() {
         assertEquals(
             listOf(
-                "headlights", "trunk", "mirrors", "rear_fog", "hdc", "pdc", "avm",
-                "spacer_small_1794639492605", "gps", "combined_temp", "air_quality",
-                "spacer_small_1794639527728", "avg_fuel", "instant_fuel", "fuel", "trip_cost", "trip_distance",
-                "spacer_small_1794639591091", "engine_temp", "gearbox_temp", "voltage",
-                "spacer_small_1794639626549", "vehicle_status", "maintenance"
+                "headlights", "mirrors", "rear_fog", "hdc", "pdc", "avm",
+                "spacer_small_1794639492605", "combined_temp", "air_quality",
+                "spacer_small_1794639527728", "avg_fuel", "fuel", "trip_cost", "trip_distance",
+                "spacer_small_1794639591091", "engine_temp", "voltage"
             ),
             DEFAULT_TOP_BAR_ITEMS
         )
@@ -48,7 +54,7 @@ class LauncherDefaultConfigTest {
     @Test
     fun verifyDefaultTopBarRightItems() {
         assertEquals(
-            listOf("camd_rec", "connectivity", "time", "date"),
+            listOf("connectivity", "time", "date"),
             DEFAULT_TOP_BAR_RIGHT_ITEMS
         )
     }

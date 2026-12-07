@@ -1312,7 +1312,11 @@ private fun RenderTopBarItemContent(
                 tboxConnected = tboxConnected,
                 locValues = locValues,
             )
+            val hasNoSatellites = satInfo.visibleSatellites == 0 && satInfo.usingSatellites == 0
+            val showIns = satInfo.isImo ||
+                (hasNoSatellites && (satInfo.hasFix || satInfo.isInertial))
             val satPainter = when {
+                hasNoSatellites -> painterResource(R.drawable.ic_launcher_satellite_off)
                 satInfo.isImo -> painterResource(R.drawable.ic_launcher_satellite_outline)
                 satInfo.hasFix -> painterResource(R.drawable.ic_launcher_satellite)
                 satInfo.isInertial -> painterResource(R.drawable.ic_launcher_satellite_outline)
@@ -1330,7 +1334,7 @@ private fun RenderTopBarItemContent(
                 )
                 if (satInfo.isImo || satInfo.hasFix || satInfo.isInertial) {
                     Text(
-                        text = if (satInfo.isImo) "IMO" else "${satInfo.visibleSatellites}/${satInfo.usingSatellites}",
+                        text = if (showIns) "INS" else "${satInfo.visibleSatellites}/${satInfo.usingSatellites}",
                         style = indicatorTextStyle,
                         color = LauncherColors.TextPrimary,
                     )

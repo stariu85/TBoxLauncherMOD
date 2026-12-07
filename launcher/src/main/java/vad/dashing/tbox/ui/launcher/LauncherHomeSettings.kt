@@ -1474,7 +1474,7 @@ private fun CarModelDriveScaleSlider() {
                 LauncherAppConfigStore.setCarModelDriveScale(context, rounded)
             },
             valueRange = CAR_MODEL_DRIVE_SCALE_MIN..CAR_MODEL_DRIVE_SCALE_MAX,
-            steps = 59,
+            steps = 99,
             colors = SliderDefaults.colors(
                 thumbColor = LauncherColors.AccentCyan,
                 activeTrackColor = LauncherColors.AccentCyan,

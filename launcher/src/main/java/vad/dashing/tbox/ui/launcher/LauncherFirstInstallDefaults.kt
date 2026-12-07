@@ -149,6 +149,10 @@ object LauncherFirstInstallDefaults {
         val appConfig = context.getSharedPreferences("tbox_launcher_app_config", Context.MODE_PRIVATE)
         val appEditor = appConfig.edit()
         var appChanged = false
+        val isFirstInstall = runCatching {
+            val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            packageInfo.firstInstallTime == packageInfo.lastUpdateTime
+        }.getOrDefault(false)
 
         fun putIfMissing(key: String, value: Boolean) {
             if (!appConfig.contains(key)) {
@@ -205,21 +209,28 @@ object LauncherFirstInstallDefaults {
         putIfMissing("cruise_panel_visible", true)
         putIfMissing("tire_pressure_on_car_enabled", true)
         putIfMissing("tire_pressure_always_in_settings", true)
-        putIfMissing("nav_traffic_light_visible", true)
-        putIfMissing("nav_bg_maneuver_visible", true)
+        putIfMissing("nav_traffic_light_visible", !isFirstInstall)
+        putIfMissing("nav_bg_maneuver_visible", !isFirstInstall)
         putIfMissing("nav_bg_maneuver_x_ratio", 0.22f)
         putIfMissing("nav_bg_maneuver_y_ratio", 0.16f)
-        putIfMissing("nav_bg_eta_visible", true)
+        putIfMissing("nav_bg_eta_visible", !isFirstInstall)
         putIfMissing("nav_bg_eta_x_ratio", 0.22f)
         putIfMissing("nav_bg_eta_y_ratio", 0.82f)
-        putIfMissing("nav_bg_lanes_visible", true)
+        putIfMissing("nav_bg_lanes_visible", !isFirstInstall)
         putIfMissing("nav_bg_lanes_x_ratio", 0.50f)
         putIfMissing("nav_bg_lanes_y_ratio", 0.28f)
-        putIfMissing("nav_bg_traffic_light_visible", true)
+        putIfMissing("nav_bg_traffic_light_visible", !isFirstInstall)
         putIfMissing("nav_bg_traffic_light_x_ratio", 0.85f)
         putIfMissing("nav_bg_traffic_light_y_ratio", 0.35f)
+        putIfMissing("nav_bg_next_turn_visible", false)
+        putIfMissing("nav_bg_lanes_or_turn_visible", false)
+        putIfMissing("nav_bg_minimap_visible", false)
+        putIfMissing(
+            "nav_bg_minimap_filter_quality",
+            if (isFirstInstall) NAV_BG_MINIMAP_FILTER_QUALITY_LOW else NAV_BG_MINIMAP_FILTER_QUALITY_HIGH,
+        )
         putIfMissing("body_controls_panel_visible", false)
-        putIfMissing("camd_controls_panel_visible", true)
+        putIfMissing("camd_controls_panel_visible", !isFirstInstall)
         putIfMissing("quick_settings_top_panels", "car_color,drive_mode_offroad,smart_control,lanes,chassis,radars")
         putIfMissing("top_bar_left_indicators_visible", true)
         putIfMissing("disable_media_card_cover_color", false)
@@ -250,7 +261,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("sidebar_width_dp", 300)
         putIfMissing("car_model_drive_scale", 1.1f)
         putIfMissing("climate_temp_color_indication", true)
-        putIfMissing("nav_speed_visible", true)
+        putIfMissing("nav_speed_visible", !isFirstInstall)
         putIfMissing("time_gap_level", 1)
         putIfMissing("car_color_panel_visible", true)
         putIfMissing("last_cruise_speed_kmh", 120)
@@ -276,7 +287,22 @@ object LauncherFirstInstallDefaults {
         putIfMissing("boot_log_enabled", false)
         putIfMissing("adas_panel_visible", true)
         putIfMissing("acc_presets_in_quick_settings_visible", false)
-        putIfMissing("top_bar_items", "headlights|trunk|mirrors|rear_fog|hdc|pdc|avm|spacer_small_1794639492605|gps|combined_temp|air_quality|spacer_small_1794639527728|avg_fuel|instant_fuel|fuel|trip_cost|trip_distance|spacer_small_1794639591091|engine_temp|gearbox_temp|voltage|spacer_small_1794639626549|vehicle_status|maintenance")
+        putIfMissing(
+            "top_bar_items",
+            if (isFirstInstall) {
+                DEFAULT_TOP_BAR_ITEMS.joinToString("|")
+            } else {
+                "headlights|trunk|mirrors|rear_fog|hdc|pdc|avm|spacer_small_1794639492605|gps|combined_temp|air_quality|spacer_small_1794639527728|avg_fuel|instant_fuel|fuel|trip_cost|trip_distance|spacer_small_1794639591091|engine_temp|gearbox_temp|voltage|spacer_small_1794639626549|vehicle_status|maintenance"
+            },
+        )
+        putIfMissing(
+            "top_bar_right_items",
+            if (isFirstInstall) {
+                DEFAULT_TOP_BAR_RIGHT_ITEMS.joinToString("|")
+            } else {
+                "camd_rec|connectivity|time|date"
+            },
+        )
         putIfMissing("full_width_packages", LauncherAppConfigStore.DEFAULT_FULL_WIDTH_PACKAGES)
         putIfMissing("edge_gesture_action_right", "close_all")
         putIfMissing("launcher_settings_on_double_tap", true)

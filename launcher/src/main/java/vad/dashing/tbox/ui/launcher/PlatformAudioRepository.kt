@@ -112,15 +112,15 @@ internal object PlatformAudioRepository {
     }
 
     fun updateAllVolumes() {
-        val media = readChannelVolume(PlatformVolumeChannel.Media)
-        val phone = readChannelVolume(PlatformVolumeChannel.Phone)
-        val navi = readChannelVolume(PlatformVolumeChannel.Navi)
-        val voice = readChannelVolume(PlatformVolumeChannel.Voice)
-
-        if (media != null) _mediaVolume.value = media
-        if (phone != null) _phoneVolume.value = phone
-        if (navi != null) _naviVolume.value = navi
-        if (voice != null) _voiceVolume.value = voice
+        val volumes = callOnMain(emptyMap<PlatformVolumeChannel, Int?>()) {
+            PlatformVolumeChannel.entries.associateWith { channel ->
+                readChannelVolume(channel)
+            }
+        }
+        volumes[PlatformVolumeChannel.Media]?.let { _mediaVolume.value = it }
+        volumes[PlatformVolumeChannel.Phone]?.let { _phoneVolume.value = it }
+        volumes[PlatformVolumeChannel.Navi]?.let { _naviVolume.value = it }
+        volumes[PlatformVolumeChannel.Voice]?.let { _voiceVolume.value = it }
 
         // Sync Headrest speaker state
         val hr = if (HeadUnitDayNightMapping.usesAdayoKeys()) {

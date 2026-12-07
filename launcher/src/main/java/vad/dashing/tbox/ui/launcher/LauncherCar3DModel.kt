@@ -1020,7 +1020,7 @@ private fun LauncherCarFilamentContent(
             } else {
                 frameState.currentDriveBlend.coerceIn(0f, 1f)
             }
-            val initialDriveScale = lerp(1f, 1.21f * safeCustomDriveScale, initialDriveBlend)
+            val initialDriveScale = lerp(1f, safeCustomDriveScale, initialDriveBlend)
             val initialHomeScale = BASE_MODEL_SCALE * initialDriveScale
             val initialSettingsScale = SETTINGS_MODEL_SCALE * safeCustomScale
             val initialBaseScale = lerp(initialHomeScale, initialSettingsScale, initialTransition)
@@ -1211,7 +1211,7 @@ private fun LauncherCarFilamentContent(
                             frameState.currentDriveBlend.coerceIn(0f, 1f)
                         }
                         val safeCustomDriveScale = customModelDriveScaleRef.value.coerceIn(CAR_MODEL_DRIVE_SCALE_MIN, CAR_MODEL_DRIVE_SCALE_MAX)
-                        val driveScale = lerp(1f, 1.21f * safeCustomDriveScale, driveBlend)
+                        val driveScale = lerp(1f, safeCustomDriveScale, driveBlend)
                         val safeCustomScale = customModelScaleRef.value.coerceIn(CAR_MODEL_SCALE_MIN, CAR_MODEL_SCALE_MAX)
 
                         val topCamPos = Float3(

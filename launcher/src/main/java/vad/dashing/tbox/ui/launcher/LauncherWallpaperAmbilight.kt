@@ -1680,7 +1680,6 @@ internal fun LauncherAmbilightController(
                 baseData
             } else if (
                 floatingUiEnabled &&
-                state.fullScreenBlurBitmapState.value == null &&
                 activeWallpaperUri.isNotBlank() &&
                 detectWallpaperMediaTypeFromPath(activeWallpaperUri) == WallpaperMediaType.VIDEO
             ) {
