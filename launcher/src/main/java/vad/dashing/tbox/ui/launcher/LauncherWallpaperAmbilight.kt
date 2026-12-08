@@ -211,7 +211,17 @@ internal object LiveWallpaperAmbilightBridge {
             _liveEntryFlow.value = null
         }
     }
+
+    fun hasEntryFor(sourceKey: String): Boolean = _liveEntryFlow.value?.sourceKey == sourceKey
 }
+
+internal fun shouldPublishPausedLiveAmbilight(
+    ambilightMode: WallpaperAmbilightMode,
+    pausedOrFailed: Boolean,
+    hasRealBridgeEntry: Boolean,
+): Boolean = ambilightMode != WallpaperAmbilightMode.OFF &&
+    pausedOrFailed &&
+    !hasRealBridgeEntry
 
 /**
  * Pure predicate deciding whether wallpaper Ambilight should be illuminated.
@@ -1192,6 +1202,61 @@ internal fun buildWallpaperAmbilightCacheKey(
     return "$activeWallpaperUri|$fileStamp|$isDarkTheme|${scaleMode.code}|$aspectBucket|$leftBucket|${mode.code}"
 }
 
+internal fun computeWallpaperAmbilightDataFromBitmap(
+    sourceBitmap: Bitmap,
+    isDarkTheme: Boolean,
+    scaleMode: WallpaperScaleMode,
+    viewportAspect: Float,
+    leftPanelFraction: Float,
+    mode: WallpaperAmbilightMode,
+): WallpaperAmbilightData? {
+    if (sourceBitmap.isRecycled || sourceBitmap.width <= 0 || sourceBitmap.height <= 0) return null
+    val needsSoftwareCopy = sourceBitmap.config == Bitmap.Config.HARDWARE
+    val readable = if (needsSoftwareCopy) {
+        sourceBitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+    } else {
+        sourceBitmap
+    }
+    return try {
+        val (cLeft, cTop, cWidth, cHeight) = computeVisibleWallpaperCropRect(
+            bitmapWidth = readable.width,
+            bitmapHeight = readable.height,
+            viewportAspect = viewportAspect,
+            scaleMode = scaleMode,
+        )
+        val cropped = Bitmap.createBitmap(readable, cLeft, cTop, cWidth, cHeight)
+        val working = Bitmap.createScaledBitmap(cropped, AMBILIGHT_WORKING_WIDTH, AMBILIGHT_WORKING_HEIGHT, true)
+        val hiResBlurBitmap = if (mode == WallpaperAmbilightMode.BLURRED_WALLPAPER) {
+            createHighResFullScreenBlurBitmap(cropped)
+        } else {
+            null
+        }
+        if (cropped !== readable && cropped !== working) cropped.recycle()
+
+        val pixels = IntArray(AMBILIGHT_WORKING_WIDTH * AMBILIGHT_WORKING_HEIGHT)
+        working.getPixels(pixels, 0, AMBILIGHT_WORKING_WIDTH, 0, 0, AMBILIGHT_WORKING_WIDTH, AMBILIGHT_WORKING_HEIGHT)
+        if (working !== readable) working.recycle()
+
+        computeWallpaperAmbilightDataFromPixels(
+            pixels = pixels,
+            width = AMBILIGHT_WORKING_WIDTH,
+            height = AMBILIGHT_WORKING_HEIGHT,
+            isDarkTheme = isDarkTheme,
+            leftPanelFraction = leftPanelFraction,
+            mode = mode,
+        ).let { base ->
+            if (hiResBlurBitmap != null) base.copy(fullScreenBlurBitmap = hiResBlurBitmap) else base
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "Failed to compute wallpaper ambilight from bitmap", e)
+        null
+    } finally {
+        if (needsSoftwareCopy && !readable.isRecycled) {
+            readable.recycle()
+        }
+    }
+}
+
 private fun computeWallpaperAmbilightData(
     context: Context,
     activeWallpaperUri: String,
@@ -1213,40 +1278,16 @@ private fun computeWallpaperAmbilightData(
 
     val sourceBitmap = decodeSmallWallpaperSourceBitmap(context, activeWallpaperUri, isDarkTheme) ?: return null
     return try {
-        val (cLeft, cTop, cWidth, cHeight) = computeVisibleWallpaperCropRect(
-            bitmapWidth = sourceBitmap.width,
-            bitmapHeight = sourceBitmap.height,
-            viewportAspect = viewportAspect,
-            scaleMode = scaleMode,
-        )
-        val cropped = Bitmap.createBitmap(sourceBitmap, cLeft, cTop, cWidth, cHeight)
-        val working = Bitmap.createScaledBitmap(cropped, AMBILIGHT_WORKING_WIDTH, AMBILIGHT_WORKING_HEIGHT, true)
-        val hiResBlurBitmap = if (mode == WallpaperAmbilightMode.BLURRED_WALLPAPER) {
-            createHighResFullScreenBlurBitmap(cropped)
-        } else {
-            null
-        }
-        if (cropped !== sourceBitmap && cropped !== working) cropped.recycle()
-
-        val pixels = IntArray(AMBILIGHT_WORKING_WIDTH * AMBILIGHT_WORKING_HEIGHT)
-        working.getPixels(pixels, 0, AMBILIGHT_WORKING_WIDTH, 0, 0, AMBILIGHT_WORKING_WIDTH, AMBILIGHT_WORKING_HEIGHT)
-        if (working !== sourceBitmap) working.recycle()
-
-        computeWallpaperAmbilightDataFromPixels(
-            pixels = pixels,
-            width = AMBILIGHT_WORKING_WIDTH,
-            height = AMBILIGHT_WORKING_HEIGHT,
+        computeWallpaperAmbilightDataFromBitmap(
+            sourceBitmap = sourceBitmap,
             isDarkTheme = isDarkTheme,
+            scaleMode = scaleMode,
+            viewportAspect = viewportAspect,
             leftPanelFraction = leftPanelFraction,
             mode = mode,
-        ).let { base ->
-            if (hiResBlurBitmap != null) base.copy(fullScreenBlurBitmap = hiResBlurBitmap) else base
-        }.also {
+        )?.also {
             WallpaperAmbilightCache.put(cacheKey, it)
         }
-    } catch (e: Exception) {
-        Log.w(TAG, "Failed to compute wallpaper ambilight", e)
-        null
     } finally {
         if (!sourceBitmap.isRecycled) {
             sourceBitmap.recycle()
@@ -1693,6 +1734,7 @@ internal fun LauncherAmbilightController(
                 baseData
             } else if (
                 floatingUiEnabled &&
+                state.fullScreenBlurBitmapState.value == null &&
                 activeWallpaperUri.isNotBlank() &&
                 detectWallpaperMediaTypeFromPath(activeWallpaperUri) == WallpaperMediaType.VIDEO
             ) {

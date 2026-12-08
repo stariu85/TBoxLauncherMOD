@@ -67,6 +67,7 @@ import kotlin.math.roundToInt
 private const val TAG = "LauncherLiveWallpaper"
 private const val WALLPAPER_MAX_DIM_PX = 1920
 private const val WEBP_HEADER_SCAN_BYTES = 128
+private const val MAX_ANIMATED_PAUSE_SAMPLE_DIM = 160
 
 private val VIDEO_EXTENSIONS = setOf("mp4", "m4v", "webm", "mkv", "3gp", "mov")
 
@@ -1772,6 +1773,102 @@ private fun LiveVideoWallpaperLayer(
         }
     }
 
+    val pausedFallbackPublishedHolder = remember(ambilightSourceKey) { BooleanArray(1) }
+    val pausedPreviewBitmap = posterBitmap ?: fallbackBitmap
+    val isPausedPreviewFallback = posterBitmap == null && fallbackBitmap != null
+
+    fun currentLeftPanelFraction(): Float {
+        val leftW = LauncherEmbeddedBoundsState.leftPanelBounds?.width()?.toFloat() ?: 0f
+        val totalW = LauncherEmbeddedBoundsState.contentRowBounds?.width()?.toFloat()
+            ?: LauncherEmbeddedBoundsState.screenBounds?.width()?.toFloat()
+            ?: 0f
+        return if (leftW > 1f && totalW > 1f) (leftW / totalW).coerceIn(0f, 0.55f) else 0f
+    }
+
+    fun currentViewportAspect(): Float {
+        if (useSurfaceView) {
+            val sc = surfaceContainerHolder[0]
+            if (sc != null && sc.width > 0 && sc.height > 0) {
+                return sc.width.toFloat() / sc.height.toFloat().coerceAtLeast(1f)
+            }
+        } else {
+            val tv = textureViewHolder[0]
+            if (tv != null && tv.width > 0 && tv.height > 0) {
+                return tv.width.toFloat() / tv.height.toFloat().coerceAtLeast(1f)
+            }
+        }
+        val preferredBounds = if (floatingUiEnabled) {
+            LauncherEmbeddedBoundsState.screenBounds ?: LauncherEmbeddedBoundsState.embeddedZoneBounds
+        } else {
+            LauncherEmbeddedBoundsState.embeddedZoneBounds
+        }
+        if (preferredBounds != null && preferredBounds.width() > 0 && preferredBounds.height() > 0) {
+            return preferredBounds.width().toFloat() / preferredBounds.height().toFloat().coerceAtLeast(1f)
+        }
+        return 16f / 9f
+    }
+
+    fun buildCacheKey(viewAspect: Float, leftFrac: Float): String = buildWallpaperAmbilightCacheKey(
+        activeWallpaperUri = filePath,
+        isDarkTheme = isDarkTheme,
+        scaleMode = scaleMode,
+        viewportAspect = viewAspect,
+        leftPanelFraction = leftFrac,
+        mode = ambilightMode,
+    )
+
+    // When video playback is paused (e.g. an app is open on screen and the theme switches) or
+    // playback failed, publish ambilight/blur from cached data or the already-loaded poster bitmap
+    // without spawning a competing MediaMetadataRetriever.
+    LaunchedEffect(
+        ambilightMode,
+        effectivePaused,
+        playbackFailed,
+        pausedPreviewBitmap,
+        isPausedPreviewFallback,
+        ambilightSourceKey,
+        filePath,
+        isDarkTheme,
+        scaleMode,
+        floatingUiEnabled,
+    ) {
+        val hasRealEntry = LiveWallpaperAmbilightBridge.hasEntryFor(ambilightSourceKey) &&
+            !pausedFallbackPublishedHolder[0]
+        if (!shouldPublishPausedLiveAmbilight(
+                ambilightMode = ambilightMode,
+                pausedOrFailed = effectivePaused || playbackFailed,
+                hasRealBridgeEntry = hasRealEntry,
+            )
+        ) {
+            return@LaunchedEffect
+        }
+
+        val viewAspect = currentViewportAspect()
+        val leftFrac = currentLeftPanelFraction()
+        val cachedKey = buildCacheKey(viewAspect, leftFrac)
+        WallpaperAmbilightCache.get(cachedKey)?.let { cached ->
+            pausedFallbackPublishedHolder[0] = false
+            LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, cached)
+            return@LaunchedEffect
+        }
+
+        val preview = pausedPreviewBitmap ?: return@LaunchedEffect
+        val previewData = withContext(LauncherCpuAffinity.lightPollersDispatcher) {
+            computeWallpaperAmbilightDataFromBitmap(
+                sourceBitmap = preview.asAndroidBitmap(),
+                isDarkTheme = isDarkTheme,
+                scaleMode = scaleMode,
+                viewportAspect = viewAspect,
+                leftPanelFraction = leftFrac,
+                mode = ambilightMode,
+            )
+        }
+        if (previewData != null && isActive) {
+            pausedFallbackPublishedHolder[0] = isPausedPreviewFallback
+            LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, previewData)
+        }
+    }
+
     val ambilightSamplingActive = ambilightMode != WallpaperAmbilightMode.OFF &&
         !effectivePaused &&
         isVideoFrameVisible &&
@@ -1789,47 +1886,12 @@ private fun LiveVideoWallpaperLayer(
     ) {
         if (!ambilightSamplingActive) return@LaunchedEffect
 
-        fun currentLeftPanelFraction(): Float {
-            val leftW = LauncherEmbeddedBoundsState.leftPanelBounds?.width()?.toFloat() ?: 0f
-            val totalW = LauncherEmbeddedBoundsState.contentRowBounds?.width()?.toFloat()
-                ?: LauncherEmbeddedBoundsState.screenBounds?.width()?.toFloat()
-                ?: 0f
-            return if (leftW > 1f && totalW > 1f) (leftW / totalW).coerceIn(0f, 0.55f) else 0f
-        }
-
-        fun currentViewportAspect(): Float {
-            if (useSurfaceView) {
-                val sc = surfaceContainerHolder[0]
-                if (sc != null && sc.width > 0 && sc.height > 0) {
-                    return sc.width.toFloat() / sc.height.toFloat().coerceAtLeast(1f)
-                }
-            } else {
-                val tv = textureViewHolder[0]
-                if (tv != null && tv.width > 0 && tv.height > 0) {
-                    return tv.width.toFloat() / tv.height.toFloat().coerceAtLeast(1f)
-                }
-            }
-            val rightBounds = LauncherEmbeddedBoundsState.embeddedZoneBounds
-            if (rightBounds != null && rightBounds.width() > 0 && rightBounds.height() > 0) {
-                return rightBounds.width().toFloat() / rightBounds.height().toFloat().coerceAtLeast(1f)
-            }
-            return 16f / 9f
-        }
-
-        fun buildCacheKey(viewAspect: Float, leftFrac: Float): String = buildWallpaperAmbilightCacheKey(
-            activeWallpaperUri = filePath,
-            isDarkTheme = isDarkTheme,
-            scaleMode = scaleMode,
-            viewportAspect = viewAspect,
-            leftPanelFraction = leftFrac,
-            mode = ambilightMode,
-        )
-
         // When live animation is OFF and the ~5th-frame snapshot is already cached, publish once
         // and exit immediately with zero getBitmap()/PixelCopy calls and zero allocations.
         if (!ambilightAnimateLive) {
             val cachedKey = buildCacheKey(currentViewportAspect(), currentLeftPanelFraction())
             WallpaperAmbilightCache.get(cachedKey)?.let { cached ->
+                pausedFallbackPublishedHolder[0] = false
                 LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, cached)
                 return@LaunchedEffect
             }
@@ -1964,6 +2026,7 @@ private fun LiveVideoWallpaperLayer(
                         val (viewAspect, sampled) = result
                         val cacheKey = buildCacheKey(viewAspect, leftFrac)
                         WallpaperAmbilightCache.put(cacheKey, sampled.second)
+                        pausedFallbackPublishedHolder[0] = false
                         LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, sampled.second)
                         capturedOnce = true
                         return@repeat
@@ -2002,6 +2065,7 @@ private fun LiveVideoWallpaperLayer(
                     }
                     if (fallbackData != null) {
                         WallpaperAmbilightCache.put(buildCacheKey(viewAspect, leftFrac), fallbackData)
+                        pausedFallbackPublishedHolder[0] = false
                         LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, fallbackData)
                     }
                 }
@@ -2028,6 +2092,7 @@ private fun LiveVideoWallpaperLayer(
                         if (WallpaperAmbilightCache.get(cacheKey) == null) {
                             WallpaperAmbilightCache.put(cacheKey, sampled.second)
                         }
+                        pausedFallbackPublishedHolder[0] = false
                         LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, sampled.second)
                     } else {
                         consecutiveEmptySamples++
@@ -2056,6 +2121,7 @@ private fun LiveVideoWallpaperLayer(
                     }
                     if (idx != lastPublishedTimelineIdx) {
                         lastPublishedTimelineIdx = idx
+                        pausedFallbackPublishedHolder[0] = false
                         LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, timeline[idx].second)
                     }
                 }
@@ -2265,6 +2331,101 @@ private fun AnimatedImageWallpaperLayer(
         }
     }
 
+    fun currentLeftPanelFraction(): Float {
+        val leftW = LauncherEmbeddedBoundsState.leftPanelBounds?.width()?.toFloat() ?: 0f
+        val totalW = LauncherEmbeddedBoundsState.contentRowBounds?.width()?.toFloat()
+            ?: LauncherEmbeddedBoundsState.screenBounds?.width()?.toFloat()
+            ?: 0f
+        return if (leftW > 1f && totalW > 1f) (leftW / totalW).coerceIn(0f, 0.55f) else 0f
+    }
+
+    fun currentViewportAspect(): Float {
+        val preferredBounds = if (floatingUiEnabled) {
+            LauncherEmbeddedBoundsState.screenBounds ?: LauncherEmbeddedBoundsState.embeddedZoneBounds
+        } else {
+            LauncherEmbeddedBoundsState.embeddedZoneBounds
+        }
+        return if (preferredBounds != null && preferredBounds.width() > 0 && preferredBounds.height() > 0) {
+            preferredBounds.width().toFloat() / preferredBounds.height().toFloat().coerceAtLeast(1f)
+        } else {
+            16f / 9f
+        }
+    }
+
+    fun buildCacheKey(leftFrac: Float): String = buildWallpaperAmbilightCacheKey(
+        activeWallpaperUri = filePath,
+        isDarkTheme = isDarkTheme,
+        scaleMode = scaleMode,
+        viewportAspect = currentViewportAspect(),
+        leftPanelFraction = leftFrac,
+        mode = ambilightMode,
+    )
+
+    // When animated GIF/WebP playback is paused (e.g. an app is open on screen and the theme
+    // switches), publish a single frame from cache or the decoded drawable so floating panels
+    // immediately pick up the new theme's wallpaper blur.
+    LaunchedEffect(
+        ambilightMode,
+        paused,
+        decodedDrawable,
+        ambilightSourceKey,
+        filePath,
+        isDarkTheme,
+        scaleMode,
+        floatingUiEnabled,
+    ) {
+        val currentDrawable = decodedDrawable ?: return@LaunchedEffect
+        if (!shouldPublishPausedLiveAmbilight(
+                ambilightMode = ambilightMode,
+                pausedOrFailed = paused,
+                hasRealBridgeEntry = LiveWallpaperAmbilightBridge.hasEntryFor(ambilightSourceKey),
+            )
+        ) {
+            return@LaunchedEffect
+        }
+
+        val leftFrac = currentLeftPanelFraction()
+        val cachedKey = buildCacheKey(leftFrac)
+        WallpaperAmbilightCache.get(cachedKey)?.let { cached ->
+            LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, cached)
+            return@LaunchedEffect
+        }
+
+        val dw = currentDrawable.intrinsicWidth
+        val dh = currentDrawable.intrinsicHeight
+        if (dw <= 0 || dh <= 0) return@LaunchedEffect
+
+        val scale = minOf(1f, MAX_ANIMATED_PAUSE_SAMPLE_DIM.toFloat() / maxOf(dw, dh))
+        val bw = (dw * scale).roundToInt().coerceAtLeast(1)
+        val bh = (dh * scale).roundToInt().coerceAtLeast(1)
+        val viewAspect = currentViewportAspect()
+        val snapshot = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val previewData = try {
+            val canvas = Canvas(snapshot)
+            val savedBounds = currentDrawable.copyBounds()
+            runCatching {
+                currentDrawable.setBounds(0, 0, bw, bh)
+                currentDrawable.draw(canvas)
+            }
+            currentDrawable.bounds = savedBounds
+            withContext(LauncherCpuAffinity.lightPollersDispatcher) {
+                computeWallpaperAmbilightDataFromBitmap(
+                    sourceBitmap = snapshot,
+                    isDarkTheme = isDarkTheme,
+                    scaleMode = scaleMode,
+                    viewportAspect = viewAspect,
+                    leftPanelFraction = leftFrac,
+                    mode = ambilightMode,
+                )
+            }
+        } finally {
+            if (!snapshot.isRecycled) snapshot.recycle()
+        }
+        if (previewData != null && isActive) {
+            LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, previewData)
+        }
+    }
+
     val ambilightAnimSamplingActive = ambilightMode != WallpaperAmbilightMode.OFF &&
         !paused &&
         decodedDrawable != null
@@ -2281,32 +2442,6 @@ private fun AnimatedImageWallpaperLayer(
     ) {
         val currentDrawable = decodedDrawable ?: return@LaunchedEffect
         if (!ambilightAnimSamplingActive) return@LaunchedEffect
-
-        fun currentLeftPanelFraction(): Float {
-            val leftW = LauncherEmbeddedBoundsState.leftPanelBounds?.width()?.toFloat() ?: 0f
-            val totalW = LauncherEmbeddedBoundsState.contentRowBounds?.width()?.toFloat()
-                ?: LauncherEmbeddedBoundsState.screenBounds?.width()?.toFloat()
-                ?: 0f
-            return if (leftW > 1f && totalW > 1f) (leftW / totalW).coerceIn(0f, 0.55f) else 0f
-        }
-
-        fun currentViewportAspect(): Float {
-            val rightBounds = LauncherEmbeddedBoundsState.embeddedZoneBounds
-            return if (rightBounds != null && rightBounds.width() > 0 && rightBounds.height() > 0) {
-                rightBounds.width().toFloat() / rightBounds.height().toFloat().coerceAtLeast(1f)
-            } else {
-                16f / 9f
-            }
-        }
-
-        fun buildCacheKey(leftFrac: Float): String = buildWallpaperAmbilightCacheKey(
-            activeWallpaperUri = filePath,
-            isDarkTheme = isDarkTheme,
-            scaleMode = scaleMode,
-            viewportAspect = currentViewportAspect(),
-            leftPanelFraction = leftFrac,
-            mode = ambilightMode,
-        )
 
         if (!ambilightAnimateLive) {
             val cachedKey = buildCacheKey(currentLeftPanelFraction())

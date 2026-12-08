@@ -722,16 +722,6 @@ internal fun LauncherVehicleSettingsContent(
         }
 
         LauncherVehicleSectionCard(
-            title = stringResource(R.string.launcher_vs_section_cruise),
-            subtitle = stringResource(R.string.launcher_vs_section_cruise_sub),
-            iconPainter = painterResource(R.drawable.ic_vs_section_adas),
-            expanded = expandedSection == VehicleSettingsSection.Cruise,
-            onToggle = { onSectionToggle(VehicleSettingsSection.Cruise) },
-        ) {
-            CruiseControlSettingsContent()
-        }
-
-        LauncherVehicleSectionCard(
             title = stringResource(R.string.launcher_vs_section_yandex_nav),
             subtitle = stringResource(R.string.launcher_vs_section_yandex_nav_sub),
             iconPainter = painterResource(R.drawable.player_yandex_navigator),

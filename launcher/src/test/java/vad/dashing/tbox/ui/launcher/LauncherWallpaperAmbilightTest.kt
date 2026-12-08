@@ -340,11 +340,50 @@ class LauncherWallpaperAmbilightTest {
 
         // Clearing a different key must not clear keyA
         LiveWallpaperAmbilightBridge.clear(keyB)
+        assertTrue(LiveWallpaperAmbilightBridge.hasEntryFor(keyA))
+        assertFalse(LiveWallpaperAmbilightBridge.hasEntryFor(keyB))
         assertEquals(keyA, LiveWallpaperAmbilightBridge.liveEntryFlow.value?.sourceKey)
 
         // Clearing matching key clears entry
         LiveWallpaperAmbilightBridge.clear(keyA)
+        assertFalse(LiveWallpaperAmbilightBridge.hasEntryFor(keyA))
         assertNull(LiveWallpaperAmbilightBridge.liveEntryFlow.value)
+    }
+
+    @Test
+    fun pausedLiveAmbilightPublishesOnlyWhenPausedWithoutRealBridgeEntry() {
+        assertFalse(
+            "Disabled mode must never publish paused preview",
+            shouldPublishPausedLiveAmbilight(
+                ambilightMode = WallpaperAmbilightMode.OFF,
+                pausedOrFailed = true,
+                hasRealBridgeEntry = false,
+            ),
+        )
+        assertFalse(
+            "Active unpaused playback must use live sampler, not paused preview",
+            shouldPublishPausedLiveAmbilight(
+                ambilightMode = WallpaperAmbilightMode.BLURRED_WALLPAPER,
+                pausedOrFailed = false,
+                hasRealBridgeEntry = false,
+            ),
+        )
+        assertFalse(
+            "Existing real bridge entry for current theme must not be overwritten on pause",
+            shouldPublishPausedLiveAmbilight(
+                ambilightMode = WallpaperAmbilightMode.BLURRED_WALLPAPER,
+                pausedOrFailed = true,
+                hasRealBridgeEntry = true,
+            ),
+        )
+        assertTrue(
+            "Theme switch while paused (no bridge entry yet) must publish paused preview",
+            shouldPublishPausedLiveAmbilight(
+                ambilightMode = WallpaperAmbilightMode.BLURRED_WALLPAPER,
+                pausedOrFailed = true,
+                hasRealBridgeEntry = false,
+            ),
+        )
     }
 
     @Test

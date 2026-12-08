@@ -83,7 +83,13 @@ import vad.dashing.tbox.TboxViewModel
 import vad.dashing.tbox.ui.rememberWrappedOnClick
 
 internal const val NEW_SETTINGS_CATEGORY_FAVORITES_ID = "favorites"
+internal const val NEW_SETTINGS_CATEGORY_VEHICLE_ID = "vehicle"
+internal const val NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID = "general"
 internal const val NEW_SETTINGS_CATEGORY_CAR_MODEL_ID = "car_model"
+internal const val NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID = "adas_zone"
+internal const val NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_GENERAL_ID = "general"
+internal const val NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_PANELS_ID = "panels"
+internal const val NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_WIDGETS_ID = "widgets"
 internal const val NEW_SETTINGS_CATEGORY_SYSTEM_ID = "system"
 internal const val NEW_SETTINGS_CATEGORY_SERVICE_ID = "service"
 internal const val NEW_SETTINGS_SUBCATEGORY_SERVICE_EXPERIMENTAL_ID = "experimental"
@@ -145,10 +151,15 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
         ),
     ),
     NewSettingsCategory(
-        id = "vehicle",
+        id = NEW_SETTINGS_CATEGORY_VEHICLE_ID,
         titleRes = R.string.new_settings_category_vehicle,
         iconRes = R.drawable.ic_tab_car_settings,
         subcategories = listOf(
+            NewSettingsSubcategory(
+                NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID,
+                R.string.new_settings_sub_vehicle_general,
+                R.string.new_settings_sub_vehicle_general_desc,
+            ),
             NewSettingsSubcategory("body", R.string.new_settings_sub_vehicle_body, R.string.new_settings_sub_vehicle_body_desc),
             NewSettingsSubcategory("lights", R.string.new_settings_sub_vehicle_lights, R.string.new_settings_sub_vehicle_lights_desc),
             NewSettingsSubcategory("wheels", R.string.new_settings_sub_vehicle_wheels, R.string.new_settings_sub_vehicle_wheels_desc),
@@ -161,6 +172,28 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
         titleRes = R.string.new_settings_category_car_model,
         iconRes = R.drawable.ic_widget_settings_car,
         subcategories = emptyList(),
+    ),
+    NewSettingsCategory(
+        id = NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID,
+        titleRes = R.string.launcher_vs_section_cruise,
+        iconRes = R.drawable.ic_vs_section_adas,
+        subcategories = listOf(
+            NewSettingsSubcategory(
+                NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_GENERAL_ID,
+                R.string.new_settings_sub_adas_zone_general,
+                R.string.new_settings_sub_adas_zone_general_desc,
+            ),
+            NewSettingsSubcategory(
+                NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_PANELS_ID,
+                R.string.new_settings_sub_adas_zone_panels,
+                R.string.new_settings_sub_adas_zone_panels_desc,
+            ),
+            NewSettingsSubcategory(
+                NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_WIDGETS_ID,
+                R.string.new_settings_sub_adas_zone_widgets,
+                R.string.new_settings_sub_adas_zone_widgets_desc,
+            ),
+        ),
     ),
     NewSettingsCategory(
         id = "media",
@@ -231,6 +264,16 @@ private fun buildPrototypeRegistry(): Map<String, PrototypeSettingDescriptor> = 
     NEW_SETTINGS_CATEGORIES.forEach { category ->
         if (category.id == NEW_SETTINGS_CATEGORY_SERVICE_ID) return@forEach
         category.subcategories.forEach { subcategory ->
+            if ((category.id == NEW_SETTINGS_CATEGORY_VEHICLE_ID) &&
+                (subcategory.id == NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID)
+            ) {
+                return@forEach
+            }
+            if ((category.id == NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID) &&
+                (subcategory.id == NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_GENERAL_ID)
+            ) {
+                return@forEach
+            }
             PrototypeControlKind.entries.forEach { kind ->
                 val id = prototypeSettingId(category.id, subcategory.id, kind)
                 put(
@@ -892,6 +935,30 @@ fun LauncherNewSettingsScreen(
                                         },
                                     )
                                 }
+                                NEW_SETTINGS_CATEGORY_VEHICLE_ID -> {
+                                    if (activeSub?.id == NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID) {
+                                        NewSettingsVehicleGeneralSection()
+                                    } else {
+                                        NewSettingsSubcategoryPlaceholder(
+                                            category = currentCategory,
+                                            subcategory = activeSub,
+                                            prototypeToggles = prototypeToggles,
+                                        )
+                                    }
+                                }
+                                NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID -> {
+                                    when (activeSub?.id) {
+                                        NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_PANELS_ID -> {
+                                            NewSettingsAdasZonePanelsSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_WIDGETS_ID -> {
+                                            NewSettingsAdasZoneWidgetsSection()
+                                        }
+                                        else -> {
+                                            NewSettingsAdasZoneGeneralSection()
+                                        }
+                                    }
+                                }
                                 NEW_SETTINGS_CATEGORY_SYSTEM_ID -> {
                                     NewSettingsSystemSection(
                                         onOpenRestoreBackupDialog = { showRestoreBackupDialog = true },
@@ -939,6 +1006,8 @@ fun LauncherNewSettingsScreen(
 
 private fun isKnownNewSettingId(settingId: String): Boolean =
     (settingId == NEW_SETTING_LAUNCHER_USE_NEW_VIEW) ||
+        isVehicleNewSettingId(settingId) ||
+        isAdasZoneNewSettingId(settingId) ||
         isSystemNewSettingId(settingId) ||
         isServiceNewSettingId(settingId) ||
         (settingId in PROTOTYPE_SETTINGS_BY_ID)
@@ -1091,6 +1160,20 @@ private fun RenderRegisteredNewSetting(
             onClick = {
                 LauncherAppConfigStore.setUseNewSettingsView(context, !isUseNewSettingsView)
             },
+        )
+        return
+    }
+    if (isVehicleNewSettingId(settingId)) {
+        RenderVehicleNewSetting(
+            settingId = settingId,
+            showLocationContext = showLocationContext,
+        )
+        return
+    }
+    if (isAdasZoneNewSettingId(settingId)) {
+        RenderAdasZoneNewSetting(
+            settingId = settingId,
+            showLocationContext = showLocationContext,
         )
         return
     }

@@ -85,7 +85,7 @@ object LauncherThemeState {
     var rainThemeEnabled by mutableStateOf(false)
         private set
 
-    var autoWeatherEnabled by mutableStateOf(false)
+    var autoWeatherEnabled by mutableStateOf(true)
         private set
 
     private var initialized = false
@@ -101,7 +101,7 @@ object LauncherThemeState {
         winterThemeEnabled = prefs.getBoolean(KEY_WINTER_THEME, false)
         winterThemeTempBelowZeroEnabled = prefs.getBoolean(KEY_WINTER_TEMP_ZERO, true)
         rainThemeEnabled = prefs.getBoolean(KEY_RAIN_THEME, false)
-        autoWeatherEnabled = prefs.getBoolean(KEY_AUTO_WEATHER, false)
+        autoWeatherEnabled = prefs.getBoolean(KEY_AUTO_WEATHER, true)
 
         LauncherAutoWeatherManager.start()
 
@@ -128,7 +128,7 @@ object LauncherThemeState {
                 val targetDark = !isDaytime
                 if (darkTheme != targetDark) {
                     darkTheme = targetDark
-                    HeadUnitDayNightRepository.setSystemDark(context, darkTheme)
+                    prefs.edit().putBoolean(KEY_DARK, targetDark).apply()
                 }
             }
         }
@@ -137,8 +137,8 @@ object LauncherThemeState {
     /**
      * Synchronizes current launcher theme state to the head unit system.
      * Called during Stage 2 Warmup when the system is ready to receive broadcasts.
-     * System synchronization is independent from launcher state changes so a failed
-     * startup write is retried even when the launcher already has the target theme.
+     * Ensures that if manual or solar mode is active, the system UI matches
+     * the target theme without rewriting system settings when already in sync.
      */
     fun syncThemeToSystem(context: Context) {
         if (autoThemeSystemEnabled) {
@@ -155,7 +155,10 @@ object LauncherThemeState {
                         .edit().putBoolean(KEY_DARK, targetDark).apply()
                     LauncherHomeSnapshotHolder.onThemeChanged(targetDark)
                 }
-                HeadUnitDayNightRepository.setSystemDark(context, targetDark)
+                val systemDark = HeadUnitDayNightRepository.isSystemDark(context)
+                if (systemDark != targetDark) {
+                    HeadUnitDayNightRepository.setSystemDark(context, targetDark)
+                }
             }
         } else {
             val systemDark = HeadUnitDayNightRepository.isSystemDark(context)

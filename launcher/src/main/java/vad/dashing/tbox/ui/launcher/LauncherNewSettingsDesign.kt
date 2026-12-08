@@ -149,6 +149,7 @@ internal object NewSettingsDesign {
     val TabTitleSize = 18.sp
     val BreadcrumbSize = 16.sp
     val SubcategoryTitleSize = 25.sp
+    val SubsectionTitleSize = 22.sp
     val SubcategoryDescriptionSize = 16.sp
     val BannerTitleSize = 19.sp
     val GroupTitleSize = 19.sp
@@ -254,7 +255,7 @@ internal enum class NewSettingsButtonStyle {
 }
 
 @Composable
-private fun rememberResolvedFavoriteProps(
+internal fun rememberResolvedFavoriteProps(
     settingId: String?,
     isFavoriteOverride: Boolean?,
     onToggleFavoriteOverride: (() -> Unit)?,
@@ -364,7 +365,7 @@ internal fun NewSettingsDragHandle(
 }
 
 @Composable
-private fun NewSettingsControlTitle(
+internal fun NewSettingsControlTitle(
     text: String,
     color: Color,
     isFavorite: Boolean?,
@@ -424,6 +425,31 @@ internal fun NewSettingsSectionCard(
             NewSettingsHelperText(text = description)
         }
         content()
+    }
+}
+
+@Composable
+internal fun NewSettingsSubsectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    description: String? = null,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            color = NewSettingsDesign.TextPrimaryColor,
+            fontSize = NewSettingsDesign.SubsectionTitleSize,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = NewSettingsDesign.SubcategoryTitleTopPadding),
+        )
+        if (!description.isNullOrBlank()) {
+            Text(
+                text = description,
+                color = NewSettingsDesign.TextSecondaryColor,
+                fontSize = NewSettingsDesign.SubcategoryDescriptionSize,
+                modifier = Modifier.padding(top = NewSettingsDesign.SubcategoryDescriptionTopPadding),
+            )
+        }
     }
 }
 

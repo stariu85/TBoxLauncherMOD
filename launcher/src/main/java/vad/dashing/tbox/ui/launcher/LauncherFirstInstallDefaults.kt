@@ -483,7 +483,7 @@ object LauncherFirstInstallDefaults {
         putThemeIfMissing("auto_theme_system_enabled", false)
         putThemeIfMissing("winter_theme_temp_zero_enabled", true)
         putThemeIfMissing("rain_theme_enabled", false)
-        putThemeIfMissing("auto_weather_rain_snow_enabled", false)
+        putThemeIfMissing("auto_weather_rain_snow_enabled", true)
         putThemeIfMissing("theme_button_visible", false)
         putThemeIfMissing("last_known_lat", 55.629299f)
         putThemeIfMissing("dark_theme", false)

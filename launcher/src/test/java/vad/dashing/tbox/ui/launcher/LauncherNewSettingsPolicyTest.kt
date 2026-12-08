@@ -175,4 +175,56 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_SIM_RESET))
         assertFalse(isServiceNewSettingId("unknown_service_setting"))
     }
+
+    @Test
+    fun vehicleSettingIdsAreRecognized() {
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_GEARBOX_TYPE))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_CRUISE_TYPE))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_CCS_PULSE_OFF_MS))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_FUEL_PRICE))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_FUEL_TANK_CAPACITY))
+        assertFalse(isVehicleNewSettingId("unknown_vehicle_setting"))
+    }
+
+    @Test
+    fun adasZoneSettingIdsAreRecognized() {
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_SIDEBAR_WIDTH))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_CAR_MODEL_VISIBLE))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_BACKFLIP_ANIM))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_SETTINGS_DOUBLE_TAP))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_DRIVE_MODE_GLOW))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_HEADLIGHT_BEAMS))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_CRUISE_PRESET_0))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_WEATHER_SNOW))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_WEATHER_SNOW_BELOW_ZERO))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_WEATHER_RAIN))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_WEATHER_AUTO))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_PANELS_SELECTOR))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_SMART_PANEL))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_ACC_PRESETS_IN_QUICK_SETTINGS))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_ACC_BY_SPEED_LIMIT))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_ACC_SPEED_OFFSET))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_CRUISE_ENGAGE_ACTION))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_RESET_PANELS_LAYOUT))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_COMPASS_WIDGET))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_CLASSIC_SPEED_LIMIT_WIDGET))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_MONJARO_STUB_INSTALL))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_HIDE_WIDGETS_ON_SCREEN))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_BG_ETA))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_SPEED))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_TRAFFIC_LIGHT))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_TRAFFIC_LIGHT_SCALE))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_BG_LANES_OR_TURN))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_BG_LANES_OR_TURN_SCALE))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_BG_MINIMAP))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_BG_MINIMAP_TRANSPARENCY))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_BG_MINIMAP_HEIGHT))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_BG_MINIMAP_RESOLUTION))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_BG_MINIMAP_FILTER_QUALITY))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_BG_MINIMAP_3D))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_BG_MINIMAP_AUTO_ZOOM))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_NAV_BG_MINIMAP_HIDE_ON_ACC))
+        assertFalse(isAdasZoneNewSettingId("unknown_adas_zone_setting"))
+    }
 }

@@ -48,7 +48,6 @@ enum class VehicleSettingsSection {
     Cabin,
     Adas,
     Comfort,
-    Cruise,
     YandexNav,
     Launcher,
     Cameras,
