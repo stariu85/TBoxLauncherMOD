@@ -21,12 +21,24 @@ class LauncherApplication : Application() {
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
-        vad.dashing.tbox.ui.launcher.Api28RenderNodeCompat.installIfNeeded(base)
+        LauncherSafeMode.onApplicationAttachBaseContext(base)
+        if (!LauncherSafeMode.isActive) {
+            vad.dashing.tbox.ui.launcher.Api28RenderNodeCompat.installIfNeeded(base)
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
         AppContextHolder.init(this)
+        DiagFileLog.install(this)
+        if (LauncherSafeMode.isActive) {
+            Log.w(
+                TAG,
+                "Safe Mode active (reason=${LauncherSafeMode.triggerReason.code}, " +
+                    "failures=${LauncherSafeMode.consecutiveFailures}); skipping normal startup subsystems",
+            )
+            return
+        }
         vad.dashing.tbox.ui.launcher.LauncherFirstInstallDefaults.applyIfNeeded(this)
         vad.dashing.tbox.ui.launcher.LauncherCpuAffinity.syncExperimentalFlagsFromStore(this)
         CanDataRepository.setGearboxType(
@@ -42,7 +54,6 @@ class LauncherApplication : Application() {
             DclLogRecorder.stopLogging("Launcher restarted")
         }
 
-        DiagFileLog.install(this)
         YandexNavRepository.start(this)
 
         // Asynchronously preload heavy assets on IO so they are ready before the first Compose frame

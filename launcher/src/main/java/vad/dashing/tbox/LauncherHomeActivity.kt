@@ -40,7 +40,9 @@ import vad.dashing.tbox.ui.launcher.LauncherWifiApRepository
 import android.view.MotionEvent
 import android.view.ViewTreeObserver
 import vad.dashing.tbox.mbcan.UniversalCanRepository
+import vad.dashing.tbox.ui.launcher.LauncherSafeModeScreen
 import vad.dashing.tbox.ui.launcher.TeslaLauncherScreen
+import vad.dashing.tbox.ui.launcher.createSafeModeFallbackView
 import vad.dashing.tbox.ui.launcher.ensureFreeformImmersivePolicy
 import vad.dashing.tbox.ui.launcher.findForeignAppTask
 import vad.dashing.tbox.ui.launcher.goLauncherHome
@@ -60,6 +62,7 @@ class LauncherHomeActivity : ComponentActivity() {
 
     private lateinit var settingsManager: SettingsManager
     private lateinit var appDataManager: AppDataManager
+    private var safeModeActive = false
     private var firstDrawComplete = false
     private var stagedWarmupStarted = false
     private var wasWindowFocused = false
@@ -67,7 +70,27 @@ class LauncherHomeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LauncherHomeActivityHolder.instance = this
-        Log.w("LauncherAppLaunch", "LauncherHomeActivity onCreate")
+        safeModeActive = LauncherSafeMode.isActive
+        Log.w("LauncherAppLaunch", "LauncherHomeActivity onCreate safeMode=$safeModeActive")
+
+        if (safeModeActive) {
+            runCatching { applyLauncherWindowFlags() }
+            onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    // Stay on Safe Mode recovery screen on Back
+                }
+            })
+            runCatching {
+                setContent {
+                    LauncherSafeModeScreen(activity = this@LauncherHomeActivity)
+                }
+            }.onFailure { err ->
+                Log.e(TAG, "Safe Mode Compose UI failed, falling back to plain View UI", err)
+                setContentView(createSafeModeFallbackView(this))
+            }
+            return
+        }
+
         vad.dashing.tbox.DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onCreate intent=$intent savedInstanceState=${savedInstanceState != null}")
 
         applyLauncherWindowFlags()
@@ -125,6 +148,13 @@ class LauncherHomeActivity : ComponentActivity() {
         vad.dashing.tbox.DclLogRecorder.log("UI_FRAME", "First HOME frame drawn -> reportFullyDrawn called")
         vad.dashing.tbox.ui.launcher.Api28RenderNodeCompat.logDiagnostics(window.decorView)
         runCatching { reportFullyDrawn() }
+
+        lifecycleScope.launch(Dispatchers.Default) {
+            delay(LauncherSafeMode.STABLE_LAUNCH_DELAY_MS)
+            if (!isFinishing && !isDestroyed && !safeModeActive) {
+                LauncherSafeMode.markStartupStable(applicationContext)
+            }
+        }
 
         if (!stagedWarmupStarted) {
             scheduleStagedWarmup()
@@ -193,6 +223,7 @@ class LauncherHomeActivity : ComponentActivity() {
     override fun onRestart() {
         super.onRestart()
         LauncherHomeActivityHolder.instance = this
+        if (safeModeActive) return
         vad.dashing.tbox.DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onRestart")
         if (firstDrawComplete) {
             LauncherAccessibilityHelper.ensureNavBackServiceEnabled(this)
@@ -207,7 +238,7 @@ class LauncherHomeActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         LauncherHomeActivityHolder.isStarted = true
-        if (DclLogRecorder.isLoggingActive()) {
+        if (!safeModeActive && DclLogRecorder.isLoggingActive()) {
             DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onStart topTasks=${getTopTasksInfo(this)}")
         }
     }
@@ -215,6 +246,7 @@ class LauncherHomeActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         LauncherHomeActivityHolder.isResumed = true
+        if (safeModeActive) return
         DclLogRecorder.attachWindow(window)
         vad.dashing.tbox.DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onResume")
         if (firstDrawComplete) {
@@ -312,6 +344,7 @@ class LauncherHomeActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         LauncherHomeActivityHolder.isWindowFocused = hasFocus
+        if (safeModeActive) return
         if (hasFocus && firstDrawComplete) {
             val preserveVdFocus = vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayFocusController
                 .shouldPreserveVdFocusOnHostFocusGain(this)
@@ -369,6 +402,7 @@ class LauncherHomeActivity : ComponentActivity() {
     @Deprecated("Deprecated in Java")
     @Suppress("MissingSuperCall", "DEPRECATION", "OVERRIDE_DEPRECATION", "GestureBackNavigation")
     override fun onBackPressed() {
+        if (safeModeActive) return
         if (onBackPressedDispatcher.hasEnabledCallbacks()) {
             onBackPressedDispatcher.onBackPressed()
         } else {
@@ -380,6 +414,7 @@ class LauncherHomeActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (safeModeActive) return
         vad.dashing.tbox.DclLogRecorder.log(
             "UI_LIFECYCLE",
             "LauncherHomeActivity onNewIntent action=${intent.action} categories=${intent.categories} flags=0x${Integer.toHexString(intent.flags)}",
@@ -395,11 +430,23 @@ class LauncherHomeActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        vad.dashing.tbox.ui.launcher.LauncherVirtualDisplaySplitHandleOverlay.onUserInteraction(ev.actionMasked)
+        if (!safeModeActive) {
+            vad.dashing.tbox.ui.launcher.LauncherVirtualDisplaySplitHandleOverlay.onUserInteraction(ev.actionMasked)
+        }
         return super.dispatchTouchEvent(ev)
     }
 
     override fun onDestroy() {
+        if (safeModeActive) {
+            LauncherHomeActivityHolder.isFirstDrawComplete = false
+            LauncherHomeActivityHolder.isStarted = false
+            LauncherHomeActivityHolder.isWindowFocused = false
+            if (LauncherHomeActivityHolder.instance === this) {
+                LauncherHomeActivityHolder.instance = null
+            }
+            super.onDestroy()
+            return
+        }
         if (DclLogRecorder.isLoggingActive()) {
             DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onDestroy isFinishing=$isFinishing topTasks=${getTopTasksInfo(this)}")
         }

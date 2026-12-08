@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import vad.dashing.tbox.LauncherSafeMode
 import vad.dashing.tbox.R
 import vad.dashing.tbox.mbcan.MbCanBinaryState
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
@@ -46,6 +47,7 @@ internal const val NEW_SETTING_SERVICE_EXP_PIN_RENDER_THREAD_SMART = "service_ex
 internal const val NEW_SETTING_SERVICE_EXP_PIN_SERVICE_BG_CPU05 = "service_exp_pin_service_bg_cpu05"
 internal const val NEW_SETTING_SERVICE_EXP_PIN_LIGHT_POLLERS_CPU05 = "service_exp_pin_light_pollers_cpu05"
 internal const val NEW_SETTING_SERVICE_EXP_RENDER_NODE_COMPAT = "service_exp_render_node_compat"
+internal const val NEW_SETTING_SERVICE_EXP_SAFE_MODE = "service_exp_safe_mode"
 internal const val NEW_SETTING_SERVICE_EXP_NEVER_HIDE_LEFT_CAR = "service_exp_never_hide_left_car"
 internal const val NEW_SETTING_SERVICE_EXP_ADAS_CAR_GAP = "service_exp_adas_car_gap"
 internal const val NEW_SETTING_SERVICE_EXP_WELCOME_LAMP = "service_exp_welcome_lamp"
@@ -124,6 +126,7 @@ private val EXPERIMENTAL_NEW_SETTING_IDS = setOf(
     NEW_SETTING_SERVICE_EXP_PIN_SERVICE_BG_CPU05,
     NEW_SETTING_SERVICE_EXP_PIN_LIGHT_POLLERS_CPU05,
     NEW_SETTING_SERVICE_EXP_RENDER_NODE_COMPAT,
+    NEW_SETTING_SERVICE_EXP_SAFE_MODE,
     NEW_SETTING_SERVICE_EXP_NEVER_HIDE_LEFT_CAR,
     NEW_SETTING_SERVICE_EXP_ADAS_CAR_GAP,
     NEW_SETTING_SERVICE_EXP_WELCOME_LAMP,
@@ -263,7 +266,14 @@ internal fun NewSettingsExperimentalSection(
             RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_RENDER_NODE_COMPAT, showLocationContext = false)
         }
 
-        // 5. Experimental ADAS
+        // 5. Recovery & Debugging
+        NewSettingsSectionCard(
+            title = stringResource(R.string.new_settings_service_exp_recovery_group),
+        ) {
+            RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_SAFE_MODE, showLocationContext = false)
+        }
+
+        // 6. Experimental ADAS
         NewSettingsSectionCard(
             title = stringResource(R.string.new_settings_service_exp_adas_group),
         ) {
@@ -884,6 +894,33 @@ internal fun RenderServiceNewSetting(
                     LauncherAppConfigStore.setExperimentalEnableApi28RenderNodeCompat(context, !active)
                 },
             )
+        }
+
+        NEW_SETTING_SERVICE_EXP_SAFE_MODE -> {
+            val rev by LauncherSafeMode.debugForceSafeModeRevisionFlow.collectAsStateWithLifecycle()
+            val active = remember(context, rev) {
+                LauncherSafeMode.isDebugForceSafeModeEnabled(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_vs_exp_safe_mode_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_vs_exp_safe_mode_desc),
+                ),
+                active = active,
+                settingId = settingId,
+                onClick = {
+                    LauncherSafeMode.setDebugForceSafeModeEnabled(context, !active)
+                },
+            )
+            if (active) {
+                NewSettingsActionButton(
+                    label = stringResource(R.string.launcher_vs_exp_safe_mode_restart_now),
+                    style = NewSettingsButtonStyle.Secondary,
+                    onClick = {
+                        LauncherSafeMode.restartIntoSafeModeNow(context)
+                    },
+                )
+            }
         }
 
         // --- Experimental: ADAS ---

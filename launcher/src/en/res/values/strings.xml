@@ -1933,4 +1933,82 @@
     <string name="new_settings_adas_panel_title_wipers">Wipers</string>
     <string name="new_settings_adas_panel_title_car_color">Car color</string>
     <string name="new_settings_adas_panel_title_camd_controls">Cameras / DVR</string>
+
+    <!-- Safe Mode / Recovery Mode -->
+    <string name="new_settings_service_exp_recovery_group">Recovery &amp; Debugging</string>
+    <string name="launcher_vs_exp_safe_mode_title">Recovery mode on next launch</string>
+    <string name="launcher_vs_exp_safe_mode_desc">For debugging Safe Mode. Opens the recovery screen on the next startup and collects crash logs into Download/DCLCrush. Disabled by default.</string>
+    <string name="launcher_vs_exp_safe_mode_restart_now">Restart into recovery mode</string>
+
+    <string name="safe_mode_title">TBox Launcher Safe Mode</string>
+    <string name="safe_mode_subtitle_crash_loop">Triggered automatically after %1$d consecutive startup failures</string>
+    <string name="safe_mode_subtitle_manual_debug">Enabled manually via Service → Experimental (debug)</string>
+    <string name="safe_mode_subtitle_generic">Launcher recovery mode</string>
+    <string name="safe_mode_btn_normal_start">Normal startup</string>
+    <string name="safe_mode_btn_reboot_normal">Reboot to normal mode</string>
+    <string name="safe_mode_rebooting_hu">Rebooting head unit…</string>
+    <string name="safe_mode_reboot_failed">Could not reboot head unit automatically (mbCAN/root unavailable). Tap "Normal startup" or reboot the HU manually.</string>
+
+    <string name="safe_mode_section_diagnostics">Diagnostics &amp; Logs</string>
+    <string name="safe_mode_last_crash_label">Last recorded crash:</string>
+    <string name="safe_mode_last_crash_none">No Java/Kotlin exception recorded (may be a native crash, OOM/LMK, or manual entry — check logs in Download/DCLCrush).</string>
+    <string name="safe_mode_stacktrace_show">Show stacktrace</string>
+    <string name="safe_mode_stacktrace_hide">Hide stacktrace</string>
+    <string name="safe_mode_logs_title">System Crash Logs (Download/DCLCrush)</string>
+    <string name="safe_mode_logs_collecting">Collecting system logs, logcat, dropbox, dumpsys, and launcher logs…</string>
+    <string name="safe_mode_logs_saved">Saved %1$d files → %2$s</string>
+    <string name="safe_mode_logs_error">Log collection error: %1$s</string>
+    <string name="safe_mode_logs_recollect">Collect logs again</string>
+
+    <string name="safe_mode_section_ota">Launcher Update (OTA)</string>
+    <string name="safe_mode_ota_check_btn">Check for updates</string>
+    <string name="safe_mode_ota_checking">Checking for updates…</string>
+    <string name="safe_mode_ota_up_to_date">Latest version is already installed</string>
+    <string name="safe_mode_ota_available">Version %1$s is available</string>
+    <string name="safe_mode_ota_download_btn">Download update</string>
+    <string name="safe_mode_ota_downloading">Downloading… %1$d%%</string>
+    <string name="safe_mode_ota_downloading_indeterminate">Downloading…</string>
+    <string name="safe_mode_ota_verifying">Verifying APK…</string>
+    <string name="safe_mode_ota_cancel_btn">Cancel</string>
+    <string name="safe_mode_ota_install_btn">Install update</string>
+    <string name="safe_mode_ota_grant_install_btn">Allow APK installation</string>
+    <string name="safe_mode_ota_error">OTA error: %1$s</string>
+
+    <string name="safe_mode_section_apps">Emergency Launch</string>
+    <string name="safe_mode_btn_open_dclinstall">Open DCLinstall</string>
+    <string name="safe_mode_btn_open_tbox_monitor">Open TBox Monitor</string>
+    <string name="safe_mode_btn_open_android_settings">Android Settings</string>
+    <string name="safe_mode_btn_launch_any_app">Launch an app…</string>
+    <string name="safe_mode_app_not_found">Unable to open: %1$s</string>
+
+    <string name="safe_mode_section_recovery">Recovery Tools</string>
+    <string name="safe_mode_btn_reset_wallpapers">Reset wallpapers &amp; transparency</string>
+    <string name="safe_mode_btn_reset_wallpapers_desc">Clear video/image wallpapers, disable ambilight and floating card mode</string>
+    <string name="safe_mode_btn_reset_experimental">Reset experimental settings</string>
+    <string name="safe_mode_btn_reset_experimental_desc">Disable Api28RenderNodeCompat, virtual displays, CPU affinity, and other experiments</string>
+    <string name="safe_mode_btn_reset_autostart_theme">Disable autostart &amp; auto-theme</string>
+    <string name="safe_mode_btn_reset_autostart_theme_desc">Clear autostart shortcut, disable solar/system auto-theme, and switch to dark theme</string>
+    <string name="safe_mode_btn_restore_backup">Restore from backup</string>
+    <string name="safe_mode_btn_restore_backup_desc">Pick a backup from Download/DCLbackups</string>
+    <string name="safe_mode_btn_full_reset">Full reset of launcher settings</string>
+    <string name="safe_mode_btn_full_reset_desc">Clear all launcher preferences to factory defaults</string>
+
+    <string name="safe_mode_feedback_wallpapers_reset">Wallpapers and transparency reset. Tap "Normal startup".</string>
+    <string name="safe_mode_feedback_experimental_reset">Experimental settings disabled. Tap "Normal startup".</string>
+    <string name="safe_mode_feedback_autostart_theme_reset">Autostart and auto-theme disabled. Tap "Normal startup".</string>
+    <string name="safe_mode_feedback_full_reset_done">All launcher settings cleared. Tap "Normal startup".</string>
+    <string name="safe_mode_feedback_backup_restored">Backup "%1$s" restored. Tap "Normal startup".</string>
+    <string name="safe_mode_feedback_backup_failed">Failed to restore backup: %1$s</string>
+
+    <string name="safe_mode_confirm_full_reset_title">Full settings reset?</string>
+    <string name="safe_mode_confirm_full_reset_message">All launcher preferences, desktop layout, and UI settings will be cleared. Backups in Download/DCLbackups and crash logs in Download/DCLCrush will be preserved.</string>
+    <string name="safe_mode_confirm_full_reset_positive">Reset</string>
+    <string name="safe_mode_dialog_cancel">Cancel</string>
+    <string name="safe_mode_dialog_close">Close</string>
+    <string name="safe_mode_dialog_apps_title">Launch app</string>
+    <string name="safe_mode_dialog_apps_loading">Loading installed apps…</string>
+    <string name="safe_mode_dialog_apps_empty">No launchable apps found</string>
+    <string name="safe_mode_dialog_backups_title">Restore from backup</string>
+    <string name="safe_mode_dialog_backups_empty">No backups found in Download/DCLbackups</string>
+    <string name="safe_mode_dialog_backups_restoring">Restoring…</string>
 </resources>

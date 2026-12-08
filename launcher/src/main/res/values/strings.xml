@@ -1936,4 +1936,82 @@
     <string name="new_settings_adas_panel_title_wipers">Дворники</string>
     <string name="new_settings_adas_panel_title_car_color">Цвет кузова</string>
     <string name="new_settings_adas_panel_title_camd_controls">Камеры / Регистратор</string>
+
+    <!-- Safe Mode / Recovery Mode -->
+    <string name="new_settings_service_exp_recovery_group">Восстановление и отладка</string>
+    <string name="launcher_vs_exp_safe_mode_title">Режим восстановления при следующем запуске</string>
+    <string name="launcher_vs_exp_safe_mode_desc">Для отладки безопасного режима. При следующем запуске откроется экран восстановления со сбором логов в Download/DCLCrush. По умолчанию выключено.</string>
+    <string name="launcher_vs_exp_safe_mode_restart_now">Перезапустить в режиме восстановления</string>
+
+    <string name="safe_mode_title">Безопасный режим TBox Launcher</string>
+    <string name="safe_mode_subtitle_crash_loop">Автоматический вход после %1$d неудачных запусков подряд</string>
+    <string name="safe_mode_subtitle_manual_debug">Включён вручную через «Служебное → Экспериментальное» (отладка)</string>
+    <string name="safe_mode_subtitle_generic">Режим восстановления лаунчера</string>
+    <string name="safe_mode_btn_normal_start">Обычный запуск</string>
+    <string name="safe_mode_btn_reboot_normal">Перезагрузить в обычный режим</string>
+    <string name="safe_mode_rebooting_hu">Перезагрузка ГУ…</string>
+    <string name="safe_mode_reboot_failed">Не удалось перезагрузить ГУ автоматически (mbCAN/root недоступны). Нажмите «Обычный запуск» или перезагрузите ГУ кнопкой питания.</string>
+
+    <string name="safe_mode_section_diagnostics">Диагностика и логи</string>
+    <string name="safe_mode_last_crash_label">Последний зафиксированный сбой:</string>
+    <string name="safe_mode_last_crash_none">Java/Kotlin исключение не зафиксировано (возможен нативный сбой, OOM/LMK или ручной вход — проверьте логи в Download/DCLCrush).</string>
+    <string name="safe_mode_stacktrace_show">Показать стек</string>
+    <string name="safe_mode_stacktrace_hide">Скрыть стек</string>
+    <string name="safe_mode_logs_title">Сбор логов системы (Download/DCLCrush)</string>
+    <string name="safe_mode_logs_collecting">Сбор системных логов, logcat, dropbox, dumpsys и логов лаунчера…</string>
+    <string name="safe_mode_logs_saved">Собрано файлов: %1$d → %2$s</string>
+    <string name="safe_mode_logs_error">Ошибка сбора логов: %1$s</string>
+    <string name="safe_mode_logs_recollect">Собрать логи повторно</string>
+
+    <string name="safe_mode_section_ota">Обновление лаунчера (OTA)</string>
+    <string name="safe_mode_ota_check_btn">Проверить обновления</string>
+    <string name="safe_mode_ota_checking">Проверка обновлений…</string>
+    <string name="safe_mode_ota_up_to_date">Установлена актуальная версия</string>
+    <string name="safe_mode_ota_available">Доступна версия %1$s</string>
+    <string name="safe_mode_ota_download_btn">Скачать обновление</string>
+    <string name="safe_mode_ota_downloading">Скачивание… %1$d%%</string>
+    <string name="safe_mode_ota_downloading_indeterminate">Скачивание…</string>
+    <string name="safe_mode_ota_verifying">Проверка APK…</string>
+    <string name="safe_mode_ota_cancel_btn">Отмена</string>
+    <string name="safe_mode_ota_install_btn">Установить обновление</string>
+    <string name="safe_mode_ota_grant_install_btn">Разрешить установку APK</string>
+    <string name="safe_mode_ota_error">Ошибка OTA: %1$s</string>
+
+    <string name="safe_mode_section_apps">Экстренный запуск</string>
+    <string name="safe_mode_btn_open_dclinstall">Открыть DCLinstall</string>
+    <string name="safe_mode_btn_open_tbox_monitor">Открыть TBox Monitor</string>
+    <string name="safe_mode_btn_open_android_settings">Настройки Android</string>
+    <string name="safe_mode_btn_launch_any_app">Запустить приложение…</string>
+    <string name="safe_mode_app_not_found">Не удалось открыть: %1$s</string>
+
+    <string name="safe_mode_section_recovery">Инструменты восстановления</string>
+    <string name="safe_mode_btn_reset_wallpapers">Сбросить обои и прозрачность</string>
+    <string name="safe_mode_btn_reset_wallpapers_desc">Удалить видео/фото обои, отключить эмбилайт и режим парящих карточек</string>
+    <string name="safe_mode_btn_reset_experimental">Сбросить экспериментальные настройки</string>
+    <string name="safe_mode_btn_reset_experimental_desc">Отключить Api28RenderNodeCompat, виртуальные дисплеи, CPU-affinity и прочие эксперименты</string>
+    <string name="safe_mode_btn_reset_autostart_theme">Отключить автозапуск и автотему</string>
+    <string name="safe_mode_btn_reset_autostart_theme_desc">Убрать автозапуск программы, выключить солнечную/системную автотему и включить тёмную тему</string>
+    <string name="safe_mode_btn_restore_backup">Восстановить из бэкапа</string>
+    <string name="safe_mode_btn_restore_backup_desc">Выбрать резервную копию из Download/DCLbackups</string>
+    <string name="safe_mode_btn_full_reset">Полный сброс настроек лаунчера</string>
+    <string name="safe_mode_btn_full_reset_desc">Очистить все настройки лаунчера до заводских значений</string>
+
+    <string name="safe_mode_feedback_wallpapers_reset">Обои и прозрачность сброшены. Нажмите «Обычный запуск».</string>
+    <string name="safe_mode_feedback_experimental_reset">Экспериментальные настройки отключены. Нажмите «Обычный запуск».</string>
+    <string name="safe_mode_feedback_autostart_theme_reset">Автозапуск и автотема отключены. Нажмите «Обычный запуск».</string>
+    <string name="safe_mode_feedback_full_reset_done">Все настройки лаунчера сброшены. Нажмите «Обычный запуск».</string>
+    <string name="safe_mode_feedback_backup_restored">Бэкап «%1$s» восстановлен. Нажмите «Обычный запуск».</string>
+    <string name="safe_mode_feedback_backup_failed">Не удалось восстановить бэкап: %1$s</string>
+
+    <string name="safe_mode_confirm_full_reset_title">Полный сброс настроек?</string>
+    <string name="safe_mode_confirm_full_reset_message">Все настройки лаунчера, рабочий стол и параметры интерфейса будут очищены. Файлы бэкапов в Download/DCLbackups и логи в Download/DCLCrush сохранятся.</string>
+    <string name="safe_mode_confirm_full_reset_positive">Сбросить</string>
+    <string name="safe_mode_dialog_cancel">Отмена</string>
+    <string name="safe_mode_dialog_close">Закрыть</string>
+    <string name="safe_mode_dialog_apps_title">Запуск приложения</string>
+    <string name="safe_mode_dialog_apps_loading">Загрузка списка приложений…</string>
+    <string name="safe_mode_dialog_apps_empty">Установленные приложения не найдены</string>
+    <string name="safe_mode_dialog_backups_title">Восстановление из бэкапа</string>
+    <string name="safe_mode_dialog_backups_empty">Резервные копии в Download/DCLbackups не найдены</string>
+    <string name="safe_mode_dialog_backups_restoring">Восстановление…</string>
 </resources>

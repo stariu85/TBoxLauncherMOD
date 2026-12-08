@@ -79,6 +79,7 @@ object DiagFileLog {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
+                LauncherSafeMode.recordUncaughtCrash(app, thread.name, throwable)
                 e(
                     "FATAL",
                     "Uncaught in ${thread.name} pid=${Process.myPid()}",

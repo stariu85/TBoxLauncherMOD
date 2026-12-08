@@ -169,6 +169,7 @@ class LauncherNewSettingsPolicyTest {
     fun serviceSettingIdsAreRecognized() {
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_EXP_VD_MODE))
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_EXP_PIN_3D_RENDER_CPU45))
+        assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_EXP_SAFE_MODE))
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_EXP_WIPER_MAINT))
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_SIM_ALL_INDICATORS))
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_SIM_PDC_FRONT))
