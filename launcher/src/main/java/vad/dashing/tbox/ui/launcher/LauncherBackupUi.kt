@@ -3,7 +3,6 @@ package vad.dashing.tbox.ui.launcher
 import android.content.Context
 import android.content.Intent
 import android.os.Environment
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -17,11 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,17 +33,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vad.dashing.tbox.R
-import vad.dashing.tbox.SettingsManager
 import vad.dashing.tbox.backup.LauncherBackupManager
 import vad.dashing.tbox.ui.rememberWrappedOnClick
 import vad.dashing.tbox.ui.requestHeadUnitReboot
@@ -59,186 +53,11 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun LauncherBackupSection(
-    settingsManager: SettingsManager,
-    onRestoreSuccess: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val res = LocalResources.current
-    val scope = rememberCoroutineScope()
-    var statusMessage by remember { mutableStateOf<String?>(null) }
-    var isError by remember { mutableStateOf(false) }
-    var showRestoreDialog by remember { mutableStateOf(false) }
-
-    val autoBackupEnabled by settingsManager.autoBackupEnabledFlow.collectAsStateWithLifecycle(initialValue = false)
-
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = stringResource(R.string.settings_backup_title),
-            style = MaterialTheme.typography.tboxHeadline,
-            color = LauncherColors.TextPrimary,
-        )
-        Text(
-            text = stringResource(R.string.settings_backup_desc),
-            style = MaterialTheme.typography.tboxBody,
-            color = LauncherColors.TextMuted,
-        )
-
-        // Automatic backup toggle switch
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(LauncherColors.CardDark)
-                .clickable {
-                    scope.launch {
-                        settingsManager.saveAutoBackupEnabled(!autoBackupEnabled)
-                    }
-                }
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.settings_backup_auto_title),
-                    style = MaterialTheme.typography.tboxBody,
-                    color = LauncherColors.TextPrimary,
-                )
-                Text(
-                    text = stringResource(R.string.settings_backup_auto_desc),
-                    style = MaterialTheme.typography.tboxBody,
-                    color = LauncherColors.TextMuted,
-                    fontSize = 12.sp,
-                )
-            }
-            Switch(
-                checked = autoBackupEnabled,
-                onCheckedChange = { checked ->
-                    scope.launch {
-                        settingsManager.saveAutoBackupEnabled(checked)
-                    }
-                },
-            )
-        }
-
-        // Boot log toggle switch
-        val bootLogRev by LauncherAppConfigStore.bootLogRevisionFlow.collectAsStateWithLifecycle()
-        val bootLogEnabled = remember(context, bootLogRev) {
-            LauncherAppConfigStore.bootLogEnabled(context)
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(LauncherColors.CardDark)
-                .clickable {
-                    LauncherAppConfigStore.setBootLogEnabled(context, !bootLogEnabled)
-                }
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.settings_boot_log_title),
-                    style = MaterialTheme.typography.tboxBody,
-                    color = LauncherColors.TextPrimary,
-                )
-                Text(
-                    text = stringResource(R.string.settings_boot_log_desc),
-                    style = MaterialTheme.typography.tboxBody,
-                    color = LauncherColors.TextMuted,
-                    fontSize = 12.sp,
-                )
-            }
-            Switch(
-                checked = bootLogEnabled,
-                onCheckedChange = { checked ->
-                    LauncherAppConfigStore.setBootLogEnabled(context, checked)
-                },
-            )
-        }
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            // Save Backup Button
-            Button(
-                onClick = rememberWrappedOnClick {
-                    scope.launch {
-                        LauncherBackupManager.createBackup(context)
-                            .onSuccess { file ->
-                                isError = false
-                                statusMessage = res.getString(
-                                    R.string.settings_backup_created_success,
-                                    file.name,
-                                )
-                                Toast.makeText(context, statusMessage, Toast.LENGTH_LONG).show()
-                            }
-                            .onFailure { err ->
-                                isError = true
-                                statusMessage = "Ошибка создания бэкапа: ${err.message}"
-                                Toast.makeText(context, statusMessage, Toast.LENGTH_LONG).show()
-                            }
-                    }
-                },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_backup_create_button),
-                    style = MaterialTheme.typography.tboxButton,
-                )
-            }
-
-            // Restore Backup Button — opens file browser dialog directly
-            OutlinedButton(
-                onClick = rememberWrappedOnClick {
-                    showRestoreDialog = true
-                },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_backup_restore_button),
-                    style = MaterialTheme.typography.tboxButton,
-                )
-            }
-        }
-
-        if (!statusMessage.isNullOrEmpty()) {
-            Text(
-                text = statusMessage.orEmpty(),
-                style = MaterialTheme.typography.tboxBody,
-                color = if (isError) MaterialTheme.colorScheme.error else LauncherColors.AccentCyan,
-                fontSize = 13.sp,
-            )
-        }
-    }
-
-    if (showRestoreDialog) {
-        RestoreBackupDialog(
-            onDismiss = { showRestoreDialog = false },
-            onRestoreSuccess = {
-                showRestoreDialog = false
-                onRestoreSuccess()
-            },
-        )
-    }
-}
-
-@Composable
 fun RestoreBackupDialog(
     onDismiss: () -> Unit,
     onRestoreSuccess: () -> Unit,
 ) {
     val context = LocalContext.current
-    val res = LocalResources.current
     val scope = rememberCoroutineScope()
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -467,7 +286,6 @@ fun RestoredRebootDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val res = LocalResources.current
     val rebootAction = rememberHuRebootActionEnabled()
     val rebootEnabled = rebootAction.enabled
     val onRebootUsed = rebootAction.onUsed

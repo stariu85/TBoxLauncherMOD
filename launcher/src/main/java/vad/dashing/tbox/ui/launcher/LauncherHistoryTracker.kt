@@ -308,6 +308,7 @@ internal fun performUndoLaunch(context: Context, source: String = "unknown") {
     LauncherRightPanelOverlayWindow.hide()
     val settingsWereOpen = LauncherVehicleSettingsUiState.open ||
         LauncherVehicleSettingsOverlayWindow.isShowing() ||
+        LauncherNewSettingsOverlayWindow.isShowing() ||
         LauncherVehicleSettingsActivity.isOpen()
 
     val closedList = mutableListOf<String>()

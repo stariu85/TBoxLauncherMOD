@@ -689,7 +689,7 @@ private fun AssistColoredChip(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(LauncherColors.LeftPanelCard)
+            .background(rememberLeftPanelCardColor())
             .then(
                 if (!isOff) {
                     Modifier.border(1.5.dp, border, RoundedCornerShape(16.dp))
@@ -750,25 +750,26 @@ private fun AssistButtonChip(
     val unavailableRed = Color(0xFFEF4444)
     val standbyTextColor = if (LauncherThemeState.darkTheme) Color.White else Color(0xFF374151)
 
+    val cardColor = rememberLeftPanelCardColor()
     val (textColor, bg, border) = when (state) {
         AssistChipState.Active -> Triple(
             activeGreen,
-            LauncherColors.LeftPanelCard, // Standard card background
+            cardColor, // Standard card background
             activeGreen,                  // Green border!
         )
         AssistChipState.Standby -> Triple(
             standbyTextColor,             // Graphite in light theme, White in dark theme!
-            LauncherColors.LeftPanelCard, // Same card background as Active!
+            cardColor, // Same card background as Active!
             activeGreen,                  // Same green border as Active!
         )
         AssistChipState.Unavailable -> Triple(
             unavailableRed,
-            LauncherColors.LeftPanelCard,
+            cardColor,
             unavailableRed,                         // Red border when system is unavailable!
         )
         AssistChipState.Off -> Triple(
             LauncherColors.LeftTextPrimary,
-            LauncherColors.LeftPanelCard,
+            cardColor,
             Color.Transparent,
         )
     }
@@ -1033,7 +1034,7 @@ private fun RectangularPresetChip(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(LauncherColors.LeftPanelCard)
+            .background(rememberLeftPanelCardColor())
             .then(
                 if (isSelected) {
                     Modifier.border(1.5.dp, border, RoundedCornerShape(16.dp))

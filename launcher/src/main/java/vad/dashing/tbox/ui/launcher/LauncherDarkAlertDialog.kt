@@ -30,6 +30,7 @@ import androidx.compose.ui.window.DialogProperties
  */
 private fun isOverlayMode(): Boolean {
     return LauncherVehicleSettingsOverlayWindow.isShowing() ||
+            LauncherNewSettingsOverlayWindow.isShowing() ||
             LauncherVehicleStatusOverlayWindow.isShowing() ||
             LauncherAppPickerOverlayWindow.isShowing() ||
             LauncherDockSlotPickerOverlayWindow.isShowing() ||

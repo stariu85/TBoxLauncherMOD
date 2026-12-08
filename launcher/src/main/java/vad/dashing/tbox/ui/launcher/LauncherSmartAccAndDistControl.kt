@@ -247,10 +247,16 @@ internal fun SmartAccButton(
     cornerRadius: androidx.compose.ui.unit.Dp = 16.dp,
 ) {
     val activeGreen = Color(0xFF10B981)
+    val cardColor = rememberLeftPanelCardColor()
+    val disabledAlpha = if (LocalFloatingOverlayButtonColor.current != null) {
+        cardColor.alpha * 0.5f
+    } else {
+        0.5f
+    }
     val bg = when {
-        isActive -> LauncherColors.LeftPanelCard
-        enabled -> LauncherColors.LeftPanelCard
-        else -> LauncherColors.LeftPanelCard.copy(alpha = 0.5f)
+        isActive -> cardColor
+        enabled -> cardColor
+        else -> cardColor.copy(alpha = disabledAlpha)
     }
     val border = if (isActive) activeGreen else Color.Transparent
     val textTint = when {
@@ -390,10 +396,16 @@ private fun SmartPanelButton(
     isActive: Boolean = false,
 ) {
     val activeGreen = Color(0xFF10B981)
+    val cardColor = rememberLeftPanelCardColor()
+    val disabledAlpha = if (LocalFloatingOverlayButtonColor.current != null) {
+        cardColor.alpha * 0.5f
+    } else {
+        0.5f
+    }
     val bg = when {
-        isActive -> LauncherColors.LeftPanelCard
-        enabled -> LauncherColors.LeftPanelCard
-        else -> LauncherColors.LeftPanelCard.copy(alpha = 0.5f)
+        isActive -> cardColor
+        enabled -> cardColor
+        else -> cardColor.copy(alpha = disabledAlpha)
     }
     val border = if (isActive) activeGreen else Color.Transparent
     val textTint = when {

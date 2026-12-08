@@ -50,7 +50,7 @@ fun LauncherCarColorPickerBar(
             .fillMaxWidth()
             .height(heightDp)
             .clip(RoundedCornerShape(16.dp))
-            .background(LauncherColors.LeftPanelCard),
+            .background(rememberLeftPanelCardColor()),
         contentAlignment = Alignment.Center,
     ) {
         Row(

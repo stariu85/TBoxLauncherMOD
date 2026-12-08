@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,7 +42,6 @@ import vad.dashing.tbox.ui.rememberWrappedOnClick
 import vad.dashing.tbox.ui.theme.tboxCaption
 
 enum class VehicleSettingsSection {
-    System,
     Wheels,
     Body,
     Lights,
@@ -56,8 +54,6 @@ enum class VehicleSettingsSection {
     Cameras,
     TbmApi,
     Theme,
-    Experimental,
-    Simulation,
 }
 
 @Composable
@@ -149,9 +145,6 @@ object VehicleSettingsSectionIcons {
     val Cameras = Icons.Filled.PlayArrow
     val TbmApi = Icons.Filled.Settings
     val Theme = Icons.Filled.Star
-    val System = Icons.Filled.Settings
-    val Experimental = Icons.Filled.Build
-    val Simulation = Icons.Filled.Warning
 }
 
 @Composable

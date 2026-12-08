@@ -66,6 +66,10 @@
 - Минимальная активная область строки управления: 52–68 dp.
 - Режим фар выбирается напрямую одной из четырёх крупных кнопок через property
   `135`: `4=Off`, `2=Position`, `3=Low`, `1=Auto`.
+- Новое меню настроек (`LauncherNewSettingsScreen`) строится по единому
+  дизайн-коду из [NEW_SETTINGS_DESIGN_SYSTEM_RU.md](NEW_SETTINGS_DESIGN_SYSTEM_RU.md)
+  (`LauncherNewSettingsDesign.kt`), а в режиме виртуальных экранов открывается
+  в оверлее `LauncherNewSettingsOverlayWindow`, оформленном как виртуальный экран.
 
 ## App drawer и медиаплеер
 

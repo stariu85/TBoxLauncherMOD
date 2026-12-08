@@ -44,6 +44,7 @@ import vad.dashing.tbox.MirrorFoldLastCommandStore
 import vad.dashing.tbox.camd.CamdSocketClient
 import vad.dashing.tbox.ui.sendToggleMirrorFold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -56,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -63,6 +65,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.ComposeView
@@ -157,7 +160,28 @@ internal object LauncherAdasQuickSettingsWindow {
             focusableBackHandler = ::hide,
         ) {
             val density = LocalDensity.current
-            val windowHeightDp = with(density) { bounds.height().toDp() }
+            val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
+                .collectAsStateWithLifecycle()
+            val floatingUiEnabled = remember(activity, floatingUiRevision) {
+                LauncherAppConfigStore.experimentalFloatingUi(activity)
+            }
+            val cardBorderRevision by LauncherAppConfigStore.floatingUiCardBorderRevisionFlow
+                .collectAsStateWithLifecycle()
+            val cardBorderEnabled = remember(activity, cardBorderRevision) {
+                LauncherAppConfigStore.floatingUiCardBorder(activity)
+            }
+            val transparencyRevision by LauncherAppConfigStore.floatingUiPanelTransparencyRevisionFlow
+                .collectAsStateWithLifecycle()
+            val ambilightState = LauncherActiveAmbilightState.currentState.value
+                ?: LauncherAmbilightUiState.Disabled
+            val outerVerticalMarginPx = if (floatingUiEnabled) {
+                with(density) { (FLOATING_CARD_OUTER_MARGIN * 2).toPx() }
+            } else {
+                0f
+            }
+            val windowHeightDp = with(density) {
+                (bounds.height().toFloat() - outerVerticalMarginPx).coerceAtLeast(1f).toDp()
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -177,23 +201,92 @@ internal object LauncherAdasQuickSettingsWindow {
                             width = with(density) { bounds.width().toDp() },
                             height = with(density) { bounds.height().toDp() },
                         )
-                        .background(LauncherColors.LeftPanelBg, RoundedCornerShape(16.dp))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        )
-                        .padding(8.dp),
+                        .let { base ->
+                            if (floatingUiEnabled) {
+                                base.padding(
+                                    start = FLOATING_CARD_OUTER_MARGIN,
+                                    top = FLOATING_CARD_OUTER_MARGIN,
+                                    end = FLOATING_CARD_HALF_GAP,
+                                    bottom = FLOATING_CARD_OUTER_MARGIN,
+                                )
+                            } else {
+                                base
+                            }
+                        },
                 ) {
                     ProvideUiClickSounds {
                         vad.dashing.tbox.ui.theme.TboxAppTheme(theme = 2) {
-                            BackHandler {
-                                hide()
+                            val isDark = LauncherThemeState.darkTheme
+                            val panelTransparencyPercent = remember(activity, isDark, transparencyRevision) {
+                                LauncherAppConfigStore.floatingUiPanelTransparency(activity, isDark)
                             }
-                            LauncherAdasQuickSettingsContent(
-                                canViewModel = canViewModel,
-                                windowHeightDp = windowHeightDp,
-                            )
+                            val overlayTokens = remember(floatingUiEnabled, panelTransparencyPercent) {
+                                resolveFloatingOverlayTransparencyTokens(
+                                    floatingUiEnabled = floatingUiEnabled,
+                                    panelTransparencyPercent = panelTransparencyPercent,
+                                )
+                            }
+                            val buttonCardColor = if (overlayTokens.floatingUiEnabled) {
+                                LauncherColors.LeftPanelCard.copy(alpha = overlayTokens.buttonAlpha)
+                            } else {
+                                null
+                            }
+                            var cardBounds by remember {
+                                mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
+                            }
+                            val panelModifier = if (overlayTokens.floatingUiEnabled) {
+                                Modifier
+                                    .fillMaxSize()
+                                    .onGloballyPositioned { coordinates ->
+                                        cardBounds = coordinates.boundsInWindow()
+                                    }
+                                    .floatingCardDecoration(
+                                        isDarkTheme = isDark,
+                                        cardBackgroundColor = Color.Transparent,
+                                        borderEnabled = cardBorderEnabled,
+                                        cornerRadius = FLOATING_CARD_CORNER_RADIUS,
+                                    )
+                                    .clip(RoundedCornerShape(FLOATING_CARD_CORNER_RADIUS))
+                                    .drawBehind {
+                                        drawFloatingFrostedGlassBackground(
+                                            blurBitmap = ambilightState.fullScreenBlurBitmapState.value,
+                                            backdropAlpha = ambilightState.floatingBackdropAlphaState.floatValue,
+                                            baseColor = LauncherColors.LeftPanelBg,
+                                            isDarkTheme = isDark,
+                                            panelBounds = cardBounds,
+                                            screenBounds = ambilightState.screenBoundsState.value,
+                                            targetSurfaceAlpha = overlayTokens.menuBackdropAlpha,
+                                        )
+                                    }
+                            } else {
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(LauncherColors.LeftPanelBg, RoundedCornerShape(16.dp))
+                            }
+
+                            Box(
+                                modifier = panelModifier
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {},
+                                    )
+                                    .padding(8.dp),
+                            ) {
+                                CompositionLocalProvider(
+                                    LocalLauncherAmbilightState provides ambilightState,
+                                    LocalFloatingOverlayButtonColor provides buttonCardColor,
+                                ) {
+                                    BackHandler {
+                                        hide()
+                                    }
+                                    LauncherAdasQuickSettingsContent(
+                                        canViewModel = canViewModel,
+                                        windowHeightDp = windowHeightDp,
+                                        floatingUiEnabled = overlayTokens.floatingUiEnabled,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -227,6 +320,7 @@ internal object LauncherAdasQuickSettingsWindow {
 private fun LauncherAdasQuickSettingsContent(
     canViewModel: CanDataViewModel,
     windowHeightDp: Dp = 0.dp,
+    floatingUiEnabled: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -613,6 +707,7 @@ private fun LauncherAdasQuickSettingsContent(
                                         showBadges = showQuickBadges,
                                         mediaPlayerHeightDp = mediaPlayerHeightDp,
                                         containerWindowTopPx = containerWindowTopPx,
+                                        floatingUiEnabled = floatingUiEnabled,
                                         onDragStart = { item, topPx, hPx ->
                                             draggingItemId = item
                                             activeGreenPlusItemId = item
@@ -677,6 +772,7 @@ private fun LauncherAdasQuickSettingsContent(
                                         showBadges = showQuickBadges,
                                         mediaPlayerHeightDp = mediaPlayerHeightDp,
                                         containerWindowTopPx = containerWindowTopPx,
+                                        floatingUiEnabled = floatingUiEnabled,
                                         onDragStart = { item, topPx, hPx ->
                                             draggingItemId = item
                                             activeGreenPlusItemId = item
@@ -732,6 +828,7 @@ private fun RenderQuickPanelCard(
     showBadges: Boolean,
     mediaPlayerHeightDp: Dp,
     containerWindowTopPx: Float,
+    floatingUiEnabled: Boolean,
     onDragStart: (id: String, initialTopPx: Float, panelHeightPx: Float) -> Unit,
     onDragMove: (deltaY: Float) -> Unit,
     onDragEnd: (accumulativeY: Float) -> Unit,
@@ -749,6 +846,12 @@ private fun RenderQuickPanelCard(
     val isDragging = draggingItemId == id
     val showPlus = (showBadges || isDragging) && !isBasePanelAlreadyInAdas
     val slotHeight = if (id == "media_player") mediaPlayerHeightDp else 60.dp
+    val cardCornerRadius = if (floatingUiEnabled) 16.dp else 10.dp
+    val cardBackground = when {
+        !floatingUiEnabled -> LauncherColors.LeftPanelCard
+        isDragging -> rememberLeftPanelCardColor()
+        else -> Color.Transparent
+    }
 
     var localTopPx by remember { mutableFloatStateOf(0f) }
     var localHeightPx by remember { mutableFloatStateOf(0f) }
@@ -775,7 +878,7 @@ private fun RenderQuickPanelCard(
             }
             .then(
                 if (draggingItemId != null) {
-                    Modifier.border(2.dp, Color(0xFF06B6D4).copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                    Modifier.border(2.dp, Color(0xFF06B6D4).copy(alpha = 0.6f), RoundedCornerShape(cardCornerRadius))
                 } else {
                     Modifier
                 }
@@ -783,15 +886,15 @@ private fun RenderQuickPanelCard(
             .then(
                 if (isDragging) {
                     Modifier
-                        .shadow(12.dp, RoundedCornerShape(10.dp))
-                        .clip(RoundedCornerShape(10.dp))
-                        .border(2.dp, Color(0xFF22C55E), RoundedCornerShape(10.dp))
+                        .shadow(12.dp, RoundedCornerShape(cardCornerRadius))
+                        .clip(RoundedCornerShape(cardCornerRadius))
+                        .border(2.dp, Color(0xFF22C55E), RoundedCornerShape(cardCornerRadius))
                 } else {
                     Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(cardCornerRadius))
                 }
             )
-            .background(LauncherColors.LeftPanelCard)
+            .background(cardBackground)
             .pointerInput(id) {
                 awaitEachGesture {
                     val down = awaitFirstDown(
@@ -924,6 +1027,7 @@ private fun LauncherTrunkAndWindowsBar(
         }
     }
 
+    val cardColor = rememberLeftPanelCardColor()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -937,7 +1041,7 @@ private fun LauncherTrunkAndWindowsBar(
                 .weight(1f)
                 .height(60.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(LauncherColors.LeftPanelCard)
+                .background(cardColor)
                 .combinedClickable(
                     onClick = {
                         if (activeGear != 'P') {
@@ -964,7 +1068,7 @@ private fun LauncherTrunkAndWindowsBar(
 
         // Windows Button
         val activeGreen = Color(0xFF10B981)
-        val windowsBg = if (isOperatingWindows) activeGreen.copy(alpha = 0.25f) else LauncherColors.LeftPanelCard
+        val windowsBg = if (isOperatingWindows) activeGreen.copy(alpha = 0.25f) else cardColor
         val windowsBorder = if (isOperatingWindows) activeGreen else Color.Transparent
 
         Box(
@@ -1001,7 +1105,7 @@ private fun LauncherTrunkAndWindowsBar(
         // Mirror Folding Button
         val mirrorFoldVal = MirrorFoldLastCommandStore.readLastValue()
         val isMirrorFolded = mirrorFoldVal == MIRROR_FOLD_SWITCH_VALUE_FOLD
-        val mirrorBg = if (isMirrorFolded) activeGreen.copy(alpha = 0.25f) else LauncherColors.LeftPanelCard
+        val mirrorBg = if (isMirrorFolded) activeGreen.copy(alpha = 0.25f) else cardColor
         val mirrorBorder = if (isMirrorFolded) activeGreen else Color.Transparent
 
         Box(
@@ -1039,6 +1143,7 @@ private fun LauncherSeatMemoryAndAdjustmentBar(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val cardColor = rememberLeftPanelCardColor()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -1052,7 +1157,7 @@ private fun LauncherSeatMemoryAndAdjustmentBar(
                 .weight(2f)
                 .height(60.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(LauncherColors.LeftPanelCard)
+                .background(cardColor)
                 .clickable { launchMirrorAdjustSettingsEmbedded(context) },
             contentAlignment = Alignment.Center,
         ) {
@@ -1090,7 +1195,7 @@ private fun LauncherSeatMemoryAndAdjustmentBar(
                 .weight(1f)
                 .height(60.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(LauncherColors.LeftPanelCard)
+                .background(cardColor)
                 .clickable { PassengerSeatOverlayWindow.show(context) },
             contentAlignment = Alignment.Center,
         ) {

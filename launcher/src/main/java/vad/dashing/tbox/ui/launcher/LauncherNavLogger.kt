@@ -107,6 +107,7 @@ object LauncherNavLogger {
             val homeResumed = LauncherHomeActivityHolder.isResumed
             val vehicleSettings = LauncherVehicleSettingsUiState.open ||
                 LauncherVehicleSettingsOverlayWindow.isShowing() ||
+                LauncherNewSettingsOverlayWindow.isShowing() ||
                 LauncherVehicleSettingsActivity.isOpen()
             val drawer = LauncherAppDrawerWindow.isShowing()
             val picker = LauncherAppPickerOverlayWindow.isShowing()

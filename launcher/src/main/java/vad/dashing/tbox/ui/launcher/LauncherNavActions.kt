@@ -62,6 +62,7 @@ internal fun goLauncherHome(
 
     val settingsWereOpen = LauncherVehicleSettingsUiState.open ||
         LauncherVehicleSettingsOverlayWindow.isShowing() ||
+        LauncherNewSettingsOverlayWindow.isShowing() ||
         LauncherVehicleSettingsActivity.isOpen() ||
         LauncherAppDrawerWindow.isShowing() ||
         LauncherAppPickerOverlayWindow.isShowing() ||
@@ -295,6 +296,7 @@ internal fun goLauncherBack(
         vehicleSettingsOpen ||
             LauncherVehicleSettingsUiState.open ||
             LauncherVehicleSettingsOverlayWindow.isShowing() ||
+            LauncherNewSettingsOverlayWindow.isShowing() ||
             LauncherVehicleSettingsActivity.isOpen() -> {
             onCloseVehicleSettings()
             closeVehicleSettingsOverlay()
@@ -370,6 +372,7 @@ internal fun dispatchPhysicalBack(source: String = "unknown") {
     val home = LauncherHomeActivityHolder.instance
     if (home != null && LauncherHomeActivityHolder.isResumed && findForeignAppTask(home) == null) {
         val hasOverlays = LauncherVehicleSettingsOverlayWindow.isShowing() ||
+            LauncherNewSettingsOverlayWindow.isShowing() ||
             LauncherVehicleSettingsActivity.isOpen() ||
             LauncherAppDrawerWindow.isShowing() ||
             LauncherAppPickerOverlayWindow.isShowing() ||

@@ -1588,7 +1588,6 @@
     <string name="launcher_vs_off">OFF</string>
     <string name="launcher_vs_on">ON</string>
     <string name="launcher_vs_outside_temp">Outside</string>
-    <string name="launcher_vs_overlay_hint">Tap a section to highlight on diagram</string>
     <string name="launcher_vs_overlay_permission">Grant "Display over other apps" permission to open vehicle settings over apps</string>
     <string name="launcher_vs_seat_left">Driver Seat</string>
     <string name="launcher_vs_seat_right">Passenger Seat</string>
@@ -1678,7 +1677,6 @@
     <string name="launcher_vs_section_simulation_sub">Test UI data</string>
     <string name="launcher_vs_section_status">Status</string>
     <string name="launcher_vs_section_status_sub">TBox, fuel, mileage</string>
-    <string name="launcher_vs_section_system">System Settings</string>
     <string name="launcher_vs_section_system_sub">Backup, system wallpaper, and app info</string>
     <string name="launcher_vs_section_wheels">Tires</string>
     <string name="launcher_vs_section_wheels_sub">Tire pressure and temperature</string>
@@ -1729,7 +1727,6 @@
     <string name="launcher_vs_sim_tire_fr">Front Right Tire</string>
     <string name="launcher_vs_sim_tire_rl">Rear Left Tire</string>
     <string name="launcher_vs_sim_tire_rr">Rear Right Tire</string>
-    <string name="launcher_vs_sim_unlocked">Simulation mode unlocked</string>
     <string name="launcher_vs_steering_angle">Front Wheel Angle</string>
     <string name="launcher_vs_sunroof">Sunroof</string>
     <string name="launcher_vs_tailgate">Trunk</string>
@@ -1811,4 +1808,101 @@
     <string name="launcher_vs_ambilight_animate_live_desc">Updates panel colors in real time with live wallpapers (when off, uses a static 5th-frame snapshot with zero ongoing load)</string>
     <string name="launcher_vs_panel_transparency_animate_live_title">Animate panel transparency</string>
     <string name="launcher_vs_panel_transparency_animate_live_desc">Updates the blurred backdrop behind transparent panels in real time with live wallpapers (when off, uses a static 5th-frame snapshot with zero ongoing load)</string>
+
+    <!-- New Settings Favorites -->
+    <string name="new_settings_category_favorites">Favorites</string>
+    <string name="new_settings_favorites_description">Quick access to settings marked with a star</string>
+    <string name="new_settings_favorites_empty_title">Favorites is empty</string>
+    <string name="new_settings_favorites_empty_message">Tap the star after any setting title to pin it here for quick access.</string>
+    <string name="new_settings_favorite_add">Add to favorites</string>
+    <string name="new_settings_favorite_remove">Remove from favorites</string>
+    <string name="new_settings_reorder_handle">Drag to reorder</string>
+
+    <!-- New Settings Categories & Subcategories -->
+    <string name="new_settings_category_launcher">Launcher</string>
+    <string name="new_settings_sub_launcher_home">Home screen</string>
+    <string name="new_settings_sub_launcher_home_desc">Configure home screen elements and hidden apps</string>
+    <string name="new_settings_sub_launcher_widgets">Widgets &amp; panels</string>
+    <string name="new_settings_sub_launcher_widgets_desc">Floating panels, widgets, and quick access</string>
+    <string name="new_settings_sub_launcher_dock">Dock bar</string>
+    <string name="new_settings_sub_launcher_dock_desc">Bottom bar, pinned apps, and app grid</string>
+    <string name="new_settings_sub_launcher_apps">Apps</string>
+    <string name="new_settings_sub_launcher_apps_desc">App list, hidden packages, and autostart</string>
+
+    <string name="new_settings_category_vehicle">Vehicle</string>
+    <string name="new_settings_sub_vehicle_body">Body &amp; doors</string>
+    <string name="new_settings_sub_vehicle_body_desc">Doors, trunk, mirrors, and windows</string>
+    <string name="new_settings_sub_vehicle_lights">Lights</string>
+    <string name="new_settings_sub_vehicle_lights_desc">Headlights, daytime running lights, and ambient lighting</string>
+    <string name="new_settings_sub_vehicle_wheels">Wheels &amp; tires</string>
+    <string name="new_settings_sub_vehicle_wheels_desc">Tire pressure, indicators, and warnings</string>
+    <string name="new_settings_sub_vehicle_comfort">Climate &amp; comfort</string>
+    <string name="new_settings_sub_vehicle_comfort_desc">Seat heating, ventilation, and seat memory</string>
+    <string name="new_settings_sub_vehicle_adas">Assistants (ADAS)</string>
+    <string name="new_settings_sub_vehicle_adas_desc">Cruise control, lane keeping, and alerts</string>
+
+    <string name="new_settings_category_media">Media &amp; Audio</string>
+    <string name="new_settings_sub_media_player">Player</string>
+    <string name="new_settings_sub_media_player_desc">Media card, cover color tint, and transparency</string>
+    <string name="new_settings_sub_media_nav">Navigation</string>
+    <string name="new_settings_sub_media_nav_desc">Yandex Navigator, maneuvers, and speedometer</string>
+    <string name="new_settings_sub_media_cameras">Cameras</string>
+    <string name="new_settings_sub_media_cameras_desc">360 surround view, side cameras, and recording</string>
+
+    <string name="new_settings_category_appearance">Appearance</string>
+    <string name="new_settings_sub_appearance_theme">Theme</string>
+    <string name="new_settings_sub_appearance_theme_desc">Light, dark theme, and automatic switching</string>
+    <string name="new_settings_sub_appearance_wallpaper">Wallpaper</string>
+    <string name="new_settings_sub_appearance_wallpaper_desc">Desktop background images</string>
+    <string name="new_settings_sub_appearance_scale">Scaling</string>
+    <string name="new_settings_sub_appearance_scale_desc">Element sizes, fonts, and spacing</string>
+
+    <string name="new_settings_category_system">System</string>
+    <string name="new_settings_sub_system_about">About</string>
+    <string name="new_settings_sub_system_about_desc">Version info, logging, and debugging</string>
+    <string name="new_settings_sub_system_tbmapi">DCL / TBM API</string>
+    <string name="new_settings_sub_system_tbmapi_desc">TBM integration, ports, and connection status</string>
+    <string name="new_settings_sub_system_updates">Updates</string>
+    <string name="new_settings_sub_system_updates_desc">Check for launcher updates via OTA</string>
+    <string name="new_settings_sub_system_experimental">Experimental</string>
+    <string name="new_settings_sub_system_experimental_desc">Window modes, Dclwm, and advanced options</string>
+
+    <string name="new_settings_template_banner_title">Section template: %1$s</string>
+    <string name="new_settings_template_banner_message">Settings from the legacy menu are not migrated yet. This template is ready for adding parameters.</string>
+    <string name="new_settings_sample_toggle_1">Sample setting 1</string>
+    <string name="new_settings_sample_toggle_2">Sample setting 2</string>
+    <string name="new_settings_sample_mode_title">Operation mode</string>
+    <string name="new_settings_sample_mode_auto">Automatic</string>
+
+    <string name="new_settings_category_car_model">Car Model</string>
+    <string name="new_settings_window_fl">Front Left</string>
+    <string name="new_settings_window_fr">Front Right</string>
+    <string name="new_settings_window_rl">Rear Left</string>
+    <string name="new_settings_window_rr">Rear Right</string>
+
+    <string name="new_settings_system_version_label">Version</string>
+    <string name="new_settings_system_package_label">Package</string>
+    <string name="new_settings_system_backup_create_error">Backup creation error: %1$s</string>
+
+    <string name="new_settings_category_service">Service</string>
+    <string name="new_settings_service_unlocked">Service section unlocked</string>
+    <string name="new_settings_service_exp_display_group">Display &amp; Windows</string>
+    <string name="new_settings_service_exp_vd_group">Virtual Displays</string>
+    <string name="new_settings_service_exp_launch_group">App Launching</string>
+    <string name="new_settings_service_exp_perf_group">Performance &amp; CPU</string>
+    <string name="new_settings_service_exp_adas_group">ADAS</string>
+    <string name="new_settings_service_exp_adas_lead_gap">ACC lead car model spacing</string>
+    <string name="new_settings_service_exp_oem_group">OEM Vehicle Switches</string>
+    <string name="new_settings_service_sim_body_group">Body, Indicators &amp; Motion</string>
+    <string name="new_settings_service_sim_tires_group">Tire Pressure</string>
+    <string name="new_settings_service_sim_gear_auto">Auto</string>
+    <string name="new_settings_service_sim_pdc_expanded">Hide</string>
+    <string name="new_settings_service_sim_pdc_collapsed">Show (12)</string>
+    <string name="new_settings_service_sim_wiper_auto">Wipers: AUTO (cyan)</string>
+    <string name="new_settings_service_sim_wiper_low">Wipers: Low (black)</string>
+    <string name="new_settings_service_sim_wiper_high">Wipers: High (black)</string>
+    <string name="new_settings_service_sim_wiper_off">Wipers: Off (none)</string>
+    <string name="new_settings_service_sim_rain_label">Rain sensor</string>
+    <string name="new_settings_service_sim_rain_wet">Rain</string>
+    <string name="new_settings_service_sim_rain_dry">Dry</string>
 </resources>

@@ -303,7 +303,7 @@ fun LauncherMediaMiniPlayer(
     }
 
     // Tint the card towards the album art's accent off the Main thread.
-    val baseCardColor = LauncherColors.LeftPanelCard
+    val baseCardColor = rememberLeftPanelCardColor()
     val mediaCardTarget by androidx.compose.runtime.produceState(
         initialValue = baseCardColor,
         key1 = albumArtBitmap,

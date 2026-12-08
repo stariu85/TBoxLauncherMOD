@@ -45,6 +45,7 @@ class LauncherNavAccessibilityService : AccessibilityService() {
             if (home != null && vad.dashing.tbox.LauncherHomeActivityHolder.isResumed) {
                 if (findForeignAppTask(home) == null) {
                     val hasOverlays = LauncherVehicleSettingsOverlayWindow.isShowing() ||
+                        LauncherNewSettingsOverlayWindow.isShowing() ||
                         vad.dashing.tbox.LauncherVehicleSettingsActivity.isOpen() ||
                         LauncherAppDrawerWindow.isShowing() ||
                         LauncherAppPickerOverlayWindow.isShowing()

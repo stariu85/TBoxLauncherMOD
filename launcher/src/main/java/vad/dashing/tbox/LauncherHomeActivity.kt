@@ -410,6 +410,7 @@ class LauncherHomeActivity : ComponentActivity() {
         LauncherAppDrawerWindow.hide()
         LauncherAppPickerOverlayWindow.hide()
         LauncherVehicleSettingsOverlayWindow.hide()
+        vad.dashing.tbox.ui.launcher.LauncherNewSettingsOverlayWindow.hide()
         LauncherVehicleStatusOverlayWindow.hide()
         PassengerSeatOverlayWindow.hide()
         LauncherOverlayBar.hide()

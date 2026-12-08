@@ -131,6 +131,10 @@ internal class LauncherAmbilightUiState {
 
 internal val LocalLauncherAmbilightState = compositionLocalOf { LauncherAmbilightUiState.Disabled }
 
+internal object LauncherActiveAmbilightState {
+    val currentState = mutableStateOf<LauncherAmbilightUiState?>(null)
+}
+
 internal const val AMBILIGHT_MIN_PUBLISH_CHANNEL_DELTA = 4f / 255f
 
 /**
@@ -1552,6 +1556,15 @@ internal fun LauncherAmbilightController(
     DisposableEffect(animator, syncedClock) {
         animator.attach(syncedClock)
         onDispose { animator.detach() }
+    }
+
+    DisposableEffect(state) {
+        LauncherActiveAmbilightState.currentState.value = state
+        onDispose {
+            if (LauncherActiveAmbilightState.currentState.value === state) {
+                LauncherActiveAmbilightState.currentState.value = null
+            }
+        }
     }
 
     SideEffect {

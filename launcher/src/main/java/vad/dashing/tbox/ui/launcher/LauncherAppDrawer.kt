@@ -21,12 +21,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -71,24 +77,41 @@ internal fun LauncherAppDrawer(
     }
 
     val isDark = LauncherThemeState.darkTheme
-    val drawerBg = if (isDark) LauncherColors.SurfaceDark.copy(alpha = 0.95f) else Color(0xF2E5E7EB)
-    val drawerBorder = if (isDark) LauncherColors.AccentCyan.copy(alpha = 0.35f) else Color(0x40000000)
+    val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val floatingUiEnabled = remember(context, floatingUiRevision) {
+        LauncherAppConfigStore.experimentalFloatingUi(context)
+    }
+    val cardBorderRevision by LauncherAppConfigStore.floatingUiCardBorderRevisionFlow
+        .collectAsStateWithLifecycle()
+    val cardBorderEnabled = remember(context, cardBorderRevision) {
+        LauncherAppConfigStore.floatingUiCardBorder(context)
+    }
+    val transparencyRevision by LauncherAppConfigStore.floatingUiPanelTransparencyRevisionFlow
+        .collectAsStateWithLifecycle()
+    val panelTransparencyPercent = remember(context, isDark, transparencyRevision) {
+        LauncherAppConfigStore.floatingUiPanelTransparency(context, isDark)
+    }
+    val overlayTokens = remember(floatingUiEnabled, panelTransparencyPercent) {
+        resolveFloatingOverlayTransparencyTokens(
+            floatingUiEnabled = floatingUiEnabled,
+            panelTransparencyPercent = panelTransparencyPercent,
+        )
+    }
+    val ambilightState = LocalLauncherAmbilightState.current
 
     if (!visible) return
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = drawerBg,
-        border = BorderStroke(1.dp, drawerBorder),
-        shadowElevation = 16.dp,
-        modifier = modifier
-            .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            ),
-    ) {
+    val iconTileBg = if (overlayTokens.floatingUiEnabled) {
+        (if (isDark) LauncherColors.LeftPanelCard else Color.White)
+            .copy(alpha = overlayTokens.iconBackdropAlpha)
+    } else if (isDark) {
+        LauncherColors.CardDark
+    } else {
+        Color.White.copy(alpha = 0.85f)
+    }
+
+    val content: @Composable () -> Unit = {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -108,7 +131,7 @@ internal fun LauncherAppDrawer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isDark) LauncherColors.CardDark else Color.White.copy(alpha = 0.85f))
+                            .background(iconTileBg)
                             .clickable {
                                 onLaunchApp?.invoke(app)
                             }
@@ -142,6 +165,60 @@ internal fun LauncherAppDrawer(
                     }
                 }
             }
+        }
+    }
+
+    if (overlayTokens.floatingUiEnabled) {
+        var drawerBounds by remember { mutableStateOf<Rect?>(null) }
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coordinates ->
+                    drawerBounds = coordinates.boundsInWindow()
+                }
+                .floatingCardDecoration(
+                    isDarkTheme = isDark,
+                    cardBackgroundColor = Color.Transparent,
+                    borderEnabled = cardBorderEnabled,
+                    cornerRadius = FLOATING_CARD_CORNER_RADIUS,
+                )
+                .clip(RoundedCornerShape(FLOATING_CARD_CORNER_RADIUS))
+                .drawBehind {
+                    drawFloatingFrostedGlassBackground(
+                        blurBitmap = ambilightState.fullScreenBlurBitmapState.value,
+                        backdropAlpha = ambilightState.floatingBackdropAlphaState.floatValue,
+                        baseColor = LauncherColors.LeftPanelBg,
+                        isDarkTheme = isDark,
+                        panelBounds = drawerBounds,
+                        screenBounds = ambilightState.screenBoundsState.value,
+                        targetSurfaceAlpha = overlayTokens.menuBackdropAlpha,
+                    )
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        ) {
+            content()
+        }
+    } else {
+        val drawerBg = if (isDark) LauncherColors.SurfaceDark.copy(alpha = 0.95f) else Color(0xF2E5E7EB)
+        val drawerBorder = if (isDark) LauncherColors.AccentCyan.copy(alpha = 0.35f) else Color(0x40000000)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = drawerBg,
+            border = BorderStroke(1.dp, drawerBorder),
+            shadowElevation = 16.dp,
+            modifier = modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        ) {
+            content()
         }
     }
 }

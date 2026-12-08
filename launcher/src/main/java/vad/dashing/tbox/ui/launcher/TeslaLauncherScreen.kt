@@ -132,6 +132,8 @@ fun TeslaLauncherScreen(
         LauncherRightPanelOverlayWindow.updateBounds()
     }
     val settingsOpen = LauncherVehicleSettingsUiState.open
+    val isNewSettingsOverlayShowing by LauncherNewSettingsOverlayWindow.isShowingFlow
+        .collectAsStateWithLifecycle()
     val useNewSettingsViewRevision by LauncherAppConfigStore.useNewSettingsViewRevisionFlow.collectAsStateWithLifecycle()
     val useNewSettingsView = remember(context, useNewSettingsViewRevision) {
         LauncherAppConfigStore.useNewSettingsView(context)
@@ -409,16 +411,25 @@ fun TeslaLauncherScreen(
                                         .zIndex(5f),
                                 )
 
-                                if (settingsOpen && useNewSettingsView) {
-                                    LauncherNewSettingsScreen(
-                                        canViewModel = canViewModel,
-                                        tboxViewModel = tboxViewModel,
-                                        onClose = closeVehicleSettings,
+                                if (settingsOpen && useNewSettingsView && !isNewSettingsOverlayShowing) {
+                                    LauncherNewSettingsCardContainer(
+                                        floatingUiEnabled = floatingUiEnabled,
+                                        cardBorderEnabled = cardBorderEnabled,
+                                        adasPanelVisible = adasPanelVisible,
+                                        ambilightState = ambilightUiState,
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .padding(start = if (adasPanelVisible) sidebarWidth else 0.dp)
                                             .zIndex(10f),
-                                    )
+                                    ) {
+                                        LauncherNewSettingsScreen(
+                                            canViewModel = canViewModel,
+                                            tboxViewModel = tboxViewModel,
+                                            onClose = closeVehicleSettings,
+                                            applyBackground = false,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
                                 }
                             }
                             LauncherBottomBar(
@@ -582,6 +593,8 @@ private fun LauncherRenderThreadAffinityEffect() {
     val isVehicleSettingsOpen = LauncherVehicleSettingsUiState.open
     val isVehicleSettingsOverlayShowing by LauncherVehicleSettingsOverlayWindow.isShowingFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isNewSettingsOverlayShowing by LauncherNewSettingsOverlayWindow.isShowingFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isVehicleSettingsActivityOpen by LauncherVehicleSettingsActivity.isOpenFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isQuickSettingsOpen by LauncherAdasQuickSettingsWindow.isShowingFlow
@@ -594,6 +607,7 @@ private fun LauncherRenderThreadAffinityEffect() {
     val isLauncherOverlayOpen = isTopShadeOpen ||
         isVehicleSettingsOpen ||
         isVehicleSettingsOverlayShowing ||
+        isNewSettingsOverlayShowing ||
         isVehicleSettingsActivityOpen ||
         isQuickSettingsOpen
 

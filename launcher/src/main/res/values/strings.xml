@@ -444,7 +444,6 @@
     <string name="launcher_vs_steering_angle">Поворот передних колёс</string>
     <string name="launcher_vs_section_status">Состояние</string>
     <string name="launcher_vs_section_wheels">Шины</string>
-    <string name="launcher_vs_overlay_hint">Нажмите секцию — подсветка на схеме</string>
     <string name="launcher_vs_overlay_permission">Разрешите «Поверх других окон», чтобы открывать настройки авто поверх приложений</string>
     <string name="launcher_home_long_press_settings">Удержание: настройки авто</string>
     <string name="launcher_vs_section_status_sub">TBox, топливо, пробег</string>
@@ -766,7 +765,6 @@
     <string name="launcher_vs_rear_fog">Задний ПТФ</string>
     <string name="launcher_vs_section_lights">Свет</string>
     <string name="launcher_vs_section_lights_sub">Фары и подсветка пути</string>
-    <string name="launcher_vs_section_system">Системные настройки</string>
     <string name="launcher_vs_section_system_sub">Бэкап, системные обои и информация о программе</string>
     <string name="launcher_vs_section_experimental">Экспериментальные</string>
     <string name="launcher_vs_section_experimental_sub">Свет при замке, welcome и редкие OEM-переключатели</string>
@@ -924,7 +922,6 @@
     <string name="launcher_pdc_rmr">Зад · правый центральный</string>
     <string name="launcher_pdc_rr">Зад · правый</string>
     <string name="launcher_pdc_rsr">Зад · правый боковой</string>
-    <string name="launcher_vs_sim_unlocked">Режим симуляции разблокирован</string>
     <string name="launcher_vs_exp_driver_unlock_driver">Только водитель</string>
     <string name="launcher_vs_exp_driver_unlock_all">Все двери</string>
     <string name="launcher_vs_door_auto_lock">Автозапирание дверей</string>
@@ -1817,4 +1814,101 @@
     <string name="launcher_vs_ambilight_animate_live_desc">Менять цвет панелей в реальном времени вместе с живыми обоями (при выключении используется статичный цвет 5-го кадра без нагрузки на систему)</string>
     <string name="launcher_vs_panel_transparency_animate_live_title">Анимировать прозрачность панелей</string>
     <string name="launcher_vs_panel_transparency_animate_live_desc">Обновлять размытый фон под прозрачными панелями в реальном времени вместе с живыми обоями (при выключении используется статичный снимок 5-го кадра без нагрузки на систему)</string>
+
+    <!-- New Settings Favorites -->
+    <string name="new_settings_category_favorites">Избранное</string>
+    <string name="new_settings_favorites_description">Быстрый доступ к настройкам, отмеченным звёздочкой</string>
+    <string name="new_settings_favorites_empty_title">В избранном пока пусто</string>
+    <string name="new_settings_favorites_empty_message">Нажмите на звёздочку после названия любой настройки, чтобы добавить её в этот раздел.</string>
+    <string name="new_settings_favorite_add">Добавить в избранное</string>
+    <string name="new_settings_favorite_remove">Убрать из избранного</string>
+    <string name="new_settings_reorder_handle">Перетащить для сортировки</string>
+
+    <!-- New Settings Categories & Subcategories -->
+    <string name="new_settings_category_launcher">Лаунчер</string>
+    <string name="new_settings_sub_launcher_home">Главный экран</string>
+    <string name="new_settings_sub_launcher_home_desc">Настройка элементов рабочего стола и скрытия приложений</string>
+    <string name="new_settings_sub_launcher_widgets">Виджеты и панели</string>
+    <string name="new_settings_sub_launcher_widgets_desc">Плавающие панели, виджеты и быстрый доступ</string>
+    <string name="new_settings_sub_launcher_dock">Док-бар</string>
+    <string name="new_settings_sub_launcher_dock_desc">Нижняя панель, закреплённые приложения и сетка</string>
+    <string name="new_settings_sub_launcher_apps">Приложения</string>
+    <string name="new_settings_sub_launcher_apps_desc">Список приложений, скрытые пакеты и автозапуск</string>
+
+    <string name="new_settings_category_vehicle">Автомобиль</string>
+    <string name="new_settings_sub_vehicle_body">Кузов и двери</string>
+    <string name="new_settings_sub_vehicle_body_desc">Двери, багажник, зеркала и окна</string>
+    <string name="new_settings_sub_vehicle_lights">Свет</string>
+    <string name="new_settings_sub_vehicle_lights_desc">Фары, дневные ходовые огни и подсветка</string>
+    <string name="new_settings_sub_vehicle_wheels">Колёса и шины</string>
+    <string name="new_settings_sub_vehicle_wheels_desc">Давление в шинах, индикация и предупреждения</string>
+    <string name="new_settings_sub_vehicle_comfort">Климат и комфорт</string>
+    <string name="new_settings_sub_vehicle_comfort_desc">Подогревы, вентиляция и память сидений</string>
+    <string name="new_settings_sub_vehicle_adas">Ассистенты (ADAS)</string>
+    <string name="new_settings_sub_vehicle_adas_desc">Круиз-контроль, удержание в полосе и предупреждения</string>
+
+    <string name="new_settings_category_media">Медиа и звук</string>
+    <string name="new_settings_sub_media_player">Плеер</string>
+    <string name="new_settings_sub_media_player_desc">Медиа-карточка, цвет обложки и прозрачность</string>
+    <string name="new_settings_sub_media_nav">Навигация</string>
+    <string name="new_settings_sub_media_nav_desc">Яндекс.Навигатор, манёвры и спидометр</string>
+    <string name="new_settings_sub_media_cameras">Камеры</string>
+    <string name="new_settings_sub_media_cameras_desc">Круговой обзор 360, боковые камеры и запись</string>
+
+    <string name="new_settings_category_appearance">Интерфейс</string>
+    <string name="new_settings_sub_appearance_theme">Тема оформления</string>
+    <string name="new_settings_sub_appearance_theme_desc">Светлая, тёмная тема и автоматическое переключение</string>
+    <string name="new_settings_sub_appearance_wallpaper">Обои</string>
+    <string name="new_settings_sub_appearance_wallpaper_desc">Фоновые изображения рабочего стола</string>
+    <string name="new_settings_sub_appearance_scale">Масштабирование</string>
+    <string name="new_settings_sub_appearance_scale_desc">Размеры элементов, шрифты и отступы</string>
+
+    <string name="new_settings_category_system">Система</string>
+    <string name="new_settings_sub_system_about">О лаунчере</string>
+    <string name="new_settings_sub_system_about_desc">Информация о версии, логирование и отладка</string>
+    <string name="new_settings_sub_system_tbmapi">DCL / TBM API</string>
+    <string name="new_settings_sub_system_tbmapi_desc">Интеграция TBM, порты и статус подключения</string>
+    <string name="new_settings_sub_system_updates">Обновления</string>
+    <string name="new_settings_sub_system_updates_desc">Проверка обновлений лаунчера через OTA</string>
+    <string name="new_settings_sub_system_experimental">Экспериментальные</string>
+    <string name="new_settings_sub_system_experimental_desc">Оконные режимы, Dclwm и дополнительные опции</string>
+
+    <string name="new_settings_template_banner_title">Шаблон подраздела: %1$s</string>
+    <string name="new_settings_template_banner_message">Информацию из старых настроек пока не переносим. Шаблон подготовлен для добавления параметров.</string>
+    <string name="new_settings_sample_toggle_1">Пример параметра 1</string>
+    <string name="new_settings_sample_toggle_2">Пример параметра 2</string>
+    <string name="new_settings_sample_mode_title">Выбор режима работы</string>
+    <string name="new_settings_sample_mode_auto">Автоматический</string>
+
+    <string name="new_settings_category_car_model">Модель авто</string>
+    <string name="new_settings_window_fl">Переднее левое</string>
+    <string name="new_settings_window_fr">Переднее правое</string>
+    <string name="new_settings_window_rl">Заднее левое</string>
+    <string name="new_settings_window_rr">Заднее правое</string>
+
+    <string name="new_settings_system_version_label">Версия</string>
+    <string name="new_settings_system_package_label">Пакет</string>
+    <string name="new_settings_system_backup_create_error">Ошибка создания бэкапа: %1$s</string>
+
+    <string name="new_settings_category_service">Служебное</string>
+    <string name="new_settings_service_unlocked">Раздел «Служебное» разблокирован</string>
+    <string name="new_settings_service_exp_display_group">Отображение и окна</string>
+    <string name="new_settings_service_exp_vd_group">Виртуальные дисплеи</string>
+    <string name="new_settings_service_exp_launch_group">Запуск приложений</string>
+    <string name="new_settings_service_exp_perf_group">Производительность и CPU</string>
+    <string name="new_settings_service_exp_adas_group">ADAS</string>
+    <string name="new_settings_service_exp_adas_lead_gap">Расстояние между модельками при АСС</string>
+    <string name="new_settings_service_exp_oem_group">OEM-переключатели автомобиля</string>
+    <string name="new_settings_service_sim_body_group">Кузов, индикаторы и движение</string>
+    <string name="new_settings_service_sim_tires_group">Давление в шинах</string>
+    <string name="new_settings_service_sim_gear_auto">Авто</string>
+    <string name="new_settings_service_sim_pdc_expanded">Скрыть</string>
+    <string name="new_settings_service_sim_pdc_collapsed">Показать (12)</string>
+    <string name="new_settings_service_sim_wiper_auto">Дворники: АВТО (бирюзовая)</string>
+    <string name="new_settings_service_sim_wiper_low">Дворники: Медленно (чёрная)</string>
+    <string name="new_settings_service_sim_wiper_high">Дворники: Быстро (чёрная)</string>
+    <string name="new_settings_service_sim_wiper_off">Дворники: Выкл (нет)</string>
+    <string name="new_settings_service_sim_rain_label">Датчик дождя</string>
+    <string name="new_settings_service_sim_rain_wet">Дождь</string>
+    <string name="new_settings_service_sim_rain_dry">Сухо</string>
 </resources>

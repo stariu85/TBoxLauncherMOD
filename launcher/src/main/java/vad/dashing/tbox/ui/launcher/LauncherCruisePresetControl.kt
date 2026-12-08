@@ -192,10 +192,11 @@ private fun CruisePresetChip(
     modifier: Modifier = Modifier,
 ) {
     val activeGreen = Color(0xFF10B981)
+    val cardColor = rememberLeftPanelCardColor()
     val (tint, bg, border) = when {
         isSelected && chipState == CruiseChipState.Active -> Triple(
             activeGreen,
-            LauncherColors.LeftPanelCard,
+            cardColor,
             activeGreen,
         )
         isSelected && chipState == CruiseChipState.Standby -> Triple(
@@ -205,7 +206,7 @@ private fun CruisePresetChip(
         )
         else -> Triple(
             LauncherColors.LeftTextPrimary,
-            LauncherColors.LeftPanelCard,
+            cardColor,
             Color.Transparent,
         )
     }

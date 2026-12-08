@@ -115,6 +115,7 @@ fun LauncherVehicleBodyControlsBar(
             }
             else -> {
                 // Page 2 (Swipe Left from Central): Seat & Mirror adjustment buttons
+                val cardColor = rememberLeftPanelCardColor()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -128,7 +129,7 @@ fun LauncherVehicleBodyControlsBar(
                             .weight(2f)
                             .height(ButtonHeight)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(LauncherColors.LeftPanelCard)
+                            .background(cardColor)
                             .clickable { launchMirrorAdjustSettingsEmbedded(context) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -166,7 +167,7 @@ fun LauncherVehicleBodyControlsBar(
                             .weight(1f)
                             .height(ButtonHeight)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(LauncherColors.LeftPanelCard)
+                            .background(cardColor)
                             .clickable { PassengerSeatOverlayWindow.show(context) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -224,10 +225,11 @@ fun LauncherSeatMemoryPresetsBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val cardColor = rememberLeftPanelCardColor()
         val activeGreen = Color(0xFF10B981)
         for (slot in 1..3) {
             val isActive = activeSlot == slot
-            val bg = if (isActive) activeGreen.copy(alpha = 0.25f) else LauncherColors.LeftPanelCard
+            val bg = if (isActive) activeGreen.copy(alpha = 0.25f) else cardColor
             val border = if (isActive) activeGreen else Color.Transparent
 
             Box(
@@ -301,6 +303,7 @@ fun LauncherTrunkWindowsMirrorFoldBar(
         }
     }
 
+    val cardColor = rememberLeftPanelCardColor()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -314,7 +317,7 @@ fun LauncherTrunkWindowsMirrorFoldBar(
                 .weight(1f)
                 .height(ButtonHeight)
                 .clip(RoundedCornerShape(16.dp))
-                .background(LauncherColors.LeftPanelCard)
+                .background(cardColor)
                 .combinedClickable(
                     onClick = {
                         if (activeGear != 'P') {
@@ -341,7 +344,7 @@ fun LauncherTrunkWindowsMirrorFoldBar(
 
         // Slot 2: Windows Button (Single tap to close all, double tap to open all)
         val activeGreen = Color(0xFF10B981)
-        val windowsBg = if (isOperatingWindows) activeGreen.copy(alpha = 0.25f) else LauncherColors.LeftPanelCard
+        val windowsBg = if (isOperatingWindows) activeGreen.copy(alpha = 0.25f) else cardColor
         val windowsBorder = if (isOperatingWindows) activeGreen else Color.Transparent
 
         Box(
@@ -382,7 +385,7 @@ fun LauncherTrunkWindowsMirrorFoldBar(
         // Slot 3: Mirror Folding Button
         val mirrorFoldVal = MirrorFoldLastCommandStore.readLastValue()
         val isMirrorFolded = mirrorFoldVal == MIRROR_FOLD_SWITCH_VALUE_FOLD
-        val mirrorBg = if (isMirrorFolded) activeGreen.copy(alpha = 0.25f) else LauncherColors.LeftPanelCard
+        val mirrorBg = if (isMirrorFolded) activeGreen.copy(alpha = 0.25f) else cardColor
         val mirrorBorder = if (isMirrorFolded) activeGreen else Color.Transparent
 
         Box(

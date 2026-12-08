@@ -1,7 +1,5 @@
 package vad.dashing.tbox.ui.launcher
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -12,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,24 +56,6 @@ internal fun rememberHuRebootActionEnabled(): HuRebootActionState {
         showUnavailableHint = !android9,
         onUsed = { cooldownOk = false },
     )
-}
-
-@Composable
-internal fun LauncherHuRebootButton(
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Button(
-        onClick = rememberWrappedOnClick(onClick),
-        enabled = enabled,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = stringResource(R.string.button_reboot_hu),
-            style = MaterialTheme.typography.tboxButton,
-        )
-    }
 }
 
 @Composable

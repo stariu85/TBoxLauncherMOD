@@ -1,5 +1,7 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -7,11 +9,16 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,34 +27,54 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import vad.dashing.tbox.BuildConfig
 import vad.dashing.tbox.CanDataViewModel
@@ -55,13 +82,35 @@ import vad.dashing.tbox.R
 import vad.dashing.tbox.TboxViewModel
 import vad.dashing.tbox.ui.rememberWrappedOnClick
 
+internal const val NEW_SETTINGS_CATEGORY_FAVORITES_ID = "favorites"
+internal const val NEW_SETTINGS_CATEGORY_CAR_MODEL_ID = "car_model"
+internal const val NEW_SETTINGS_CATEGORY_SYSTEM_ID = "system"
+internal const val NEW_SETTINGS_CATEGORY_SERVICE_ID = "service"
+internal const val NEW_SETTINGS_SUBCATEGORY_SERVICE_EXPERIMENTAL_ID = "experimental"
+internal const val NEW_SETTINGS_SUBCATEGORY_SERVICE_SIMULATION_ID = "simulation"
+internal const val NEW_SETTING_LAUNCHER_USE_NEW_VIEW = "launcher_new_settings_view"
+internal const val NEW_SETTINGS_SERVICE_UNLOCK_TAPS = 5
+private const val NEW_SETTINGS_CATEGORY_DRAG_HOLD_MS = 1000L
+
+internal fun shouldUnlockNewSettingsService(tapCount: Int): Boolean =
+    tapCount >= NEW_SETTINGS_SERVICE_UNLOCK_TAPS
+
+internal fun filterVisibleNewSettingsCategoryIds(
+    categoryIds: List<String>,
+    serviceUnlocked: Boolean,
+): List<String> = if (serviceUnlocked) {
+    categoryIds
+} else {
+    categoryIds.filter { it != NEW_SETTINGS_CATEGORY_SERVICE_ID }
+}
+
 /**
  * Data structure representing a tab subsection in the new settings UI.
  */
 data class NewSettingsSubcategory(
     val id: String,
-    val title: String,
-    val description: String,
+    @param:StringRes val titleRes: Int,
+    @param:StringRes val descriptionRes: Int,
 )
 
 /**
@@ -69,231 +118,400 @@ data class NewSettingsSubcategory(
  */
 data class NewSettingsCategory(
     val id: String,
-    val title: String,
-    val iconRes: Int,
-    val subcategories: List<NewSettingsSubcategory>,
+    @param:StringRes val titleRes: Int,
+    val iconRes: Int? = null,
+    val iconVector: ImageVector? = null,
+    val subcategories: List<NewSettingsSubcategory> = emptyList(),
+    @param:StringRes val descriptionRes: Int? = null,
 )
 
 private val NEW_SETTINGS_CATEGORIES = listOf(
     NewSettingsCategory(
+        id = NEW_SETTINGS_CATEGORY_FAVORITES_ID,
+        titleRes = R.string.new_settings_category_favorites,
+        iconVector = Icons.Filled.Star,
+        subcategories = emptyList(),
+        descriptionRes = R.string.new_settings_favorites_description,
+    ),
+    NewSettingsCategory(
         id = "launcher",
-        title = "Лаунчер",
+        titleRes = R.string.new_settings_category_launcher,
         iconRes = R.drawable.ic_tab_main_screen_settings,
         subcategories = listOf(
-            NewSettingsSubcategory("home", "Главный экран", "Настройка элементов рабочего стола и скрытия приложений"),
-            NewSettingsSubcategory("widgets", "Виджеты и панели", "Плавающие панели, виджеты и быстрый доступ"),
-            NewSettingsSubcategory("dock", "Док-бар", "Нижняя панель, закреплённые приложения и сетка"),
-            NewSettingsSubcategory("apps", "Приложения", "Список приложений, скрытые пакеты и автозапуск"),
+            NewSettingsSubcategory("home", R.string.new_settings_sub_launcher_home, R.string.new_settings_sub_launcher_home_desc),
+            NewSettingsSubcategory("widgets", R.string.new_settings_sub_launcher_widgets, R.string.new_settings_sub_launcher_widgets_desc),
+            NewSettingsSubcategory("dock", R.string.new_settings_sub_launcher_dock, R.string.new_settings_sub_launcher_dock_desc),
+            NewSettingsSubcategory("apps", R.string.new_settings_sub_launcher_apps, R.string.new_settings_sub_launcher_apps_desc),
         ),
     ),
     NewSettingsCategory(
         id = "vehicle",
-        title = "Автомобиль",
+        titleRes = R.string.new_settings_category_vehicle,
         iconRes = R.drawable.ic_tab_car_settings,
         subcategories = listOf(
-            NewSettingsSubcategory("body", "Кузов и двери", "Двери, багажник, зеркала и окна"),
-            NewSettingsSubcategory("lights", "Свет", "Фары, дневные ходовые огни и подсветка"),
-            NewSettingsSubcategory("wheels", "Колёса и шины", "Давление в шинах, индикация и предупреждения"),
-            NewSettingsSubcategory("comfort", "Климат и комфорт", "Подогревы, вентиляция и память сидений"),
-            NewSettingsSubcategory("adas", "Ассистенты (ADAS)", "Круиз-контроль, удержание в полосе и предупреждения"),
+            NewSettingsSubcategory("body", R.string.new_settings_sub_vehicle_body, R.string.new_settings_sub_vehicle_body_desc),
+            NewSettingsSubcategory("lights", R.string.new_settings_sub_vehicle_lights, R.string.new_settings_sub_vehicle_lights_desc),
+            NewSettingsSubcategory("wheels", R.string.new_settings_sub_vehicle_wheels, R.string.new_settings_sub_vehicle_wheels_desc),
+            NewSettingsSubcategory("comfort", R.string.new_settings_sub_vehicle_comfort, R.string.new_settings_sub_vehicle_comfort_desc),
+            NewSettingsSubcategory("adas", R.string.new_settings_sub_vehicle_adas, R.string.new_settings_sub_vehicle_adas_desc),
         ),
     ),
     NewSettingsCategory(
+        id = NEW_SETTINGS_CATEGORY_CAR_MODEL_ID,
+        titleRes = R.string.new_settings_category_car_model,
+        iconRes = R.drawable.ic_widget_settings_car,
+        subcategories = emptyList(),
+    ),
+    NewSettingsCategory(
         id = "media",
-        title = "Медиа и звук",
+        titleRes = R.string.new_settings_category_media,
         iconRes = R.drawable.ic_media_volume_audio,
         subcategories = listOf(
-            NewSettingsSubcategory("player", "Плеер", "Медиа-карточка, цвет обложки и прозрачность"),
-            NewSettingsSubcategory("nav", "Навигация", "Яндекс.Навигатор, манёвры и спидометр"),
-            NewSettingsSubcategory("cameras", "Камеры", "Круговой обзор 360, боковые камеры и запись"),
+            NewSettingsSubcategory("player", R.string.new_settings_sub_media_player, R.string.new_settings_sub_media_player_desc),
+            NewSettingsSubcategory("nav", R.string.new_settings_sub_media_nav, R.string.new_settings_sub_media_nav_desc),
+            NewSettingsSubcategory("cameras", R.string.new_settings_sub_media_cameras, R.string.new_settings_sub_media_cameras_desc),
         ),
     ),
     NewSettingsCategory(
         id = "appearance",
-        title = "Интерфейс",
+        titleRes = R.string.new_settings_category_appearance,
         iconRes = R.drawable.ic_menu_themes,
         subcategories = listOf(
-            NewSettingsSubcategory("theme", "Тема оформления", "Светлая, тёмная тема и автоматическое переключение"),
-            NewSettingsSubcategory("wallpaper", "Обои", "Фоновые изображения рабочего стола"),
-            NewSettingsSubcategory("scale", "Масштабирование", "Размеры элементов, шрифты и отступы"),
+            NewSettingsSubcategory("theme", R.string.new_settings_sub_appearance_theme, R.string.new_settings_sub_appearance_theme_desc),
+            NewSettingsSubcategory("wallpaper", R.string.new_settings_sub_appearance_wallpaper, R.string.new_settings_sub_appearance_wallpaper_desc),
+            NewSettingsSubcategory("scale", R.string.new_settings_sub_appearance_scale, R.string.new_settings_sub_appearance_scale_desc),
         ),
     ),
     NewSettingsCategory(
-        id = "system",
-        title = "Система",
+        id = NEW_SETTINGS_CATEGORY_SYSTEM_ID,
+        titleRes = R.string.new_settings_category_system,
         iconRes = R.drawable.ic_settings_sliders,
+        subcategories = emptyList(),
+        descriptionRes = R.string.launcher_vs_section_system_sub,
+    ),
+    NewSettingsCategory(
+        id = NEW_SETTINGS_CATEGORY_SERVICE_ID,
+        titleRes = R.string.new_settings_category_service,
+        iconVector = Icons.Filled.Build,
         subcategories = listOf(
-            NewSettingsSubcategory("about", "О лаунчере", "Информация о версии, логирование и отладка"),
-            NewSettingsSubcategory("tbmapi", "DCL / TBM API", "Интеграция TBM, порты и статус подключения"),
-            NewSettingsSubcategory("updates", "Обновления", "Проверка обновлений лаунчера через OTA"),
-            NewSettingsSubcategory("experimental", "Экспериментальные", "Оконные режимы, Dclwm и дополнительные опции"),
+            NewSettingsSubcategory(
+                NEW_SETTINGS_SUBCATEGORY_SERVICE_EXPERIMENTAL_ID,
+                R.string.launcher_vs_section_experimental,
+                R.string.launcher_vs_section_experimental_sub,
+            ),
+            NewSettingsSubcategory(
+                NEW_SETTINGS_SUBCATEGORY_SERVICE_SIMULATION_ID,
+                R.string.launcher_vs_section_simulation,
+                R.string.launcher_vs_section_simulation_sub,
+            ),
         ),
     ),
 )
 
-/**
- * New settings screen layout inside the desktop icon zone (right panel),
- * preserving the left ADAS panel, top header bar, and bottom dock bar.
- * Fonts are reduced by 30% from the previous 2x state for optimal balance.
- */
-@Composable
-fun LauncherNewSettingsScreen(
-    @Suppress("UNUSED_PARAMETER") canViewModel: CanDataViewModel,
-    @Suppress("UNUSED_PARAMETER") tboxViewModel: TboxViewModel,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var selectedCategoryIndex by rememberSaveable { mutableIntStateOf(0) }
-    var selectedTabIndex by rememberSaveable(selectedCategoryIndex) { mutableIntStateOf(0) }
+private enum class PrototypeControlKind {
+    TOGGLE_1,
+    TOGGLE_2,
+    MODE_VALUE,
+}
 
-    val currentCategory = NEW_SETTINGS_CATEGORIES.getOrElse(selectedCategoryIndex) { NEW_SETTINGS_CATEGORIES.first() }
-    val currentSubcategories = currentCategory.subcategories
-    val validTabIndex = selectedTabIndex.coerceIn(0, (currentSubcategories.size - 1).coerceAtLeast(0))
+private data class PrototypeSettingDescriptor(
+    val id: String,
+    @param:StringRes val categoryTitleRes: Int,
+    @param:StringRes val subcategoryTitleRes: Int,
+    val kind: PrototypeControlKind,
+)
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(LauncherColors.SettingsBackground)
-            .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
-    ) {
-        // --- Header ---
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.action_settings_open),
-                    color = LauncherColors.TextPrimary,
-                    fontSize = 31.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(LauncherColors.AccentCyan.copy(alpha = 0.2f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = "NEW UI",
-                        color = LauncherColors.AccentCyan,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME.substringBefore('-')}",
-                    color = LauncherColors.TextMuted,
-                    fontSize = 18.sp,
-                )
-            }
+private fun prototypeSettingId(
+    categoryId: String,
+    subcategoryId: String,
+    kind: PrototypeControlKind,
+): String = "proto_${categoryId}_${subcategoryId}_${kind.name.lowercase()}"
 
-            IconButton(
-                onClick = rememberWrappedOnClick(onClose),
-                modifier = Modifier.size(44.dp),
-            ) {
-                Icon(
-                    Icons.Filled.Close,
-                    contentDescription = stringResource(R.string.action_close),
-                    tint = LauncherColors.TextSecondary,
-                    modifier = Modifier.size(28.dp),
+private fun buildPrototypeRegistry(): Map<String, PrototypeSettingDescriptor> = buildMap {
+    NEW_SETTINGS_CATEGORIES.forEach { category ->
+        if (category.id == NEW_SETTINGS_CATEGORY_SERVICE_ID) return@forEach
+        category.subcategories.forEach { subcategory ->
+            PrototypeControlKind.entries.forEach { kind ->
+                val id = prototypeSettingId(category.id, subcategory.id, kind)
+                put(
+                    id,
+                    PrototypeSettingDescriptor(
+                        id = id,
+                        categoryTitleRes = category.titleRes,
+                        subcategoryTitleRes = subcategory.titleRes,
+                        kind = kind,
+                    ),
                 )
             }
         }
+    }
+}
 
-        // --- Main Workspace: Left Menu + Right Content ---
-        Row(
-            modifier = Modifier
+private val PROTOTYPE_SETTINGS_BY_ID = buildPrototypeRegistry()
+
+@Composable
+internal fun LauncherNewSettingsCardContainer(
+    floatingUiEnabled: Boolean,
+    cardBorderEnabled: Boolean,
+    adasPanelVisible: Boolean,
+    ambilightState: LauncherAmbilightUiState,
+    modifier: Modifier = Modifier,
+    windowOffsetPx: IntOffset = IntOffset.Zero,
+    content: @Composable () -> Unit,
+) {
+    val context = LocalContext.current
+    val isDarkTheme = LauncherThemeState.darkTheme
+    val transparencyRevision by LauncherAppConfigStore.floatingUiPanelTransparencyRevisionFlow
+        .collectAsStateWithLifecycle()
+    val backdropTokens = remember(context, isDarkTheme, floatingUiEnabled, transparencyRevision) {
+        resolveNewSettingsBackdropTokens(
+            floatingUiEnabled = floatingUiEnabled,
+            panelTransparencyPercent = LauncherAppConfigStore.floatingUiPanelTransparency(context, isDarkTheme),
+        )
+    }
+    val vdPadding = resolveFloatingVdPadding(
+        floatingUiEnabled = floatingUiEnabled,
+        mode = VirtualDisplayLayoutMode.EMBEDDED,
+        adasPanelVisible = adasPanelVisible,
+    )
+    val cornerRadius = if (floatingUiEnabled) FLOATING_CARD_CORNER_RADIUS else 0.dp
+    var cardBounds by remember { mutableStateOf<Rect?>(null) }
+
+    Box(
+        modifier = modifier.padding(
+            start = vdPadding.startDp,
+            top = vdPadding.topDp,
+            end = vdPadding.endDp,
+            bottom = vdPadding.bottomDp,
+        ),
+    ) {
+        val innerModifier = if (floatingUiEnabled) {
+            Modifier
                 .fillMaxSize()
-                .padding(top = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // === LEFT: Category Menu ===
-            Column(
-                modifier = Modifier
-                    .width(280.dp)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(LauncherColors.SurfaceDark)
-                    .verticalScroll(rememberScrollState())
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                NEW_SETTINGS_CATEGORIES.forEachIndexed { index, category ->
-                    val isSelected = index == selectedCategoryIndex
-                    val wrappedSelect = rememberWrappedOnClick {
-                        if (selectedCategoryIndex != index) {
-                            selectedCategoryIndex = index
-                            selectedTabIndex = 0
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 58.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (isSelected) LauncherColors.AccentCyan.copy(alpha = 0.15f)
-                                else Color.Transparent,
-                            )
-                            .clickable(onClick = wrappedSelect)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        // Left active indicator strip
-                        Box(
-                            modifier = Modifier
-                                .width(4.dp)
-                                .height(30.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(
-                                    if (isSelected) LauncherColors.AccentCyan
-                                    else Color.Transparent,
-                                ),
-                        )
-
-                        Image(
-                            painter = painterResource(category.iconRes),
-                            contentDescription = null,
-                            colorFilter = ColorFilter.tint(
-                                if (isSelected) LauncherColors.AccentCyan
-                                else LauncherColors.TextSecondary,
-                            ),
-                            modifier = Modifier.size(30.dp),
-                        )
-
-                        Text(
-                            text = category.title,
-                            color = if (isSelected) LauncherColors.TextPrimary else LauncherColors.TextSecondary,
-                            fontSize = 22.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                .onGloballyPositioned { coordinates ->
+                    val localRect = coordinates.boundsInWindow()
+                    cardBounds = if (windowOffsetPx == IntOffset.Zero) {
+                        localRect
+                    } else {
+                        localRect.translate(
+                            windowOffsetPx.x.toFloat(),
+                            windowOffsetPx.y.toFloat(),
                         )
                     }
                 }
-            }
+                .floatingCardDecoration(
+                    isDarkTheme = isDarkTheme,
+                    cardBackgroundColor = Color.Transparent,
+                    borderEnabled = cardBorderEnabled,
+                    cornerRadius = cornerRadius,
+                )
+                .clip(RoundedCornerShape(cornerRadius))
+                .drawBehind {
+                    drawFloatingFrostedGlassBackground(
+                        blurBitmap = ambilightState.fullScreenBlurBitmapState.value,
+                        backdropAlpha = ambilightState.floatingBackdropAlphaState.floatValue,
+                        baseColor = NewSettingsDesign.BackgroundColor,
+                        isDarkTheme = isDarkTheme,
+                        panelBounds = cardBounds,
+                        screenBounds = ambilightState.screenBoundsState.value,
+                        targetSurfaceAlpha = backdropTokens.panelSurfaceAlpha,
+                    )
+                }
+        } else {
+            Modifier
+                .fillMaxSize()
+                .background(NewSettingsDesign.BackgroundColor)
+        }
 
-            // === RIGHT: Section Content with Top Subcategory Tabs ===
+        Box(modifier = innerModifier) {
+            content()
+        }
+    }
+}
+
+/**
+ * New settings screen layout inside the desktop icon zone (right panel) or
+ * hosted in [LauncherNewSettingsOverlayWindow] in Virtual Display mode.
+ * Uses [NewSettingsDesign] tokens (-10% scale across layout and typography).
+ */
+@Composable
+fun LauncherNewSettingsScreen(
+    canViewModel: CanDataViewModel,
+    tboxViewModel: TboxViewModel,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    applyBackground: Boolean = true,
+) {
+    val context = LocalContext.current
+    val categoriesById = remember { NEW_SETTINGS_CATEGORIES.associateBy { it.id } }
+    val defaultCategoryIds = remember { NEW_SETTINGS_CATEGORIES.map { it.id } }
+
+    val categoryOrderRevision by LauncherAppConfigStore.newSettingsCategoryOrderRevisionFlow
+        .collectAsStateWithLifecycle()
+    val savedCategoryOrder = remember(context, categoryOrderRevision) {
+        LauncherAppConfigStore.newSettingsCategoryOrder(context)
+    }
+    val resolvedCategoryIds = remember(savedCategoryOrder) {
+        resolveNewSettingsCategoryOrder(savedCategoryOrder, defaultCategoryIds)
+    }
+
+    val favoritesRevision by LauncherAppConfigStore.newSettingsFavoritesRevisionFlow
+        .collectAsStateWithLifecycle()
+    val favoriteIds = remember(context, favoritesRevision) {
+        LauncherAppConfigStore.newSettingsFavorites(context)
+    }
+    val favoriteController = remember(context, favoriteIds) {
+        NewSettingsFavoriteController(
+            favoriteIds = favoriteIds.toSet(),
+            onToggleFavorite = { settingId ->
+                LauncherAppConfigStore.toggleNewSettingsFavorite(context, settingId)
+            },
+        )
+    }
+
+    val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val transparencyRevision by LauncherAppConfigStore.floatingUiPanelTransparencyRevisionFlow
+        .collectAsStateWithLifecycle()
+    val isDarkTheme = LauncherThemeState.darkTheme
+    val backdropTokens = remember(context, isDarkTheme, floatingUiRevision, transparencyRevision) {
+        resolveNewSettingsBackdropTokens(
+            floatingUiEnabled = LauncherAppConfigStore.experimentalFloatingUi(context),
+            panelTransparencyPercent = LauncherAppConfigStore.floatingUiPanelTransparency(context, isDarkTheme),
+        )
+    }
+    val ambilightState = LocalLauncherAmbilightState.current
+    var standaloneBounds by remember { mutableStateOf<Rect?>(null) }
+
+    val prototypeToggles = remember { mutableStateMapOf<String, Boolean>() }
+
+    var serviceUnlockTapCount by remember { mutableIntStateOf(0) }
+    var serviceUnlocked by remember {
+        mutableStateOf(LauncherDevVehicleState.simulateEnabled)
+    }
+
+    var selectedCategoryId by rememberSaveable { mutableStateOf(NEW_SETTINGS_CATEGORY_FAVORITES_ID) }
+    val effectiveSelectedCategoryId = if (
+        (selectedCategoryId == NEW_SETTINGS_CATEGORY_SERVICE_ID) && !serviceUnlocked
+    ) {
+        NEW_SETTINGS_CATEGORY_FAVORITES_ID
+    } else {
+        selectedCategoryId
+    }
+    var selectedTabIndex by rememberSaveable(effectiveSelectedCategoryId) { mutableIntStateOf(0) }
+
+    val currentCategory = categoriesById[effectiveSelectedCategoryId]
+        ?: categoriesById[resolvedCategoryIds.firstOrNull()]
+        ?: NEW_SETTINGS_CATEGORIES.first()
+    val currentSubcategories = currentCategory.subcategories
+    val validTabIndex = selectedTabIndex.coerceIn(0, (currentSubcategories.size - 1).coerceAtLeast(0))
+
+    var showRestoreBackupDialog by remember { mutableStateOf(false) }
+    var showRestoredRebootDialog by remember { mutableStateOf(false) }
+
+    CompositionLocalProvider(
+        LocalNewSettingsFavoriteController provides favoriteController,
+        LocalNewSettingsBackdropTokens provides backdropTokens,
+    ) {
+        Box(modifier = modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
+                    .fillMaxSize()
+                    .then(
+                        if (!applyBackground) {
+                            Modifier
+                        } else if (backdropTokens.floatingUiEnabled) {
+                            Modifier
+                                .onGloballyPositioned { coordinates ->
+                                    standaloneBounds = coordinates.boundsInWindow()
+                                }
+                                .drawBehind {
+                                    drawFloatingFrostedGlassBackground(
+                                        blurBitmap = ambilightState.fullScreenBlurBitmapState.value,
+                                        backdropAlpha = ambilightState.floatingBackdropAlphaState.floatValue,
+                                        baseColor = NewSettingsDesign.BackgroundColor,
+                                        isDarkTheme = isDarkTheme,
+                                        panelBounds = standaloneBounds,
+                                        screenBounds = ambilightState.screenBoundsState.value,
+                                        targetSurfaceAlpha = backdropTokens.panelSurfaceAlpha,
+                                    )
+                                }
+                        } else {
+                            Modifier.background(NewSettingsDesign.BackgroundColor)
+                        },
+                    )
+                    .padding(
+                        horizontal = NewSettingsDesign.ScreenPaddingHorizontal,
+                        vertical = NewSettingsDesign.ScreenPaddingVertical,
+                    ),
             ) {
-                // --- Top Subcategory Tabs ---
+            // --- Header: Close circle button + Title + Version + Subcategory Tabs ---
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.WorkspaceColumnGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.widthIn(min = NewSettingsDesign.SidebarWidth),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.HeaderSpacing),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(NewSettingsDesign.CloseButtonSize)
+                            .clip(CircleShape)
+                            .background(NewSettingsDesign.resolvedSurfaceColor())
+                            .clickable(onClick = rememberWrappedOnClick(onClose)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = NewSettingsDesign.TextPrimaryColor,
+                            modifier = Modifier.size(NewSettingsDesign.CloseIconSize),
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.action_settings_open),
+                        color = NewSettingsDesign.TextPrimaryColor,
+                        fontSize = NewSettingsDesign.ScreenTitleSize,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME.substringBefore('-')}",
+                        color = NewSettingsDesign.TextMutedColor,
+                        fontSize = NewSettingsDesign.HeaderVersionSize,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                enabled = !serviceUnlocked,
+                            ) {
+                                serviceUnlockTapCount++
+                                if (shouldUnlockNewSettingsService(serviceUnlockTapCount)) {
+                                    serviceUnlocked = true
+                                    Toast.makeText(
+                                        context,
+                                        R.string.new_settings_service_unlocked,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                    )
+                }
+
+                // --- Top Subcategory Tabs (omitted for tabless categories like Favorites) ---
                 if (currentSubcategories.isNotEmpty()) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.TabsSpacing),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         currentSubcategories.forEachIndexed { tabIndex, subcategory ->
@@ -304,89 +522,545 @@ fun LauncherNewSettingsScreen(
 
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(NewSettingsDesign.TabCornerRadius))
                                     .background(
-                                        if (isTabSelected) LauncherColors.AccentCyan
-                                        else LauncherColors.SurfaceDark,
+                                        if (isTabSelected) NewSettingsDesign.SelectedTintColor
+                                        else NewSettingsDesign.resolvedSurfaceColor(),
                                     )
                                     .clickable(onClick = wrappedTabClick)
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    .padding(
+                                        horizontal = NewSettingsDesign.TabPaddingHorizontal,
+                                        vertical = NewSettingsDesign.TabPaddingVertical,
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = subcategory.title,
-                                    color = if (isTabSelected) Color.Black else LauncherColors.TextSecondary,
-                                    fontSize = 20.sp,
-                                    fontWeight = if (isTabSelected) FontWeight.Bold else FontWeight.Medium,
+                                    text = stringResource(subcategory.titleRes),
+                                    color = if (isTabSelected) NewSettingsDesign.TextPrimaryColor else NewSettingsDesign.TextSecondaryColor,
+                                    fontSize = NewSettingsDesign.TabTitleSize,
+                                    fontWeight = if (isTabSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // Keep the top header height identical to categories with subcategory tabs
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = NewSettingsDesign.TabPaddingVertical),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(
+                            text = " ",
+                            color = Color.Transparent,
+                            fontSize = NewSettingsDesign.TabTitleSize,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+
+            // --- Main Workspace: Left Menu + Right Content ---
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = NewSettingsDesign.WorkspaceTopPadding),
+                horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.WorkspaceColumnGap),
+            ) {
+                // === LEFT: Category Menu ===
+                var orderedCategoryIds by remember { mutableStateOf(resolvedCategoryIds) }
+                var draggedCategoryId by remember { mutableStateOf<String?>(null) }
+                var categoryDragOffsetY by remember { mutableFloatStateOf(0f) }
+
+                LaunchedEffect(resolvedCategoryIds, draggedCategoryId) {
+                    if (draggedCategoryId == null) {
+                        orderedCategoryIds = resolvedCategoryIds
+                    }
+                }
+
+                val categoryItemHeights = remember { mutableStateMapOf<String, Int>() }
+                val sidebarSpacingPx = with(LocalDensity.current) {
+                    NewSettingsDesign.SidebarItemSpacing.toPx()
+                }
+                val latestOnPersistCategoryOrder by rememberUpdatedState<(List<String>) -> Unit> { newOrder ->
+                    LauncherAppConfigStore.setNewSettingsCategoryOrder(context, newOrder)
+                }
+
+                Column(
+                    modifier = Modifier
+                        .width(NewSettingsDesign.SidebarWidth)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(NewSettingsDesign.PanelCornerRadius))
+                        .background(NewSettingsDesign.resolvedSurfaceColor())
+                        .verticalScroll(rememberScrollState())
+                        .padding(NewSettingsDesign.SidebarPadding),
+                    verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.SidebarItemSpacing),
+                ) {
+                    val visibleCategoryIds = remember(orderedCategoryIds, serviceUnlocked) {
+                        filterVisibleNewSettingsCategoryIds(orderedCategoryIds, serviceUnlocked)
+                    }
+                    visibleCategoryIds.forEach { categoryId ->
+                        val category = categoriesById[categoryId] ?: return@forEach
+                        key(categoryId) {
+                            val isSelected = category.id == currentCategory.id
+                            val isDragging = draggedCategoryId == category.id
+                            val wrappedSelect = rememberWrappedOnClick {
+                                if (selectedCategoryId != category.id) {
+                                    selectedCategoryId = category.id
+                                    selectedTabIndex = 0
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = NewSettingsDesign.SidebarItemMinHeight)
+                                    .onSizeChanged { size ->
+                                        categoryItemHeights[category.id] = size.height
+                                    }
+                                    .zIndex(if (isDragging) 1f else 0f)
+                                    .graphicsLayer {
+                                        translationY = if (isDragging) categoryDragOffsetY else 0f
+                                    }
+                                    .clip(RoundedCornerShape(NewSettingsDesign.SidebarItemCornerRadius))
+                                    .background(
+                                        when {
+                                            isDragging -> NewSettingsDesign.AccentColor.copy(alpha = 0.24f)
+                                            isSelected -> NewSettingsDesign.SelectedTintColor
+                                            else -> Color.Transparent
+                                        },
+                                    )
+                                    .clickable(onClick = wrappedSelect)
+                                    .padding(end = NewSettingsDesign.SidebarItemPaddingHorizontal),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                // Left active handle strip (draggable vertically when category is selected)
+                                Box(
+                                    modifier = Modifier
+                                        .width(
+                                            NewSettingsDesign.SidebarItemPaddingHorizontal +
+                                                NewSettingsDesign.SidebarIndicatorWidth +
+                                                NewSettingsDesign.SidebarItemContentSpacing,
+                                        )
+                                        .heightIn(min = NewSettingsDesign.SidebarItemMinHeight)
+                                        .then(
+                                            if (isSelected) {
+                                                Modifier.pointerInput(category.id) {
+                                                    awaitEachGesture {
+                                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                                        val holdSucceeded = try {
+                                                            withTimeout(NEW_SETTINGS_CATEGORY_DRAG_HOLD_MS) {
+                                                                while (true) {
+                                                                    val event = awaitPointerEvent()
+                                                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                    if (!change.pressed || change.isConsumed) {
+                                                                        return@withTimeout false
+                                                                    }
+                                                                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                                                        return@withTimeout false
+                                                                    }
+                                                                }
+                                                                false
+                                                            }
+                                                        } catch (_: PointerEventTimeoutCancellationException) {
+                                                            true
+                                                        }
+                                                        if (!holdSucceeded) return@awaitEachGesture
+
+                                                        draggedCategoryId = category.id
+                                                        categoryDragOffsetY = 0f
+                                                        try {
+                                                            while (true) {
+                                                                val event = awaitPointerEvent()
+                                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                if (!change.pressed) {
+                                                                    change.consume()
+                                                                    break
+                                                                }
+                                                                val dragAmount = change.positionChange()
+                                                                if (dragAmount != Offset.Zero) {
+                                                                    change.consume()
+                                                                    categoryDragOffsetY += dragAmount.y
+                                                                    var workingList = orderedCategoryIds
+                                                                    while (true) {
+                                                                        val visibleWorking = filterVisibleNewSettingsCategoryIds(
+                                                                            workingList,
+                                                                            serviceUnlocked,
+                                                                        )
+                                                                        val visibleFromIndex = visibleWorking.indexOf(category.id)
+                                                                        if (visibleFromIndex < 0) break
+                                                                        val currentHeight = (categoryItemHeights[category.id] ?: 0).toFloat()
+                                                                        if ((categoryDragOffsetY > 0f) && (visibleFromIndex < visibleWorking.lastIndex)) {
+                                                                            val nextId = visibleWorking[visibleFromIndex + 1]
+                                                                            val stepPx = (categoryItemHeights[nextId] ?: currentHeight.toInt()).toFloat() + sidebarSpacingPx
+                                                                            if ((stepPx > 0f) && (categoryDragOffsetY > stepPx * 0.5f)) {
+                                                                                workingList = moveNewSettingsFavoriteId(
+                                                                                    workingList,
+                                                                                    workingList.indexOf(category.id),
+                                                                                    workingList.indexOf(nextId),
+                                                                                )
+                                                                                categoryDragOffsetY -= stepPx
+                                                                                continue
+                                                                            }
+                                                                        }
+                                                                        if ((categoryDragOffsetY < 0f) && (visibleFromIndex > 0)) {
+                                                                            val prevId = visibleWorking[visibleFromIndex - 1]
+                                                                            val stepPx = (categoryItemHeights[prevId] ?: currentHeight.toInt()).toFloat() + sidebarSpacingPx
+                                                                            if ((stepPx > 0f) && (categoryDragOffsetY < -stepPx * 0.5f)) {
+                                                                                workingList = moveNewSettingsFavoriteId(
+                                                                                    workingList,
+                                                                                    workingList.indexOf(category.id),
+                                                                                    workingList.indexOf(prevId),
+                                                                                )
+                                                                                categoryDragOffsetY += stepPx
+                                                                                continue
+                                                                            }
+                                                                        }
+                                                                        break
+                                                                    }
+                                                                    if (workingList != orderedCategoryIds) {
+                                                                        orderedCategoryIds = workingList
+                                                                    }
+                                                                }
+                                                            }
+                                                        } finally {
+                                                            val finalOrder = orderedCategoryIds
+                                                            draggedCategoryId = null
+                                                            categoryDragOffsetY = 0f
+                                                            latestOnPersistCategoryOrder(finalOrder)
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .padding(
+                                            start = NewSettingsDesign.SidebarItemPaddingHorizontal,
+                                            end = NewSettingsDesign.SidebarItemContentSpacing,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(NewSettingsDesign.SidebarIndicatorWidth)
+                                            .height(NewSettingsDesign.SidebarIndicatorHeight)
+                                            .clip(RoundedCornerShape(NewSettingsDesign.SidebarIndicatorCornerRadius))
+                                            .background(
+                                                if (isSelected) NewSettingsDesign.AccentColor
+                                                else Color.Transparent,
+                                            ),
+                                    )
+                                }
+
+                                val iconTint = if (isSelected) {
+                                    NewSettingsDesign.AccentColor
+                                } else {
+                                    NewSettingsDesign.TextSecondaryColor
+                                }
+                                if (category.iconVector != null) {
+                                    Icon(
+                                        imageVector = category.iconVector,
+                                        contentDescription = null,
+                                        tint = iconTint,
+                                        modifier = Modifier
+                                            .padding(vertical = NewSettingsDesign.SidebarItemPaddingVertical)
+                                            .size(NewSettingsDesign.SidebarIconSize),
+                                    )
+                                } else if (category.iconRes != null) {
+                                    Image(
+                                        painter = painterResource(category.iconRes),
+                                        contentDescription = null,
+                                        colorFilter = ColorFilter.tint(iconTint),
+                                        modifier = Modifier
+                                            .padding(vertical = NewSettingsDesign.SidebarItemPaddingVertical)
+                                            .size(NewSettingsDesign.SidebarIconSize),
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(NewSettingsDesign.SidebarItemContentSpacing))
+
+                                Text(
+                                    text = stringResource(category.titleRes),
+                                    color = if (isSelected) NewSettingsDesign.TextPrimaryColor else NewSettingsDesign.TextSecondaryColor,
+                                    fontSize = NewSettingsDesign.CategoryTitleSize,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    modifier = Modifier.padding(vertical = NewSettingsDesign.SidebarItemPaddingVertical),
                                 )
                             }
                         }
                     }
                 }
 
-                // --- Subcategory Content Area ---
+                // === RIGHT: Section Content ===
                 AnimatedContent(
                     targetState = currentCategory.id to validTabIndex,
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
                     label = "SettingsSubcategoryContent",
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(LauncherColors.SurfaceDark)
-                        .padding(16.dp),
-                ) { (_, tabIdx) ->
-                    val activeSub = currentSubcategories.getOrNull(tabIdx)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        // Breadcrumbs / title row
-                        if (activeSub != null) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(NewSettingsDesign.PanelCornerRadius))
+                        .background(NewSettingsDesign.resolvedSurfaceColor())
+                        .padding(NewSettingsDesign.ContentPadding),
+                ) { (categoryId, tabIdx) ->
+                    if (categoryId == NEW_SETTINGS_CATEGORY_CAR_MODEL_ID) {
+                        NewSettingsCarModelSection(
+                            canViewModel = canViewModel,
+                            tboxViewModel = tboxViewModel,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        val activeSub = currentSubcategories.getOrNull(tabIdx)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.ContentSectionSpacing),
+                        ) {
+                            // Header row (breadcrumbs for tabbed categories, direct title for Favorites)
+                            if (activeSub != null) {
+                                val activeSubTitle = stringResource(activeSub.titleRes)
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.BreadcrumbSpacing),
+                                    ) {
+                                        Text(
+                                            text = stringResource(currentCategory.titleRes),
+                                            color = NewSettingsDesign.TextMutedColor,
+                                            fontSize = NewSettingsDesign.BreadcrumbSize,
+                                        )
+                                        Text(
+                                            text = "•",
+                                            color = NewSettingsDesign.TextMutedColor,
+                                            fontSize = NewSettingsDesign.BreadcrumbSize,
+                                        )
+                                        Text(
+                                            text = activeSubTitle,
+                                            color = NewSettingsDesign.AccentColor,
+                                            fontSize = NewSettingsDesign.BreadcrumbSize,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
                                     Text(
-                                        text = currentCategory.title,
-                                        color = LauncherColors.TextMuted,
-                                        fontSize = 18.sp,
+                                        text = activeSubTitle,
+                                        color = NewSettingsDesign.TextPrimaryColor,
+                                        fontSize = NewSettingsDesign.SubcategoryTitleSize,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = NewSettingsDesign.SubcategoryTitleTopPadding),
                                     )
                                     Text(
-                                        text = "•",
-                                        color = LauncherColors.TextMuted,
-                                        fontSize = 18.sp,
-                                    )
-                                    Text(
-                                        text = activeSub.title,
-                                        color = LauncherColors.AccentCyan,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        text = stringResource(activeSub.descriptionRes),
+                                        color = NewSettingsDesign.TextSecondaryColor,
+                                        fontSize = NewSettingsDesign.SubcategoryDescriptionSize,
+                                        modifier = Modifier.padding(top = NewSettingsDesign.SubcategoryDescriptionTopPadding),
                                     )
                                 }
-                                Text(
-                                    text = activeSub.title,
-                                    color = LauncherColors.TextPrimary,
-                                    fontSize = 28.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(top = 4.dp),
-                                )
-                                Text(
-                                    text = activeSub.description,
-                                    color = LauncherColors.TextSecondary,
-                                    fontSize = 18.sp,
-                                    modifier = Modifier.padding(top = 2.dp),
-                                )
+                            } else {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = stringResource(currentCategory.titleRes),
+                                        color = NewSettingsDesign.TextPrimaryColor,
+                                        fontSize = NewSettingsDesign.SubcategoryTitleSize,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    currentCategory.descriptionRes?.let { descRes ->
+                                        Text(
+                                            text = stringResource(descRes),
+                                            color = NewSettingsDesign.TextSecondaryColor,
+                                            fontSize = NewSettingsDesign.SubcategoryDescriptionSize,
+                                            modifier = Modifier.padding(top = NewSettingsDesign.SubcategoryDescriptionTopPadding),
+                                        )
+                                    }
+                                }
+                            }
+
+                            when (categoryId) {
+                                NEW_SETTINGS_CATEGORY_FAVORITES_ID -> {
+                                    NewSettingsFavoritesContent(
+                                        favoriteIds = favoriteIds,
+                                        prototypeToggles = prototypeToggles,
+                                        onOpenRestoreBackupDialog = { showRestoreBackupDialog = true },
+                                        onPersistOrder = { newOrder ->
+                                            LauncherAppConfigStore.setNewSettingsFavorites(context, newOrder)
+                                        },
+                                    )
+                                }
+                                NEW_SETTINGS_CATEGORY_SYSTEM_ID -> {
+                                    NewSettingsSystemSection(
+                                        onOpenRestoreBackupDialog = { showRestoreBackupDialog = true },
+                                    )
+                                }
+                                NEW_SETTINGS_CATEGORY_SERVICE_ID -> {
+                                    if (activeSub?.id == NEW_SETTINGS_SUBCATEGORY_SERVICE_SIMULATION_ID) {
+                                        NewSettingsSimulationSection()
+                                    } else {
+                                        NewSettingsExperimentalSection()
+                                    }
+                                }
+                                else -> {
+                                    NewSettingsSubcategoryPlaceholder(
+                                        category = currentCategory,
+                                        subcategory = activeSub,
+                                        prototypeToggles = prototypeToggles,
+                                    )
+                                }
                             }
                         }
+                    }
+                }
+            }
+            }
 
-                        // --- Content template placeholder ---
-                        NewSettingsSubcategoryPlaceholder(
-                            category = currentCategory,
-                            subcategory = activeSub,
+            if (showRestoreBackupDialog) {
+                RestoreBackupDialog(
+                    onDismiss = { showRestoreBackupDialog = false },
+                    onRestoreSuccess = {
+                        showRestoreBackupDialog = false
+                        showRestoredRebootDialog = true
+                    },
+                )
+            }
+
+            if (showRestoredRebootDialog) {
+                RestoredRebootDialog(
+                    onDismiss = { showRestoredRebootDialog = false },
+                )
+            }
+        }
+    }
+}
+
+private fun isKnownNewSettingId(settingId: String): Boolean =
+    (settingId == NEW_SETTING_LAUNCHER_USE_NEW_VIEW) ||
+        isSystemNewSettingId(settingId) ||
+        isServiceNewSettingId(settingId) ||
+        (settingId in PROTOTYPE_SETTINGS_BY_ID)
+
+@Composable
+private fun NewSettingsFavoritesContent(
+    favoriteIds: List<String>,
+    prototypeToggles: MutableMap<String, Boolean>,
+    onOpenRestoreBackupDialog: () -> Unit,
+    onPersistOrder: (List<String>) -> Unit,
+) {
+    val validFavoriteIds = remember(favoriteIds) {
+        favoriteIds.filter(::isKnownNewSettingId)
+    }
+
+    if (validFavoriteIds.isEmpty()) {
+        NewSettingsInfoBanner(
+            title = stringResource(R.string.new_settings_favorites_empty_title),
+            message = stringResource(R.string.new_settings_favorites_empty_message),
+            icon = Icons.Filled.Star,
+            accentColor = NewSettingsDesign.FavoriteStarActiveColor,
+        )
+        return
+    }
+
+    var orderedIds by remember { mutableStateOf(validFavoriteIds) }
+    var draggedItemId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(validFavoriteIds, draggedItemId) {
+        if (draggedItemId == null) {
+            orderedIds = validFavoriteIds
+        }
+    }
+
+    val itemHeights = remember { mutableStateMapOf<String, Int>() }
+    val spacingPx = with(LocalDensity.current) { NewSettingsDesign.CardRowListSpacing.toPx() }
+    val latestOnPersistOrder by rememberUpdatedState(onPersistOrder)
+
+    NewSettingsSectionCard(compact = true) {
+        orderedIds.forEach { settingId ->
+            key(settingId) {
+                val isDragging = draggedItemId == settingId
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { size ->
+                            itemHeights[settingId] = size.height
+                        }
+                        .zIndex(if (isDragging) 1f else 0f)
+                        .graphicsLayer {
+                            translationY = if (isDragging) dragOffsetY else 0f
+                        }
+                        .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+                        .background(
+                            if (isDragging) NewSettingsDesign.resolvedCardElevatedColor()
+                            else Color.Transparent,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    NewSettingsDragHandle(
+                        isDragging = isDragging,
+                        modifier = Modifier.pointerInput(settingId) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    draggedItemId = settingId
+                                    dragOffsetY = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragOffsetY += dragAmount.y
+                                    var workingList = orderedIds
+                                    while (true) {
+                                        val fromIndex = workingList.indexOf(settingId)
+                                        if (fromIndex < 0) break
+                                        val currentHeight = (itemHeights[settingId] ?: 0).toFloat()
+                                        if ((dragOffsetY > 0f) && (fromIndex < workingList.lastIndex)) {
+                                            val nextId = workingList[fromIndex + 1]
+                                            val stepPx = (itemHeights[nextId] ?: currentHeight.toInt()).toFloat() + spacingPx
+                                            if ((stepPx > 0f) && (dragOffsetY > stepPx * 0.5f)) {
+                                                workingList = moveNewSettingsFavoriteId(workingList, fromIndex, fromIndex + 1)
+                                                dragOffsetY -= stepPx
+                                                continue
+                                            }
+                                        }
+                                        if ((dragOffsetY < 0f) && (fromIndex > 0)) {
+                                            val prevId = workingList[fromIndex - 1]
+                                            val stepPx = (itemHeights[prevId] ?: currentHeight.toInt()).toFloat() + spacingPx
+                                            if ((stepPx > 0f) && (dragOffsetY < -stepPx * 0.5f)) {
+                                                workingList = moveNewSettingsFavoriteId(workingList, fromIndex, fromIndex - 1)
+                                                dragOffsetY += stepPx
+                                                continue
+                                            }
+                                        }
+                                        break
+                                    }
+                                    if (workingList != orderedIds) {
+                                        orderedIds = workingList
+                                    }
+                                },
+                                onDragEnd = {
+                                    val finalOrder = orderedIds
+                                    draggedItemId = null
+                                    dragOffsetY = 0f
+                                    latestOnPersistOrder(finalOrder)
+                                },
+                                onDragCancel = {
+                                    val finalOrder = orderedIds
+                                    draggedItemId = null
+                                    dragOffsetY = 0f
+                                    latestOnPersistOrder(finalOrder)
+                                },
+                            )
+                        },
+                    )
+
+                    Box(modifier = Modifier.weight(1f)) {
+                        RenderRegisteredNewSetting(
+                            settingId = settingId,
+                            prototypeToggles = prototypeToggles,
+                            showLocationContext = true,
+                            onOpenRestoreBackupDialog = onOpenRestoreBackupDialog,
                         )
                     }
                 }
@@ -395,202 +1069,121 @@ fun LauncherNewSettingsScreen(
     }
 }
 
-/**
- * Placeholder template for subcategories with adjusted typography and controls.
- */
 @Composable
-private fun NewSettingsSubcategoryPlaceholder(
-    category: NewSettingsCategory,
-    subcategory: NewSettingsSubcategory?,
+private fun RenderRegisteredNewSetting(
+    settingId: String,
+    prototypeToggles: MutableMap<String, Boolean>,
+    showLocationContext: Boolean,
+    onOpenRestoreBackupDialog: () -> Unit = {},
 ) {
     val context = LocalContext.current
-
-    // Special case for Launcher -> Home: provide the live switch to toggle back if needed
-    if ((category.id == "launcher") && (subcategory?.id == "home")) {
+    if (settingId == NEW_SETTING_LAUNCHER_USE_NEW_VIEW) {
         val useNewSettingsViewRevision by LauncherAppConfigStore.useNewSettingsViewRevisionFlow
             .collectAsStateWithLifecycle()
         val isUseNewSettingsView = remember(context, useNewSettingsViewRevision) {
             LauncherAppConfigStore.useNewSettingsView(context)
         }
+        NewSettingsToggleRow(
+            label = stringResource(R.string.launcher_new_settings_view_title),
+            active = isUseNewSettingsView,
+            description = stringResource(R.string.launcher_new_settings_view_desc),
+            settingId = NEW_SETTING_LAUNCHER_USE_NEW_VIEW,
+            onClick = {
+                LauncherAppConfigStore.setUseNewSettingsView(context, !isUseNewSettingsView)
+            },
+        )
+        return
+    }
+    if (isSystemNewSettingId(settingId)) {
+        RenderSystemNewSetting(
+            settingId = settingId,
+            showLocationContext = showLocationContext,
+            onOpenRestoreBackupDialog = onOpenRestoreBackupDialog,
+        )
+        return
+    }
+    if (isServiceNewSettingId(settingId)) {
+        RenderServiceNewSetting(
+            settingId = settingId,
+            showLocationContext = showLocationContext,
+        )
+        return
+    }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(LauncherColors.CardDark)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+    val descriptor = PROTOTYPE_SETTINGS_BY_ID[settingId] ?: return
+    val locationDescription = if (showLocationContext) {
+        "${stringResource(descriptor.categoryTitleRes)} • ${stringResource(descriptor.subcategoryTitleRes)}"
+    } else {
+        null
+    }
+    when (descriptor.kind) {
+        PrototypeControlKind.TOGGLE_1 -> {
+            val active = prototypeToggles[settingId] ?: false
             NewSettingsToggleRow(
-                label = stringResource(R.string.launcher_new_settings_view_title),
-                active = isUseNewSettingsView,
-                onClick = {
-                    LauncherAppConfigStore.setUseNewSettingsView(context, !isUseNewSettingsView)
-                },
-            )
-            Text(
-                text = stringResource(R.string.launcher_new_settings_view_desc),
-                color = LauncherColors.TextMuted,
-                fontSize = 17.sp,
-                modifier = Modifier.padding(horizontal = 12.dp),
+                label = stringResource(R.string.new_settings_sample_toggle_1),
+                active = active,
+                description = locationDescription,
+                settingId = settingId,
+                onClick = { prototypeToggles[settingId] = !active },
             )
         }
-    }
-
-    // Info card stating that content is in template mode
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(LauncherColors.CardDark)
-            .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Info,
-            contentDescription = null,
-            tint = LauncherColors.AccentCyan,
-            modifier = Modifier.size(36.dp),
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Шаблон подраздела: ${subcategory?.title ?: ""}",
-                color = LauncherColors.TextPrimary,
-                fontSize = 21.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = "Информацию из старых настроек пока не переносим. Шаблон подготовлен для добавления параметров.",
-                color = LauncherColors.TextMuted,
-                fontSize = 17.sp,
-                modifier = Modifier.padding(top = 2.dp),
+        PrototypeControlKind.TOGGLE_2 -> {
+            val active = prototypeToggles[settingId] ?: true
+            NewSettingsToggleRow(
+                label = stringResource(R.string.new_settings_sample_toggle_2),
+                active = active,
+                description = locationDescription,
+                settingId = settingId,
+                onClick = { prototypeToggles[settingId] = !active },
             )
         }
-    }
-
-    // Sample placeholder rows simulating future controls
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(LauncherColors.CardDark)
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        var sampleToggle1 by remember { mutableStateOf(value = false) }
-        var sampleToggle2 by remember { mutableStateOf(value = true) }
-
-        NewSettingsToggleRow(
-            label = "Пример параметра 1",
-            active = sampleToggle1,
-            onClick = { sampleToggle1 = !sampleToggle1 },
-        )
-        NewSettingsToggleRow(
-            label = "Пример параметра 2",
-            active = sampleToggle2,
-            onClick = { sampleToggle2 = !sampleToggle2 },
-        )
-        NewSettingsValueRow(
-            label = "Выбор режима работы",
-            value = "Автоматический",
-            onClick = {},
-        )
-    }
-}
-
-/**
- * Toggle row with balanced typography (22sp) and scaled switch pill for automotive HU.
- */
-@Composable
-private fun NewSettingsToggleRow(
-    label: String,
-    active: Boolean,
-    onClick: (() -> Unit)? = null,
-    enabled: Boolean = onClick != null,
-) {
-    val wrappedOnClick = onClick?.let { rememberWrappedOnClick(it) }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .then(
-                if (enabled && wrappedOnClick != null) {
-                    Modifier.clickable(onClick = wrappedOnClick)
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            color = if (enabled) LauncherColors.TextPrimary else LauncherColors.TextMuted,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Medium,
-        )
-        Box(
-            modifier = Modifier
-                .width(56.dp)
-                .height(32.dp)
-                .clip(CircleShape)
-                .background(
-                    if (active) LauncherColors.AccentCyan
-                    else LauncherColors.TextMuted.copy(alpha = 0.45f),
-                ),
-            contentAlignment = if (active) Alignment.CenterEnd else Alignment.CenterStart,
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(4.dp)
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(if (enabled) Color.White else LauncherColors.TextSecondary),
+        PrototypeControlKind.MODE_VALUE -> {
+            NewSettingsValueRow(
+                label = stringResource(R.string.new_settings_sample_mode_title),
+                value = stringResource(R.string.new_settings_sample_mode_auto),
+                description = locationDescription,
+                settingId = settingId,
+                onClick = {},
             )
         }
     }
 }
 
 /**
- * Value display/picker row with balanced typography (22sp).
+ * Placeholder template for subcategories built with [NewSettingsDesign] components.
  */
 @Composable
-private fun NewSettingsValueRow(
-    label: String,
-    value: String,
-    onClick: (() -> Unit)? = null,
+private fun NewSettingsSubcategoryPlaceholder(
+    category: NewSettingsCategory,
+    subcategory: NewSettingsSubcategory?,
+    prototypeToggles: MutableMap<String, Boolean>,
 ) {
-    val wrappedOnClick = onClick?.let { rememberWrappedOnClick(it) }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .then(
-                if (wrappedOnClick != null) {
-                    Modifier.clickable(onClick = wrappedOnClick)
-                } else {
-                    Modifier
-                },
+    // Special case for Launcher -> Home: provide the live switch to toggle back if needed
+    if ((category.id == "launcher") && (subcategory?.id == "home")) {
+        NewSettingsSectionCard {
+            RenderRegisteredNewSetting(
+                settingId = NEW_SETTING_LAUNCHER_USE_NEW_VIEW,
+                prototypeToggles = prototypeToggles,
+                showLocationContext = false,
             )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            color = LauncherColors.TextPrimary,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Medium,
-        )
-        Text(
-            text = value,
-            color = LauncherColors.TextSecondary,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+        }
+    }
+
+    val subcategoryTitle = subcategory?.let { stringResource(it.titleRes) }.orEmpty()
+    NewSettingsInfoBanner(
+        title = stringResource(R.string.new_settings_template_banner_title, subcategoryTitle),
+        message = stringResource(R.string.new_settings_template_banner_message),
+    )
+
+    if (subcategory != null) {
+        NewSettingsSectionCard(compact = true) {
+            PrototypeControlKind.entries.forEach { kind ->
+                RenderRegisteredNewSetting(
+                    settingId = prototypeSettingId(category.id, subcategory.id, kind),
+                    prototypeToggles = prototypeToggles,
+                    showLocationContext = false,
+                )
+            }
+        }
     }
 }

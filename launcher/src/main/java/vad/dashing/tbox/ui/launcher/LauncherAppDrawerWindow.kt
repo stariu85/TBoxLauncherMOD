@@ -12,13 +12,16 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import vad.dashing.tbox.LauncherHomeActivity
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.SettingsViewModel
@@ -96,6 +99,13 @@ internal object LauncherAppDrawerWindow {
             focusableBackHandler = ::hide,
         ) {
             val density = LocalDensity.current
+            val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
+                .collectAsStateWithLifecycle()
+            val floatingUiEnabled = remember(activity, floatingUiRevision) {
+                LauncherAppConfigStore.experimentalFloatingUi(activity)
+            }
+            val ambilightState = LauncherActiveAmbilightState.currentState.value
+                ?: LauncherAmbilightUiState.Disabled
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -115,6 +125,18 @@ internal object LauncherAppDrawerWindow {
                             width = with(density) { bounds.width().toDp() },
                             height = with(density) { bounds.height().toDp() },
                         )
+                        .let { base ->
+                            if (floatingUiEnabled) {
+                                base.padding(
+                                    start = FLOATING_CARD_OUTER_MARGIN,
+                                    top = FLOATING_CARD_OUTER_MARGIN,
+                                    end = FLOATING_CARD_HALF_GAP,
+                                    bottom = FLOATING_CARD_OUTER_MARGIN,
+                                )
+                            } else {
+                                base
+                            }
+                        }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -123,24 +145,26 @@ internal object LauncherAppDrawerWindow {
                 ) {
                     ProvideUiClickSounds {
                         TboxAppTheme(theme = 2) {
-                            BackHandler {
-                                hide()
-                            }
-                            LauncherAppDrawer(
-                                visible = true,
-                                settingsViewModel = settingsViewModel,
-                                onDismiss = ::hide,
-                                configRevision = configRevision,
-                                onConfigChanged = {
-                                    configRevision++
-                                    this@LauncherAppDrawerWindow.onConfigChanged?.invoke()
-                                },
-                                onLaunchApp = { app ->
+                            CompositionLocalProvider(LocalLauncherAmbilightState provides ambilightState) {
+                                BackHandler {
                                     hide()
-                                    launchLauncherAppEmbedded(activity, app.packageName, app.activityName)
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                                }
+                                LauncherAppDrawer(
+                                    visible = true,
+                                    settingsViewModel = settingsViewModel,
+                                    onDismiss = ::hide,
+                                    configRevision = configRevision,
+                                    onConfigChanged = {
+                                        configRevision++
+                                        this@LauncherAppDrawerWindow.onConfigChanged?.invoke()
+                                    },
+                                    onLaunchApp = { app ->
+                                        hide()
+                                        launchLauncherAppEmbedded(activity, app.packageName, app.activityName)
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
                 }

@@ -167,6 +167,8 @@ internal fun rememberRightPanelAnimationSnapshot(): RightPanelAnimationSnapshot 
     val isVehicleSettingsOpen = LauncherVehicleSettingsUiState.open
     val isVehicleSettingsOverlayShowing by LauncherVehicleSettingsOverlayWindow.isShowingFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isNewSettingsOverlayShowing by LauncherNewSettingsOverlayWindow.isShowingFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isVehicleSettingsActivityOpen by LauncherVehicleSettingsActivity.isOpenFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isQuickSettingsOpen by LauncherAdasQuickSettingsWindow.isShowingFlow
@@ -204,7 +206,7 @@ internal fun rememberRightPanelAnimationSnapshot(): RightPanelAnimationSnapshot 
         isActiveAppFullscreen = isActiveAppFullscreen,
         isTopShadeOpen = isTopShadeOpen,
         isVehicleSettingsOpen = isVehicleSettingsOpen,
-        isVehicleSettingsOverlayShowing = isVehicleSettingsOverlayShowing,
+        isVehicleSettingsOverlayShowing = isVehicleSettingsOverlayShowing || isNewSettingsOverlayShowing,
         isVehicleSettingsActivityOpen = isVehicleSettingsActivityOpen,
         isQuickSettingsOpen = isQuickSettingsOpen,
         isAvmActive = isAvmActive,

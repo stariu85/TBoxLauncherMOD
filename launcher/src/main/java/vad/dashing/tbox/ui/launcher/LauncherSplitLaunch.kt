@@ -54,6 +54,9 @@ internal fun launchSplitApps(
     recordHistory: Boolean = true,
 ) {
     LauncherRightPanelOverlayWindow.hide()
+    if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {
+        closeVehicleSettingsOverlay(context)
+    }
     val ratio = leftRatio.coerceIn(0.2f, 0.8f)
 
     if (LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {

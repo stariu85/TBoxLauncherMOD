@@ -144,7 +144,49 @@ internal fun resolveExperimentalVirtualDisplayDpi(
 } else {
     normalizeExperimentalVirtualDisplayDpi(globalDpi)
 }
+internal fun toggleNewSettingsFavoriteId(
+    currentIds: List<String>,
+    settingId: String,
+): List<String> {
+    val trimmed = settingId.trim()
+    if (trimmed.isEmpty()) return currentIds
+    return if (trimmed in currentIds) {
+        currentIds.filterNot { it == trimmed }
+    } else {
+        currentIds + trimmed
+    }
+}
+
+internal fun moveNewSettingsFavoriteId(
+    currentIds: List<String>,
+    fromIndex: Int,
+    toIndex: Int,
+): List<String> {
+    if (fromIndex == toIndex) return currentIds
+    if (fromIndex !in currentIds.indices || toIndex !in currentIds.indices) return currentIds
+    val mutable = currentIds.toMutableList()
+    val item = mutable.removeAt(fromIndex)
+    mutable.add(toIndex, item)
+    return mutable
+}
+
+internal fun resolveNewSettingsCategoryOrder(
+    savedOrder: List<String>,
+    defaultOrder: List<String>,
+): List<String> {
+    if (defaultOrder.isEmpty()) return emptyList()
+    val allowed = defaultOrder.toSet()
+    val normalizedSaved = savedOrder
+        .map { it.trim() }
+        .filter { it in allowed }
+        .distinct()
+    val remaining = defaultOrder.filterNot { it in normalizedSaved }
+    return normalizedSaved + remaining
+}
+
 private const val KEY_USE_NEW_SETTINGS_VIEW = "use_new_settings_view"
+private const val KEY_NEW_SETTINGS_FAVORITES = "new_settings_favorites"
+private const val KEY_NEW_SETTINGS_CATEGORY_ORDER = "new_settings_category_order"
 private const val KEY_BOOT_LOG_ENABLED = "boot_log_enabled"
 private const val KEY_SEAT_MIRROR_LAUNCH_MODE = "seat_mirror_launch_mode"
 private const val KEY_DISABLE_MEDIA_CARD_COVER_COLOR = "disable_media_card_cover_color"
@@ -774,6 +816,10 @@ internal object LauncherAppConfigStore {
         experimentalFloatingCornersGlesRevision
     private val useNewSettingsViewRevision = registeredRevisionFlow()
     internal val useNewSettingsViewRevisionFlow: StateFlow<Int> = useNewSettingsViewRevision
+    private val newSettingsFavoritesRevision = registeredRevisionFlow()
+    internal val newSettingsFavoritesRevisionFlow: StateFlow<Int> = newSettingsFavoritesRevision
+    private val newSettingsCategoryOrderRevision = registeredRevisionFlow()
+    internal val newSettingsCategoryOrderRevisionFlow: StateFlow<Int> = newSettingsCategoryOrderRevision
     private val bootLogRevision = registeredRevisionFlow()
     internal val bootLogRevisionFlow: StateFlow<Int> = bootLogRevision
     private val seatMirrorLaunchModeRevision = registeredRevisionFlow()
@@ -1412,6 +1458,40 @@ internal object LauncherAppConfigStore {
     fun setUseNewSettingsView(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_USE_NEW_SETTINGS_VIEW, enabled).apply()
         useNewSettingsViewRevision.value++
+    }
+
+    fun newSettingsFavorites(context: Context): List<String> {
+        val raw = prefs(context).getString(KEY_NEW_SETTINGS_FAVORITES, null) ?: return emptyList()
+        if (raw.isBlank()) return emptyList()
+        return raw.split('|').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    fun setNewSettingsFavorites(context: Context, ids: List<String>) {
+        val cleaned = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        prefs(context).edit().putString(KEY_NEW_SETTINGS_FAVORITES, cleaned.joinToString("|")).apply()
+        newSettingsFavoritesRevision.value++
+    }
+
+    fun toggleNewSettingsFavorite(context: Context, settingId: String) {
+        val updated = toggleNewSettingsFavoriteId(newSettingsFavorites(context), settingId)
+        setNewSettingsFavorites(context, updated)
+    }
+
+    fun moveNewSettingsFavorite(context: Context, fromIndex: Int, toIndex: Int) {
+        val updated = moveNewSettingsFavoriteId(newSettingsFavorites(context), fromIndex, toIndex)
+        setNewSettingsFavorites(context, updated)
+    }
+
+    fun newSettingsCategoryOrder(context: Context): List<String> {
+        val raw = prefs(context).getString(KEY_NEW_SETTINGS_CATEGORY_ORDER, null) ?: return emptyList()
+        if (raw.isBlank()) return emptyList()
+        return raw.split('|').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    fun setNewSettingsCategoryOrder(context: Context, ids: List<String>) {
+        val cleaned = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        prefs(context).edit().putString(KEY_NEW_SETTINGS_CATEGORY_ORDER, cleaned.joinToString("|")).apply()
+        newSettingsCategoryOrderRevision.value++
     }
 
     fun setExperimentalHideAppsOnHome(context: Context, enabled: Boolean) {

@@ -77,6 +77,9 @@ internal fun launchLauncherAppFullWidth(
         return
     }
     LauncherRightPanelOverlayWindow.hide()
+    if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {
+        closeVehicleSettingsOverlay(context)
+    }
     if (LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
         cancelPendingMinimizeTasks()
         LauncherHistoryTracker.recordLaunch(
@@ -636,6 +639,9 @@ private fun startResolved(
     )
 
     LauncherRightPanelOverlayWindow.hide()
+    if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {
+        closeVehicleSettingsOverlay(context)
+    }
     if (recordHistory) {
         LauncherHistoryTracker.recordLaunch(
             context,

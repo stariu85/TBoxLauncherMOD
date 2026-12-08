@@ -59,8 +59,6 @@ object LauncherColors {
     val TextMuted: Color get() = if (LauncherThemeState.darkTheme) Color(0xFF6B7280) else Color(0xFF4B5563)
 
     val SettingsBackground: Color get() = if (LauncherThemeState.darkTheme) Color(0xFF11151C) else LightCardDark
-    val SettingsModelCenter = Color(0xFF303846)
-    val SettingsModelEdge = Color(0xFF191E27)
     val SettingsBorder: Color get() = if (LauncherThemeState.darkTheme) Color(0xFF3A4352) else Color(0xFFCBD5E1)
 
     // Top & Bottom bars

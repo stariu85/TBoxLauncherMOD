@@ -3,14 +3,11 @@ package vad.dashing.tbox.ui.launcher
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -106,130 +103,6 @@ import vad.dashing.tbox.valueToString
 
 
 @Composable
-fun LauncherVehicleSettingsOverlay(
-    visible: Boolean,
-    canViewModel: CanDataViewModel,
-    tboxViewModel: TboxViewModel,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-    @Suppress("UNUSED_PARAMETER") bodyState: LauncherCarRigState = LauncherCarRigState(),
-    @Suppress("UNUSED_PARAMETER") onBodyStateChanged: (LauncherCarRigState) -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") modelRevision: Int = 0,
-    paintId: String = LauncherCarPaint.defaultId,
-    @Suppress("UNUSED_PARAMETER") paintRevision: Int = 0,
-    onPaintChanged: (String) -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") onCarPaneBoundsChanged: (Rect) -> Unit = {},
-    transitionProgress: Float = 1f,
-    @Suppress("UNUSED_PARAMETER") settingsUserYawDeg: Float = 0f,
-    onCarRotate: (Float) -> Unit = {},
-) {
-    if (!visible && transitionProgress <= 0.001f) return
-
-    val context = LocalContext.current
-    var expandedSection by remember { mutableStateOf<VehicleSettingsSection?>(null) }
-    val progress = transitionProgress.coerceIn(0f, 1f)
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .zIndex(20f),
-    ) {
-        // Dim only the right/content side so the left-panel car stays visible
-        // and morphs via shared settingsTransitionProgress (single 3D model).
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .fillMaxWidth(0.58f)
-                .alpha(0.55f * progress)
-                .background(LauncherColors.CanvasDark)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(0.46f)
-                    .fillMaxHeight()
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            onCarRotate(dragAmount.x / 4f)
-                        }
-                    },
-            )
-            Column(
-                modifier = Modifier
-                    .weight(0.54f)
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        alpha = progress
-                        translationX = 56f * (1f - progress)
-                        scaleX = 0.96f + 0.04f * progress
-                        scaleY = 0.96f + 0.04f * progress
-                    }
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(LauncherColors.SurfaceDark)
-                    .padding(16.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.launcher_vehicle_settings_title),
-                                style = MaterialTheme.typography.tboxCaption,
-                                color = LauncherColors.TextPrimary,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = "v${vad.dashing.tbox.BuildConfig.VERSION_NAME.substringBefore('-')}",
-                                color = LauncherColors.TextMuted,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Normal,
-                            )
-                        }
-                        Text(
-                            text = stringResource(R.string.launcher_vs_overlay_hint),
-                            color = LauncherColors.TextSecondary,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, null, tint = LauncherColors.TextSecondary)
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                LauncherVehicleSettingsContent(
-                    canViewModel = canViewModel,
-                    tboxViewModel = tboxViewModel,
-                    paintId = paintId,
-                    onPaintChanged = onPaintChanged,
-                    expandedSection = expandedSection,
-                    onSectionToggle = { section ->
-                        expandedSection = if (expandedSection == section) null else section
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 internal fun LauncherVehicleSettingsContent(
     canViewModel: CanDataViewModel,
     tboxViewModel: TboxViewModel,
@@ -238,7 +111,6 @@ internal fun LauncherVehicleSettingsContent(
     expandedSection: VehicleSettingsSection?,
     onSectionToggle: (VehicleSettingsSection) -> Unit,
     modifier: Modifier = Modifier,
-    simulationUnlocked: Boolean = false,
 ) {
     val context = LocalContext.current
     val insideTemp by canViewModel.insideTemperature.collectAsStateWithLifecycle()
@@ -285,11 +157,7 @@ internal fun LauncherVehicleSettingsContent(
     val hvacRecirc by UniversalCanRepository.hvacAirRecirculationState.collectAsStateWithLifecycle()
     val leftSeatMode by UniversalCanRepository.frontLeftSeatModeState.collectAsStateWithLifecycle()
     val rightSeatMode by UniversalCanRepository.frontRightSeatModeState.collectAsStateWithLifecycle()
-    val vehicleControls = rememberLauncherVehicleControlSnapshot(
-        enabled = true,
-        includeExperimental = expandedSection == VehicleSettingsSection.Experimental,
-    )
-    val wiperMaintenance by UniversalCanRepository.wiperMaintenanceState.collectAsStateWithLifecycle()
+    val vehicleControls = rememberLauncherVehicleControlSnapshot(enabled = true)
     var headlightsMode by remember { mutableStateOf(LIGHT_CONTROL_OFF) }
     var rearFogActive by remember { mutableStateOf(false) }
     val dash = stringResource(R.string.launcher_vs_value_unknown)
@@ -305,16 +173,6 @@ internal fun LauncherVehicleSettingsContent(
         modifier = modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        LauncherVehicleSectionCard(
-            title = stringResource(R.string.launcher_vs_section_system),
-            subtitle = stringResource(R.string.launcher_vs_section_system_sub),
-            icon = VehicleSettingsSectionIcons.System,
-            expanded = expandedSection == VehicleSettingsSection.System,
-            onToggle = { onSectionToggle(VehicleSettingsSection.System) },
-        ) {
-            LauncherSystemAndAboutSettingsContent()
-        }
-
         LauncherVehicleSectionCard(
             title = stringResource(R.string.launcher_vs_section_wheels),
             subtitle = stringResource(R.string.launcher_vs_section_wheels_sub),
@@ -922,274 +780,6 @@ internal fun LauncherVehicleSettingsContent(
         ) {
             ThemeSettingsContent()
         }
-
-        LauncherVehicleSectionCard(
-            title = stringResource(R.string.launcher_vs_section_experimental),
-            subtitle = stringResource(R.string.launcher_vs_section_experimental_sub),
-            icon = VehicleSettingsSectionIcons.Experimental,
-            expanded = expandedSection == VehicleSettingsSection.Experimental,
-            onToggle = { onSectionToggle(VehicleSettingsSection.Experimental) },
-        ) {
-            Text(
-                text = stringResource(R.string.launcher_vs_exp_note),
-                color = LauncherColors.TextMuted,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            LauncherExpLiveWallpaperSurfaceViewSettings()
-            Spacer(modifier = Modifier.height(12.dp))
-            LauncherExpVirtualDisplaySettings()
-            Spacer(modifier = Modifier.height(12.dp))
-            LauncherExpYandexNavUiOptimizationSettings()
-            Spacer(modifier = Modifier.height(12.dp))
-            LauncherExpFloatingCornersSettings()
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = stringResource(R.string.launcher_vs_exp_player_launch_title),
-                color = LauncherColors.TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-            )
-            Text(
-                text = stringResource(R.string.launcher_vs_exp_player_launch_desc),
-                color = LauncherColors.TextMuted,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-            )
-            val expPlayerModeRevision by LauncherAppConfigStore.experimentalPlayerLaunchModeRevisionFlow
-                .collectAsStateWithLifecycle()
-            val currentExpPlayerMode = remember(context, expPlayerModeRevision) {
-                LauncherAppConfigStore.experimentalPlayerLaunchMode(context)
-            }
-            ExperimentalPlayerLaunchMode.entries.forEach { mode ->
-                val label = when (mode) {
-                    ExperimentalPlayerLaunchMode.DISABLED -> stringResource(R.string.launcher_exp_player_mode_disabled)
-                    ExperimentalPlayerLaunchMode.MICRO_WINDOW -> stringResource(R.string.launcher_exp_player_mode_micro_window)
-                    ExperimentalPlayerLaunchMode.MEDIA_BROWSER_SERVICE -> stringResource(R.string.launcher_exp_player_mode_media_browser_service)
-                    ExperimentalPlayerLaunchMode.MEDIA_BUTTON_BROADCAST -> stringResource(R.string.launcher_exp_player_mode_media_button_broadcast)
-                    ExperimentalPlayerLaunchMode.NO_ANIMATION_RAPID_CLOSE -> stringResource(R.string.launcher_exp_player_mode_no_animation_rapid_close)
-                }
-                LauncherSettingsToggleRow(
-                    label = label,
-                    active = currentExpPlayerMode == mode,
-                    onClick = {
-                        val nextMode = if (currentExpPlayerMode == mode) ExperimentalPlayerLaunchMode.MEDIA_BUTTON_BROADCAST else mode
-                        LauncherAppConfigStore.setExperimentalPlayerLaunchMode(context, nextMode)
-                    },
-                )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = stringResource(R.string.launcher_vs_exp_seat_mirror_launch_title),
-                color = LauncherColors.TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-            )
-            Text(
-                text = stringResource(R.string.launcher_vs_exp_seat_mirror_launch_desc),
-                color = LauncherColors.TextMuted,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-            )
-            val seatMirrorModeRevision by LauncherAppConfigStore.seatMirrorLaunchModeRevisionFlow
-                .collectAsStateWithLifecycle()
-            val currentSeatMirrorMode = remember(context, seatMirrorModeRevision) {
-                LauncherAppConfigStore.seatMirrorLaunchMode(context)
-            }
-            SeatAndMirrorLaunchMode.entries.forEach { mode ->
-                val label = when (mode) {
-                    SeatAndMirrorLaunchMode.EMBEDDED -> stringResource(R.string.launcher_exp_seat_mirror_mode_embedded)
-                    SeatAndMirrorLaunchMode.FULLSCREEN -> stringResource(R.string.launcher_exp_seat_mirror_mode_fullscreen)
-                    SeatAndMirrorLaunchMode.OVERLAY -> stringResource(R.string.launcher_exp_seat_mirror_mode_overlay)
-                }
-                LauncherSettingsToggleRow(
-                    label = label,
-                    active = currentSeatMirrorMode == mode,
-                    onClick = {
-                        val nextMode = if (currentSeatMirrorMode == mode) SeatAndMirrorLaunchMode.EMBEDDED else mode
-                        LauncherAppConfigStore.setSeatMirrorLaunchMode(context, nextMode)
-                    },
-                )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            LauncherExpHomeMoveTaskToBackSettings()
-            Spacer(modifier = Modifier.height(8.dp))
-            LauncherExpCpuAffinitySettings()
-            Spacer(modifier = Modifier.height(8.dp))
-            LauncherExpRenderNodeCompatSettings()
-            Spacer(modifier = Modifier.height(8.dp))
-            LauncherExpNeverHideLeftCarModelSettings()
-            Spacer(modifier = Modifier.height(8.dp))
-            ExperimentalAdasSliders()
-            Spacer(modifier = Modifier.height(8.dp))
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_welcome_lamp),
-                active = vehicleControls.welcomeLamp == true,
-                onClick = { sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.WELCOME_LAMP) },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_breathing_unlock),
-                active = vehicleControls.breathingUnlock == true,
-                onClick = { sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.BREATHING_UNLOCK) },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_breathing_lock),
-                active = vehicleControls.breathingLock == true,
-                onClick = { sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.BREATHING_LOCK) },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_unlock_animation),
-                active = vehicleControls.unlockAnimation == true,
-                onClick = { sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.UNLOCK_ANIMATION) },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_lock_animation),
-                active = vehicleControls.lockAnimation == true,
-                onClick = { sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.LOCK_ANIMATION) },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_musical_rhythm),
-                active = vehicleControls.musicalRhythm == true,
-                onClick = { sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.MUSICAL_RHYTHM) },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_atmo_light_drive_mode),
-                active = vehicleControls.atmoLightAssociateDrivingMode == true,
-                onClick = {
-                    sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.ATMO_LIGHT_ASSOCIATE_DRIVING_MODE)
-                },
-            )
-            LauncherSettingsValueRow(
-                stringResource(R.string.launcher_vs_exp_static_effect),
-                when (vehicleControls.staticEffect) {
-                    0 -> stringResource(R.string.launcher_vs_exp_static_off)
-                    1 -> stringResource(R.string.launcher_vs_exp_static_mono)
-                    3 -> stringResource(R.string.launcher_vs_exp_static_full)
-                    else -> dash
-                },
-                onClick = { sendCycleStaticEffect(context, vehicleControls.staticEffect) },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_window_autoclose),
-                active = vehicleControls.windowAutoclose == true,
-                onClick = {
-                    sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.WINDOW_AUTOCLOSE_SWITCH)
-                },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_dome_door),
-                active = vehicleControls.domeDoorCtrl == true,
-                onClick = {
-                    sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.LIGHT_DOME_DOORCTRL_SWITCH)
-                },
-            )
-            LauncherSettingsValueRow(
-                stringResource(R.string.launcher_vs_exp_driver_unlock),
-                when (vehicleControls.driverUnlockMode) {
-                    1 -> stringResource(R.string.launcher_vs_exp_driver_unlock_driver)
-                    2 -> stringResource(R.string.launcher_vs_exp_driver_unlock_all)
-                    else -> dash
-                },
-                onClick = { sendCycleDriverUnlockMode(context, vehicleControls.driverUnlockMode) },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_doorknob),
-                active = vehicleControls.doorknob == true,
-                onClick = { sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.DOORKNOB_SWITCH) },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_welcome_seat),
-                active = vehicleControls.welcomeSeat == true,
-                onClick = { sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.WELCOME_SEAT) },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_wireless),
-                active = vehicleControls.wirelessCharging == true,
-                onClick = {
-                    sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.CHG_WIRELESS_SWITCH)
-                },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_iss),
-                active = vehicleControls.iss == true,
-                onClick = { sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.ISS_SWITCH) },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_fragrance),
-                active = vehicleControls.fragrance == true,
-                onClick = {
-                    sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.FRAGRANCE_SWITCH)
-                },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_veh_wash),
-                active = vehicleControls.vehWashMode == true,
-                onClick = {
-                    sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.VEHICLE_VEHWASH_MODESET)
-                },
-            )
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_wiper_maint),
-                active = wiperMaintenance is MbCanBinaryState.On,
-                onClick = { sendToggleWiperMaintenance(context) },
-            )
-        }
-
-        if (simulationUnlocked) {
-            SimulationSectionCard(
-                expanded = expandedSection == VehicleSettingsSection.Simulation,
-                onToggle = { onSectionToggle(VehicleSettingsSection.Simulation) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun ExperimentalAdasSliders() {
-    val context = LocalContext.current
-
-    val carGapRev by LauncherAppConfigStore.adasLeadCarMinDistGapDpRevisionFlow
-        .collectAsStateWithLifecycle()
-    var carGapDp by remember(context, carGapRev) {
-        mutableFloatStateOf(LauncherAppConfigStore.adasLeadCarMinDistGapDp(context))
-    }
-
-    Column(modifier = Modifier.padding(vertical = 4.dp, horizontal = 4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Расстояние между модельками при АСС",
-                color = LauncherColors.TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = "${carGapDp.roundToInt()} dp",
-                color = LauncherColors.AccentCyan,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Slider(
-            value = carGapDp,
-            onValueChange = { newValue ->
-                val rounded = newValue.roundToInt().toFloat()
-                carGapDp = rounded
-                LauncherAppConfigStore.setAdasLeadCarMinDistGapDp(context, rounded)
-            },
-            valueRange = 6f..80f,
-            modifier = Modifier.fillMaxWidth(),
-            colors = SliderDefaults.colors(
-                thumbColor = LauncherColors.AccentCyan,
-                activeTrackColor = LauncherColors.AccentCyan,
-            ),
-        )
     }
 }
 

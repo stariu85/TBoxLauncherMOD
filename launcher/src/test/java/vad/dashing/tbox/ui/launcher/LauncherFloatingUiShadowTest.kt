@@ -94,4 +94,44 @@ class LauncherFloatingUiShadowTest {
         assertTrue(alpha > 0)
         assertEquals(0x0F172A, rgb)
     }
+
+    @Test
+    fun resolveFloatingOverlayTransparencyTokens_disabledReturnsFullOpacity() {
+        val tokens = resolveFloatingOverlayTransparencyTokens(
+            floatingUiEnabled = false,
+            panelTransparencyPercent = 50,
+        )
+        assertEquals(false, tokens.floatingUiEnabled)
+        assertEquals(1f, tokens.menuBackdropAlpha, 1e-4f)
+        assertEquals(1f, tokens.iconBackdropAlpha, 1e-4f)
+        assertEquals(1f, tokens.buttonAlpha, 1e-4f)
+    }
+
+    @Test
+    fun resolveFloatingOverlayTransparencyTokens_usesFullTransparencyForBackdropAndIconsAndFortyPercentForButtons() {
+        val tokens20 = resolveFloatingOverlayTransparencyTokens(
+            floatingUiEnabled = true,
+            panelTransparencyPercent = 20,
+        )
+        assertEquals(true, tokens20.floatingUiEnabled)
+        assertEquals(0.80f, tokens20.menuBackdropAlpha, 1e-4f)
+        assertEquals(0.80f, tokens20.iconBackdropAlpha, 1e-4f)
+        assertEquals(0.92f, tokens20.buttonAlpha, 1e-4f)
+
+        val tokens50 = resolveFloatingOverlayTransparencyTokens(
+            floatingUiEnabled = true,
+            panelTransparencyPercent = 50,
+        )
+        assertEquals(0.50f, tokens50.menuBackdropAlpha, 1e-4f)
+        assertEquals(0.50f, tokens50.iconBackdropAlpha, 1e-4f)
+        assertEquals(0.80f, tokens50.buttonAlpha, 1e-4f)
+
+        val tokens80 = resolveFloatingOverlayTransparencyTokens(
+            floatingUiEnabled = true,
+            panelTransparencyPercent = 80,
+        )
+        assertEquals(0.20f, tokens80.menuBackdropAlpha, 1e-4f)
+        assertEquals(0.20f, tokens80.iconBackdropAlpha, 1e-4f)
+        assertEquals(0.68f, tokens80.buttonAlpha, 1e-4f)
+    }
 }

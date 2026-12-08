@@ -11,6 +11,7 @@ import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.LauncherAppLaunchMode
 import vad.dashing.tbox.ui.launcher.LauncherCruisePresetController
 import vad.dashing.tbox.ui.launcher.LauncherEmbeddedBoundsState
+import vad.dashing.tbox.ui.launcher.LauncherNewSettingsOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherRightPanelOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherTopShadeWindow
 import vad.dashing.tbox.ui.launcher.LauncherVehicleSettingsOverlayWindow
@@ -105,7 +106,9 @@ object DclUiStateNotifier {
             (trackerLaunchMode == null && appCtx != null && LauncherAppConfigStore.appLaunchMode(appCtx, activePkg) == LauncherAppLaunchMode.FULL_WIDTH)
         )
 
-        val isVehicleSettingsOpen = LauncherVehicleSettingsUiState.open || LauncherVehicleSettingsOverlayWindow.isShowing()
+        val isVehicleSettingsOpen = LauncherVehicleSettingsUiState.open ||
+            LauncherVehicleSettingsOverlayWindow.isShowing() ||
+            LauncherNewSettingsOverlayWindow.isShowing()
         val isTopShadeOpen = LauncherTopShadeWindow.isShowing()
         val isRightPanelOpen = LauncherRightPanelOverlayWindow.isShowing()
         val isOverlayOpen = isVehicleSettingsOpen || isTopShadeOpen || isRightPanelOpen

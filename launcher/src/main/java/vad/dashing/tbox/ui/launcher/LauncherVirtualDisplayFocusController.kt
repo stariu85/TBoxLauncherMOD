@@ -92,6 +92,7 @@ internal object LauncherVirtualDisplayFocusController {
             LauncherOverlayElevator.overlayHoldActive ||
             LauncherVehicleSettingsUiState.open ||
             LauncherVehicleSettingsOverlayWindow.isShowing() ||
+            LauncherNewSettingsOverlayWindow.isShowing() ||
             LauncherVehicleSettingsActivity.isOpen() ||
             LauncherAppDrawerWindow.isShowing() ||
             LauncherAppPickerOverlayWindow.isShowing() ||

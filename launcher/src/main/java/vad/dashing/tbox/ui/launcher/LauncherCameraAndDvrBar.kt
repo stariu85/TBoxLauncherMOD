@@ -177,8 +177,9 @@ fun LauncherCamdDvrPage(
             vad.dashing.tbox.camd.CamdRecIndicatorState.STANDBY -> LauncherColors.AccentBlue
             vad.dashing.tbox.camd.CamdRecIndicatorState.OFF -> Color.Transparent
         }
+        val cardColor = rememberLeftPanelCardColor()
         val recBgColor by rememberSyncedColorAsState(
-            targetValue = if (isRecorderOn) recAccentColor.copy(alpha = 0.22f) else LauncherColors.LeftPanelCard,
+            targetValue = if (isRecorderOn) recAccentColor.copy(alpha = 0.22f) else cardColor,
             tickDivisor = PDC_CLOCK_TICK_DIVISOR,
         )
         val recBorderColor by rememberSyncedColorAsState(
@@ -239,7 +240,7 @@ fun LauncherCamdDvrPage(
 
         // Button 2: SOS
         val sosBgColor by rememberSyncedColorAsState(
-            targetValue = if (showSosActive) Color(0xFFEF4444).copy(alpha = 0.22f) else LauncherColors.LeftPanelCard,
+            targetValue = if (showSosActive) Color(0xFFEF4444).copy(alpha = 0.22f) else cardColor,
             tickDivisor = PDC_CLOCK_TICK_DIVISOR,
         )
         val sosBorderColor by rememberSyncedColorAsState(
@@ -308,7 +309,7 @@ private fun CamdControlButton(
     modifier: Modifier = Modifier,
 ) {
     val bgColor by rememberSyncedColorAsState(
-        targetValue = if (isActive) Color(0xFF0284C7).copy(alpha = 0.28f) else LauncherColors.LeftPanelCard,
+        targetValue = if (isActive) Color(0xFF0284C7).copy(alpha = 0.28f) else rememberLeftPanelCardColor(),
         tickDivisor = PDC_CLOCK_TICK_DIVISOR,
     )
     val borderColor by rememberSyncedColorAsState(

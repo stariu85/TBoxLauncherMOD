@@ -5,6 +5,8 @@ import android.graphics.Rect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -52,6 +54,41 @@ internal fun resolveFloatingPanelTransparencyValue(
 
 internal fun resolveFloatingPanelSurfaceAlpha(transparencyPercent: Int): Float =
     (100 - normalizeFloatingPanelTransparency(transparencyPercent)) / 100f
+
+internal data class FloatingOverlayTransparencyTokens(
+    val floatingUiEnabled: Boolean = false,
+    val menuBackdropAlpha: Float = 1f,
+    val iconBackdropAlpha: Float = 1f,
+    val buttonAlpha: Float = 1f,
+)
+
+/**
+ * Resolves opacity tokens for floating overlays (App Drawer and ADAS Quick Settings):
+ * - menu backdrop & icon tiles follow the general panel transparency (`rawPanelAlpha`);
+ * - buttons use 40% of the general panel transparency (`transparency * 0.40`).
+ */
+internal fun resolveFloatingOverlayTransparencyTokens(
+    floatingUiEnabled: Boolean,
+    panelTransparencyPercent: Int,
+): FloatingOverlayTransparencyTokens {
+    if (!floatingUiEnabled) {
+        return FloatingOverlayTransparencyTokens()
+    }
+    val rawPanelAlpha = resolveFloatingPanelSurfaceAlpha(panelTransparencyPercent)
+    val buttonAlpha = (1f - (1f - rawPanelAlpha) * 0.40f).coerceIn(0.10f, 0.96f)
+    return FloatingOverlayTransparencyTokens(
+        floatingUiEnabled = true,
+        menuBackdropAlpha = rawPanelAlpha,
+        iconBackdropAlpha = rawPanelAlpha,
+        buttonAlpha = buttonAlpha,
+    )
+}
+
+internal val LocalFloatingOverlayButtonColor = staticCompositionLocalOf<Color?> { null }
+
+@Composable
+internal fun rememberLeftPanelCardColor(): Color =
+    LocalFloatingOverlayButtonColor.current ?: LauncherColors.LeftPanelCard
 
 internal fun resolveRightPanelTopWidgetBgColor(
     floatingUiEnabled: Boolean,
