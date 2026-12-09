@@ -80,10 +80,8 @@ internal object NewSettingsDesign {
     val SidebarItemPaddingHorizontal = 11.dp
     val SidebarItemPaddingVertical = 7.dp
     val SidebarItemContentSpacing = 11.dp
-    val SidebarIndicatorWidth = 4.dp
-    val SidebarIndicatorHeight = 27.dp
-    val SidebarIndicatorCornerRadius = 2.dp
     val SidebarIconSize = 27.dp
+    val SidebarDragHandleIconSize = 22.dp
 
     // --- Top subcategory tabs ---
     val TabsSpacing = 7.dp
@@ -232,6 +230,8 @@ internal fun resolveNewSettingsBackdropTokens(
 internal val LocalNewSettingsBackdropTokens = staticCompositionLocalOf {
     NewSettingsBackdropTokens()
 }
+
+internal val LocalNewSettingsDescriptionUnderTitle = staticCompositionLocalOf { false }
 
 internal data class NewSettingsFavoriteController(
     val favoriteIds: Set<String> = emptySet(),
@@ -763,6 +763,7 @@ internal fun <T> NewSettingsOptionGroup(
         isFavoriteOverride = isFavorite,
         onToggleFavoriteOverride = onToggleFavorite,
     )
+    val descriptionUnderTitle = LocalNewSettingsDescriptionUnderTitle.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -778,6 +779,13 @@ internal fun <T> NewSettingsOptionGroup(
                 color = NewSettingsDesign.TextPrimaryColor,
                 isFavorite = resolvedFavorite,
                 onToggleFavorite = resolvedToggleFavorite,
+            )
+        }
+        if (descriptionUnderTitle && !description.isNullOrBlank()) {
+            Text(
+                text = description,
+                color = NewSettingsDesign.TextMutedColor,
+                fontSize = NewSettingsDesign.HelperTextSize,
             )
         }
         if (singleRowSegmented) {
@@ -811,7 +819,7 @@ internal fun <T> NewSettingsOptionGroup(
                 }
             }
         }
-        if (!description.isNullOrBlank()) {
+        if (!descriptionUnderTitle && !description.isNullOrBlank()) {
             Text(
                 text = description,
                 color = NewSettingsDesign.TextMutedColor,

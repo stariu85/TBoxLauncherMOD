@@ -302,6 +302,12 @@ enum class HvacCustomMode(val mbCanValue: Int) {
     }
 }
 
+internal fun nextHvacCustomMode(current: HvacCustomMode?): HvacCustomMode = when (current) {
+    HvacCustomMode.Eco -> HvacCustomMode.Comfort
+    HvacCustomMode.Comfort -> HvacCustomMode.Strong
+    HvacCustomMode.Strong, null -> HvacCustomMode.Eco
+}
+
 /** SLA / TSR speed-limit sign recognition switch encoding. */
 object SlaSpeedLimitDomain {
     const val SLA_SWITCH_OFF = 1

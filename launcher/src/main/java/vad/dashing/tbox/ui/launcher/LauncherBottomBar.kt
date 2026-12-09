@@ -122,6 +122,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.R
+import vad.dashing.tbox.mbcan.HvacCustomMode
 import vad.dashing.tbox.mbcan.MbCanBinaryState
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.MbCanSeatModeState
@@ -144,6 +145,7 @@ import vad.dashing.tbox.ui.sendAdjustHvacTemperature
 import vad.dashing.tbox.ui.sendCycleFrontSeatHeat
 import vad.dashing.tbox.ui.sendCycleFrontSeatVent
 import vad.dashing.tbox.ui.sendCycleHeadlightsSwitch
+import vad.dashing.tbox.ui.sendCycleHvacCustomMode
 import vad.dashing.tbox.ui.sendCycleHvacFanDirection
 import vad.dashing.tbox.ui.sendCycleHvacFanSpeed
 import vad.dashing.tbox.ui.sendDoubleTapHvacFanSpeed
@@ -168,6 +170,7 @@ private const val LAUNCHER_BOTTOM_BAR_CAN_SOURCE = "launcher-bottom-bar"
 private val DOCK_CLIMATE_SIGNALS = setOf(
     MbCanSignal.HvacAutoState,
     MbCanSignal.HvacAcPower,
+    MbCanSignal.HvacCustomMode,
     MbCanSignal.HvacAirRecirculation,
     MbCanSignal.HvacDefrosterFront,
     MbCanSignal.HvacDefroster,
@@ -249,6 +252,7 @@ internal fun LauncherFanSpeedIcon(
 internal val ALL_CLIMATE_DOCK_BUTTONS = listOf(
     LauncherDockButtonDescriptor("hvac_power", "Питание климата", R.drawable.ic_widget_hvac_power),
     LauncherDockButtonDescriptor("hvac_ac", "Кондиционер AC", R.drawable.ic_widget_hvac_ac),
+    LauncherDockButtonDescriptor("hvac_custom_mode", "Мощность кондиционера", R.drawable.ic_widget_hvac_custom_mode),
     LauncherDockButtonDescriptor("hvac_auto", "Климат AUTO", null),
     LauncherDockButtonDescriptor("hvac_sync", "Синхронизация SYNC", null),
     LauncherDockButtonDescriptor("temp_driver", "Температура водителя", null),
@@ -1448,6 +1452,23 @@ private fun LauncherBottomDockButtonContent(
                 Image(
                     painter = painterResource(R.drawable.ic_widget_hvac_ac),
                     contentDescription = "Кондиционер AC",
+                    colorFilter = ColorFilter.tint(tint),
+                    modifier = Modifier.size(dockDp(26.4f)),
+                )
+            }
+        }
+        "hvac_custom_mode" -> {
+            val customMode by UniversalCanRepository.hvacCustomMode.collectAsStateWithLifecycle()
+            val tint = when (customMode) {
+                HvacCustomMode.Eco -> Color(0xFF22C55E)
+                HvacCustomMode.Comfort -> HvacOnColor
+                HvacCustomMode.Strong -> SeatHeatOnColor
+                null -> HvacOffColor
+            }
+            LauncherDockIcon(onClick = { sendCycleHvacCustomMode(context, customMode) }) {
+                Image(
+                    painter = painterResource(R.drawable.ic_widget_hvac_custom_mode),
+                    contentDescription = stringResource(R.string.car_settings_hvac_custom_title),
                     colorFilter = ColorFilter.tint(tint),
                     modifier = Modifier.size(dockDp(26.4f)),
                 )

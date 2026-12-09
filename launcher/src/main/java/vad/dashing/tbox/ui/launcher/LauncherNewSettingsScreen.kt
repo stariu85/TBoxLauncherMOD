@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -875,6 +876,97 @@ fun LauncherNewSettingsScreen(
                                 }
                             }
 
+                            val categoryDragHandleModifier = if (isSelected) {
+                                Modifier.pointerInput(category.id) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val holdSucceeded = try {
+                                            withTimeout(NEW_SETTINGS_CATEGORY_DRAG_HOLD_MS) {
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                    if (!change.pressed || change.isConsumed) {
+                                                        return@withTimeout false
+                                                    }
+                                                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                                        return@withTimeout false
+                                                    }
+                                                }
+                                                false
+                                            }
+                                        } catch (_: PointerEventTimeoutCancellationException) {
+                                            true
+                                        }
+                                        if (!holdSucceeded) return@awaitEachGesture
+
+                                        draggedCategoryId = category.id
+                                        categoryDragOffsetY = 0f
+                                        try {
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                if (!change.pressed) {
+                                                    change.consume()
+                                                    break
+                                                }
+                                                val dragAmount = change.positionChange()
+                                                if (dragAmount != Offset.Zero) {
+                                                    change.consume()
+                                                    categoryDragOffsetY += dragAmount.y
+                                                    var workingList = orderedCategoryIds
+                                                    while (true) {
+                                                        val visibleWorking = filterVisibleNewSettingsCategoryIds(
+                                                            workingList,
+                                                            serviceUnlocked,
+                                                        )
+                                                        val visibleFromIndex = visibleWorking.indexOf(category.id)
+                                                        if (visibleFromIndex < 0) break
+                                                        val currentHeight = (categoryItemHeights[category.id] ?: 0).toFloat()
+                                                        if ((categoryDragOffsetY > 0f) && (visibleFromIndex < visibleWorking.lastIndex)) {
+                                                            val nextId = visibleWorking[visibleFromIndex + 1]
+                                                            val stepPx = (categoryItemHeights[nextId] ?: currentHeight.toInt()).toFloat() + sidebarSpacingPx
+                                                            if ((stepPx > 0f) && (categoryDragOffsetY > stepPx * 0.5f)) {
+                                                                workingList = moveNewSettingsFavoriteId(
+                                                                    workingList,
+                                                                    workingList.indexOf(category.id),
+                                                                    workingList.indexOf(nextId),
+                                                                )
+                                                                categoryDragOffsetY -= stepPx
+                                                                continue
+                                                            }
+                                                        }
+                                                        if ((categoryDragOffsetY < 0f) && (visibleFromIndex > 0)) {
+                                                            val prevId = visibleWorking[visibleFromIndex - 1]
+                                                            val stepPx = (categoryItemHeights[prevId] ?: currentHeight.toInt()).toFloat() + sidebarSpacingPx
+                                                            if ((stepPx > 0f) && (categoryDragOffsetY < -stepPx * 0.5f)) {
+                                                                workingList = moveNewSettingsFavoriteId(
+                                                                    workingList,
+                                                                    workingList.indexOf(category.id),
+                                                                    workingList.indexOf(prevId),
+                                                                )
+                                                                categoryDragOffsetY += stepPx
+                                                                continue
+                                                            }
+                                                        }
+                                                        break
+                                                    }
+                                                    if (workingList != orderedCategoryIds) {
+                                                        orderedCategoryIds = workingList
+                                                    }
+                                                }
+                                            }
+                                        } finally {
+                                            val finalOrder = orderedCategoryIds
+                                            draggedCategoryId = null
+                                            categoryDragOffsetY = 0f
+                                            latestOnPersistCategoryOrder(finalOrder)
+                                        }
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            }
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -895,128 +987,9 @@ fun LauncherNewSettingsScreen(
                                         },
                                     )
                                     .clickable(onClick = wrappedSelect)
-                                    .padding(end = NewSettingsDesign.SidebarItemPaddingHorizontal),
+                                    .padding(horizontal = NewSettingsDesign.SidebarItemPaddingHorizontal),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                // Left active handle strip (draggable vertically when category is selected)
-                                Box(
-                                    modifier = Modifier
-                                        .width(
-                                            NewSettingsDesign.SidebarItemPaddingHorizontal +
-                                                NewSettingsDesign.SidebarIndicatorWidth +
-                                                NewSettingsDesign.SidebarItemContentSpacing,
-                                        )
-                                        .heightIn(min = NewSettingsDesign.SidebarItemMinHeight)
-                                        .then(
-                                            if (isSelected) {
-                                                Modifier.pointerInput(category.id) {
-                                                    awaitEachGesture {
-                                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                                        val holdSucceeded = try {
-                                                            withTimeout(NEW_SETTINGS_CATEGORY_DRAG_HOLD_MS) {
-                                                                while (true) {
-                                                                    val event = awaitPointerEvent()
-                                                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                                    if (!change.pressed || change.isConsumed) {
-                                                                        return@withTimeout false
-                                                                    }
-                                                                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                                                                        return@withTimeout false
-                                                                    }
-                                                                }
-                                                                false
-                                                            }
-                                                        } catch (_: PointerEventTimeoutCancellationException) {
-                                                            true
-                                                        }
-                                                        if (!holdSucceeded) return@awaitEachGesture
-
-                                                        draggedCategoryId = category.id
-                                                        categoryDragOffsetY = 0f
-                                                        try {
-                                                            while (true) {
-                                                                val event = awaitPointerEvent()
-                                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                                if (!change.pressed) {
-                                                                    change.consume()
-                                                                    break
-                                                                }
-                                                                val dragAmount = change.positionChange()
-                                                                if (dragAmount != Offset.Zero) {
-                                                                    change.consume()
-                                                                    categoryDragOffsetY += dragAmount.y
-                                                                    var workingList = orderedCategoryIds
-                                                                    while (true) {
-                                                                        val visibleWorking = filterVisibleNewSettingsCategoryIds(
-                                                                            workingList,
-                                                                            serviceUnlocked,
-                                                                        )
-                                                                        val visibleFromIndex = visibleWorking.indexOf(category.id)
-                                                                        if (visibleFromIndex < 0) break
-                                                                        val currentHeight = (categoryItemHeights[category.id] ?: 0).toFloat()
-                                                                        if ((categoryDragOffsetY > 0f) && (visibleFromIndex < visibleWorking.lastIndex)) {
-                                                                            val nextId = visibleWorking[visibleFromIndex + 1]
-                                                                            val stepPx = (categoryItemHeights[nextId] ?: currentHeight.toInt()).toFloat() + sidebarSpacingPx
-                                                                            if ((stepPx > 0f) && (categoryDragOffsetY > stepPx * 0.5f)) {
-                                                                                workingList = moveNewSettingsFavoriteId(
-                                                                                    workingList,
-                                                                                    workingList.indexOf(category.id),
-                                                                                    workingList.indexOf(nextId),
-                                                                                )
-                                                                                categoryDragOffsetY -= stepPx
-                                                                                continue
-                                                                            }
-                                                                        }
-                                                                        if ((categoryDragOffsetY < 0f) && (visibleFromIndex > 0)) {
-                                                                            val prevId = visibleWorking[visibleFromIndex - 1]
-                                                                            val stepPx = (categoryItemHeights[prevId] ?: currentHeight.toInt()).toFloat() + sidebarSpacingPx
-                                                                            if ((stepPx > 0f) && (categoryDragOffsetY < -stepPx * 0.5f)) {
-                                                                                workingList = moveNewSettingsFavoriteId(
-                                                                                    workingList,
-                                                                                    workingList.indexOf(category.id),
-                                                                                    workingList.indexOf(prevId),
-                                                                                )
-                                                                                categoryDragOffsetY += stepPx
-                                                                                continue
-                                                                            }
-                                                                        }
-                                                                        break
-                                                                    }
-                                                                    if (workingList != orderedCategoryIds) {
-                                                                        orderedCategoryIds = workingList
-                                                                    }
-                                                                }
-                                                            }
-                                                        } finally {
-                                                            val finalOrder = orderedCategoryIds
-                                                            draggedCategoryId = null
-                                                            categoryDragOffsetY = 0f
-                                                            latestOnPersistCategoryOrder(finalOrder)
-                                                        }
-                                                    }
-                                                }
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
-                                        .padding(
-                                            start = NewSettingsDesign.SidebarItemPaddingHorizontal,
-                                            end = NewSettingsDesign.SidebarItemContentSpacing,
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(NewSettingsDesign.SidebarIndicatorWidth)
-                                            .height(NewSettingsDesign.SidebarIndicatorHeight)
-                                            .clip(RoundedCornerShape(NewSettingsDesign.SidebarIndicatorCornerRadius))
-                                            .background(
-                                                if (isSelected) NewSettingsDesign.AccentColor
-                                                else Color.Transparent,
-                                            ),
-                                    )
-                                }
-
                                 val iconTint = if (isSelected) {
                                     NewSettingsDesign.AccentColor
                                 } else {
@@ -1049,8 +1022,29 @@ fun LauncherNewSettingsScreen(
                                     color = if (isSelected) NewSettingsDesign.TextPrimaryColor else NewSettingsDesign.TextSecondaryColor,
                                     fontSize = NewSettingsDesign.CategoryTitleSize,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    modifier = Modifier.padding(vertical = NewSettingsDesign.SidebarItemPaddingVertical),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(vertical = NewSettingsDesign.SidebarItemPaddingVertical),
                                 )
+
+                                Box(
+                                    modifier = Modifier
+                                        .width(NewSettingsDesign.DragHandleTouchWidth)
+                                        .heightIn(min = NewSettingsDesign.SidebarItemMinHeight)
+                                        .then(categoryDragHandleModifier),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MoreVert,
+                                        contentDescription = if (isSelected) {
+                                            stringResource(R.string.new_settings_reorder_handle)
+                                        } else {
+                                            null
+                                        },
+                                        tint = if (isSelected) NewSettingsDesign.AccentColor else Color.Transparent,
+                                        modifier = Modifier.size(NewSettingsDesign.SidebarDragHandleIconSize),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1344,6 +1338,17 @@ private fun NewSettingsFavoritesContent(
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        CompositionLocalProvider(LocalNewSettingsDescriptionUnderTitle provides true) {
+                            RenderRegisteredNewSetting(
+                                settingId = settingId,
+                                prototypeToggles = prototypeToggles,
+                                showLocationContext = true,
+                                onOpenRestoreBackupDialog = onOpenRestoreBackupDialog,
+                            )
+                        }
+                    }
+
                     NewSettingsDragHandle(
                         isDragging = isDragging,
                         modifier = Modifier.pointerInput(settingId) {
@@ -1399,15 +1404,6 @@ private fun NewSettingsFavoritesContent(
                             )
                         },
                     )
-
-                    Box(modifier = Modifier.weight(1f)) {
-                        RenderRegisteredNewSetting(
-                            settingId = settingId,
-                            prototypeToggles = prototypeToggles,
-                            showLocationContext = true,
-                            onOpenRestoreBackupDialog = onOpenRestoreBackupDialog,
-                        )
-                    }
                 }
             }
         }

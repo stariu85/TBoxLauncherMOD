@@ -1602,7 +1602,7 @@ private fun DrawScope.drawFrontObject(
 
     val sprite = leadSprites.forType(type)
     if (sprite != null) {
-        val destW = leadSpriteWidth(type, roadHalf)
+        val destW = leadSpriteWidth(type, roadHalf, LauncherThemeState.darkTheme)
         val destH = destW * sprite.height / sprite.width.toFloat()
         if (alert) {
             drawOval(
@@ -2097,12 +2097,17 @@ private fun DrawScope.drawSpeedLimitSign(
     )
 }
 
-private fun leadSpriteWidth(type: LauncherAdasFrontObjectType, roadHalf: Float): Float {
+private fun leadSpriteWidth(
+    type: LauncherAdasFrontObjectType,
+    roadHalf: Float,
+    darkTheme: Boolean,
+): Float {
     val base = roadHalf * 0.60f
     return when (type) {
         LauncherAdasFrontObjectType.Truck -> base * 1.16f
         LauncherAdasFrontObjectType.Motorcycle -> roadHalf * 0.57f
         LauncherAdasFrontObjectType.Pedestrian -> roadHalf * 0.46f
+        LauncherAdasFrontObjectType.Car -> base * if (darkTheme) 0.65025f else 0.92769f
         else -> base
     }
 }

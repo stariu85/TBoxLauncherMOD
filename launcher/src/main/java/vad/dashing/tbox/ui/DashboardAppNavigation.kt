@@ -15,12 +15,14 @@ import vad.dashing.tbox.LastAppTracker
 import vad.dashing.tbox.MainActivityIntentHelper
 import vad.dashing.tbox.MirrorFoldLastCommandStore
 import vad.dashing.tbox.mbcan.Android10VhalRepository
+import vad.dashing.tbox.mbcan.HvacCustomMode
 import vad.dashing.tbox.mbcan.MbCanBinaryState
 import vad.dashing.tbox.mbcan.MbCanCommand
 import vad.dashing.tbox.mbcan.MbCanEngineFacade
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.MbCanRepository
 import vad.dashing.tbox.mbcan.UniversalCanRepository
+import vad.dashing.tbox.mbcan.nextHvacCustomMode
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -808,6 +810,12 @@ internal fun sendCycleLasSensitivity(context: Context, current: Int?) {
         else -> 0
     }
     sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.LAS_SENSITIVITY_LEVEL, next)
+}
+
+/** OEM climate power cycle: Eco → Comfort → Strong → Eco. */
+internal fun sendCycleHvacCustomMode(context: Context, current: HvacCustomMode?) {
+    val next = nextHvacCustomMode(current)
+    sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.HVAC_CUSTOM, next.mbCanValue)
 }
 
 /** OEM light-control cycle: Off → Position → Low beam → Auto → Off. */

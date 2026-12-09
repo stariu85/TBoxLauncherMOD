@@ -121,6 +121,10 @@ class CarSettingsDomainsTest {
         assertEquals(HvacCustomMode.Eco, HvacCustomMode.fromMbCanRaw(1))
         assertEquals(HvacCustomMode.Comfort, HvacCustomMode.fromVhalRaw(1))
         assertEquals(HvacCustomMode.Strong, HvacCustomMode.fromVhalRaw(2))
+        assertEquals(HvacCustomMode.Comfort, nextHvacCustomMode(HvacCustomMode.Eco))
+        assertEquals(HvacCustomMode.Strong, nextHvacCustomMode(HvacCustomMode.Comfort))
+        assertEquals(HvacCustomMode.Eco, nextHvacCustomMode(HvacCustomMode.Strong))
+        assertEquals(HvacCustomMode.Eco, nextHvacCustomMode(null))
 
         assertEquals(MbCanBinaryState.On, SlaSpeedLimitDomain.decodeSlaOnOffRaw(SlaSpeedLimitDomain.SLA_SWITCH_ON))
         assertEquals(MbCanBinaryState.Off, SlaSpeedLimitDomain.decodeSlaOnOffRaw(SlaSpeedLimitDomain.SLA_SWITCH_OFF))

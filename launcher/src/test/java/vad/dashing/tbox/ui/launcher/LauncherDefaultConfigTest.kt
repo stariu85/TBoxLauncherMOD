@@ -1,6 +1,7 @@
 package vad.dashing.tbox.ui.launcher
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import vad.dashing.tbox.HeadUnitCanMode
 
@@ -87,6 +88,7 @@ class LauncherDefaultConfigTest {
         assertEquals("hvac_fan_direction", DEFAULT_BOTTOM_SLOTS_UNIFIED[17])
         assertEquals("recirc", DEFAULT_BOTTOM_SLOTS_UNIFIED[18])
         assertEquals("hvac_pm25", DEFAULT_BOTTOM_SLOTS_UNIFIED[19])
+        assertFalse("hvac_custom_mode" in DEFAULT_BOTTOM_SLOTS_UNIFIED)
     }
 
     @Test
@@ -103,6 +105,9 @@ class LauncherDefaultConfigTest {
             "null,null,audio_volume,temp_driver,null,hvac_auto,hvac_fan_direction,temp_pass,null,hvac_fan_speed,seat_vent_left,steering_heat,windscreen_heat,hvac_pm25,front_defrost,rear_defrost,null,undo_nav,null,null",
             DEFAULT_BOTTOM_SLOTS_PRESET_WINTER
         )
+        assertFalse("hvac_custom_mode" in DEFAULT_BOTTOM_SLOTS_PRESET_GENERAL)
+        assertFalse("hvac_custom_mode" in DEFAULT_BOTTOM_SLOTS_PRESET_SUMMER)
+        assertFalse("hvac_custom_mode" in DEFAULT_BOTTOM_SLOTS_PRESET_WINTER)
     }
 
     @Test
