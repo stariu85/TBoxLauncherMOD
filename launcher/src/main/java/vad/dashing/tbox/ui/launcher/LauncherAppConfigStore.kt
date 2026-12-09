@@ -353,6 +353,7 @@ private const val KEY_WALLPAPER_LIGHT_URI = "wallpaper_light_uri"
 private const val KEY_WALLPAPER_SCALE_MODE = "wallpaper_scale_mode"
 private const val KEY_WALLPAPER_AMBILIGHT_MODE = "wallpaper_ambilight_mode"
 private const val KEY_WALLPAPER_AMBILIGHT_ANIMATE_LIVE = "wallpaper_ambilight_animate_live"
+private const val KEY_WALLPAPER_AMBILIGHT_ANIMATE_LIVE_FPS = "wallpaper_ambilight_animate_live_fps"
 
 internal const val GRID_SLOTS_TOTAL_COUNT = 20
 
@@ -471,6 +472,20 @@ enum class LauncherTireBadgeShape(val code: String) {
         }
     }
 }
+internal val WALLPAPER_AMBILIGHT_LIVE_FPS_OPTIONS = listOf(4, 8, 15)
+internal const val WALLPAPER_AMBILIGHT_LIVE_FPS_DEFAULT = 8
+
+internal fun normalizeWallpaperAmbilightLiveFps(fps: Int): Int =
+    WALLPAPER_AMBILIGHT_LIVE_FPS_OPTIONS.minByOrNull { kotlin.math.abs(it - fps) }
+        ?: WALLPAPER_AMBILIGHT_LIVE_FPS_DEFAULT
+
+internal fun wallpaperAmbilightSampleIntervalMs(fps: Int): Long =
+    when (normalizeWallpaperAmbilightLiveFps(fps)) {
+        4 -> 250L
+        15 -> 67L
+        else -> 125L
+    }
+
 internal const val MEDIA_CARD_ALPHA_DEFAULT = 0.79613615f
 internal const val MEDIA_CARD_ALPHA_MIN = 0.40f
 internal const val MEDIA_CARD_ALPHA_MAX = 1.00f
@@ -736,6 +751,20 @@ internal object LauncherAppConfigStore {
 
     fun setWallpaperAmbilightAnimateLive(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_WALLPAPER_AMBILIGHT_ANIMATE_LIVE, enabled).apply()
+        wallpaperAmbilightRevision.update { it + 1 }
+    }
+
+    fun wallpaperAmbilightAnimateLiveFps(context: Context): Int =
+        normalizeWallpaperAmbilightLiveFps(
+            prefs(context).getInt(
+                KEY_WALLPAPER_AMBILIGHT_ANIMATE_LIVE_FPS,
+                WALLPAPER_AMBILIGHT_LIVE_FPS_DEFAULT,
+            ),
+        )
+
+    fun setWallpaperAmbilightAnimateLiveFps(context: Context, fps: Int) {
+        val normalized = normalizeWallpaperAmbilightLiveFps(fps)
+        prefs(context).edit().putInt(KEY_WALLPAPER_AMBILIGHT_ANIMATE_LIVE_FPS, normalized).apply()
         wallpaperAmbilightRevision.update { it + 1 }
     }
 

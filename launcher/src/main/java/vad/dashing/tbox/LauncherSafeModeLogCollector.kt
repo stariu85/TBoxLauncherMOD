@@ -288,6 +288,7 @@ object LauncherSafeModeLogCollector {
             "wallpaper_scale_mode",
             "wallpaper_ambilight_mode",
             "wallpaper_ambilight_animate_live",
+            "wallpaper_ambilight_animate_live_fps",
             "exp_floating_ui",
             "floating_ui_panel_transparency_light",
             "floating_ui_panel_transparency_dark",

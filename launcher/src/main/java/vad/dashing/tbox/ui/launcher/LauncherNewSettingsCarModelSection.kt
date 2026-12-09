@@ -3,10 +3,12 @@ package vad.dashing.tbox.ui.launcher
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,12 +31,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,6 +51,7 @@ import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.R
 import vad.dashing.tbox.TboxViewModel
 import vad.dashing.tbox.mbcan.MbCanEngineFacade
+import vad.dashing.tbox.ui.rememberWrappedOnClick
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -278,71 +288,156 @@ internal fun NewSettingsCarModelSection(
             }
         }
 
-    Box(
+    Column(
         modifier = modifier,
-        contentAlignment = Alignment.Center,
+        verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.ContentSectionSpacing),
     ) {
-        if (isModelMounted) {
-            LauncherCar3DModel(
-                rigState = rig,
-                speedKmh = motion.speedKmh,
-                steeringDeg = steer,
-                steerPreview = motion.steerPreviewActive,
-                modelRevision = 0,
-                paintRevision = paintRevision,
-                paintId = paintId,
-                showRoad = false,
-                settingsView = true,
-                settingsProgress = 1f,
-                settingsOrbit = settingsOrbit,
-                onWheelAnchorsChanged = { wheelAnchors = it },
-                onDoorAnchorsChanged = { doorAnchors = it },
-                onBodyRigAvailabilityChanged = { bodyRigAvailable = it },
-                // Keep TextureView compositing + transparent clearColor so tire badges and
-                // the new settings translucent backdrop remain visible behind/above the model.
-                textureSurface = true,
-                transparentBackground = true,
-                modifier = Modifier.fillMaxSize(),
-            )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isModelMounted) {
+                LauncherCar3DModel(
+                    rigState = rig,
+                    speedKmh = motion.speedKmh,
+                    steeringDeg = steer,
+                    steerPreview = motion.steerPreviewActive,
+                    modelRevision = 0,
+                    paintRevision = paintRevision,
+                    paintId = paintId,
+                    showRoad = false,
+                    settingsView = true,
+                    settingsProgress = 1f,
+                    settingsOrbit = settingsOrbit,
+                    onWheelAnchorsChanged = { wheelAnchors = it },
+                    onDoorAnchorsChanged = { doorAnchors = it },
+                    onBodyRigAvailabilityChanged = { bodyRigAvailable = it },
+                    // Keep TextureView compositing + transparent clearColor so tire badges and
+                    // the new settings translucent backdrop remain visible behind/above the model.
+                    textureSurface = true,
+                    transparentBackground = true,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            val showBadgesInSettings = tirePressureAlwaysInSettings ||
+                effectiveTires.hasAttention(tirePressureLowThreshold, tireLowTempAlertEnabled)
+            val showAllInSettings = tirePressureAlwaysInSettings || !tirePressureOnlyLow
+
+            if (showBadgesInSettings) {
+                LauncherTireBadges(
+                    state = effectiveTires,
+                    wheelAnchorsPx = wheelAnchors,
+                    showAll = showAllInSettings,
+                    lowPressureThreshold = tirePressureLowThreshold,
+                    allowLowTempNotification = tireLowTempAlertEnabled,
+                    speedKmh = motion.speedKmh,
+                    steerAngleDeg = steer,
+                    isRearView = true,
+                    inertiaEnabled = tirePressureInertiaEnabled,
+                    badgeShape = tirePressureBadgeShape,
+                    showHundredths = tirePressureShowHundredths,
+                    showTemperature = tirePressureShowTemperature,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (!bodyRigAvailable) {
+                LauncherDoorBadges(
+                    body = effectiveBody,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            windowFeedback?.let { feedback ->
+                LauncherNewSettingsWindowGestureFeedback(
+                    feedback = feedback,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 16.dp),
+                )
+            }
+            // Dedicated topmost touch layer keeps SceneView from intercepting pinch/orbit/window swipes.
+            Box(modifier = modelGestureModifier)
         }
 
-        val showBadgesInSettings = tirePressureAlwaysInSettings ||
-            effectiveTires.hasAttention(tirePressureLowThreshold, tireLowTempAlertEnabled)
-        val showAllInSettings = tirePressureAlwaysInSettings || !tirePressureOnlyLow
+        NewSettingsCarColorPickerBar(
+            selectedPaintId = paintId,
+            onSelectPaint = { optionId ->
+                LauncherAppConfigStore.setCarPaintId(context, optionId)
+            },
+        )
+    }
+}
 
-        if (showBadgesInSettings) {
-            LauncherTireBadges(
-                state = effectiveTires,
-                wheelAnchorsPx = wheelAnchors,
-                showAll = showAllInSettings,
-                lowPressureThreshold = tirePressureLowThreshold,
-                allowLowTempNotification = tireLowTempAlertEnabled,
-                speedKmh = motion.speedKmh,
-                steerAngleDeg = steer,
-                isRearView = true,
-                inertiaEnabled = tirePressureInertiaEnabled,
-                badgeShape = tirePressureBadgeShape,
-                showHundredths = tirePressureShowHundredths,
-                showTemperature = tirePressureShowTemperature,
-                modifier = Modifier.fillMaxSize(),
-            )
+@Composable
+private fun NewSettingsCarColorPickerBar(
+    selectedPaintId: String,
+    onSelectPaint: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(NewSettingsDesign.CardCornerRadius))
+            .background(NewSettingsDesign.resolvedCardColor())
+            .padding(
+                horizontal = NewSettingsDesign.CardPadding,
+                vertical = 10.dp,
+            ),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.launcher_paint_picker_title),
+            color = NewSettingsDesign.TextPrimaryColor,
+            fontSize = NewSettingsDesign.ControlLabelSize,
+            fontWeight = FontWeight.Medium,
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LauncherCarPaint.options.forEach { option ->
+                val selected = option.id == selectedPaintId
+                val swatch = Color(option.colorArgb)
+                val optionLabel = stringResource(option.labelRes)
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(swatch)
+                        .border(
+                            width = if (selected) 2.5.dp else 1.dp,
+                            color = if (selected) {
+                                NewSettingsDesign.AccentColor
+                            } else {
+                                NewSettingsDesign.BorderColor
+                            },
+                            shape = CircleShape,
+                        )
+                        .semantics {
+                            contentDescription = optionLabel
+                            role = Role.Button
+                        }
+                        .clickable(
+                            onClick = rememberWrappedOnClick {
+                                onSelectPaint(option.id)
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(Color.White),
+                        )
+                    }
+                }
+            }
         }
-        if (!bodyRigAvailable) {
-            LauncherDoorBadges(
-                body = effectiveBody,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        windowFeedback?.let { feedback ->
-            LauncherNewSettingsWindowGestureFeedback(
-                feedback = feedback,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp),
-            )
-        }
-        // Dedicated topmost touch layer keeps SceneView from intercepting pinch/orbit/window swipes.
-        Box(modifier = modelGestureModifier)
     }
 }
 

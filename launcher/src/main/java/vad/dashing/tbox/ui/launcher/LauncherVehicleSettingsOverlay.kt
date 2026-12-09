@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,19 +20,15 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -117,36 +112,6 @@ internal fun LauncherVehicleSettingsContent(
     val outsideTemp by canViewModel.outsideTemperature.collectAsStateWithLifecycle()
     val climateSet by canViewModel.climateSetTemperature1.collectAsStateWithLifecycle()
     val climateSetPassenger by canViewModel.climateSetTemperature2.collectAsStateWithLifecycle()
-    val wheelPressure by canViewModel.wheelsPressure.collectAsStateWithLifecycle()
-    val wheelTemp by canViewModel.wheelsTemperature.collectAsStateWithLifecycle()
-    val tirePressureConfigRevision by LauncherAppConfigStore.tirePressureConfigRevisionFlow.collectAsStateWithLifecycle()
-    var tirePressureOnlyLow by remember(context, tirePressureConfigRevision) {
-        mutableStateOf(LauncherAppConfigStore.tirePressureOnlyLow(context))
-    }
-    var tirePressureOnlyTopView by remember(context, tirePressureConfigRevision) {
-        mutableStateOf(LauncherAppConfigStore.tirePressureOnlyTopView(context))
-    }
-    var tirePressureLowThreshold by remember(context, tirePressureConfigRevision) {
-        mutableFloatStateOf(LauncherAppConfigStore.tirePressureLowThreshold(context))
-    }
-    var tirePressureAlwaysInSettings by remember(context, tirePressureConfigRevision) {
-        mutableStateOf(LauncherAppConfigStore.tirePressureAlwaysInSettings(context))
-    }
-    var tirePressureInertiaEnabled by remember(context, tirePressureConfigRevision) {
-        mutableStateOf(LauncherAppConfigStore.tirePressureInertiaAnimationEnabled(context))
-    }
-    var tirePressureBadgeShape by remember(context, tirePressureConfigRevision) {
-        mutableStateOf(LauncherAppConfigStore.tirePressureBadgeShape(context))
-    }
-    var tirePressureShowHundredths by remember(context, tirePressureConfigRevision) {
-        mutableStateOf(LauncherAppConfigStore.tirePressureShowHundredths(context))
-    }
-    var tirePressureShowTemperature by remember(context, tirePressureConfigRevision) {
-        mutableStateOf(LauncherAppConfigStore.tirePressureShowTemperature(context))
-    }
-    var tireLowTempAlertEnabled by remember(context, tirePressureConfigRevision) {
-        mutableStateOf(LauncherAppConfigStore.tireLowTempAlertEnabled(context))
-    }
     val parkingRadar by UniversalCanRepository.parkingRadarState.collectAsStateWithLifecycle()
     val cruiseSpeed by canViewModel.cruiseSetSpeed.collectAsStateWithLifecycle()
     val pasOn = parkingRadar is MbCanBinaryState.On
@@ -173,158 +138,6 @@ internal fun LauncherVehicleSettingsContent(
         modifier = modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        LauncherVehicleSectionCard(
-            title = stringResource(R.string.launcher_vs_section_wheels),
-            subtitle = stringResource(R.string.launcher_vs_section_wheels_sub),
-            icon = VehicleSettingsSectionIcons.Wheels,
-            expanded = expandedSection == VehicleSettingsSection.Wheels,
-            onToggle = { onSectionToggle(VehicleSettingsSection.Wheels) },
-        ) {
-            LauncherWheelRow(stringResource(R.string.launcher_vs_wheel_fl), wheelPressure.wheel1, wheelTemp.wheel1, showHundredths = tirePressureShowHundredths)
-            LauncherWheelRow(stringResource(R.string.launcher_vs_wheel_fr), wheelPressure.wheel2, wheelTemp.wheel2, showHundredths = tirePressureShowHundredths)
-            LauncherWheelRow(stringResource(R.string.launcher_vs_wheel_rl), wheelPressure.wheel3, wheelTemp.wheel3, showHundredths = tirePressureShowHundredths)
-            LauncherWheelRow(stringResource(R.string.launcher_vs_wheel_rr), wheelPressure.wheel4, wheelTemp.wheel4, showHundredths = tirePressureShowHundredths)
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_tire_pressure_only_low),
-                active = tirePressureOnlyLow,
-                onClick = {
-                    val next = !tirePressureOnlyLow
-                    tirePressureOnlyLow = next
-                    LauncherAppConfigStore.setTirePressureOnlyLow(context, next)
-                },
-            )
-
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_tire_pressure_only_top_view),
-                active = tirePressureOnlyTopView,
-                onClick = {
-                    val next = !tirePressureOnlyTopView
-                    tirePressureOnlyTopView = next
-                    LauncherAppConfigStore.setTirePressureOnlyTopView(context, next)
-                },
-            )
-
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_tire_pressure_always_in_settings),
-                active = tirePressureAlwaysInSettings,
-                onClick = {
-                    val next = !tirePressureAlwaysInSettings
-                    tirePressureAlwaysInSettings = next
-                    LauncherAppConfigStore.setTirePressureAlwaysInSettings(context, next)
-                },
-            )
-
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_tire_pressure_inertia_animation),
-                active = tirePressureInertiaEnabled,
-                onClick = {
-                    val next = !tirePressureInertiaEnabled
-                    tirePressureInertiaEnabled = next
-                    LauncherAppConfigStore.setTirePressureInertiaAnimationEnabled(context, next)
-                },
-            )
-
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_tire_pressure_show_hundredths),
-                active = tirePressureShowHundredths,
-                onClick = {
-                    val next = !tirePressureShowHundredths
-                    tirePressureShowHundredths = next
-                    LauncherAppConfigStore.setTirePressureShowHundredths(context, next)
-                },
-            )
-
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_tire_pressure_show_temperature),
-                active = tirePressureShowTemperature,
-                onClick = {
-                    val next = !tirePressureShowTemperature
-                    tirePressureShowTemperature = next
-                    LauncherAppConfigStore.setTirePressureShowTemperature(context, next)
-                },
-            )
-
-            LauncherSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_tire_low_temp_alert),
-                active = tireLowTempAlertEnabled,
-                onClick = {
-                    val next = !tireLowTempAlertEnabled
-                    tireLowTempAlertEnabled = next
-                    LauncherAppConfigStore.setTireLowTempAlertEnabled(context, next)
-                },
-            )
-
-            Column(modifier = Modifier.padding(vertical = 4.dp, horizontal = 4.dp)) {
-                Text(
-                    text = stringResource(R.string.launcher_vs_tire_pressure_badge_shape),
-                    color = LauncherColors.TextPrimary,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    LauncherSettingsOptionButton(
-                        text = stringResource(R.string.launcher_vs_tire_pressure_shape_rectangle),
-                        selected = tirePressureBadgeShape == LauncherTireBadgeShape.RECTANGLE,
-                        onClick = {
-                            tirePressureBadgeShape = LauncherTireBadgeShape.RECTANGLE
-                            LauncherAppConfigStore.setTirePressureBadgeShape(context, LauncherTireBadgeShape.RECTANGLE)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    LauncherSettingsOptionButton(
-                        text = stringResource(R.string.launcher_vs_tire_pressure_shape_round),
-                        selected = tirePressureBadgeShape == LauncherTireBadgeShape.ROUND,
-                        onClick = {
-                            tirePressureBadgeShape = LauncherTireBadgeShape.ROUND
-                            LauncherAppConfigStore.setTirePressureBadgeShape(context, LauncherTireBadgeShape.ROUND)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-
-            Column(modifier = Modifier.padding(vertical = 4.dp, horizontal = 4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.launcher_vs_tire_pressure_threshold),
-                        color = LauncherColors.TextPrimary,
-                        fontSize = 14.sp,
-                    )
-                    Text(
-                        text = "${valueToString(tirePressureLowThreshold, 1)} bar",
-                        color = LauncherColors.AccentCyan,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Slider(
-                    value = tirePressureLowThreshold,
-                    onValueChange = { newValue ->
-                        val rounded = (newValue * 10f).roundToInt() / 10f
-                        tirePressureLowThreshold = rounded
-                        LauncherAppConfigStore.setTirePressureLowThreshold(context, rounded)
-                    },
-                    valueRange = 1.8f..2.4f,
-                    steps = 5,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = LauncherColors.AccentCyan,
-                        activeTrackColor = LauncherColors.AccentCyan,
-                    ),
-                )
-            }
-        }
-
         LauncherVehicleSectionCard(
             title = stringResource(R.string.launcher_vs_section_body),
             subtitle = stringResource(R.string.launcher_vs_section_body_sub),
@@ -760,16 +573,6 @@ internal fun LauncherVehicleSettingsContent(
         ) {
             TbmApiSettingsContent(settingsManager = remember(context) { SettingsManager(context) })
         }
-
-        LauncherVehicleSectionCard(
-            title = stringResource(R.string.launcher_vs_section_theme),
-            subtitle = stringResource(R.string.launcher_vs_section_theme_sub),
-            icon = VehicleSettingsSectionIcons.Theme,
-            expanded = expandedSection == VehicleSettingsSection.Theme,
-            onToggle = { onSectionToggle(VehicleSettingsSection.Theme) },
-        ) {
-            ThemeSettingsContent()
-        }
     }
 }
 
@@ -803,20 +606,6 @@ private fun seatVentLabel(mode: MbCanSeatModeState, @Suppress("UNUSED_PARAMETER"
         is MbCanSeatModeState.Vent -> stringResource(R.string.launcher_vs_seat_vent_level, mode.level)
         else -> stringResource(R.string.launcher_vs_off)
     }
-
-@Composable
-private fun LauncherWheelRow(
-    label: String,
-    pressure: Float?,
-    temperature: Float?,
-    showHundredths: Boolean = false,
-) {
-    val dash = stringResource(R.string.launcher_vs_value_unknown)
-    val pressureAccuracy = if (showHundredths) 2 else 1
-    val pressureText = pressure?.let { valueToString(it, pressureAccuracy) + " bar" } ?: dash
-    val tempText = temperature?.let { valueToString(it, 0) + "°" } ?: dash
-    LauncherSettingsValueRow(label, "$pressureText · $tempText")
-}
 
 @Composable
 private fun LauncherHeadlightsModeSelector(

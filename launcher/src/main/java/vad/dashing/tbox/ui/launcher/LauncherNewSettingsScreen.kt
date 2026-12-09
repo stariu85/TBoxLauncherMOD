@@ -83,18 +83,26 @@ import vad.dashing.tbox.TboxViewModel
 import vad.dashing.tbox.ui.rememberWrappedOnClick
 
 internal const val NEW_SETTINGS_CATEGORY_FAVORITES_ID = "favorites"
+internal const val NEW_SETTINGS_CATEGORY_LAUNCHER_ID = "launcher"
+internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_GENERAL_ID = "general"
+internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_THEME_ID = "theme"
 internal const val NEW_SETTINGS_CATEGORY_VEHICLE_ID = "vehicle"
 internal const val NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID = "general"
+internal const val NEW_SETTINGS_SUBCATEGORY_VEHICLE_TIRES_ID = "tires"
 internal const val NEW_SETTINGS_CATEGORY_CAR_MODEL_ID = "car_model"
 internal const val NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID = "adas_zone"
 internal const val NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_GENERAL_ID = "general"
 internal const val NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_PANELS_ID = "panels"
 internal const val NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_WIDGETS_ID = "widgets"
+internal const val NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_TIRES_ID = "tires"
+internal const val NEW_SETTINGS_CATEGORY_CAMERAS_ID = "cameras"
+internal const val NEW_SETTINGS_SUBCATEGORY_CAMERAS_GENERAL_ID = "general"
+internal const val NEW_SETTINGS_SUBCATEGORY_CAMERAS_SIDE_ID = "side"
 internal const val NEW_SETTINGS_CATEGORY_SYSTEM_ID = "system"
+internal const val NEW_SETTINGS_CATEGORY_CONNECTIVITY_ID = "connectivity"
 internal const val NEW_SETTINGS_CATEGORY_SERVICE_ID = "service"
 internal const val NEW_SETTINGS_SUBCATEGORY_SERVICE_EXPERIMENTAL_ID = "experimental"
 internal const val NEW_SETTINGS_SUBCATEGORY_SERVICE_SIMULATION_ID = "simulation"
-internal const val NEW_SETTING_LAUNCHER_USE_NEW_VIEW = "launcher_new_settings_view"
 internal const val NEW_SETTINGS_SERVICE_UNLOCK_TAPS = 5
 private const val NEW_SETTINGS_CATEGORY_DRAG_HOLD_MS = 1000L
 
@@ -110,6 +118,13 @@ internal fun filterVisibleNewSettingsCategoryIds(
     categoryIds.filter { it != NEW_SETTINGS_CATEGORY_SERVICE_ID }
 }
 
+internal fun resolveInitialNewSettingsCategoryId(
+    orderedCategoryIds: List<String>,
+    serviceUnlocked: Boolean,
+): String = filterVisibleNewSettingsCategoryIds(orderedCategoryIds, serviceUnlocked)
+    .firstOrNull()
+    ?: NEW_SETTINGS_CATEGORY_FAVORITES_ID
+
 /**
  * Data structure representing a tab subsection in the new settings UI.
  */
@@ -117,6 +132,7 @@ data class NewSettingsSubcategory(
     val id: String,
     @param:StringRes val titleRes: Int,
     @param:StringRes val descriptionRes: Int,
+    @param:StringRes val headerTitleRes: Int = titleRes,
 )
 
 /**
@@ -140,14 +156,22 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
         descriptionRes = R.string.new_settings_favorites_description,
     ),
     NewSettingsCategory(
-        id = "launcher",
+        id = NEW_SETTINGS_CATEGORY_LAUNCHER_ID,
         titleRes = R.string.new_settings_category_launcher,
         iconRes = R.drawable.ic_tab_main_screen_settings,
         subcategories = listOf(
-            NewSettingsSubcategory("home", R.string.new_settings_sub_launcher_home, R.string.new_settings_sub_launcher_home_desc),
-            NewSettingsSubcategory("widgets", R.string.new_settings_sub_launcher_widgets, R.string.new_settings_sub_launcher_widgets_desc),
-            NewSettingsSubcategory("dock", R.string.new_settings_sub_launcher_dock, R.string.new_settings_sub_launcher_dock_desc),
-            NewSettingsSubcategory("apps", R.string.new_settings_sub_launcher_apps, R.string.new_settings_sub_launcher_apps_desc),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_LAUNCHER_GENERAL_ID,
+                titleRes = R.string.new_settings_sub_launcher_general,
+                descriptionRes = R.string.new_settings_launcher_general_desc,
+                headerTitleRes = R.string.new_settings_launcher_general_title,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_LAUNCHER_THEME_ID,
+                titleRes = R.string.new_settings_sub_launcher_theme,
+                descriptionRes = R.string.new_settings_launcher_theme_desc,
+                headerTitleRes = R.string.new_settings_launcher_theme_title,
+            ),
         ),
     ),
     NewSettingsCategory(
@@ -160,11 +184,12 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
                 R.string.new_settings_sub_vehicle_general,
                 R.string.new_settings_sub_vehicle_general_desc,
             ),
-            NewSettingsSubcategory("body", R.string.new_settings_sub_vehicle_body, R.string.new_settings_sub_vehicle_body_desc),
-            NewSettingsSubcategory("lights", R.string.new_settings_sub_vehicle_lights, R.string.new_settings_sub_vehicle_lights_desc),
-            NewSettingsSubcategory("wheels", R.string.new_settings_sub_vehicle_wheels, R.string.new_settings_sub_vehicle_wheels_desc),
-            NewSettingsSubcategory("comfort", R.string.new_settings_sub_vehicle_comfort, R.string.new_settings_sub_vehicle_comfort_desc),
-            NewSettingsSubcategory("adas", R.string.new_settings_sub_vehicle_adas, R.string.new_settings_sub_vehicle_adas_desc),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_VEHICLE_TIRES_ID,
+                titleRes = R.string.new_settings_sub_vehicle_tires,
+                descriptionRes = R.string.new_settings_vehicle_tires_desc,
+                headerTitleRes = R.string.new_settings_vehicle_tires_title,
+            ),
         ),
     ),
     NewSettingsCategory(
@@ -193,27 +218,39 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
                 R.string.new_settings_sub_adas_zone_widgets,
                 R.string.new_settings_sub_adas_zone_widgets_desc,
             ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_TIRES_ID,
+                titleRes = R.string.new_settings_sub_adas_zone_tires,
+                descriptionRes = R.string.new_settings_adas_zone_tires_desc,
+                headerTitleRes = R.string.new_settings_adas_zone_tires_title,
+            ),
         ),
     ),
     NewSettingsCategory(
-        id = "media",
-        titleRes = R.string.new_settings_category_media,
-        iconRes = R.drawable.ic_media_volume_audio,
+        id = NEW_SETTINGS_CATEGORY_CAMERAS_ID,
+        titleRes = R.string.new_settings_category_cameras,
+        iconRes = R.drawable.ic_launcher_avm,
         subcategories = listOf(
-            NewSettingsSubcategory("player", R.string.new_settings_sub_media_player, R.string.new_settings_sub_media_player_desc),
-            NewSettingsSubcategory("nav", R.string.new_settings_sub_media_nav, R.string.new_settings_sub_media_nav_desc),
-            NewSettingsSubcategory("cameras", R.string.new_settings_sub_media_cameras, R.string.new_settings_sub_media_cameras_desc),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_CAMERAS_GENERAL_ID,
+                titleRes = R.string.new_settings_sub_cameras_general,
+                descriptionRes = R.string.new_settings_cameras_general_desc,
+                headerTitleRes = R.string.new_settings_cameras_general_title,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_CAMERAS_SIDE_ID,
+                titleRes = R.string.new_settings_sub_cameras_side,
+                descriptionRes = R.string.new_settings_cameras_side_desc,
+                headerTitleRes = R.string.new_settings_cameras_side_title,
+            ),
         ),
     ),
     NewSettingsCategory(
-        id = "appearance",
-        titleRes = R.string.new_settings_category_appearance,
-        iconRes = R.drawable.ic_menu_themes,
-        subcategories = listOf(
-            NewSettingsSubcategory("theme", R.string.new_settings_sub_appearance_theme, R.string.new_settings_sub_appearance_theme_desc),
-            NewSettingsSubcategory("wallpaper", R.string.new_settings_sub_appearance_wallpaper, R.string.new_settings_sub_appearance_wallpaper_desc),
-            NewSettingsSubcategory("scale", R.string.new_settings_sub_appearance_scale, R.string.new_settings_sub_appearance_scale_desc),
-        ),
+        id = NEW_SETTINGS_CATEGORY_CONNECTIVITY_ID,
+        titleRes = R.string.new_settings_category_connectivity,
+        iconRes = R.drawable.ic_launcher_wifi_4,
+        subcategories = emptyList(),
+        descriptionRes = R.string.new_settings_connectivity_description,
     ),
     NewSettingsCategory(
         id = NEW_SETTINGS_CATEGORY_SYSTEM_ID,
@@ -263,17 +300,11 @@ private fun prototypeSettingId(
 private fun buildPrototypeRegistry(): Map<String, PrototypeSettingDescriptor> = buildMap {
     NEW_SETTINGS_CATEGORIES.forEach { category ->
         if (category.id == NEW_SETTINGS_CATEGORY_SERVICE_ID) return@forEach
+        if (category.id == NEW_SETTINGS_CATEGORY_LAUNCHER_ID) return@forEach
+        if (category.id == NEW_SETTINGS_CATEGORY_VEHICLE_ID) return@forEach
+        if (category.id == NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID) return@forEach
+        if (category.id == NEW_SETTINGS_CATEGORY_CAMERAS_ID) return@forEach
         category.subcategories.forEach { subcategory ->
-            if ((category.id == NEW_SETTINGS_CATEGORY_VEHICLE_ID) &&
-                (subcategory.id == NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID)
-            ) {
-                return@forEach
-            }
-            if ((category.id == NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID) &&
-                (subcategory.id == NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_GENERAL_ID)
-            ) {
-                return@forEach
-            }
             PrototypeControlKind.entries.forEach { kind ->
                 val id = prototypeSettingId(category.id, subcategory.id, kind)
                 put(
@@ -433,11 +464,14 @@ fun LauncherNewSettingsScreen(
         mutableStateOf(LauncherDevVehicleState.simulateEnabled)
     }
 
-    var selectedCategoryId by rememberSaveable { mutableStateOf(NEW_SETTINGS_CATEGORY_FAVORITES_ID) }
+    val initialCategoryId = remember(resolvedCategoryIds, serviceUnlocked) {
+        resolveInitialNewSettingsCategoryId(resolvedCategoryIds, serviceUnlocked)
+    }
+    var selectedCategoryId by rememberSaveable { mutableStateOf(initialCategoryId) }
     val effectiveSelectedCategoryId = if (
         (selectedCategoryId == NEW_SETTINGS_CATEGORY_SERVICE_ID) && !serviceUnlocked
     ) {
-        NEW_SETTINGS_CATEGORY_FAVORITES_ID
+        initialCategoryId
     } else {
         selectedCategoryId
     }
@@ -892,7 +926,7 @@ fun LauncherNewSettingsScreen(
                                         )
                                     }
                                     Text(
-                                        text = activeSubTitle,
+                                        text = stringResource(activeSub.headerTitleRes),
                                         color = NewSettingsDesign.TextPrimaryColor,
                                         fontSize = NewSettingsDesign.SubcategoryTitleSize,
                                         fontWeight = FontWeight.Bold,
@@ -935,15 +969,18 @@ fun LauncherNewSettingsScreen(
                                         },
                                     )
                                 }
-                                NEW_SETTINGS_CATEGORY_VEHICLE_ID -> {
-                                    if (activeSub?.id == NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID) {
-                                        NewSettingsVehicleGeneralSection()
+                                NEW_SETTINGS_CATEGORY_LAUNCHER_ID -> {
+                                    if (activeSub?.id == NEW_SETTINGS_SUBCATEGORY_LAUNCHER_THEME_ID) {
+                                        NewSettingsLauncherThemeSection()
                                     } else {
-                                        NewSettingsSubcategoryPlaceholder(
-                                            category = currentCategory,
-                                            subcategory = activeSub,
-                                            prototypeToggles = prototypeToggles,
-                                        )
+                                        NewSettingsLauncherGeneralSection()
+                                    }
+                                }
+                                NEW_SETTINGS_CATEGORY_VEHICLE_ID -> {
+                                    if (activeSub?.id == NEW_SETTINGS_SUBCATEGORY_VEHICLE_TIRES_ID) {
+                                        NewSettingsVehicleTiresSection(canViewModel = canViewModel)
+                                    } else {
+                                        NewSettingsVehicleGeneralSection()
                                     }
                                 }
                                 NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID -> {
@@ -954,10 +991,23 @@ fun LauncherNewSettingsScreen(
                                         NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_WIDGETS_ID -> {
                                             NewSettingsAdasZoneWidgetsSection()
                                         }
+                                        NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_TIRES_ID -> {
+                                            NewSettingsAdasZoneTiresSection()
+                                        }
                                         else -> {
                                             NewSettingsAdasZoneGeneralSection()
                                         }
                                     }
+                                }
+                                NEW_SETTINGS_CATEGORY_CAMERAS_ID -> {
+                                    if (activeSub?.id == NEW_SETTINGS_SUBCATEGORY_CAMERAS_SIDE_ID) {
+                                        NewSettingsCamerasSideSection()
+                                    } else {
+                                        NewSettingsCamerasGeneralSection()
+                                    }
+                                }
+                                NEW_SETTINGS_CATEGORY_CONNECTIVITY_ID -> {
+                                    NewSettingsConnectivitySection()
                                 }
                                 NEW_SETTINGS_CATEGORY_SYSTEM_ID -> {
                                     NewSettingsSystemSection(
@@ -1005,9 +1055,11 @@ fun LauncherNewSettingsScreen(
 }
 
 private fun isKnownNewSettingId(settingId: String): Boolean =
-    (settingId == NEW_SETTING_LAUNCHER_USE_NEW_VIEW) ||
+    isLauncherNewSettingId(settingId) ||
         isVehicleNewSettingId(settingId) ||
         isAdasZoneNewSettingId(settingId) ||
+        isCamerasNewSettingId(settingId) ||
+        isConnectivityNewSettingId(settingId) ||
         isSystemNewSettingId(settingId) ||
         isServiceNewSettingId(settingId) ||
         (settingId in PROTOTYPE_SETTINGS_BY_ID)
@@ -1145,21 +1197,10 @@ private fun RenderRegisteredNewSetting(
     showLocationContext: Boolean,
     onOpenRestoreBackupDialog: () -> Unit = {},
 ) {
-    val context = LocalContext.current
-    if (settingId == NEW_SETTING_LAUNCHER_USE_NEW_VIEW) {
-        val useNewSettingsViewRevision by LauncherAppConfigStore.useNewSettingsViewRevisionFlow
-            .collectAsStateWithLifecycle()
-        val isUseNewSettingsView = remember(context, useNewSettingsViewRevision) {
-            LauncherAppConfigStore.useNewSettingsView(context)
-        }
-        NewSettingsToggleRow(
-            label = stringResource(R.string.launcher_new_settings_view_title),
-            active = isUseNewSettingsView,
-            description = stringResource(R.string.launcher_new_settings_view_desc),
-            settingId = NEW_SETTING_LAUNCHER_USE_NEW_VIEW,
-            onClick = {
-                LauncherAppConfigStore.setUseNewSettingsView(context, !isUseNewSettingsView)
-            },
+    if (isLauncherNewSettingId(settingId)) {
+        RenderLauncherNewSetting(
+            settingId = settingId,
+            showLocationContext = showLocationContext,
         )
         return
     }
@@ -1172,6 +1213,20 @@ private fun RenderRegisteredNewSetting(
     }
     if (isAdasZoneNewSettingId(settingId)) {
         RenderAdasZoneNewSetting(
+            settingId = settingId,
+            showLocationContext = showLocationContext,
+        )
+        return
+    }
+    if (isCamerasNewSettingId(settingId)) {
+        RenderCamerasNewSetting(
+            settingId = settingId,
+            showLocationContext = showLocationContext,
+        )
+        return
+    }
+    if (isConnectivityNewSettingId(settingId)) {
+        RenderConnectivityNewSetting(
             settingId = settingId,
             showLocationContext = showLocationContext,
         )
@@ -1241,17 +1296,6 @@ private fun NewSettingsSubcategoryPlaceholder(
     subcategory: NewSettingsSubcategory?,
     prototypeToggles: MutableMap<String, Boolean>,
 ) {
-    // Special case for Launcher -> Home: provide the live switch to toggle back if needed
-    if ((category.id == "launcher") && (subcategory?.id == "home")) {
-        NewSettingsSectionCard {
-            RenderRegisteredNewSetting(
-                settingId = NEW_SETTING_LAUNCHER_USE_NEW_VIEW,
-                prototypeToggles = prototypeToggles,
-                showLocationContext = false,
-            )
-        }
-    }
-
     val subcategoryTitle = subcategory?.let { stringResource(it.titleRes) }.orEmpty()
     NewSettingsInfoBanner(
         title = stringResource(R.string.new_settings_template_banner_title, subcategoryTitle),

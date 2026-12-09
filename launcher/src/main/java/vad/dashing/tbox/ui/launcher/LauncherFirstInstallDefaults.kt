@@ -345,6 +345,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("exp_floating_corners_overlay", true)
         putIfMissing("exp_floating_corners_gles", false)
         putIfMissing("wallpaper_ambilight_animate_live", false)
+        putIfMissing("wallpaper_ambilight_animate_live_fps", WALLPAPER_AMBILIGHT_LIVE_FPS_DEFAULT)
         putIfMissing("dock_icon_scale", 1.0f)
         putIfMissing("top_bar_cellular_network_type_visible", true)
         putIfMissing("top_bar_time_signal_border_enabled", true)

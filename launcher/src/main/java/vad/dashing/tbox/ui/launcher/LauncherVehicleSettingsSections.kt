@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -42,7 +41,6 @@ import vad.dashing.tbox.ui.rememberWrappedOnClick
 import vad.dashing.tbox.ui.theme.tboxCaption
 
 enum class VehicleSettingsSection {
-    Wheels,
     Body,
     Lights,
     Cabin,
@@ -52,7 +50,6 @@ enum class VehicleSettingsSection {
     Launcher,
     Cameras,
     TbmApi,
-    Theme,
 }
 
 @Composable
@@ -132,7 +129,6 @@ fun LauncherVehicleSectionCard(
 
 object VehicleSettingsSectionIcons {
     val Status = Icons.Filled.Settings
-    val Wheels = Icons.Filled.Build
     val Body = Icons.Filled.Star
     val Lights = Icons.Filled.Star
     val Cabin = Icons.Filled.Home
@@ -143,7 +139,6 @@ object VehicleSettingsSectionIcons {
     val Launcher = Icons.Filled.Menu
     val Cameras = Icons.Filled.PlayArrow
     val TbmApi = Icons.Filled.Settings
-    val Theme = Icons.Filled.Star
 }
 
 @Composable

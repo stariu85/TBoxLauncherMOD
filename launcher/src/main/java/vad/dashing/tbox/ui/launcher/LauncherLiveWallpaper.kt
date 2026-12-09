@@ -1629,7 +1629,6 @@ internal fun LauncherDesktopWallpaperLayer(
     }
 }
 
-private const val LIVE_AMBILIGHT_SAMPLE_INTERVAL_MS = 125L
 internal const val LIVE_VIDEO_RESUME_DEBOUNCE_MS = 500L
 
 internal fun nextPausedByVirtualDisplay(
@@ -1759,6 +1758,9 @@ private fun LiveVideoWallpaperLayer(
     val ambilightAnimateLive = remember(context, ambilightRevision) {
         LauncherAppConfigStore.wallpaperAmbilightAnimateLive(context)
     }
+    val ambilightLiveFps = remember(context, ambilightRevision) {
+        LauncherAppConfigStore.wallpaperAmbilightAnimateLiveFps(context)
+    }
     val ambilightSourceKey = LiveWallpaperAmbilightBridge.buildSourceKey(
         uri = filePath,
         wallpaperRevision = wallpaperRevision,
@@ -1877,6 +1879,7 @@ private fun LiveVideoWallpaperLayer(
     LaunchedEffect(
         ambilightSamplingActive,
         ambilightAnimateLive,
+        ambilightLiveFps,
         useSurfaceView,
         filePath,
         wallpaperRevision,
@@ -2125,7 +2128,7 @@ private fun LiveVideoWallpaperLayer(
                         LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, timeline[idx].second)
                     }
                 }
-                delay(LIVE_AMBILIGHT_SAMPLE_INTERVAL_MS)
+                delay(wallpaperAmbilightSampleIntervalMs(ambilightLiveFps))
             }
         } finally {
             if (!reusableBitmap.isRecycled) {
@@ -2317,6 +2320,9 @@ private fun AnimatedImageWallpaperLayer(
     val ambilightAnimateLive = remember(context, ambilightRevision) {
         LauncherAppConfigStore.wallpaperAmbilightAnimateLive(context)
     }
+    val ambilightLiveFps = remember(context, ambilightRevision) {
+        LauncherAppConfigStore.wallpaperAmbilightAnimateLiveFps(context)
+    }
     val ambilightSourceKey = LiveWallpaperAmbilightBridge.buildSourceKey(
         uri = filePath,
         wallpaperRevision = wallpaperRevision,
@@ -2433,6 +2439,7 @@ private fun AnimatedImageWallpaperLayer(
     LaunchedEffect(
         ambilightAnimSamplingActive,
         ambilightAnimateLive,
+        ambilightLiveFps,
         decodedDrawable,
         filePath,
         wallpaperRevision,
@@ -2544,7 +2551,7 @@ private fun AnimatedImageWallpaperLayer(
                     }
                     LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, sampled.second)
                 }
-                delay(LIVE_AMBILIGHT_SAMPLE_INTERVAL_MS)
+                delay(wallpaperAmbilightSampleIntervalMs(ambilightLiveFps))
             }
         } finally {
             if (!reusableBitmap.isRecycled) {

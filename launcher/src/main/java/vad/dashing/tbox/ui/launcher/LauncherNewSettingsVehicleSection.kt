@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.GearboxType
 import vad.dashing.tbox.R
 import vad.dashing.tbox.valueToString
@@ -20,6 +21,8 @@ internal const val NEW_SETTING_VEHICLE_CRUISE_TYPE = "vehicle_cruise_type"
 internal const val NEW_SETTING_VEHICLE_CCS_PULSE_OFF_MS = "vehicle_ccs_pulse_off_ms"
 internal const val NEW_SETTING_VEHICLE_FUEL_PRICE = "vehicle_fuel_price"
 internal const val NEW_SETTING_VEHICLE_FUEL_TANK_CAPACITY = "vehicle_fuel_tank_capacity"
+internal const val NEW_SETTING_VEHICLE_IGNORE_IDLE_FUEL = "vehicle_ignore_idle_fuel"
+internal const val NEW_SETTING_VEHICLE_TIRE_LOW_TEMP_ALERT = "vehicle_tire_low_temp_alert"
 
 private val VEHICLE_NEW_SETTING_IDS = setOf(
     NEW_SETTING_VEHICLE_GEARBOX_TYPE,
@@ -27,6 +30,8 @@ private val VEHICLE_NEW_SETTING_IDS = setOf(
     NEW_SETTING_VEHICLE_CCS_PULSE_OFF_MS,
     NEW_SETTING_VEHICLE_FUEL_PRICE,
     NEW_SETTING_VEHICLE_FUEL_TANK_CAPACITY,
+    NEW_SETTING_VEHICLE_IGNORE_IDLE_FUEL,
+    NEW_SETTING_VEHICLE_TIRE_LOW_TEMP_ALERT,
 )
 
 internal fun isVehicleNewSettingId(settingId: String): Boolean =
@@ -66,7 +71,83 @@ internal fun NewSettingsVehicleGeneralSection() {
             settingId = NEW_SETTING_VEHICLE_FUEL_TANK_CAPACITY,
             showLocationContext = false,
         )
+        RenderVehicleNewSetting(
+            settingId = NEW_SETTING_VEHICLE_IGNORE_IDLE_FUEL,
+            showLocationContext = false,
+        )
     }
+}
+
+@Composable
+internal fun NewSettingsVehicleTiresSection(
+    canViewModel: CanDataViewModel,
+) {
+    val context = LocalContext.current
+    val tiresReal by LauncherTireRepository.state.collectAsStateWithLifecycle()
+    val wheelsPressure by canViewModel.wheelsPressure.collectAsStateWithLifecycle()
+    val wheelsTemperature by canViewModel.wheelsTemperature.collectAsStateWithLifecycle()
+    val mergedTires = remember(tiresReal, wheelsPressure, wheelsTemperature) {
+        mergeTireStateWithCanData(tiresReal, wheelsPressure, wheelsTemperature)
+    }
+    val effectiveTires = LauncherDevVehicleState.tireStateOrNull() ?: mergedTires
+
+    val tirePressureConfigRevision by LauncherAppConfigStore.tirePressureConfigRevisionFlow
+        .collectAsStateWithLifecycle()
+    val showHundredths = remember(context, tirePressureConfigRevision) {
+        LauncherAppConfigStore.tirePressureShowHundredths(context)
+    }
+
+    // Read-only wheel telemetry rows: FL, FR, RL, RR
+    NewSettingsSectionCard(compact = true) {
+        NewSettingsVehicleWheelRow(
+            label = stringResource(R.string.launcher_vs_wheel_fl),
+            wheel = effectiveTires.fl,
+            showHundredths = showHundredths,
+        )
+        NewSettingsVehicleWheelRow(
+            label = stringResource(R.string.launcher_vs_wheel_fr),
+            wheel = effectiveTires.fr,
+            showHundredths = showHundredths,
+        )
+        NewSettingsVehicleWheelRow(
+            label = stringResource(R.string.launcher_vs_wheel_rl),
+            wheel = effectiveTires.rl,
+            showHundredths = showHundredths,
+        )
+        NewSettingsVehicleWheelRow(
+            label = stringResource(R.string.launcher_vs_wheel_rr),
+            wheel = effectiveTires.rr,
+            showHundredths = showHundredths,
+        )
+    }
+
+    // 7. Low tire temperature alert
+    NewSettingsSectionCard(compact = true) {
+        RenderVehicleNewSetting(
+            settingId = NEW_SETTING_VEHICLE_TIRE_LOW_TEMP_ALERT,
+            showLocationContext = false,
+        )
+    }
+}
+
+@Composable
+private fun NewSettingsVehicleWheelRow(
+    label: String,
+    wheel: LauncherTireWheelState,
+    showHundredths: Boolean,
+) {
+    val dash = stringResource(R.string.launcher_vs_value_unknown)
+    val pressureAccuracy = if (showHundredths) 2 else 1
+    val pressureText = if (wheel.calibrating) {
+        dash
+    } else {
+        wheel.pressureBar?.let { "${valueToString(it, pressureAccuracy)} bar" } ?: dash
+    }
+    val tempText = wheel.temperatureC?.let { "$it°" } ?: dash
+    NewSettingsValueRow(
+        label = label,
+        value = "$pressureText · $tempText",
+    )
 }
 
 @Composable
@@ -75,7 +156,11 @@ internal fun RenderVehicleNewSetting(
     showLocationContext: Boolean,
 ) {
     val context = LocalContext.current
-    val locationPrefix = "${stringResource(R.string.new_settings_category_vehicle)} • ${stringResource(R.string.new_settings_sub_vehicle_general)}"
+    val subcategoryRes = when (settingId) {
+        NEW_SETTING_VEHICLE_TIRE_LOW_TEMP_ALERT -> R.string.new_settings_sub_vehicle_tires
+        else -> R.string.new_settings_sub_vehicle_general
+    }
+    val locationPrefix = "${stringResource(R.string.new_settings_category_vehicle)} • ${stringResource(subcategoryRes)}"
 
     fun descWithLocation(base: String? = null): String? = when {
         !showLocationContext -> base
@@ -208,6 +293,42 @@ internal fun RenderVehicleNewSetting(
                     val rounded = raw.roundToInt().toFloat()
                         .coerceIn(FUEL_TANK_CAPACITY_MIN, FUEL_TANK_CAPACITY_MAX)
                     LauncherAppConfigStore.setFuelTankCapacityLiters(context, rounded)
+                },
+            )
+        }
+
+        NEW_SETTING_VEHICLE_IGNORE_IDLE_FUEL -> {
+            val revision by LauncherAppConfigStore.ignoreIdleFuelRevisionFlow
+                .collectAsStateWithLifecycle()
+            val ignore = remember(context, revision) {
+                LauncherAppConfigStore.ignoreIdleFuel(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_ignore_idle_fuel_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_ignore_idle_fuel_desc),
+                ),
+                active = ignore,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setIgnoreIdleFuel(context, !ignore)
+                },
+            )
+        }
+
+        NEW_SETTING_VEHICLE_TIRE_LOW_TEMP_ALERT -> {
+            val revision by LauncherAppConfigStore.tirePressureConfigRevisionFlow
+                .collectAsStateWithLifecycle()
+            val enabled = remember(context, revision) {
+                LauncherAppConfigStore.tireLowTempAlertEnabled(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_vs_tire_low_temp_alert),
+                description = descWithLocation(),
+                active = enabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setTireLowTempAlertEnabled(context, !enabled)
                 },
             )
         }

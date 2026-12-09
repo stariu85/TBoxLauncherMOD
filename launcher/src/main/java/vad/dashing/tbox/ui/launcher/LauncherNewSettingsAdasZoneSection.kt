@@ -49,10 +49,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import vad.dashing.tbox.R
 import vad.dashing.tbox.ui.rememberWrappedOnClick
+import vad.dashing.tbox.valueToString
 import kotlin.math.roundToInt
 
+internal const val NEW_SETTING_ADAS_ZONE_PANEL_VISIBLE = "adas_zone_panel_visible"
 internal const val NEW_SETTING_ADAS_ZONE_SIDEBAR_WIDTH = "adas_zone_sidebar_width"
 internal const val NEW_SETTING_ADAS_ZONE_CAR_MODEL_VISIBLE = "adas_zone_car_model_visible"
+internal const val NEW_SETTING_ADAS_ZONE_CAR_MODEL_SCALE = "adas_zone_car_model_scale"
+internal const val NEW_SETTING_ADAS_ZONE_CAR_MODEL_DRIVE_SCALE = "adas_zone_car_model_drive_scale"
+internal const val NEW_SETTING_ADAS_ZONE_CAMERA_SWITCH_MODE = "adas_zone_camera_switch_mode"
+internal const val NEW_SETTING_ADAS_ZONE_TRUNK_LONG_PRESS = "adas_zone_trunk_long_press"
+internal const val NEW_SETTING_ADAS_ZONE_PDC_VISUAL_MODE = "adas_zone_pdc_visual_mode"
 internal const val NEW_SETTING_ADAS_ZONE_BACKFLIP_ANIM = "adas_zone_backflip_anim"
 internal const val NEW_SETTING_ADAS_ZONE_SETTINGS_DOUBLE_TAP = "adas_zone_settings_double_tap"
 internal const val NEW_SETTING_ADAS_ZONE_DRIVE_MODE_GLOW = "adas_zone_drive_mode_glow"
@@ -69,6 +76,12 @@ internal const val NEW_SETTING_ADAS_ZONE_WEATHER_RAIN = "adas_zone_weather_rain"
 internal const val NEW_SETTING_ADAS_ZONE_WEATHER_AUTO = "adas_zone_weather_auto"
 
 internal const val NEW_SETTING_ADAS_ZONE_PANELS_SELECTOR = "adas_zone_panels_selector"
+internal const val NEW_SETTING_ADAS_ZONE_PLAYER_PANEL = "adas_zone_player_panel"
+internal const val NEW_SETTING_ADAS_ZONE_SHOW_PLAYER_NAME = "adas_zone_show_player_name"
+internal const val NEW_SETTING_ADAS_ZONE_MEDIA_TEXT_ANIM = "adas_zone_media_text_anim"
+internal const val NEW_SETTING_ADAS_ZONE_DISABLE_COVER_COLOR = "adas_zone_disable_cover_color"
+internal const val NEW_SETTING_ADAS_ZONE_MEDIA_CARD_OPACITY = "adas_zone_media_card_opacity"
+internal const val NEW_SETTING_ADAS_ZONE_MEDIA_CARD_HEIGHT_SCALE = "adas_zone_media_card_height_scale"
 internal const val NEW_SETTING_ADAS_ZONE_SMART_PANEL = "adas_zone_smart_panel"
 internal const val NEW_SETTING_ADAS_ZONE_ACC_PRESETS_IN_QUICK_SETTINGS = "adas_zone_acc_presets_in_quick_settings"
 internal const val NEW_SETTING_ADAS_ZONE_ACC_BY_SPEED_LIMIT = "adas_zone_acc_by_speed_limit"
@@ -76,6 +89,7 @@ internal const val NEW_SETTING_ADAS_ZONE_ACC_SPEED_OFFSET = "adas_zone_acc_speed
 internal const val NEW_SETTING_ADAS_ZONE_CRUISE_ENGAGE_ACTION = "adas_zone_cruise_engage_action"
 internal const val NEW_SETTING_ADAS_ZONE_RESET_PANELS_LAYOUT = "adas_zone_reset_panels_layout"
 
+internal const val NEW_SETTING_ADAS_ZONE_TSR_SYSTEM = "adas_zone_tsr_system"
 internal const val NEW_SETTING_ADAS_ZONE_COMPASS_WIDGET = "adas_zone_compass_widget"
 internal const val NEW_SETTING_ADAS_ZONE_CLASSIC_SPEED_LIMIT_WIDGET = "adas_zone_classic_speed_limit_widget"
 internal const val NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND = "adas_zone_speed_limit_warning_sound"
@@ -97,6 +111,15 @@ internal const val NEW_SETTING_ADAS_ZONE_NAV_BG_MINIMAP_3D = "adas_zone_nav_bg_m
 internal const val NEW_SETTING_ADAS_ZONE_NAV_BG_MINIMAP_AUTO_ZOOM = "adas_zone_nav_bg_minimap_auto_zoom"
 internal const val NEW_SETTING_ADAS_ZONE_NAV_BG_MINIMAP_HIDE_ON_ACC = "adas_zone_nav_bg_minimap_hide_on_acc"
 
+internal const val NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_ONLY_LOW = "adas_zone_tire_pressure_only_low"
+internal const val NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_THRESHOLD = "adas_zone_tire_pressure_threshold"
+internal const val NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_ONLY_TOP_VIEW = "adas_zone_tire_pressure_only_top_view"
+internal const val NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_ALWAYS_IN_SETTINGS = "adas_zone_tire_pressure_always_in_settings"
+internal const val NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_SHOW_TEMPERATURE = "adas_zone_tire_pressure_show_temperature"
+internal const val NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_SHOW_HUNDREDTHS = "adas_zone_tire_pressure_show_hundredths"
+internal const val NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_BADGE_SHAPE = "adas_zone_tire_pressure_badge_shape"
+internal const val NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_INERTIA_ANIMATION = "adas_zone_tire_pressure_inertia_animation"
+
 private var monjaroStubRefreshRevision by mutableIntStateOf(0)
 
 private val CRUISE_PRESET_SETTING_IDS = listOf(
@@ -112,6 +135,12 @@ private val ADAS_ZONE_PANELS_NEW_SETTING_IDS = setOf(
     NEW_SETTING_ADAS_ZONE_CRUISE_PRESET_1,
     NEW_SETTING_ADAS_ZONE_CRUISE_PRESET_2,
     NEW_SETTING_ADAS_ZONE_CRUISE_PRESET_3,
+    NEW_SETTING_ADAS_ZONE_PLAYER_PANEL,
+    NEW_SETTING_ADAS_ZONE_SHOW_PLAYER_NAME,
+    NEW_SETTING_ADAS_ZONE_MEDIA_TEXT_ANIM,
+    NEW_SETTING_ADAS_ZONE_DISABLE_COVER_COLOR,
+    NEW_SETTING_ADAS_ZONE_MEDIA_CARD_OPACITY,
+    NEW_SETTING_ADAS_ZONE_MEDIA_CARD_HEIGHT_SCALE,
     NEW_SETTING_ADAS_ZONE_SMART_PANEL,
     NEW_SETTING_ADAS_ZONE_ACC_PRESETS_IN_QUICK_SETTINGS,
     NEW_SETTING_ADAS_ZONE_ACC_BY_SPEED_LIMIT,
@@ -121,6 +150,7 @@ private val ADAS_ZONE_PANELS_NEW_SETTING_IDS = setOf(
 )
 
 private val ADAS_ZONE_WIDGETS_NEW_SETTING_IDS = setOf(
+    NEW_SETTING_ADAS_ZONE_TSR_SYSTEM,
     NEW_SETTING_ADAS_ZONE_COMPASS_WIDGET,
     NEW_SETTING_ADAS_ZONE_CLASSIC_SPEED_LIMIT_WIDGET,
     NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND,
@@ -142,9 +172,26 @@ private val ADAS_ZONE_WIDGETS_NEW_SETTING_IDS = setOf(
     NEW_SETTING_ADAS_ZONE_NAV_BG_MINIMAP_HIDE_ON_ACC,
 )
 
+private val ADAS_ZONE_TIRES_NEW_SETTING_IDS = setOf(
+    NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_ONLY_LOW,
+    NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_THRESHOLD,
+    NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_ONLY_TOP_VIEW,
+    NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_ALWAYS_IN_SETTINGS,
+    NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_SHOW_TEMPERATURE,
+    NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_SHOW_HUNDREDTHS,
+    NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_BADGE_SHAPE,
+    NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_INERTIA_ANIMATION,
+)
+
 private val ADAS_ZONE_NEW_SETTING_IDS = setOf(
+    NEW_SETTING_ADAS_ZONE_PANEL_VISIBLE,
     NEW_SETTING_ADAS_ZONE_SIDEBAR_WIDTH,
     NEW_SETTING_ADAS_ZONE_CAR_MODEL_VISIBLE,
+    NEW_SETTING_ADAS_ZONE_CAR_MODEL_SCALE,
+    NEW_SETTING_ADAS_ZONE_CAR_MODEL_DRIVE_SCALE,
+    NEW_SETTING_ADAS_ZONE_CAMERA_SWITCH_MODE,
+    NEW_SETTING_ADAS_ZONE_TRUNK_LONG_PRESS,
+    NEW_SETTING_ADAS_ZONE_PDC_VISUAL_MODE,
     NEW_SETTING_ADAS_ZONE_BACKFLIP_ANIM,
     NEW_SETTING_ADAS_ZONE_SETTINGS_DOUBLE_TAP,
     NEW_SETTING_ADAS_ZONE_DRIVE_MODE_GLOW,
@@ -153,15 +200,28 @@ private val ADAS_ZONE_NEW_SETTING_IDS = setOf(
     NEW_SETTING_ADAS_ZONE_WEATHER_SNOW_BELOW_ZERO,
     NEW_SETTING_ADAS_ZONE_WEATHER_RAIN,
     NEW_SETTING_ADAS_ZONE_WEATHER_AUTO,
-) + ADAS_ZONE_PANELS_NEW_SETTING_IDS + ADAS_ZONE_WIDGETS_NEW_SETTING_IDS
+) + ADAS_ZONE_PANELS_NEW_SETTING_IDS +
+    ADAS_ZONE_WIDGETS_NEW_SETTING_IDS +
+    ADAS_ZONE_TIRES_NEW_SETTING_IDS
 
 internal fun isAdasZoneNewSettingId(settingId: String): Boolean =
     settingId in ADAS_ZONE_NEW_SETTING_IDS
 
 @Composable
 internal fun NewSettingsAdasZoneGeneralSection() {
-    // Sidebar width, 3, 4, 6, 11, 12
+    val context = LocalContext.current
+    val carModelVisibleRev by LauncherAppConfigStore.carModelVisibleRevisionFlow
+        .collectAsStateWithLifecycle()
+    val carModelVisible = remember(context, carModelVisibleRev) {
+        LauncherAppConfigStore.carModelVisible(context)
+    }
+
+    // 15 (left ADAS panel), Sidebar width, Car model visibility + [8, 9, 10, 11, 13], 4, 6, 11, 12
     NewSettingsSectionCard(compact = true) {
+        RenderAdasZoneNewSetting(
+            settingId = NEW_SETTING_ADAS_ZONE_PANEL_VISIBLE,
+            showLocationContext = false,
+        )
         RenderAdasZoneNewSetting(
             settingId = NEW_SETTING_ADAS_ZONE_SIDEBAR_WIDTH,
             showLocationContext = false,
@@ -170,6 +230,33 @@ internal fun NewSettingsAdasZoneGeneralSection() {
             settingId = NEW_SETTING_ADAS_ZONE_CAR_MODEL_VISIBLE,
             showLocationContext = false,
         )
+        AnimatedVisibility(visible = carModelVisible) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.CardRowListSpacing),
+            ) {
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_CAR_MODEL_SCALE,
+                    showLocationContext = false,
+                )
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_CAR_MODEL_DRIVE_SCALE,
+                    showLocationContext = false,
+                )
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_CAMERA_SWITCH_MODE,
+                    showLocationContext = false,
+                )
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_TRUNK_LONG_PRESS,
+                    showLocationContext = false,
+                )
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_PDC_VISUAL_MODE,
+                    showLocationContext = false,
+                )
+            }
+        }
         RenderAdasZoneNewSetting(
             settingId = NEW_SETTING_ADAS_ZONE_BACKFLIP_ANIM,
             showLocationContext = false,
@@ -221,6 +308,11 @@ internal fun NewSettingsAdasZonePanelsSection() {
         LauncherAppConfigStore.cruisePresetsKmh(context)
     }
     var presetsExpanded by rememberSaveable { mutableStateOf(false) }
+    val miniPlayerRevision by LauncherAppConfigStore.mediaMiniPlayerRevisionFlow
+        .collectAsStateWithLifecycle()
+    val miniPlayerVisible = remember(context, miniPlayerRevision) {
+        LauncherAppConfigStore.mediaMiniPlayerVisible(context)
+    }
 
     // 3: Quick ADAS menu panel selector (collapsible)
     NewSettingsSectionCard(compact = true) {
@@ -300,6 +392,41 @@ internal fun NewSettingsAdasZonePanelsSection() {
         }
     }
 
+    // Player panel (2) + collapsible sub-items (3, 4, 5, 6, 7)
+    NewSettingsSectionCard(compact = true) {
+        RenderAdasZoneNewSetting(
+            settingId = NEW_SETTING_ADAS_ZONE_PLAYER_PANEL,
+            showLocationContext = false,
+        )
+        AnimatedVisibility(visible = miniPlayerVisible) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.CardRowListSpacing),
+            ) {
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_SHOW_PLAYER_NAME,
+                    showLocationContext = false,
+                )
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_MEDIA_TEXT_ANIM,
+                    showLocationContext = false,
+                )
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_DISABLE_COVER_COLOR,
+                    showLocationContext = false,
+                )
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_MEDIA_CARD_OPACITY,
+                    showLocationContext = false,
+                )
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_MEDIA_CARD_HEIGHT_SCALE,
+                    showLocationContext = false,
+                )
+            }
+        }
+    }
+
     // 6, 5, 10, 11
     NewSettingsSectionCard(compact = true) {
         RenderAdasZoneNewSetting(
@@ -341,8 +468,12 @@ internal fun NewSettingsAdasZonePanelsSection() {
 internal fun NewSettingsAdasZoneWidgetsSection() {
     var minimapSettingsExpanded by rememberSaveable { mutableStateOf(false) }
 
-    // 3, 4, 5
+    // TSR (20), 3, 4, 5
     NewSettingsSectionCard(compact = true) {
+        RenderAdasZoneNewSetting(
+            settingId = NEW_SETTING_ADAS_ZONE_TSR_SYSTEM,
+            showLocationContext = false,
+        )
         RenderAdasZoneNewSetting(
             settingId = NEW_SETTING_ADAS_ZONE_COMPASS_WIDGET,
             showLocationContext = false,
@@ -507,6 +638,56 @@ private fun rememberMonjaroStubInstalledState(): Boolean {
 }
 
 @Composable
+internal fun NewSettingsAdasZoneTiresSection() {
+    val context = LocalContext.current
+    val tireConfigRevision by LauncherAppConfigStore.tirePressureConfigRevisionFlow
+        .collectAsStateWithLifecycle()
+    val onlyLow = remember(context, tireConfigRevision) {
+        LauncherAppConfigStore.tirePressureOnlyLow(context)
+    }
+
+    // 1, 9 (when 1 is enabled), 2, 3, 6, 5, 8, 4
+    NewSettingsSectionCard(compact = true) {
+        RenderAdasZoneNewSetting(
+            settingId = NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_ONLY_LOW,
+            showLocationContext = false,
+        )
+        AnimatedVisibility(visible = onlyLow) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_THRESHOLD,
+                    showLocationContext = false,
+                )
+            }
+        }
+        RenderAdasZoneNewSetting(
+            settingId = NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_ONLY_TOP_VIEW,
+            showLocationContext = false,
+        )
+        RenderAdasZoneNewSetting(
+            settingId = NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_ALWAYS_IN_SETTINGS,
+            showLocationContext = false,
+        )
+        RenderAdasZoneNewSetting(
+            settingId = NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_SHOW_TEMPERATURE,
+            showLocationContext = false,
+        )
+        RenderAdasZoneNewSetting(
+            settingId = NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_SHOW_HUNDREDTHS,
+            showLocationContext = false,
+        )
+        RenderAdasZoneNewSetting(
+            settingId = NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_BADGE_SHAPE,
+            showLocationContext = false,
+        )
+        RenderAdasZoneNewSetting(
+            settingId = NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_INERTIA_ANIMATION,
+            showLocationContext = false,
+        )
+    }
+}
+
+@Composable
 internal fun RenderAdasZoneNewSetting(
     settingId: String,
     showLocationContext: Boolean,
@@ -515,6 +696,7 @@ internal fun RenderAdasZoneNewSetting(
     val subcategoryRes = when (settingId) {
         in ADAS_ZONE_PANELS_NEW_SETTING_IDS -> R.string.new_settings_sub_adas_zone_panels
         in ADAS_ZONE_WIDGETS_NEW_SETTING_IDS -> R.string.new_settings_sub_adas_zone_widgets
+        in ADAS_ZONE_TIRES_NEW_SETTING_IDS -> R.string.new_settings_sub_adas_zone_tires
         else -> R.string.new_settings_sub_adas_zone_general
     }
     val locationPrefix = "${stringResource(R.string.launcher_vs_section_cruise)} • ${stringResource(subcategoryRes)}"
@@ -526,6 +708,24 @@ internal fun RenderAdasZoneNewSetting(
     }
 
     when (settingId) {
+        // 15. Левая панель ADAS / 3D-модели
+        NEW_SETTING_ADAS_ZONE_PANEL_VISIBLE -> {
+            val rev by LauncherAppConfigStore.adasPanelVisibleRevisionFlow
+                .collectAsStateWithLifecycle()
+            val visible = remember(context, rev) {
+                LauncherAppConfigStore.adasPanelVisible(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_adas_panel_title),
+                description = descWithLocation(stringResource(R.string.launcher_adas_panel_desc)),
+                active = visible,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setAdasPanelVisible(context, !visible)
+                },
+            )
+        }
+
         // Ширина левой панели (зоны ADAS)
         NEW_SETTING_ADAS_ZONE_SIDEBAR_WIDTH -> {
             val rev by LauncherAppConfigStore.sidebarWidthRevisionFlow
@@ -561,6 +761,153 @@ internal fun RenderAdasZoneNewSetting(
                 settingId = settingId,
                 onClick = {
                     LauncherAppConfigStore.setCarModelVisible(context, !visible)
+                },
+            )
+        }
+
+        // 8. Масштаб 3D-модели авто
+        NEW_SETTING_ADAS_ZONE_CAR_MODEL_SCALE -> {
+            val scaleRevision by LauncherAppConfigStore.carModelScaleRevisionFlow
+                .collectAsStateWithLifecycle()
+            var scale by remember(context, scaleRevision) {
+                mutableFloatStateOf(LauncherAppConfigStore.carModelScale(context))
+            }
+            NewSettingsSliderRow(
+                label = stringResource(R.string.launcher_car_model_scale_title),
+                value = scale,
+                valueText = "${(scale * 100f).roundToInt()}%",
+                valueRange = CAR_MODEL_SCALE_MIN..CAR_MODEL_SCALE_MAX,
+                description = descWithLocation(
+                    stringResource(R.string.launcher_car_model_scale_desc),
+                ),
+                settingId = settingId,
+                onValueChange = { next ->
+                    scale = next
+                    LauncherAppConfigStore.setCarModelScale(context, next)
+                },
+            )
+        }
+
+        // 9. Масштаб 3D-модели авто в движении
+        NEW_SETTING_ADAS_ZONE_CAR_MODEL_DRIVE_SCALE -> {
+            val driveScaleRevision by LauncherAppConfigStore.carModelDriveScaleRevisionFlow
+                .collectAsStateWithLifecycle()
+            var scale by remember(context, driveScaleRevision) {
+                mutableFloatStateOf(LauncherAppConfigStore.carModelDriveScale(context))
+            }
+            NewSettingsSliderRow(
+                label = stringResource(R.string.launcher_car_model_drive_scale_title),
+                value = scale,
+                valueText = "${(scale * 100f).roundToInt()}%",
+                valueRange = CAR_MODEL_DRIVE_SCALE_MIN..CAR_MODEL_DRIVE_SCALE_MAX,
+                steps = 99,
+                description = descWithLocation(
+                    stringResource(R.string.launcher_car_model_drive_scale_desc),
+                ),
+                settingId = settingId,
+                onValueChange = { next ->
+                    val rounded = (next * 100f).roundToInt() / 100f
+                    scale = rounded
+                    LauncherAppConfigStore.setCarModelDriveScale(context, rounded)
+                },
+            )
+        }
+
+        // 10. Режим переключения ракурса камеры
+        NEW_SETTING_ADAS_ZONE_CAMERA_SWITCH_MODE -> {
+            val rev by LauncherAppConfigStore.cameraSwitchModeRevisionFlow
+                .collectAsStateWithLifecycle()
+            val mode = remember(context, rev) {
+                LauncherAppConfigStore.cameraSwitchMode(context)
+            }
+            val gearboxRevision by LauncherAppConfigStore.gearboxTypeRevisionFlow
+                .collectAsStateWithLifecycle()
+            val isManualGearbox = remember(context, gearboxRevision) {
+                LauncherAppConfigStore.isManualGearbox(context)
+            }
+            val options = listOf(
+                NewSettingsOption(
+                    value = CAMERA_SWITCH_MODE_PAS_AND_PARK,
+                    label = stringResource(R.string.launcher_camera_switch_mode_pas),
+                ),
+                NewSettingsOption(
+                    value = CAMERA_SWITCH_MODE_DRIVE_AND_PARK,
+                    label = stringResource(
+                        if (isManualGearbox) {
+                            R.string.launcher_camera_switch_mode_motion
+                        } else {
+                            R.string.launcher_camera_switch_mode_drive
+                        },
+                    ),
+                ),
+            )
+            NewSettingsOptionGroup(
+                title = stringResource(R.string.launcher_camera_switch_mode_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_camera_switch_mode_desc),
+                ),
+                options = options,
+                selectedValue = mode,
+                singleRowSegmented = true,
+                settingId = settingId,
+                onSelect = { nextMode ->
+                    LauncherAppConfigStore.setCameraSwitchMode(context, nextMode)
+                },
+            )
+        }
+
+        // 11. Длинное нажатие на багажник
+        NEW_SETTING_ADAS_ZONE_TRUNK_LONG_PRESS -> {
+            val rev by LauncherAppConfigStore.trunkLongPressRevisionFlow
+                .collectAsStateWithLifecycle()
+            val enabled = remember(context, rev) {
+                LauncherAppConfigStore.trunkLongPressEnabled(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_trunk_long_press_enabled_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_trunk_long_press_enabled_desc),
+                ),
+                active = enabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setTrunkLongPressEnabled(context, !enabled)
+                },
+            )
+        }
+
+        // 13. Режим отображения парктроников (PDC)
+        NEW_SETTING_ADAS_ZONE_PDC_VISUAL_MODE -> {
+            val rev by LauncherAppConfigStore.pdcVisualModeRevisionFlow
+                .collectAsStateWithLifecycle()
+            val mode = remember(context, rev) {
+                LauncherAppConfigStore.pdcVisualMode(context)
+            }
+            val options = listOf(
+                NewSettingsOption(
+                    value = PDC_VISUAL_ARCS,
+                    label = stringResource(R.string.launcher_pdc_visual_mode_arcs),
+                ),
+                NewSettingsOption(
+                    value = PDC_VISUAL_CLASSIC,
+                    label = stringResource(R.string.launcher_pdc_visual_mode_classic),
+                ),
+                NewSettingsOption(
+                    value = PDC_VISUAL_OFF,
+                    label = stringResource(R.string.launcher_pdc_visual_mode_off),
+                ),
+            )
+            NewSettingsOptionGroup(
+                title = stringResource(R.string.launcher_pdc_visual_mode_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_pdc_visual_mode_desc),
+                ),
+                options = options,
+                selectedValue = mode,
+                singleRowSegmented = true,
+                settingId = settingId,
+                onSelect = { nextMode ->
+                    LauncherAppConfigStore.setPdcVisualMode(context, nextMode)
                 },
             )
         }
@@ -751,6 +1098,132 @@ internal fun RenderAdasZoneNewSetting(
             )
         }
 
+        // Панели 2. Панель плеера (виджет плеера)
+        NEW_SETTING_ADAS_ZONE_PLAYER_PANEL -> {
+            val rev by LauncherAppConfigStore.mediaMiniPlayerRevisionFlow
+                .collectAsStateWithLifecycle()
+            val visible = remember(context, rev) {
+                LauncherAppConfigStore.mediaMiniPlayerVisible(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.new_settings_adas_zone_player_panel_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_media_mini_player_desc),
+                ),
+                active = visible,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setMediaMiniPlayerVisible(context, !visible)
+                },
+            )
+        }
+
+        // Панели 3 (плеер). Показывать название плеера в виджете
+        NEW_SETTING_ADAS_ZONE_SHOW_PLAYER_NAME -> {
+            val rev by LauncherAppConfigStore.showPlayerNameInWidgetRevisionFlow
+                .collectAsStateWithLifecycle()
+            val showPlayerName = remember(context, rev) {
+                LauncherAppConfigStore.showPlayerNameInWidget(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_show_player_name_in_widget_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_show_player_name_in_widget_desc),
+                ),
+                active = showPlayerName,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setShowPlayerNameInWidget(context, !showPlayerName)
+                },
+            )
+        }
+
+        // Панели 4 (плеер). Анимация текста в медиа-виджете
+        NEW_SETTING_ADAS_ZONE_MEDIA_TEXT_ANIM -> {
+            val rev by LauncherAppConfigStore.enableMediaTextAnimationRevisionFlow
+                .collectAsStateWithLifecycle()
+            val enabled = remember(context, rev) {
+                LauncherAppConfigStore.enableMediaTextAnimation(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_enable_media_text_animation_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_enable_media_text_animation_desc),
+                ),
+                active = enabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setEnableMediaTextAnimation(context, !enabled)
+                },
+            )
+        }
+
+        // Панели 5 (плеер). Отключить подсветку подложки обложкой
+        NEW_SETTING_ADAS_ZONE_DISABLE_COVER_COLOR -> {
+            val rev by LauncherAppConfigStore.disableMediaCardCoverColorRevisionFlow
+                .collectAsStateWithLifecycle()
+            val disabled = remember(context, rev) {
+                LauncherAppConfigStore.disableMediaCardCoverColor(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_disable_media_card_cover_color_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_disable_media_card_cover_color_desc),
+                ),
+                active = disabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setDisableMediaCardCoverColor(context, !disabled)
+                },
+            )
+        }
+
+        // Панели 6 (плеер). Прозрачность медиа-карточки
+        NEW_SETTING_ADAS_ZONE_MEDIA_CARD_OPACITY -> {
+            val rev by LauncherAppConfigStore.mediaCardAlphaRevisionFlow
+                .collectAsStateWithLifecycle()
+            var alpha by remember(context, rev) {
+                mutableFloatStateOf(LauncherAppConfigStore.mediaCardAlpha(context))
+            }
+            NewSettingsSliderRow(
+                label = stringResource(R.string.launcher_media_card_opacity_title),
+                value = alpha,
+                valueText = "${(alpha * 100f).roundToInt()}%",
+                valueRange = MEDIA_CARD_ALPHA_MIN..MEDIA_CARD_ALPHA_MAX,
+                description = descWithLocation(
+                    stringResource(R.string.launcher_media_card_opacity_desc),
+                ),
+                settingId = settingId,
+                onValueChange = { next -> alpha = next },
+                onValueChangeFinished = {
+                    LauncherAppConfigStore.setMediaCardAlpha(context, alpha)
+                },
+            )
+        }
+
+        // Панели 7 (плеер). Высота медиа-карточки
+        NEW_SETTING_ADAS_ZONE_MEDIA_CARD_HEIGHT_SCALE -> {
+            val rev by LauncherAppConfigStore.mediaCardHeightScaleRevisionFlow
+                .collectAsStateWithLifecycle()
+            var scale by remember(context, rev) {
+                mutableFloatStateOf(LauncherAppConfigStore.mediaCardHeightScale(context))
+            }
+            NewSettingsSliderRow(
+                label = stringResource(R.string.launcher_media_card_height_scale_title),
+                value = scale,
+                valueText = "${(scale * 100f).roundToInt()}%",
+                valueRange = MEDIA_CARD_HEIGHT_SCALE_MIN..MEDIA_CARD_HEIGHT_SCALE_MAX,
+                description = descWithLocation(
+                    stringResource(R.string.launcher_media_card_height_scale_desc),
+                ),
+                settingId = settingId,
+                onValueChange = { next -> scale = next },
+                onValueChangeFinished = {
+                    LauncherAppConfigStore.setMediaCardHeightScale(context, scale)
+                },
+            )
+        }
+
         // Панели 6. Умная панель
         NEW_SETTING_ADAS_ZONE_SMART_PANEL -> {
             val rev by LauncherAppConfigStore.smartPanelRevisionFlow
@@ -909,6 +1382,26 @@ internal fun RenderAdasZoneNewSetting(
                     NewSettingsHelperText(text = locationPrefix)
                 }
             }
+        }
+
+        // Виджеты: Включение распознавания знаков TSR (20)
+        NEW_SETTING_ADAS_ZONE_TSR_SYSTEM -> {
+            val rev by LauncherAppConfigStore.tsrSystemRevisionFlow
+                .collectAsStateWithLifecycle()
+            val enabled = remember(context, rev) {
+                LauncherAppConfigStore.tsrSystemEnabled(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_tsr_system_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_tsr_system_desc),
+                ),
+                active = enabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setTsrSystemEnabled(context, !enabled)
+                },
+            )
         }
 
         // Виджеты 3. Виджет компаса
@@ -1490,6 +1983,167 @@ internal fun RenderAdasZoneNewSetting(
                 settingId = settingId,
                 onClick = {
                     LauncherAppConfigStore.setNavBgMinimapHideOnAccEnabled(context, !enabled)
+                },
+            )
+        }
+
+        // Шины 1. Показывать только при низком давлении
+        NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_ONLY_LOW -> {
+            val rev by LauncherAppConfigStore.tirePressureConfigRevisionFlow
+                .collectAsStateWithLifecycle()
+            val enabled = remember(context, rev) {
+                LauncherAppConfigStore.tirePressureOnlyLow(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_vs_tire_pressure_only_low),
+                description = descWithLocation(),
+                active = enabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setTirePressureOnlyLow(context, !enabled)
+                },
+            )
+        }
+
+        // Шины 9. Порог низкого давления
+        NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_THRESHOLD -> {
+            val rev by LauncherAppConfigStore.tirePressureConfigRevisionFlow
+                .collectAsStateWithLifecycle()
+            var threshold by remember(context, rev) {
+                mutableFloatStateOf(LauncherAppConfigStore.tirePressureLowThreshold(context))
+            }
+            NewSettingsSliderRow(
+                label = stringResource(R.string.launcher_vs_tire_pressure_threshold),
+                value = threshold,
+                valueText = "${valueToString(threshold, 1)} bar",
+                valueRange = 1.8f..2.4f,
+                steps = 5,
+                description = descWithLocation(),
+                settingId = settingId,
+                onValueChange = { next ->
+                    val rounded = (next * 10f).roundToInt() / 10f
+                    threshold = rounded
+                    LauncherAppConfigStore.setTirePressureLowThreshold(context, rounded)
+                },
+            )
+        }
+
+        // Шины 2. Показывать только при виде сверху
+        NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_ONLY_TOP_VIEW -> {
+            val rev by LauncherAppConfigStore.tirePressureConfigRevisionFlow
+                .collectAsStateWithLifecycle()
+            val enabled = remember(context, rev) {
+                LauncherAppConfigStore.tirePressureOnlyTopView(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_vs_tire_pressure_only_top_view),
+                description = descWithLocation(),
+                active = enabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setTirePressureOnlyTopView(context, !enabled)
+                },
+            )
+        }
+
+        // Шины 3. Показ на модели в настройках
+        NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_ALWAYS_IN_SETTINGS -> {
+            val rev by LauncherAppConfigStore.tirePressureConfigRevisionFlow
+                .collectAsStateWithLifecycle()
+            val enabled = remember(context, rev) {
+                LauncherAppConfigStore.tirePressureAlwaysInSettings(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_vs_tire_pressure_always_in_settings),
+                description = descWithLocation(),
+                active = enabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setTirePressureAlwaysInSettings(context, !enabled)
+                },
+            )
+        }
+
+        // Шины 6. Температура в шинах
+        NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_SHOW_TEMPERATURE -> {
+            val rev by LauncherAppConfigStore.tirePressureConfigRevisionFlow
+                .collectAsStateWithLifecycle()
+            val enabled = remember(context, rev) {
+                LauncherAppConfigStore.tirePressureShowTemperature(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_vs_tire_pressure_show_temperature),
+                description = descWithLocation(),
+                active = enabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setTirePressureShowTemperature(context, !enabled)
+                },
+            )
+        }
+
+        // Шины 5. Отображение сотых доль давления
+        NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_SHOW_HUNDREDTHS -> {
+            val rev by LauncherAppConfigStore.tirePressureConfigRevisionFlow
+                .collectAsStateWithLifecycle()
+            val enabled = remember(context, rev) {
+                LauncherAppConfigStore.tirePressureShowHundredths(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_vs_tire_pressure_show_hundredths),
+                description = descWithLocation(),
+                active = enabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setTirePressureShowHundredths(context, !enabled)
+                },
+            )
+        }
+
+        // Шины 8. Форма плашек шин
+        NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_BADGE_SHAPE -> {
+            val rev by LauncherAppConfigStore.tirePressureConfigRevisionFlow
+                .collectAsStateWithLifecycle()
+            val badgeShape = remember(context, rev) {
+                LauncherAppConfigStore.tirePressureBadgeShape(context)
+            }
+            val options = listOf(
+                NewSettingsOption(
+                    value = LauncherTireBadgeShape.RECTANGLE,
+                    label = stringResource(R.string.launcher_vs_tire_pressure_shape_rectangle),
+                ),
+                NewSettingsOption(
+                    value = LauncherTireBadgeShape.ROUND,
+                    label = stringResource(R.string.launcher_vs_tire_pressure_shape_round),
+                ),
+            )
+            NewSettingsOptionGroup(
+                title = stringResource(R.string.launcher_vs_tire_pressure_badge_shape),
+                description = descWithLocation(),
+                options = options,
+                selectedValue = badgeShape,
+                singleRowSegmented = true,
+                settingId = settingId,
+                onSelect = { nextShape ->
+                    LauncherAppConfigStore.setTirePressureBadgeShape(context, nextShape)
+                },
+            )
+        }
+
+        // Шины 4. Инерция плашек при движении
+        NEW_SETTING_ADAS_ZONE_TIRE_PRESSURE_INERTIA_ANIMATION -> {
+            val rev by LauncherAppConfigStore.tirePressureConfigRevisionFlow
+                .collectAsStateWithLifecycle()
+            val enabled = remember(context, rev) {
+                LauncherAppConfigStore.tirePressureInertiaAnimationEnabled(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_vs_tire_pressure_inertia_animation),
+                description = descWithLocation(),
+                active = enabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setTirePressureInertiaAnimationEnabled(context, !enabled)
                 },
             )
         }

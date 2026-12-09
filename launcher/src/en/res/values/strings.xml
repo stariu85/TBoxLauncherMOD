@@ -29,7 +29,6 @@
     <string name="launcher_media_card_opacity_desc">Lower values let more of the road show through</string>
     <string name="launcher_media_card_height_scale_title">Player height (active)</string>
     <string name="launcher_media_card_height_scale_desc">Reduces vertical paddings and brings player elements closer</string>
-    <string name="launcher_media_mini_player_title">Player widget</string>
     <string name="launcher_media_mini_player_desc">Mini player under the car on the left panel</string>
     <string name="launcher_show_player_name_in_widget_title">Show player name in widget</string>
     <string name="launcher_show_player_name_in_widget_desc">Display rotating player app name around the play button</string>
@@ -250,10 +249,16 @@
     <string name="camd_status_connected">Service active, connection established (port 8770)</string>
     <string name="camd_status_no_connection">Service installed, but no connection: %1$s</string>
     <string name="camd_status_check_button">Check connection</string>
-    <string name="camd_use_stock_avm_title">Use OEM 360 camera system</string>
-    <string name="camd_use_stock_avm_desc">When disabled, Camd service is used</string>
-    <string name="camd_disable_stock_avm_title">Disable OEM 360 system</string>
-    <string name="camd_disable_stock_avm_desc">Force holding com.mengbo.avm disabled via vad.dashing.camd (AVM ON / AVM OFF)</string>
+    <string name="camd_status_checking">Checking connection…</string>
+    <string name="camd_status_windows_detail"> (windows: %1$s)</string>
+    <string name="camd_status_avm_off"> • OEM AVM disabled</string>
+    <string name="camd_status_avm_on"> • OEM AVM active</string>
+    <string name="camd_status_rec_sos"> • DVR: SOS!</string>
+    <string name="camd_status_rec_active"> • DVR: recording (%1$ds)</string>
+    <string name="camd_status_rec_enabled"> • DVR: enabled</string>
+    <string name="camd_status_presets_detail"> • Presets: %1$d</string>
+    <string name="camd_rec_sos_button">REC SOS (Emergency save)</string>
+    <string name="camd_rec_sos_active_button">Saving SOS…</string>
     <string name="camd_stock_avm_min_speed_title">Speed below which side cameras do not activate</string>
     <string name="camd_stock_avm_min_speed_desc">When OEM AVM is enabled, side cameras do not activate below this speed</string>
     <string name="camd_reverse_cameras_title">Enable cameras on R</string>
@@ -268,24 +273,17 @@
     <string name="camd_auto_avm_speeds_desc">Scale from R (reverse gear only) or 1 to 30 km/h (step 1 km/h). Deactivation speed is always higher than activation speed</string>
     <string name="camd_auto_avm_speeds_desc_manual">Scale from 1 to 30 km/h (step 1 km/h). Deactivation speed is always higher than activation speed</string>
     <string name="camd_turn_signals_title">Enable side cameras on turn signals</string>
-    <string name="camd_turn_signals_desc">Show corresponding side camera in ADAS zone when turn signal is on</string>
-    <string name="camd_side_cameras_shape_circle_title">Circular shape for side cameras</string>
-    <string name="camd_side_cameras_shape_circle_desc">Circular window (30 dp margin) in top-left or top-right corner of desktop</string>
-    <string name="camd_side_cameras_rect_corners_title">Rectangular video in corners</string>
-    <string name="camd_side_cameras_rect_corners_desc">4:3 rectangular window (30 dp margin) in top-left or top-right corner of desktop</string>
-    <string name="camd_side_cameras_size_adjustment_title">Corner video size</string>
+    <string name="camd_turn_signals_desc">Show corresponding side camera when turn signal is on</string>
     <string name="camd_side_cameras_size_adjustment_desc">Adjust size of circular and rectangular corner windows from -50% to +100%</string>
     <string name="camd_turn_signal_preset_left_title">Left camera preset</string>
     <string name="camd_turn_signal_preset_right_title">Right camera preset</string>
     <string name="camd_preset_default">Default (full frame)</string>
-    <string name="camd_presets_count">Available presets: %1$d</string>
     <string name="camd_test_desktop_cameras_btn">4 cameras (Test)</string>
     <string name="camd_test_side_left_btn">Left (Test)</string>
     <string name="camd_test_side_right_btn">Right (Test)</string>
     <string name="camd_close_all_cameras_btn">Close cameras</string>
     <string name="camd_reset_presets_default_btn">Reset camera presets to defaults</string>
     <string name="camd_reset_presets_default_toast">Camera presets reset to defaults</string>
-    <string name="camd_dock_test_button_title">Camd Cameras (Test)</string>
     <string name="camd_low_speed_side_cameras_title">Low-speed side cameras when turning</string>
     <string name="camd_low_speed_side_cameras_desc">Show full-height rectangular cameras during low-speed maneuvers</string>
     <string name="camd_low_speed_threshold_title">Low speed threshold</string>
@@ -302,12 +300,8 @@
     <string name="camd_low_speed_width_desc">Width of rectangular window towards desktop center (10–50%)</string>
     <string name="camd_low_speed_preset_left_title">Left camera preset (low speed)</string>
     <string name="camd_low_speed_preset_right_title">Right camera preset (low speed)</string>
-    <string name="camd_widget_title">Camera widget</string>
-    <string name="camd_widget_desc">Displays a floating camera widget in the ADAS zone, freely movable by long tap with fly-out action buttons</string>
-    <string name="camd_widget_lr_section_title">\"Left / Right\" button</string>
     <string name="camd_widget_lr_left_preset_title">Left camera preset</string>
     <string name="camd_widget_lr_right_preset_title">Right camera preset</string>
-    <string name="camd_widget_ud_section_title">\"Up / Down\" button</string>
     <string name="camd_widget_ud_top_preset_title">Front camera preset</string>
     <string name="camd_widget_ud_bottom_preset_title">Rear camera preset</string>
     <string name="camd_widget_360_info">The \"360\" button uses the selected presets for left, right, front, and rear cameras.</string>
@@ -316,8 +310,6 @@
     <string name="camd_open_app_button">Open camd</string>
     <string name="camd_recorder_auto_off_title">Automatic dashcam recording</string>
     <string name="camd_recorder_auto_off_desc">Recording runs while OEM AVM is inactive (by speed). When OEM AVM activates, recording stops.</string>
-    <string name="launcher_vs_section_theme">Theme</string>
-    <string name="launcher_vs_section_theme_sub">Light and dark theme settings</string>
     <string name="launcher_vs_auto_theme_system">Auto theme by system</string>
     <string name="launcher_vs_auto_theme_system_desc">Follow head unit system theme (light/dark)</string>
     <string name="launcher_vs_auto_theme_solar">Auto theme by sunrise/sunset (GPS)</string>
@@ -1675,8 +1667,6 @@
     <string name="launcher_vs_section_status">Status</string>
     <string name="launcher_vs_section_status_sub">TBox, fuel, mileage</string>
     <string name="launcher_vs_section_system_sub">Backup, system wallpaper, and app info</string>
-    <string name="launcher_vs_section_wheels">Tires</string>
-    <string name="launcher_vs_section_wheels_sub">Tire pressure and temperature</string>
     <string name="launcher_vs_tire_pressure_show_on_car">Show tire pressure on car model</string>
     <string name="launcher_vs_tire_pressure_only_low">Show only on low pressure</string>
     <string name="launcher_vs_tire_pressure_only_top_view">Show only in top view</string>
@@ -1778,14 +1768,18 @@
     <string name="launcher_edge_gestures_desc">Swipe inward from screen edges to trigger actions or launch shortcuts</string>
     <string name="launcher_edge_gestures_enabled">Enable edge swipe gestures</string>
     <string name="launcher_edge_gestures_width">Sensitivity (touch zone width)</string>
+    <string name="launcher_edge_gesture_top">Top edge swipe (top ↓ down)</string>
     <string name="launcher_edge_gesture_left">Left edge swipe (left → right)</string>
     <string name="launcher_edge_gesture_right">Right edge swipe (right ← left)</string>
     <string name="launcher_edge_gesture_bottom">Bottom edge swipe (bottom ↑ up)</string>
+    <string name="launcher_edge_action_shade">Control panel (Shade)</string>
     <string name="launcher_edge_action_none">No action</string>
     <string name="launcher_edge_action_home">Home button</string>
     <string name="launcher_edge_action_back">Back</string>
     <string name="launcher_edge_action_previous_app">Previous application</string>
     <string name="launcher_edge_action_close_all">Close all applications</string>
+    <string name="launcher_edge_action_shortcut">Shortcut: %1$s</string>
+    <string name="launcher_edge_action_split">Split: %1$s</string>
 
     <!-- USB Mount Settings -->
     <string name="settings_usb_mount_title">USB Drive Mounting</string>
@@ -1817,44 +1811,25 @@
 
     <!-- New Settings Categories & Subcategories -->
     <string name="new_settings_category_launcher">Launcher</string>
-    <string name="new_settings_sub_launcher_home">Home screen</string>
-    <string name="new_settings_sub_launcher_home_desc">Configure home screen elements and hidden apps</string>
-    <string name="new_settings_sub_launcher_widgets">Widgets &amp; panels</string>
-    <string name="new_settings_sub_launcher_widgets_desc">Floating panels, widgets, and quick access</string>
-    <string name="new_settings_sub_launcher_dock">Dock bar</string>
-    <string name="new_settings_sub_launcher_dock_desc">Bottom bar, pinned apps, and app grid</string>
-    <string name="new_settings_sub_launcher_apps">Apps</string>
-    <string name="new_settings_sub_launcher_apps_desc">App list, hidden packages, and autostart</string>
+    <string name="new_settings_sub_launcher_general">General</string>
+    <string name="new_settings_launcher_general_title">General settings</string>
+    <string name="new_settings_launcher_general_desc">Panel appearance and launcher control settings</string>
+    <string name="new_settings_launcher_bars_group">Top and bottom panel settings</string>
+    <string name="new_settings_sub_launcher_theme">Theme</string>
+    <string name="new_settings_launcher_theme_title">Appearance theme</string>
+    <string name="new_settings_launcher_theme_desc">Launcher appearance settings</string>
+    <string name="new_settings_launcher_anim_quality_title">Animation quality</string>
+    <string name="new_settings_launcher_anim_quality_desc">Frame rate for panel transparency and ambilight animation with live wallpapers</string>
+    <string name="new_settings_launcher_anim_quality_low">Low (4 fps)</string>
+    <string name="new_settings_launcher_anim_quality_medium">Medium (8 fps)</string>
+    <string name="new_settings_launcher_anim_quality_high">High (15 fps)</string>
 
     <string name="new_settings_category_vehicle">Vehicle</string>
     <string name="new_settings_sub_vehicle_general">General</string>
     <string name="new_settings_sub_vehicle_general_desc">Transmission, cruise control type, and fuel parameters</string>
-    <string name="new_settings_sub_vehicle_body">Body &amp; doors</string>
-    <string name="new_settings_sub_vehicle_body_desc">Doors, trunk, mirrors, and windows</string>
-    <string name="new_settings_sub_vehicle_lights">Lights</string>
-    <string name="new_settings_sub_vehicle_lights_desc">Headlights, daytime running lights, and ambient lighting</string>
-    <string name="new_settings_sub_vehicle_wheels">Wheels &amp; tires</string>
-    <string name="new_settings_sub_vehicle_wheels_desc">Tire pressure, indicators, and warnings</string>
-    <string name="new_settings_sub_vehicle_comfort">Climate &amp; comfort</string>
-    <string name="new_settings_sub_vehicle_comfort_desc">Seat heating, ventilation, and seat memory</string>
-    <string name="new_settings_sub_vehicle_adas">Assistants (ADAS)</string>
-    <string name="new_settings_sub_vehicle_adas_desc">Cruise control, lane keeping, and alerts</string>
-
-    <string name="new_settings_category_media">Media &amp; Audio</string>
-    <string name="new_settings_sub_media_player">Player</string>
-    <string name="new_settings_sub_media_player_desc">Media card, cover color tint, and transparency</string>
-    <string name="new_settings_sub_media_nav">Navigation</string>
-    <string name="new_settings_sub_media_nav_desc">Yandex Navigator, maneuvers, and speedometer</string>
-    <string name="new_settings_sub_media_cameras">Cameras</string>
-    <string name="new_settings_sub_media_cameras_desc">360 surround view, side cameras, and recording</string>
-
-    <string name="new_settings_category_appearance">Appearance</string>
-    <string name="new_settings_sub_appearance_theme">Theme</string>
-    <string name="new_settings_sub_appearance_theme_desc">Light, dark theme, and automatic switching</string>
-    <string name="new_settings_sub_appearance_wallpaper">Wallpaper</string>
-    <string name="new_settings_sub_appearance_wallpaper_desc">Desktop background images</string>
-    <string name="new_settings_sub_appearance_scale">Scaling</string>
-    <string name="new_settings_sub_appearance_scale_desc">Element sizes, fonts, and spacing</string>
+    <string name="new_settings_sub_vehicle_tires">Tires</string>
+    <string name="new_settings_vehicle_tires_title">Tire pressure</string>
+    <string name="new_settings_vehicle_tires_desc">Tire temperature and pressure</string>
 
     <string name="new_settings_category_system">System</string>
     <string name="new_settings_sub_system_about">About</string>
@@ -1914,11 +1889,17 @@
     <string name="new_settings_sub_adas_zone_panels_desc">Quick ADAS menu panels, cruise presets, smart panel, cruise activation action, and speed limit integration</string>
     <string name="new_settings_sub_adas_zone_widgets">Widgets</string>
     <string name="new_settings_sub_adas_zone_widgets_desc">Compass, speed limit signs, warning sound, and Yandex Navigator widgets</string>
+    <string name="new_settings_sub_adas_zone_tires">Tires</string>
+    <string name="new_settings_adas_zone_tires_title">Tire pressure widget</string>
+    <string name="new_settings_adas_zone_tires_desc">Pressure and temperature display settings</string>
     <string name="new_settings_adas_zone_yandex_nav_mod_group">Yandex Navigator widgets (MOD required)</string>
     <string name="new_settings_adas_zone_yandex_nav_mod_desc">You can download the Yandex Navigator MOD in Dashing Store</string>
     <string name="new_settings_adas_zone_monjaro_stub_installing">Installing…</string>
     <string name="new_settings_adas_zone_minimap_settings_title">Minimap settings</string>
     <string name="new_settings_adas_zone_minimap_settings_desc">Minimap transparency, height, resolution, quality, and behavior</string>
+    <string name="new_settings_adas_zone_player_panel_title">Player panel</string>
+    <string name="new_settings_category_connectivity">Connectivity</string>
+    <string name="new_settings_connectivity_description">Wi‑Fi, hotspot, and Bluetooth</string>
     <string name="new_settings_adas_zone_panels_selector_title">ADAS quick menu panels</string>
     <string name="new_settings_adas_zone_panels_selector_desc">Select panels for the ADAS quick menu (highlighted border — selected)</string>
     <string name="new_settings_adas_panel_title_assist">ACC + NGP + Presets</string>
@@ -1933,6 +1914,25 @@
     <string name="new_settings_adas_panel_title_wipers">Wipers</string>
     <string name="new_settings_adas_panel_title_car_color">Car color</string>
     <string name="new_settings_adas_panel_title_camd_controls">Cameras / DVR</string>
+
+    <string name="new_settings_category_cameras">Cameras</string>
+    <string name="new_settings_sub_cameras_general">General</string>
+    <string name="new_settings_cameras_general_title">General camera settings</string>
+    <string name="new_settings_cameras_general_desc">OEM 360 system, DVR, and custom AVM settings</string>
+    <string name="new_settings_sub_cameras_side">Side cameras</string>
+    <string name="new_settings_cameras_side_title">Turn signal &amp; cornering cameras</string>
+    <string name="new_settings_cameras_side_desc">Auxiliary camera settings during maneuvers (uses camd)</string>
+    <string name="new_settings_cameras_stock_avm_title">OEM 360 system when parking</string>
+    <string name="new_settings_cameras_stock_avm_desc">When disabled, keeps com.mengbo.avm forced off via vad.dashing.camd (AVM ON / AVM OFF)</string>
+    <string name="new_settings_cameras_auto_avm_speeds_title">Auto AVM disable speed thresholds</string>
+    <string name="new_settings_cameras_window_shape_title">Camera window shape</string>
+    <string name="new_settings_cameras_window_shape_desc">Circle or 4:3 rectangle (30 dp corner margin); when none selected, shown in ADAS zone</string>
+    <string name="new_settings_cameras_shape_circle">Circle</string>
+    <string name="new_settings_cameras_shape_rect">Rectangle</string>
+    <string name="new_settings_cameras_corner_size_title">Turn signal window size</string>
+    <string name="new_settings_cameras_turn_signal_group">Turn signal cameras</string>
+    <string name="new_settings_cameras_low_speed_group">Low-speed maneuvering cameras</string>
+    <string name="new_settings_cameras_dock_presets_group">Dock camera button and presets</string>
 
     <!-- Safe Mode / Recovery Mode -->
     <string name="new_settings_service_exp_recovery_group">Recovery &amp; Debugging</string>

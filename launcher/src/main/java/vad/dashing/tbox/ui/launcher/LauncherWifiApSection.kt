@@ -16,15 +16,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import vad.dashing.tbox.R
 
 /**
- * SoftAP credentials + connection QR, inside the System section of vehicle settings.
+ * SoftAP credentials + connection QR, inside the Connectivity section of settings.
  * Data comes from mbCAN string properties written by AIService (see [LauncherWifiApRepository]).
  */
 @Composable
@@ -44,17 +44,26 @@ internal fun LauncherWifiApBlock() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(LauncherColors.CardDark)
-            .padding(vertical = 8.dp),
+            .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+            .background(NewSettingsDesign.resolvedCardElevatedColor())
+            .padding(vertical = NewSettingsDesign.ControlRowPaddingVertical),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        LauncherSettingsValueRow(stringResource(R.string.launcher_wifi_ap_ssid), info.ssid)
+        NewSettingsValueRow(
+            label = stringResource(R.string.launcher_wifi_ap_ssid),
+            value = info.ssid,
+        )
         if (info.password.isNotEmpty()) {
-            LauncherSettingsValueRow(stringResource(R.string.launcher_wifi_ap_password), info.password)
+            NewSettingsValueRow(
+                label = stringResource(R.string.launcher_wifi_ap_password),
+                value = info.password,
+            )
         }
         if (info.mac.isNotEmpty()) {
-            LauncherSettingsValueRow(stringResource(R.string.launcher_wifi_ap_mac), info.mac)
+            NewSettingsValueRow(
+                label = stringResource(R.string.launcher_wifi_ap_mac),
+                value = info.mac,
+            )
         }
         if (qr != null) {
             Box(
@@ -62,7 +71,7 @@ internal fun LauncherWifiApBlock() {
                     .padding(top = 6.dp)
                     .size(164.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(androidx.compose.ui.graphics.Color.White)
+                    .background(Color.White)
                     .padding(4.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -74,8 +83,8 @@ internal fun LauncherWifiApBlock() {
             }
             Text(
                 text = stringResource(R.string.launcher_wifi_ap_qr_hint),
-                color = LauncherColors.TextMuted,
-                fontSize = 12.sp,
+                color = NewSettingsDesign.TextMutedColor,
+                fontSize = NewSettingsDesign.HelperTextSize,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()

@@ -244,7 +244,6 @@
     <string name="launcher_media_card_opacity_desc">Чем ниже, тем сильнее просвечивает дорога</string>
     <string name="launcher_media_card_height_scale_title">Высота плеера (активного)</string>
     <string name="launcher_media_card_height_scale_desc">Уменьшает вертикальные отступы и сближает элементы плеера</string>
-    <string name="launcher_media_mini_player_title">Виджет плеера</string>
     <string name="launcher_media_mini_player_desc">Мини-плеер под машиной на левой панели</string>
     <string name="launcher_show_player_name_in_widget_title">Показать название плеера в виджете</string>
     <string name="launcher_show_player_name_in_widget_desc">Отображать вращающееся название приложения плеера вокруг кнопки воспроизведения</string>
@@ -443,11 +442,9 @@
     <string name="launcher_vs_sunroof">Люк</string>
     <string name="launcher_vs_steering_angle">Поворот передних колёс</string>
     <string name="launcher_vs_section_status">Состояние</string>
-    <string name="launcher_vs_section_wheels">Шины</string>
     <string name="launcher_vs_overlay_permission">Разрешите «Поверх других окон», чтобы открывать настройки авто поверх приложений</string>
     <string name="launcher_home_long_press_settings">Удержание: настройки авто</string>
     <string name="launcher_vs_section_status_sub">TBox, топливо, пробег</string>
-    <string name="launcher_vs_section_wheels_sub">Давление и температура шин</string>
     <string name="launcher_vs_tire_pressure_show_on_car">Показывать давление на модели</string>
     <string name="launcher_vs_tire_pressure_only_low">Показывать только при низком давлении</string>
     <string name="launcher_vs_tire_pressure_only_top_view">Показывать только при виде сверху</string>
@@ -476,10 +473,16 @@
     <string name="camd_status_connected">Служба активна, связь установлена (порт 8770)</string>
     <string name="camd_status_no_connection">Служба установлена, но нет связи: %1$s</string>
     <string name="camd_status_check_button">Проверить связь</string>
-    <string name="camd_use_stock_avm_title">Использовать штатную систему камер 360</string>
-    <string name="camd_use_stock_avm_desc">При выключении используется система Camd</string>
-    <string name="camd_disable_stock_avm_title">Выключить штатную систему 360</string>
-    <string name="camd_disable_stock_avm_desc">Принудительное удержание выключенным com.mengbo.avm в vad.dashing.camd (AVM ON / AVM OFF)</string>
+    <string name="camd_status_checking">Проверка связи…</string>
+    <string name="camd_status_windows_detail"> (окна: %1$s)</string>
+    <string name="camd_status_avm_off"> • Штатная AVM выключена</string>
+    <string name="camd_status_avm_on"> • Штатная AVM активна</string>
+    <string name="camd_status_rec_sos"> • Регистратор: SOS!</string>
+    <string name="camd_status_rec_active"> • Регистратор: запись (%1$dс)</string>
+    <string name="camd_status_rec_enabled"> • Регистратор: включен</string>
+    <string name="camd_status_presets_detail"> • Пресетов: %1$d</string>
+    <string name="camd_rec_sos_button">REC SOS (Аварийное сохранение)</string>
+    <string name="camd_rec_sos_active_button">SOS выполняется…</string>
     <string name="camd_stock_avm_min_speed_title">Скорость ниже которой боковые камеры не включаются</string>
     <string name="camd_stock_avm_min_speed_desc">При включенной штатной AVM боковые камеры не активируются на скоростях ниже указанной</string>
     <string name="camd_reverse_cameras_title">Включать камеры при R</string>
@@ -494,24 +497,17 @@
     <string name="camd_auto_avm_speeds_desc">Шкала от R (только задняя передача) или 1 до 30 км/ч (шаг 1 км/ч). Скорость деактивации всегда выше скорости активации</string>
     <string name="camd_auto_avm_speeds_desc_manual">Шкала от 1 до 30 км/ч (шаг 1 км/ч). Скорость деактивации всегда выше скорости активации</string>
     <string name="camd_turn_signals_title">Включение боковых камер по поворотникам</string>
-    <string name="camd_turn_signals_desc">Выводить соответствующую боковую камеру в зону ADAS при включении поворотника</string>
-    <string name="camd_side_cameras_shape_circle_title">Круглая форма для боковых камер</string>
-    <string name="camd_side_cameras_shape_circle_desc">Круглое окно (отступ 30 dp) в левом или правом верхнем углу рабочего стола</string>
-    <string name="camd_side_cameras_rect_corners_title">Прямоугольное видео по углам</string>
-    <string name="camd_side_cameras_rect_corners_desc">Прямоугольное окно 4:3 (отступ 30 dp) в левом или правом верхнем углу рабочего стола</string>
-    <string name="camd_side_cameras_size_adjustment_title">Размер видео по углам</string>
+    <string name="camd_turn_signals_desc">Выводить соответствующую боковую камеру при включении поворотника</string>
     <string name="camd_side_cameras_size_adjustment_desc">Регулировка размера круглых и прямоугольных окон от -50% до +100%</string>
     <string name="camd_turn_signal_preset_left_title">Пресет левой камеры</string>
     <string name="camd_turn_signal_preset_right_title">Пресет правой камеры</string>
     <string name="camd_preset_default">По умолчанию (полный кадр)</string>
-    <string name="camd_presets_count">Доступно пресетов: %1$d</string>
     <string name="camd_test_desktop_cameras_btn">4 камеры (Тест)</string>
     <string name="camd_test_side_left_btn">Левая (Тест)</string>
     <string name="camd_test_side_right_btn">Правая (Тест)</string>
     <string name="camd_close_all_cameras_btn">Закрыть камеры</string>
     <string name="camd_reset_presets_default_btn">Вернуть пресеты камер по умолчанию</string>
     <string name="camd_reset_presets_default_toast">Пресеты камер возвращены по умолчанию</string>
-    <string name="camd_dock_test_button_title">Камеры Camd (Тест)</string>
     <string name="camd_low_speed_side_cameras_title">Боковые камеры на малой скорости при поворотах</string>
     <string name="camd_low_speed_side_cameras_desc">Включение прямоугольных камер во всю высоту экрана при маневрировании на малой скорости</string>
     <string name="camd_low_speed_threshold_title">Порог малой скорости</string>
@@ -528,12 +524,8 @@
     <string name="camd_low_speed_width_desc">Ширина прямоугольника от границы к центру рабочего стола (10–50%)</string>
     <string name="camd_low_speed_preset_left_title">Пресет левой камеры (малая скорость)</string>
     <string name="camd_low_speed_preset_right_title">Пресет правой камеры (малая скорость)</string>
-    <string name="camd_widget_title">Виджет камер</string>
-    <string name="camd_widget_desc">Отображает плавающую иконку камер в зоне ADAS с возможностью перемещения по долгому тапу и вылетом кнопок</string>
-    <string name="camd_widget_lr_section_title">Кнопка «Право / Лево»</string>
     <string name="camd_widget_lr_left_preset_title">Пресет левой камеры</string>
     <string name="camd_widget_lr_right_preset_title">Пресет правой камеры</string>
-    <string name="camd_widget_ud_section_title">Кнопка «Верх / Низ»</string>
     <string name="camd_widget_ud_top_preset_title">Пресет передней камеры</string>
     <string name="camd_widget_ud_bottom_preset_title">Пресет задней камеры</string>
     <string name="camd_widget_360_info">Кнопка «360» использует выбранные пресеты левой, правой, передней и задней камер.</string>
@@ -542,8 +534,6 @@
     <string name="camd_open_app_button">Открыть camd</string>
     <string name="camd_recorder_auto_off_title">Автоматическое включение видеорегистратора</string>
     <string name="camd_recorder_auto_off_desc">Запись активна, когда штатная AVM выключена (по скорости). При активации штатной AVM запись выключается.</string>
-    <string name="launcher_vs_section_theme">Тема</string>
-    <string name="launcher_vs_section_theme_sub">Настройки светлой и тёмной темы</string>
     <string name="launcher_wallpaper_button">Обои</string>
     <string name="launcher_wallpaper_dialog_title">Обои правой зоны</string>
     <string name="launcher_wallpaper_dark_title">Тёмная тема</string>
@@ -1781,14 +1771,18 @@
     <string name="launcher_edge_gestures_desc">Свайпы от краев экрана для быстрого вызова функций или приложений</string>
     <string name="launcher_edge_gestures_enabled">Включить жесты свайпа по краям</string>
     <string name="launcher_edge_gestures_width">Чувствительность (ширина зоны)</string>
+    <string name="launcher_edge_gesture_top">Свайп от ВЕРХНЕГО края (сверху ↓ вниз)</string>
     <string name="launcher_edge_gesture_left">Свайп от ЛЕВОГО края (слева → вправо)</string>
     <string name="launcher_edge_gesture_right">Свайп от ПРАВОГО края (справа ← влево)</string>
     <string name="launcher_edge_gesture_bottom">Свайп от НИЖНЕГО края (снизу ↑ вверх)</string>
+    <string name="launcher_edge_action_shade">Панель управления (Шторка)</string>
     <string name="launcher_edge_action_none">Нет действия</string>
     <string name="launcher_edge_action_home">Кнопка «Домой»</string>
     <string name="launcher_edge_action_back">«Назад»</string>
     <string name="launcher_edge_action_previous_app">«Предыдущее приложение»</string>
     <string name="launcher_edge_action_close_all">«Закрыть все приложения»</string>
+    <string name="launcher_edge_action_shortcut">Ярлык: %1$s</string>
+    <string name="launcher_edge_action_split">Сплит: %1$s</string>
 
     <!-- USB Mount Settings -->
     <string name="settings_usb_mount_title">Монтирование USB-накопителей</string>
@@ -1820,44 +1814,25 @@
 
     <!-- New Settings Categories & Subcategories -->
     <string name="new_settings_category_launcher">Лаунчер</string>
-    <string name="new_settings_sub_launcher_home">Главный экран</string>
-    <string name="new_settings_sub_launcher_home_desc">Настройка элементов рабочего стола и скрытия приложений</string>
-    <string name="new_settings_sub_launcher_widgets">Виджеты и панели</string>
-    <string name="new_settings_sub_launcher_widgets_desc">Плавающие панели, виджеты и быстрый доступ</string>
-    <string name="new_settings_sub_launcher_dock">Док-бар</string>
-    <string name="new_settings_sub_launcher_dock_desc">Нижняя панель, закреплённые приложения и сетка</string>
-    <string name="new_settings_sub_launcher_apps">Приложения</string>
-    <string name="new_settings_sub_launcher_apps_desc">Список приложений, скрытые пакеты и автозапуск</string>
+    <string name="new_settings_sub_launcher_general">Основное</string>
+    <string name="new_settings_launcher_general_title">Основные настройки</string>
+    <string name="new_settings_launcher_general_desc">Настройки внешнего вида панелей и управления лаунчером</string>
+    <string name="new_settings_launcher_bars_group">Настройка верхней и нижней панели</string>
+    <string name="new_settings_sub_launcher_theme">Тема</string>
+    <string name="new_settings_launcher_theme_title">Тема оформления</string>
+    <string name="new_settings_launcher_theme_desc">Настройка оформления лаунчера</string>
+    <string name="new_settings_launcher_anim_quality_title">Качество анимации</string>
+    <string name="new_settings_launcher_anim_quality_desc">Частота кадров анимации прозрачности и подсветки панелей при живых обоях</string>
+    <string name="new_settings_launcher_anim_quality_low">Редко (4 фпс)</string>
+    <string name="new_settings_launcher_anim_quality_medium">Средне (8 фпс)</string>
+    <string name="new_settings_launcher_anim_quality_high">Часто (15 фпс)</string>
 
     <string name="new_settings_category_vehicle">Автомобиль</string>
     <string name="new_settings_sub_vehicle_general">Основные</string>
     <string name="new_settings_sub_vehicle_general_desc">Тип коробки передач, круиз-контроля и параметры топлива</string>
-    <string name="new_settings_sub_vehicle_body">Кузов и двери</string>
-    <string name="new_settings_sub_vehicle_body_desc">Двери, багажник, зеркала и окна</string>
-    <string name="new_settings_sub_vehicle_lights">Свет</string>
-    <string name="new_settings_sub_vehicle_lights_desc">Фары, дневные ходовые огни и подсветка</string>
-    <string name="new_settings_sub_vehicle_wheels">Колёса и шины</string>
-    <string name="new_settings_sub_vehicle_wheels_desc">Давление в шинах, индикация и предупреждения</string>
-    <string name="new_settings_sub_vehicle_comfort">Климат и комфорт</string>
-    <string name="new_settings_sub_vehicle_comfort_desc">Подогревы, вентиляция и память сидений</string>
-    <string name="new_settings_sub_vehicle_adas">Ассистенты (ADAS)</string>
-    <string name="new_settings_sub_vehicle_adas_desc">Круиз-контроль, удержание в полосе и предупреждения</string>
-
-    <string name="new_settings_category_media">Медиа и звук</string>
-    <string name="new_settings_sub_media_player">Плеер</string>
-    <string name="new_settings_sub_media_player_desc">Медиа-карточка, цвет обложки и прозрачность</string>
-    <string name="new_settings_sub_media_nav">Навигация</string>
-    <string name="new_settings_sub_media_nav_desc">Яндекс.Навигатор, манёвры и спидометр</string>
-    <string name="new_settings_sub_media_cameras">Камеры</string>
-    <string name="new_settings_sub_media_cameras_desc">Круговой обзор 360, боковые камеры и запись</string>
-
-    <string name="new_settings_category_appearance">Интерфейс</string>
-    <string name="new_settings_sub_appearance_theme">Тема оформления</string>
-    <string name="new_settings_sub_appearance_theme_desc">Светлая, тёмная тема и автоматическое переключение</string>
-    <string name="new_settings_sub_appearance_wallpaper">Обои</string>
-    <string name="new_settings_sub_appearance_wallpaper_desc">Фоновые изображения рабочего стола</string>
-    <string name="new_settings_sub_appearance_scale">Масштабирование</string>
-    <string name="new_settings_sub_appearance_scale_desc">Размеры элементов, шрифты и отступы</string>
+    <string name="new_settings_sub_vehicle_tires">Шины</string>
+    <string name="new_settings_vehicle_tires_title">Давление в шинах</string>
+    <string name="new_settings_vehicle_tires_desc">Температура и давление в шинах</string>
 
     <string name="new_settings_category_system">Система</string>
     <string name="new_settings_sub_system_about">О лаунчере</string>
@@ -1917,11 +1892,17 @@
     <string name="new_settings_sub_adas_zone_panels_desc">Выбор панелей быстрого меню ADAS, пресеты круиза, умная панель, действие при активации круиза и привязка скорости к знакам</string>
     <string name="new_settings_sub_adas_zone_widgets">Виджеты</string>
     <string name="new_settings_sub_adas_zone_widgets_desc">Компас, знаки скорости, звуковое предупреждение и виджеты Яндекс Навигатора</string>
+    <string name="new_settings_sub_adas_zone_tires">Шины</string>
+    <string name="new_settings_adas_zone_tires_title">Виджет давления в шинах</string>
+    <string name="new_settings_adas_zone_tires_desc">Настройки отображения давления и температуры</string>
     <string name="new_settings_adas_zone_yandex_nav_mod_group">Виджеты Яндекс Навигатора (требуется МОД)</string>
     <string name="new_settings_adas_zone_yandex_nav_mod_desc">Мод Яндекс Навигатора можно скачать в Dashing Store</string>
     <string name="new_settings_adas_zone_monjaro_stub_installing">Установка…</string>
     <string name="new_settings_adas_zone_minimap_settings_title">Настройки миникарты</string>
     <string name="new_settings_adas_zone_minimap_settings_desc">Прозрачность, размеры, разрешение, качество и поведение миникарты</string>
+    <string name="new_settings_adas_zone_player_panel_title">Панель плеера</string>
+    <string name="new_settings_category_connectivity">Связь</string>
+    <string name="new_settings_connectivity_description">Wi‑Fi, точка доступа и Bluetooth</string>
     <string name="new_settings_adas_zone_panels_selector_title">Панели быстрого меню ADAS</string>
     <string name="new_settings_adas_zone_panels_selector_desc">Выберите панели для быстрого меню ADAS (подсвеченная рамка — выбрана)</string>
     <string name="new_settings_adas_panel_title_assist">ACC + NGP + Пресеты</string>
@@ -1936,6 +1917,25 @@
     <string name="new_settings_adas_panel_title_wipers">Дворники</string>
     <string name="new_settings_adas_panel_title_car_color">Цвет кузова</string>
     <string name="new_settings_adas_panel_title_camd_controls">Камеры / Регистратор</string>
+
+    <string name="new_settings_category_cameras">Камеры</string>
+    <string name="new_settings_sub_cameras_general">Основное</string>
+    <string name="new_settings_cameras_general_title">Общие настройки камер</string>
+    <string name="new_settings_cameras_general_desc">Настройка работы штатной системы 360, регистратора и кастомной AVM</string>
+    <string name="new_settings_sub_cameras_side">Боковые камеры</string>
+    <string name="new_settings_cameras_side_title">Камеры при поворотах</string>
+    <string name="new_settings_cameras_side_desc">Настройка вспомогательных камер при маневрах (используют camd)</string>
+    <string name="new_settings_cameras_stock_avm_title">Штатная система 360 при парковке</string>
+    <string name="new_settings_cameras_stock_avm_desc">При выключении принудительно удерживает com.mengbo.avm выключенной в vad.dashing.camd (AVM ON / AVM OFF)</string>
+    <string name="new_settings_cameras_auto_avm_speeds_title">Пороги скорости автовыключения AVM</string>
+    <string name="new_settings_cameras_window_shape_title">Форма окна камер</string>
+    <string name="new_settings_cameras_window_shape_desc">Круг или прямоугольник 4:3 (отступ 30 dp в углу рабочего стола); без выбора — в зоне ADAS</string>
+    <string name="new_settings_cameras_shape_circle">Круг</string>
+    <string name="new_settings_cameras_shape_rect">Прямоугольник</string>
+    <string name="new_settings_cameras_corner_size_title">Размер окна при поворотниках</string>
+    <string name="new_settings_cameras_turn_signal_group">Камеры по поворотникам</string>
+    <string name="new_settings_cameras_low_speed_group">Камеры при маневрах на малой скорости</string>
+    <string name="new_settings_cameras_dock_presets_group">Кнопка камер в доке и пресеты</string>
 
     <!-- Safe Mode / Recovery Mode -->
     <string name="new_settings_service_exp_recovery_group">Восстановление и отладка</string>
