@@ -106,6 +106,7 @@ internal fun LauncherVehicleSettingsContent(
     expandedSection: VehicleSettingsSection?,
     onSectionToggle: (VehicleSettingsSection) -> Unit,
     modifier: Modifier = Modifier,
+    scrollable: Boolean = true,
 ) {
     val context = LocalContext.current
     val insideTemp by canViewModel.insideTemperature.collectAsStateWithLifecycle()
@@ -135,7 +136,11 @@ internal fun LauncherVehicleSettingsContent(
     }
 
     Column(
-        modifier = modifier.verticalScroll(rememberScrollState()),
+        modifier = if (scrollable) {
+            modifier.verticalScroll(rememberScrollState())
+        } else {
+            modifier
+        },
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         LauncherVehicleSectionCard(

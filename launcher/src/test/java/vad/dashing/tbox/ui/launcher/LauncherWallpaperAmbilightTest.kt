@@ -1,6 +1,7 @@
 package vad.dashing.tbox.ui.launcher
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -846,5 +847,39 @@ class LauncherWallpaperAmbilightTest {
         assertEquals(false, prefs["exp_floating_corners_gles"])
         assertEquals(true, prefs["exp_floating_corners_overlay"])
         assertEquals(false, prefs["floating_ui_card_border"])
+    }
+
+    @Test
+    fun resolveLeftPanelHorizonHaze_floatingUi_tracksPanelTransparency() {
+        val baseBg = Color(0xFFF4F5F7)
+        val horizonBlue = Color(0xFF38BDF8)
+        val state = LauncherAmbilightUiState().apply {
+            floatingUiEnabledState.value = true
+            isDarkThemeState.value = false
+            hasDataState.value = true
+            leftHorizonColorState.value = horizonBlue
+            floatingBackdropAlphaState.floatValue = 1f
+            floatingSurfaceAlphaState.floatValue = resolveFloatingPanelSurfaceAlpha(10) // 0.90f
+        }
+
+        val (minTransColor, minTransAlpha) = resolveLeftPanelHorizonHaze(state, baseBg)
+        assertEquals(0.45f, minTransAlpha, 0.005f)
+        val expectedMinColor = lerp(baseBg, horizonBlue, 0.09f)
+        assertEquals(expectedMinColor.red, minTransColor.red, 0.002f)
+        assertEquals(expectedMinColor.green, minTransColor.green, 0.002f)
+        assertEquals(expectedMinColor.blue, minTransColor.blue, 0.002f)
+
+        state.floatingSurfaceAlphaState.floatValue = resolveFloatingPanelSurfaceAlpha(90) // 0.10f
+        val (maxTransColor, maxTransAlpha) = resolveLeftPanelHorizonHaze(state, baseBg)
+        assertEquals(0.05f, maxTransAlpha, 0.005f)
+        val expectedMaxColor = lerp(baseBg, horizonBlue, 0.81f)
+        assertEquals(expectedMaxColor.red, maxTransColor.red, 0.002f)
+        assertEquals(expectedMaxColor.green, maxTransColor.green, 0.002f)
+        assertEquals(expectedMaxColor.blue, maxTransColor.blue, 0.002f)
+
+        state.floatingBackdropAlphaState.floatValue = 0f
+        val (inactiveColor, inactiveAlpha) = resolveLeftPanelHorizonHaze(state, baseBg)
+        assertEquals(baseBg, inactiveColor)
+        assertEquals(1f, inactiveAlpha, 0.005f)
     }
 }

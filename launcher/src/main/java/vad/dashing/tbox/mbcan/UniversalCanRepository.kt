@@ -1,5 +1,6 @@
 package vad.dashing.tbox.mbcan
 
+import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -14,14 +15,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import vad.dashing.tbox.AppContextHolder
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.HeadUnitCanMode
 import vad.dashing.tbox.SettingsManager
+import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -380,6 +383,103 @@ object UniversalCanRepository {
         }
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000L), null)
 
+    private fun <T> modeFlow(
+        initial: T,
+        a9: () -> StateFlow<T>,
+        a10: () -> StateFlow<T>,
+    ): StateFlow<T> =
+        mode.flatMapLatest { activeMode ->
+            if (activeMode == HeadUnitCanMode.Android9MbCan) a9() else a10()
+        }.stateIn(scope, SharingStarted.WhileSubscribed(5_000L), initial)
+
+    private fun <T> a9OnlyFlow(
+        initial: T,
+        a9: () -> StateFlow<T>,
+    ): StateFlow<T> =
+        mode.flatMapLatest { activeMode ->
+            if (activeMode == HeadUnitCanMode.Android9MbCan) a9() else flowOf(initial)
+        }.stateIn(scope, SharingStarted.WhileSubscribed(5_000L), initial)
+
+    // Audio config (A9-only)
+    val audioKeyToneVolume: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.audioKeyToneVolume }
+    val audioRadarAlarmVolume: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.audioRadarAlarmVolume }
+    val audioEqMode: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.audioEqMode }
+    val audioEqBass: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.audioEqBass }
+    val audioEqMiddle: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.audioEqMiddle }
+    val audioEqTreble: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.audioEqTreble }
+    val audioBalance: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.audioBalance }
+    val audioFader: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.audioFader }
+
+    // Chassis / ADAS
+    val avhState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.avhState }, { Android10VhalRepository.avhState })
+    val hdcState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.hdcState }, { Android10VhalRepository.hdcState })
+    val espOffState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.espOffState }, { Android10VhalRepository.espOffState })
+    val hmaState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.hmaState }, { Android10VhalRepository.hmaState })
+    val bsdState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.bsdState }, { Android10VhalRepository.bsdState })
+    val dowState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.dowState }, { Android10VhalRepository.dowState })
+    val fcwState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.fcwState }, { Android10VhalRepository.fcwState })
+    val slaOnOffState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.slaOnOffState }, { Android10VhalRepository.slaOnOffState })
+    val accTimeGap: StateFlow<AccTimeGap?> = modeFlow(null, { MbCanRepository.accTimeGap }, { Android10VhalRepository.accTimeGap })
+    val fcwSensitivity: StateFlow<FcwSensitivity?> = modeFlow(null, { MbCanRepository.fcwSensitivity }, { Android10VhalRepository.fcwSensitivity })
+    val ldwSensitivity: StateFlow<LdwSensitivity?> = modeFlow(null, { MbCanRepository.ldwSensitivity }, { Android10VhalRepository.ldwSensitivity })
+
+    // Locks
+    val autoLockState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.autoLockState }, { Android10VhalRepository.autoLockState })
+    val autoUnlockState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.autoUnlockState }, { Android10VhalRepository.autoUnlockState })
+    val followMeHomeMode: StateFlow<FollowMeHomeMode?> = modeFlow(null, { MbCanRepository.followMeHomeMode }, { Android10VhalRepository.followMeHomeMode })
+    val driverUnlockMode: StateFlow<Int?> = modeFlow(null, { MbCanRepository.driverUnlockMode }, { Android10VhalRepository.driverUnlockMode })
+    val remoteLockFeedback: StateFlow<Int?> = modeFlow(null, { MbCanRepository.remoteLockFeedback }, { Android10VhalRepository.remoteLockFeedback })
+
+    // Lights
+    val headlightModeRaw: StateFlow<Int?> = modeFlow(null, { MbCanRepository.headlightModeRaw }, { Android10VhalRepository.headlightModeRaw })
+    val rearFogState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.rearFogState }, { Android10VhalRepository.rearFogState })
+    val lowBeamHeight: StateFlow<Int?> = modeFlow(null, { MbCanRepository.lowBeamHeight }, { Android10VhalRepository.lowBeamHeight })
+    val turnFlashCount: StateFlow<Int?> = modeFlow(null, { MbCanRepository.turnFlashCount }, { Android10VhalRepository.turnFlashCount })
+
+    // Ambient light
+    val atmoLightMode: StateFlow<Int?> = modeFlow(null, { MbCanRepository.atmoLightMode }, { Android10VhalRepository.atmoLightMode })
+    val atmoLightBrightness: StateFlow<Int?> = modeFlow(null, { MbCanRepository.atmoLightBrightness }, { Android10VhalRepository.atmoLightBrightness })
+    val atmoLightColor: StateFlow<Int?> = modeFlow(null, { MbCanRepository.atmoLightColor }, { Android10VhalRepository.atmoLightColor })
+    val atmoLightStaticEffect: StateFlow<Int?> = modeFlow(null, { MbCanRepository.atmoLightStaticEffect }, { Android10VhalRepository.atmoLightStaticEffect })
+    val atmoLight64Colour: StateFlow<Int?> = modeFlow(null, { MbCanRepository.atmoLight64Colour }, { Android10VhalRepository.atmoLight64Colour })
+    val atmoLightMusicRhythm: StateFlow<Int?> = modeFlow(null, { MbCanRepository.atmoLightMusicRhythm }, { Android10VhalRepository.atmoLightMusicRhythm })
+    val atmoLightDriveModeLink: StateFlow<Int?> = modeFlow(null, { MbCanRepository.atmoLightDriveModeLink }, { Android10VhalRepository.atmoLightDriveModeLink })
+    val atmoLightWelcomeLamp: StateFlow<Int?> = modeFlow(null, { MbCanRepository.atmoLightWelcomeLamp }, { Android10VhalRepository.atmoLightWelcomeLamp })
+
+    // Wipers & Mirrors
+    val wiperSensitivity: StateFlow<Int?> = modeFlow(null, { MbCanRepository.wiperSensitivity }, { Android10VhalRepository.wiperSensitivity })
+    val rearWiperState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.rearWiperState }, { Android10VhalRepository.rearWiperState })
+    val mirrorAutoFoldState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.mirrorAutoFoldState }, { Android10VhalRepository.mirrorAutoFoldState })
+
+    // Windows / Sunshade / Sunroof
+    val bodyComfortRaw: StateFlow<BodyComfortRawRead> = modeFlow(BodyComfortRawRead(), { MbCanRepository.bodyComfortRaw }, { Android10VhalRepository.bodyComfortRaw })
+
+    // Climate extra
+    val hvacCustomMode: StateFlow<HvacCustomMode?> = modeFlow(null, { MbCanRepository.hvacCustomMode }, { Android10VhalRepository.hvacCustomMode })
+    val hvacAcMaxState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.hvacAcMaxState }, { Android10VhalRepository.hvacAcMaxState })
+    val fragranceSwitchState: StateFlow<MbCanBinaryState> = a9OnlyFlow(MbCanBinaryState.Unknown) { MbCanRepository.fragranceSwitchState }
+    val fragranceSmell: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.fragranceSmell }
+    val fragranceConcentration: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.fragranceConcentration }
+    val firstBlowingState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.firstBlowingState }, { Android10VhalRepository.firstBlowingState })
+    val btReduceFanState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.btReduceFanState }, { Android10VhalRepository.btReduceFanState })
+    val autoVentilationState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.autoVentilationState }, { Android10VhalRepository.autoVentilationState })
+
+    // HUD / Screens
+    val hudSwitchState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.hudSwitchState }, { Android10VhalRepository.hudSwitchState })
+    val hudHeight: StateFlow<Int?> = modeFlow(null, { MbCanRepository.hudHeight }, { Android10VhalRepository.hudHeight })
+    val hudBrightness: StateFlow<Int?> = modeFlow(null, { MbCanRepository.hudBrightness }, { Android10VhalRepository.hudBrightness })
+    val hudDisplayMode: StateFlow<Int?> = modeFlow(null, { MbCanRepository.hudDisplayMode }, { Android10VhalRepository.hudDisplayMode })
+    val hudAutoBrightnessState: StateFlow<MbCanBinaryState> = modeFlow(MbCanBinaryState.Unknown, { MbCanRepository.hudAutoBrightnessState }, { Android10VhalRepository.hudAutoBrightnessState })
+    val icmBrightnessMode: StateFlow<Int?> = modeFlow(null, { MbCanRepository.icmBrightnessMode }, { Android10VhalRepository.icmBrightnessMode })
+    val icmManualBrightness: StateFlow<Int?> = modeFlow(null, { MbCanRepository.icmManualBrightness }, { Android10VhalRepository.icmManualBrightness })
+    val overspeedAlarmKmh: StateFlow<Int?> = modeFlow(null, { MbCanRepository.overspeedAlarmKmh }, { Android10VhalRepository.overspeedAlarmKmh })
+
+    fun syncModeFromAppConfig(context: Context) {
+        val configuredMode = LauncherAppConfigStore.headUnitCanMode(context)
+        _mode.value = configuredMode
+        Android10VhalRepository.setPollingEnabled(configuredMode == HeadUnitCanMode.Android10Vhal)
+    }
+
     suspend fun setMode(mode: HeadUnitCanMode) {
         modeSwitchMutex.withLock {
             setModeLocked(mode, rebindIfBound = true)
@@ -491,6 +591,25 @@ object UniversalCanRepository {
         }
     }
 
+    suspend fun refreshSignalsNow(signals: Collection<MbCanSignal>) {
+        if (_mode.value == HeadUnitCanMode.Android9MbCan) {
+            MbCanRepository.refreshSignalsNow(signals)
+        } else {
+            Android10VhalRepository.refreshSignalsNow(signals)
+        }
+    }
+
+    suspend fun setSlaRecognitionEnabled(enabled: Boolean): MbCanCommandResult {
+        if (DclLogRecorder.isLoggingActive()) {
+            DclLogRecorder.log("CanCommand", "setSlaRecognitionEnabled enabled=$enabled mode=${_mode.value}")
+        }
+        return if (_mode.value == HeadUnitCanMode.Android9MbCan) {
+            MbCanRepository.setSlaRecognitionEnabled(enabled)
+        } else {
+            Android10VhalRepository.setSlaRecognitionEnabled(enabled)
+        }
+    }
+
     suspend fun setAudioVolume(value: Int): MbCanCommandResult {
         return if (_mode.value == HeadUnitCanMode.Android9MbCan) {
             MbCanRepository.setAudioVolume(value)
@@ -542,86 +661,55 @@ object UniversalCanRepository {
     ) {
         val canonicalScope = this.scope
         modeSwitchMutex.withLock {
-            if (!settingsManager.canAutoBindEnabledFlow.first()) {
-                MbCanDiagnostics.log("INFO", "AUTO_CAN startup skipped: disabled")
-                return
-            }
-            if (settingsManager.canAutoBindLockedFlow.first()) {
-                MbCanDiagnostics.log("INFO", "AUTO_CAN startup skipped: locked")
-                return
-            }
-            val primaryMode = settingsManager.headUnitCanModeFlow.first()
-            val alternativeMode = primaryMode.otherMode()
-            settingsManager.saveCanAutoBindLastPrimaryMode(primaryMode)
+            val selectedMode = AppContextHolder.appContextOrNull
+                ?.let { LauncherAppConfigStore.headUnitCanMode(it) }
+                ?: HeadUnitCanMode.Android9MbCan
+            settingsManager.saveHeadUnitCanMode(selectedMode)
+            settingsManager.saveCanAutoBindLastPrimaryMode(selectedMode)
 
-            // If CAN is already bound and Available on primaryMode, avoid disruptive unbind/rebind
-            if (_mode.value == primaryMode && boundScope != null && currentBackendAvailability() is MbCanAvailability.Available) {
+            val android10Enabled = selectedMode == HeadUnitCanMode.Android10Vhal
+            Android10VhalRepository.setPollingEnabled(android10Enabled)
+            if (!android10Enabled) {
+                Android10VhalRepository.unbind()
+            }
+
+            // If CAN is already bound and Available on selectedMode, avoid disruptive unbind/rebind.
+            if (_mode.value == selectedMode && boundScope != null && currentBackendAvailability() is MbCanAvailability.Available) {
                 MbCanDiagnostics.log(
                     "INFO",
-                    "AUTO_CAN startup skipped: already bound and available on ${primaryMode.storageValue}"
+                    "AUTO_CAN startup skipped: already bound and available on ${selectedMode.storageValue}"
                 )
-                settingsManager.saveCanAutoBindLastResult("already_available:${primaryMode.storageValue}")
+                settingsManager.saveCanAutoBindLastResult("already_available:${selectedMode.storageValue}")
                 return
             }
 
             MbCanDiagnostics.log(
                 "INFO",
-                "AUTO_CAN startup begin primary=${primaryMode.storageValue} alternative=${alternativeMode.storageValue}"
+                "AUTO_CAN startup begin configuredMode=${selectedMode.storageValue} (strict, no cross-version fallback)"
             )
 
-            val primaryResult = bindModeWithRetries(
-                mode = primaryMode,
+            val result = bindModeWithRetries(
+                mode = selectedMode,
                 scope = canonicalScope,
-                attemptLabel = "primary"
+                attemptLabel = "configured"
             )
-            if (primaryResult.success) {
+            if (result.success) {
                 settingsManager.saveCanAutoBindLastResult(
-                    "primary_ok:${primaryMode.storageValue}:attempt=${primaryResult.attempt}"
+                    "configured_ok:${selectedMode.storageValue}:attempt=${result.attempt}"
                 )
                 MbCanDiagnostics.log(
                     "INFO",
-                    "AUTO_CAN primary success mode=${primaryMode.storageValue} attempt=${primaryResult.attempt}"
+                    "AUTO_CAN configured success mode=${selectedMode.storageValue} attempt=${result.attempt}"
                 )
-                return
-            }
-            MbCanDiagnostics.log(
-                "WARN",
-                "AUTO_CAN primary failed mode=${primaryMode.storageValue} reason=${primaryResult.reason}"
-            )
-
-            setModeLocked(alternativeMode, rebindIfBound = false)
-            settingsManager.saveHeadUnitCanMode(alternativeMode)
-            val alternativeResult = bindModeWithRetries(
-                mode = alternativeMode,
-                scope = canonicalScope,
-                attemptLabel = "alternative"
-            )
-            if (alternativeResult.success) {
+            } else {
                 settingsManager.saveCanAutoBindLastResult(
-                    "alternative_ok:${alternativeMode.storageValue}:attempt=${alternativeResult.attempt}"
+                    "configured_failed:${selectedMode.storageValue}:${result.reason}"
                 )
                 MbCanDiagnostics.log(
-                    "INFO",
-                    "AUTO_CAN alternative success mode=${alternativeMode.storageValue} attempt=${alternativeResult.attempt}"
+                    "WARN",
+                    "AUTO_CAN configured failed mode=${selectedMode.storageValue} reason=${result.reason}; staying on ${selectedMode.storageValue}"
                 )
-                return
             }
-            MbCanDiagnostics.log(
-                "WARN",
-                "AUTO_CAN alternative failed mode=${alternativeMode.storageValue} reason=${alternativeResult.reason}"
-            )
-
-            setModeLocked(primaryMode, rebindIfBound = false)
-            settingsManager.saveHeadUnitCanMode(primaryMode)
-            settingsManager.saveCanAutoBindLocked(true)
-            settingsManager.saveCanAutoBindLastResult(
-                "locked_after_fail:${primaryMode.storageValue}|${alternativeMode.storageValue}"
-            )
-            bindLocked(canonicalScope)
-            MbCanDiagnostics.log(
-                "WARN",
-                "AUTO_CAN locked after failed retries; reverted to ${primaryMode.storageValue}"
-            )
         }
     }
 
@@ -698,14 +786,6 @@ object UniversalCanRepository {
         }
     }
 
-    private fun HeadUnitCanMode.otherMode(): HeadUnitCanMode {
-        return if (this == HeadUnitCanMode.Android9MbCan) {
-            HeadUnitCanMode.Android10Vhal
-        } else {
-            HeadUnitCanMode.Android9MbCan
-        }
-    }
-
     private data class AvailabilityAttemptResult(
         val success: Boolean,
         val summary: String,
@@ -749,14 +829,20 @@ object UniversalCanRepository {
     }
 
     private suspend fun setModeLocked(mode: HeadUnitCanMode, rebindIfBound: Boolean) {
-        if (_mode.value == mode) return
+        val changed = _mode.value != mode
+        val android10Enabled = mode == HeadUnitCanMode.Android10Vhal
         _mode.value = mode
+        Android10VhalRepository.setPollingEnabled(android10Enabled)
+        if (!android10Enabled) {
+            Android10VhalRepository.unbind()
+        }
+        if (!changed) return
         replayCanonicalSourcesToBackend(mode)
         if (!rebindIfBound) return
-        val scopeToRebind = boundScope ?: return
+        val scopeToRebind = boundScope ?: this.scope
+        boundScope = scopeToRebind
         when (mode) {
             HeadUnitCanMode.Android9MbCan -> {
-                Android10VhalRepository.unbind()
                 MbCanRepository.bind(scopeToRebind)
             }
             HeadUnitCanMode.Android10Vhal -> {
@@ -768,10 +854,14 @@ object UniversalCanRepository {
 
     private suspend fun bindLocked(scope: CoroutineScope) {
         boundScope = scope
+        val android10Enabled = _mode.value == HeadUnitCanMode.Android10Vhal
+        Android10VhalRepository.setPollingEnabled(android10Enabled)
         replayCanonicalSourcesToBackend(_mode.value)
-        if (_mode.value == HeadUnitCanMode.Android9MbCan) {
+        if (!android10Enabled) {
+            Android10VhalRepository.unbind()
             MbCanRepository.bind(scope)
         } else {
+            MbCanRepository.unbind()
             Android10VhalRepository.bind(scope)
         }
     }

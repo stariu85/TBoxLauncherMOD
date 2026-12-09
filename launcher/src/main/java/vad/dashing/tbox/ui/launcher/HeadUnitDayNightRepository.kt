@@ -2,9 +2,16 @@ package vad.dashing.tbox.ui.launcher
 
 import android.app.UiModeManager
 import android.content.Context
+import android.database.ContentObserver
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import vad.dashing.tbox.HeadUnitCanMode
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 
@@ -35,6 +42,58 @@ object HeadUnitDayNightMapping {
  */
 object HeadUnitDayNightRepository {
     private const val TAG = "HeadUnitDayNightRepo"
+
+    private val _nightModeAutoState = MutableStateFlow<Int?>(null)
+    val nightModeAutoState: StateFlow<Int?> = _nightModeAutoState.asStateFlow()
+
+    private var observer: ContentObserver? = null
+    private var observeRefCount = 0
+
+    @Synchronized
+    fun startObserving(context: Context) {
+        observeRefCount++
+        val appContext = context.applicationContext
+        if (observer != null) {
+            publishMode(appContext)
+            return
+        }
+        val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) = publishMode(appContext)
+        }
+        observer = contentObserver
+        val uris = listOf(
+            Settings.Global.getUriFor(HeadUnitDayNightMapping.MB_NIGHT_MODE_AUTO_KEY),
+            Settings.Global.getUriFor(HeadUnitDayNightMapping.ADAYO_NIGHT_MODE_AUTO_KEY),
+            Settings.System.getUriFor(HeadUnitDayNightMapping.DAY_NIGHT_STATUS_KEY),
+        )
+        uris.forEach { uri ->
+            runCatching {
+                appContext.contentResolver.registerContentObserver(uri, false, contentObserver)
+            }
+        }
+        publishMode(appContext)
+    }
+
+    @Synchronized
+    fun stopObserving(context: Context) {
+        if (observeRefCount <= 0) return
+        observeRefCount--
+        if (observeRefCount > 0) return
+        observer?.let {
+            runCatching { context.applicationContext.contentResolver.unregisterContentObserver(it) }
+        }
+        observer = null
+        _nightModeAutoState.value = null
+    }
+
+    private fun publishMode(context: Context) {
+        _nightModeAutoState.value = getSystemNightModeAuto(context)
+            ?: when (isSystemDark(context)) {
+                true -> HeadUnitDayNightMapping.NIGHT_MODE_DARK_MANUAL
+                false -> HeadUnitDayNightMapping.NIGHT_MODE_LIGHT_MANUAL
+                null -> null
+            }
+    }
 
     fun getCurrentCanMode(): HeadUnitCanMode {
         return UniversalCanRepository.mode.value
@@ -161,6 +220,7 @@ object HeadUnitDayNightRepository {
             UiModeManager.MODE_NIGHT_NO
         }
         val uiModeResult = setAndroidNightMode(context, androidNightMode)
+        publishMode(context)
 
         return statusResult || autoResult || uiModeResult
     }
@@ -171,6 +231,7 @@ object HeadUnitDayNightRepository {
     fun setSystemAuto(context: Context): Boolean {
         val autoResult = setSystemNightModeAuto(context, HeadUnitDayNightMapping.NIGHT_MODE_AUTO)
         setAndroidNightMode(context, UiModeManager.MODE_NIGHT_AUTO)
+        publishMode(context)
         return autoResult
     }
 }

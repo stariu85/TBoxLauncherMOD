@@ -233,6 +233,7 @@ fun LauncherCompassOverlay(
     onDragY: (Float) -> Unit,
     onDragEnd: () -> Unit,
     modifier: Modifier = Modifier,
+    textScale: Float = 1f,
 ) {
     val currentTrackerHeading by LauncherGpsCompassTracker.headingFlow.collectAsStateWithLifecycle()
 
@@ -278,6 +279,7 @@ fun LauncherCompassOverlay(
 
     var isDragging by remember { mutableStateOf(false) }
 
+    val safeTextScale = textScale.coerceIn(0.5f, 1.5f)
     val density = LocalDensity.current
     val paintTextFill = remember(density) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -286,21 +288,21 @@ fun LauncherCompassOverlay(
             style = Paint.Style.FILL
         }
     }
-    val paintDegreeFill = remember(density) {
+    val paintDegreeFill = remember(density, safeTextScale) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            textSize = with(density) { 11.5.dp.toPx() }
+            textSize = with(density) { (11.5f * safeTextScale).dp.toPx() }
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             style = Paint.Style.FILL
         }
     }
-    val paintDegreeStroke = remember(density) {
+    val paintDegreeStroke = remember(density, safeTextScale) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            textSize = with(density) { 11.5.dp.toPx() }
+            textSize = with(density) { (11.5f * safeTextScale).dp.toPx() }
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             style = Paint.Style.STROKE
-            strokeWidth = with(density) { 3.2.dp.toPx() }
+            strokeWidth = with(density) { (3.2f * safeTextScale).dp.toPx() }
             strokeJoin = Paint.Join.ROUND
             strokeCap = Paint.Cap.ROUND
         }
@@ -461,12 +463,12 @@ fun LauncherCompassOverlay(
                         val label = CARDINAL_POINTS.firstOrNull { it.first == degF }?.second
                         if (label != null) {
                             val isMain = deg % 90 == 0
-                            val fontSize = if (isMain) 14.dp.toPx() else 11.5.dp.toPx()
+                            val fontSize = ((if (isMain) 14f else 11.5f) * safeTextScale).dp.toPx()
                             paintTextFill.textSize = fontSize
 
                             val textDist = tickLen + (if (isMain) 13.dp.toPx() else 11.dp.toPx())
                             val tx = px + nx * textDist
-                            val ty = py + ny * textDist + 4.dp.toPx() // baseline adjust
+                            val ty = py + ny * textDist + (4f * safeTextScale).dp.toPx() // baseline adjust
 
                             // Boost visibility towards edges so letters don't wash out
                             val textAlpha = (sqrt(fade) * 255f).roundToInt().coerceIn(70, 255)
@@ -531,7 +533,7 @@ fun LauncherCompassOverlay(
 
             // Current heading in degrees placed DOWN, UNDER the triangle
             val degreeText = "${displayHeading.roundToInt()}°"
-            val degreeY = arrowBaseY + 13.dp.toPx()
+            val degreeY = arrowBaseY + (3f + 10f * safeTextScale).dp.toPx()
             if (isDark) {
                 paintDegreeStroke.setARGB(220, 0, 0, 0)
                 drawContext.canvas.nativeCanvas.drawText(

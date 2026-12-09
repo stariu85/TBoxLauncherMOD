@@ -769,6 +769,42 @@ class LauncherCar3DAndSurfaceRecoveryTest {
                 isCovered = false,
             ),
         )
+        assertFalse(
+            resolveLeftCarHidden(
+                neverHideLeftCarModel = false,
+                carModelVisible = true,
+                isAvmActive = true,
+                isReverseCamerasOpen = false,
+                isVehicleSettingsOpen = false,
+                isQuickSettingsOpen = false,
+                isCovered = false,
+                isVirtualDisplayMode = true,
+            ),
+        )
+        assertTrue(
+            resolveLeftCarHidden(
+                neverHideLeftCarModel = false,
+                carModelVisible = true,
+                isAvmActive = true,
+                isReverseCamerasOpen = true,
+                isVehicleSettingsOpen = false,
+                isQuickSettingsOpen = false,
+                isCovered = false,
+                isVirtualDisplayMode = true,
+            ),
+        )
+        assertTrue(
+            resolveLeftCarHidden(
+                neverHideLeftCarModel = false,
+                carModelVisible = true,
+                isAvmActive = true,
+                isReverseCamerasOpen = false,
+                isVehicleSettingsOpen = false,
+                isQuickSettingsOpen = false,
+                isCovered = false,
+                isVirtualDisplayMode = false,
+            ),
+        )
     }
 
     @Test
@@ -822,5 +858,32 @@ class LauncherCar3DAndSurfaceRecoveryTest {
         val epoch1Modern = resolveCarModelSurfaceRevision(modelRevision = 1, floatingUiEnabled = true)
 
         assertEquals(4, setOf(epoch0Classic, epoch0Modern, epoch1Classic, epoch1Modern).size)
+    }
+
+    @Test
+    fun resolveCarModelTapActions_matchesSingleAndDoubleTapForBodyAndTrunk() {
+        val doubleTapSettings = resolveCarModelTapActions(
+            racing = false,
+            launcherSettingsOnDoubleTap = true,
+        )
+        assertEquals(CarModelTapTarget.QUICK_SETTINGS, doubleTapSettings.onClick)
+        assertEquals(CarModelTapTarget.QUICK_SETTINGS, doubleTapSettings.onTrunkClick)
+        assertEquals(CarModelTapTarget.LAUNCHER_SETTINGS, doubleTapSettings.onDoubleClick)
+
+        val singleTapSettings = resolveCarModelTapActions(
+            racing = false,
+            launcherSettingsOnDoubleTap = false,
+        )
+        assertEquals(CarModelTapTarget.LAUNCHER_SETTINGS, singleTapSettings.onClick)
+        assertEquals(CarModelTapTarget.LAUNCHER_SETTINGS, singleTapSettings.onTrunkClick)
+        assertEquals(CarModelTapTarget.QUICK_SETTINGS, singleTapSettings.onDoubleClick)
+
+        val racingActions = resolveCarModelTapActions(
+            racing = true,
+            launcherSettingsOnDoubleTap = true,
+        )
+        assertEquals(CarModelTapTarget.NONE, racingActions.onClick)
+        assertEquals(CarModelTapTarget.NONE, racingActions.onTrunkClick)
+        assertEquals(CarModelTapTarget.NONE, racingActions.onDoubleClick)
     }
 }

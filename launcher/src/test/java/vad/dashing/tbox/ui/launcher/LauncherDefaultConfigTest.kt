@@ -2,6 +2,7 @@ package vad.dashing.tbox.ui.launcher
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import vad.dashing.tbox.HeadUnitCanMode
 
 class LauncherDefaultConfigTest {
 
@@ -13,6 +14,14 @@ class LauncherDefaultConfigTest {
     @Test
     fun verifyDefaultCruisePresets() {
         assertEquals(listOf(80, 100, 110, 130), CRUISE_PRESET_DEFAULTS_KMH)
+    }
+
+    @Test
+    fun verifyDefaultHeadUnitCanMode() {
+        assertEquals(HeadUnitCanMode.Android9MbCan, HeadUnitCanMode.fromStorageValue(null))
+        assertEquals(HeadUnitCanMode.Android9MbCan, HeadUnitCanMode.fromStorageValue("unknown"))
+        assertEquals(HeadUnitCanMode.Android9MbCan, HeadUnitCanMode.fromStorageValue("android9_mbcan"))
+        assertEquals(HeadUnitCanMode.Android10Vhal, HeadUnitCanMode.fromStorageValue("android10_vhal"))
     }
 
     @Test
@@ -131,5 +140,20 @@ class LauncherDefaultConfigTest {
         assertEquals("dcl_right_side", DEFAULT_CAMD_WIDGET_LR_RIGHT_PRESET)
         assertEquals("dcl_front", DEFAULT_CAMD_WIDGET_UD_TOP_PRESET)
         assertEquals("dcl_rear", DEFAULT_CAMD_WIDGET_UD_BOTTOM_PRESET)
+    }
+
+    @Test
+    fun verifyDefaultCamdCameraSettings() {
+        assertEquals(true, DEFAULT_CAMD_USE_STOCK_AVM)
+        assertEquals(true, DEFAULT_CAMD_AUTO_DISABLE_STOCK_AVM)
+        assertEquals(5, DEFAULT_CAMD_AUTO_AVM_ON_SPEED)
+        assertEquals(20, DEFAULT_CAMD_AUTO_AVM_OFF_SPEED)
+        assertEquals(false, DEFAULT_CAMD_RECORDER_ENABLED)
+        assertEquals(3, DEFAULT_CAMD_STOCK_AVM_SIDE_CAMERAS_MIN_SPEED)
+        assertEquals(true, DEFAULT_CAMD_TURN_SIGNAL_CAMERAS)
+        assertEquals(true, DEFAULT_CAMD_SIDE_CAMERAS_SHAPE_CIRCLE)
+        assertEquals(false, DEFAULT_CAMD_SIDE_CAMERAS_RECT_CORNERS)
+        assertEquals(0, DEFAULT_CAMD_SIDE_CAMERAS_SIZE_ADJUSTMENT)
+        assertEquals(false, DEFAULT_CAMD_LOW_SPEED_SIDE_CAMERAS)
     }
 }

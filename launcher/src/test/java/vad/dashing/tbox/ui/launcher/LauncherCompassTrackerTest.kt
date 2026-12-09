@@ -225,4 +225,15 @@ class LauncherCompassTrackerTest {
         assertEquals(0f, LauncherGpsCompassTracker.headingFlow.value, 0.001f)
         assertTrue(LauncherGpsCompassTracker.getHistoryPoints().isEmpty())
     }
+
+    @Test
+    fun snapAdasCompassTextScalePercentClampsAndSnapsToFivePercentSteps() {
+        assertEquals(0, LauncherAppConfigStore.snapAdasCompassTextScalePercent(0))
+        assertEquals(-50, LauncherAppConfigStore.snapAdasCompassTextScalePercent(-50))
+        assertEquals(50, LauncherAppConfigStore.snapAdasCompassTextScalePercent(50))
+        assertEquals(-50, LauncherAppConfigStore.snapAdasCompassTextScalePercent(-80))
+        assertEquals(50, LauncherAppConfigStore.snapAdasCompassTextScalePercent(90))
+        assertEquals(-15, LauncherAppConfigStore.snapAdasCompassTextScalePercent(-14))
+        assertEquals(20, LauncherAppConfigStore.snapAdasCompassTextScalePercent(18))
+    }
 }

@@ -6,19 +6,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.GearboxType
+import vad.dashing.tbox.HeadUnitCanMode
 import vad.dashing.tbox.R
+import vad.dashing.tbox.SettingsManager
+import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.valueToString
 import kotlin.math.roundToInt
 
 internal const val NEW_SETTING_VEHICLE_GEARBOX_TYPE = "vehicle_gearbox_type"
 internal const val NEW_SETTING_VEHICLE_CRUISE_TYPE = "vehicle_cruise_type"
 internal const val NEW_SETTING_VEHICLE_CCS_PULSE_OFF_MS = "vehicle_ccs_pulse_off_ms"
+internal const val NEW_SETTING_VEHICLE_HU_ANDROID_VERSION = "vehicle_hu_android_version"
 internal const val NEW_SETTING_VEHICLE_FUEL_PRICE = "vehicle_fuel_price"
 internal const val NEW_SETTING_VEHICLE_FUEL_TANK_CAPACITY = "vehicle_fuel_tank_capacity"
 internal const val NEW_SETTING_VEHICLE_IGNORE_IDLE_FUEL = "vehicle_ignore_idle_fuel"
@@ -28,6 +34,7 @@ private val VEHICLE_NEW_SETTING_IDS = setOf(
     NEW_SETTING_VEHICLE_GEARBOX_TYPE,
     NEW_SETTING_VEHICLE_CRUISE_TYPE,
     NEW_SETTING_VEHICLE_CCS_PULSE_OFF_MS,
+    NEW_SETTING_VEHICLE_HU_ANDROID_VERSION,
     NEW_SETTING_VEHICLE_FUEL_PRICE,
     NEW_SETTING_VEHICLE_FUEL_TANK_CAPACITY,
     NEW_SETTING_VEHICLE_IGNORE_IDLE_FUEL,
@@ -35,7 +42,7 @@ private val VEHICLE_NEW_SETTING_IDS = setOf(
 )
 
 internal fun isVehicleNewSettingId(settingId: String): Boolean =
-    settingId in VEHICLE_NEW_SETTING_IDS
+    (settingId in VEHICLE_NEW_SETTING_IDS) || isVehicleCarSettingsNewSettingId(settingId)
 
 @Composable
 internal fun NewSettingsVehicleGeneralSection() {
@@ -53,6 +60,10 @@ internal fun NewSettingsVehicleGeneralSection() {
         )
         RenderVehicleNewSetting(
             settingId = NEW_SETTING_VEHICLE_CRUISE_TYPE,
+            showLocationContext = false,
+        )
+        RenderVehicleNewSetting(
+            settingId = NEW_SETTING_VEHICLE_HU_ANDROID_VERSION,
             showLocationContext = false,
         )
         AnimatedVisibility(visible = isConventional) {
@@ -155,6 +166,13 @@ internal fun RenderVehicleNewSetting(
     settingId: String,
     showLocationContext: Boolean,
 ) {
+    if (isVehicleCarSettingsNewSettingId(settingId)) {
+        RenderVehicleCarSettingsNewSetting(
+            settingId = settingId,
+            showLocationContext = showLocationContext,
+        )
+        return
+    }
     val context = LocalContext.current
     val subcategoryRes = when (settingId) {
         NEW_SETTING_VEHICLE_TIRE_LOW_TEMP_ALERT -> R.string.new_settings_sub_vehicle_tires
@@ -230,6 +248,39 @@ internal fun RenderVehicleNewSetting(
                 settingId = settingId,
                 onSelect = { nextType ->
                     LauncherAppConfigStore.setCruiseType(context, nextType)
+                },
+            )
+        }
+
+        NEW_SETTING_VEHICLE_HU_ANDROID_VERSION -> {
+            val huAndroidRevision by LauncherAppConfigStore.headUnitCanModeRevisionFlow
+                .collectAsStateWithLifecycle()
+            val selectedMode = remember(context, huAndroidRevision) {
+                LauncherAppConfigStore.headUnitCanMode(context)
+            }
+            val coroutineScope = rememberCoroutineScope()
+            val options = listOf(
+                NewSettingsOption(
+                    value = HeadUnitCanMode.Android9MbCan,
+                    label = stringResource(R.string.launcher_hu_android_version_9),
+                ),
+                NewSettingsOption(
+                    value = HeadUnitCanMode.Android10Vhal,
+                    label = stringResource(R.string.launcher_hu_android_version_10),
+                ),
+            )
+            NewSettingsOptionGroup(
+                title = stringResource(R.string.launcher_hu_android_version_title),
+                description = descWithLocation(stringResource(R.string.launcher_hu_android_version_desc)),
+                options = options,
+                selectedValue = selectedMode,
+                settingId = settingId,
+                onSelect = { nextMode ->
+                    LauncherAppConfigStore.setHeadUnitCanMode(context, nextMode)
+                    coroutineScope.launch {
+                        runCatching { SettingsManager(context).saveHeadUnitCanMode(nextMode) }
+                        UniversalCanRepository.setMode(nextMode)
+                    }
                 },
             )
         }

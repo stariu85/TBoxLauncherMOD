@@ -317,7 +317,7 @@ internal fun performUndoLaunch(context: Context, source: String = "unknown") {
         closedList += "TopShade"
     }
     if (settingsWereOpen) {
-        closeVehicleSettingsOverlay()
+        closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
         closedList += "VehicleSettings"
     }
 

@@ -20,8 +20,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.view.Display
 import android.view.WindowManager
 import vad.dashing.tbox.LauncherHomeActivityHolder
+import vad.dashing.tbox.LauncherWindowState
 import vad.dashing.tbox.LastAppTracker
 import vad.dashing.tbox.ShellExecutor
 import vad.dashing.dclwm.Client as DclwmClient
@@ -1872,6 +1874,202 @@ private fun stackInfoTopPackage(info: Any): String? =
     runCatching {
         (cachedField(info.javaClass, "topActivity")?.get(info) as? android.content.ComponentName)?.packageName
     }.getOrNull()
+
+private fun stackInfoTopActivityClass(info: Any): String? =
+    runCatching {
+        (cachedField(info.javaClass, "topActivity")?.get(info) as? android.content.ComponentName)?.className
+    }.getOrNull()
+
+private fun stackInfoDisplayId(info: Any): Int =
+    runCatching {
+        cachedField(info.javaClass, "displayId")?.getInt(info) ?: Display.DEFAULT_DISPLAY
+    }.getOrDefault(Display.DEFAULT_DISPLAY)
+
+internal data class ClassicWindowRect(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+) {
+    val width: Int get() = right - left
+    val height: Int get() = bottom - top
+    val isEmpty: Boolean get() = left >= right || top >= bottom
+
+    fun toAndroidRect(): Rect = Rect(left, top, right, bottom)
+}
+
+internal fun Rect.toClassicWindowRect(): ClassicWindowRect =
+    ClassicWindowRect(left = left, top = top, right = right, bottom = bottom)
+
+internal data class ClassicVisibleStackInfo(
+    val packageName: String,
+    val topActivityClass: String?,
+    val windowingMode: Int,
+    val bounds: ClassicWindowRect?,
+    val visible: Boolean,
+    val position: Int,
+    val displayId: Int = Display.DEFAULT_DISPLAY,
+)
+
+internal enum class ClassicSingleLaunchKind {
+    EMBEDDED,
+    FULL_WIDTH,
+    FULLSCREEN,
+}
+
+internal sealed interface ClassicSavedTarget {
+    data class Single(
+        val packageName: String,
+        val launchKind: ClassicSingleLaunchKind,
+        val bounds: ClassicWindowRect? = null,
+    ) : ClassicSavedTarget
+
+    data class Split(
+        val leftPackage: String,
+        val rightPackage: String,
+        val leftRatio: Float = 0.5f,
+    ) : ClassicSavedTarget
+}
+
+internal fun selectClassicSavedTarget(
+    visibleStacks: List<ClassicVisibleStackInfo>,
+    ownPackage: String,
+    protectedPackages: Set<String> = SYSTEM_PROTECTED_PACKAGES,
+    lastRecordedBounds: (String) -> ClassicWindowRect? = { null },
+    trackedActiveApp: ForeignAppTask? = null,
+    trackedLaunchMode: LauncherAppLaunchMode? = null,
+    trackedIsFullscreen: Boolean = false,
+    homeIsResumed: Boolean = true,
+    hiddenForExternalApp: Boolean = false,
+): ClassicSavedTarget? {
+    val activeStacks = visibleStacks
+        .asSequence()
+        .filter { info ->
+            info.visible &&
+                info.displayId == Display.DEFAULT_DISPLAY &&
+                info.packageName.isNotBlank() &&
+                info.packageName != ownPackage &&
+                info.packageName !in protectedPackages &&
+                !info.packageName.startsWith("com.android.system") &&
+                (
+                    info.bounds == null ||
+                        info.bounds.isEmpty ||
+                        (info.bounds.left < DclwmProtocol.OFF_LEFT && info.bounds.top < DclwmProtocol.OFF_TOP)
+                    )
+        }
+        .groupBy { it.packageName }
+        .values
+        .mapNotNull { group -> group.maxByOrNull { it.position } }
+        .sortedByDescending { it.position }
+
+    if (activeStacks.isNotEmpty()) {
+        val top = activeStacks[0]
+        val topBounds = top.bounds?.takeUnless { it.isEmpty }
+        val topCoversScreenWidth = topBounds == null || (topBounds.left <= 20 && topBounds.width >= 1800)
+
+        if (!topCoversScreenWidth && activeStacks.size >= 2) {
+            val second = activeStacks[1]
+            val secondBounds = second.bounds?.takeUnless { it.isEmpty }
+            if (secondBounds != null &&
+                topBounds.left >= 0 &&
+                secondBounds.left >= 0 &&
+                secondBounds.width < 1800
+            ) {
+                val (leftStack, rightStack) = if (topBounds.left <= secondBounds.left) {
+                    top to second
+                } else {
+                    second to top
+                }
+                val lb = leftStack.bounds!!
+                val rb = rightStack.bounds!!
+                if (rb.left > lb.left &&
+                    lb.right <= rb.left + 80 &&
+                    (lb.width + rb.width) >= 400
+                ) {
+                    val totalWidth = (rb.right - lb.left).coerceAtLeast(1)
+                    val ratio = (lb.width.toFloat() / totalWidth.toFloat()).coerceIn(0.2f, 0.8f)
+                    return ClassicSavedTarget.Split(
+                        leftPackage = leftStack.packageName,
+                        rightPackage = rightStack.packageName,
+                        leftRatio = ratio,
+                    )
+                }
+            }
+        }
+
+        val resolvedBounds = topBounds ?: lastRecordedBounds(top.packageName)
+        val isTrackedFullscreen = trackedIsFullscreen && trackedActiveApp?.packageName == top.packageName
+        val isTrackedFullWidth = trackedLaunchMode == LauncherAppLaunchMode.FULL_WIDTH &&
+            trackedActiveApp?.packageName == top.packageName
+        val isFullscreenBounds = resolvedBounds == null ||
+            (resolvedBounds.left <= 10 && resolvedBounds.top <= 10 &&
+                resolvedBounds.width >= 1800 && resolvedBounds.height >= 1000)
+
+        val launchKind = when {
+            isTrackedFullscreen -> ClassicSingleLaunchKind.FULLSCREEN
+            top.windowingMode == 1 && isFullscreenBounds -> ClassicSingleLaunchKind.FULLSCREEN
+            isTrackedFullWidth || (resolvedBounds != null && resolvedBounds.left <= 20 && resolvedBounds.width >= 1800) ->
+                ClassicSingleLaunchKind.FULL_WIDTH
+            else -> ClassicSingleLaunchKind.EMBEDDED
+        }
+        return ClassicSavedTarget.Single(
+            packageName = top.packageName,
+            launchKind = launchKind,
+            bounds = if (launchKind == ClassicSingleLaunchKind.EMBEDDED) resolvedBounds else null,
+        )
+    }
+
+    if ((!homeIsResumed || hiddenForExternalApp) &&
+        trackedActiveApp != null &&
+        trackedActiveApp.packageName.isNotBlank() &&
+        trackedActiveApp.packageName != ownPackage &&
+        trackedActiveApp.packageName !in protectedPackages
+    ) {
+        val launchKind = when {
+            trackedIsFullscreen || trackedLaunchMode == LauncherAppLaunchMode.FULLSCREEN ->
+                ClassicSingleLaunchKind.FULLSCREEN
+            trackedLaunchMode == LauncherAppLaunchMode.FULL_WIDTH ->
+                ClassicSingleLaunchKind.FULL_WIDTH
+            else -> ClassicSingleLaunchKind.EMBEDDED
+        }
+        return ClassicSavedTarget.Single(
+            packageName = trackedActiveApp.packageName,
+            launchKind = launchKind,
+            bounds = if (launchKind == ClassicSingleLaunchKind.EMBEDDED) {
+                lastRecordedBounds(trackedActiveApp.packageName)
+            } else {
+                null
+            },
+        )
+    }
+    return null
+}
+
+internal fun captureVisibleClassicTarget(context: Context): ClassicSavedTarget? {
+    val stackInfos = activityManagerStackInfos().mapNotNull { info ->
+        val pkg = stackInfoTopPackage(info) ?: return@mapNotNull null
+        ClassicVisibleStackInfo(
+            packageName = pkg,
+            topActivityClass = stackInfoTopActivityClass(info),
+            windowingMode = stackInfoWindowingMode(info),
+            bounds = stackInfoBounds(info)?.toClassicWindowRect(),
+            visible = stackInfoVisible(info),
+            position = stackInfoPosition(info),
+            displayId = stackInfoDisplayId(info),
+        )
+    }
+    return selectClassicSavedTarget(
+        visibleStacks = stackInfos,
+        ownPackage = context.packageName,
+        protectedPackages = SYSTEM_PROTECTED_PACKAGES,
+        lastRecordedBounds = { pkg -> FreeformLaunchRegistry.lastBounds(pkg)?.toClassicWindowRect() },
+        trackedActiveApp = LauncherActiveAppTracker.getActiveForeignTask(),
+        trackedLaunchMode = LauncherActiveAppTracker.launchMode(),
+        trackedIsFullscreen = LauncherActiveAppTracker.isFullscreen(),
+        homeIsResumed = LauncherHomeActivityHolder.isResumed,
+        hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
+    )
+}
 
 private fun Context.findLauncherActivity(): Activity? {
     var ctx: Context? = this

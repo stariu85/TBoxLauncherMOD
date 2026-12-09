@@ -30,10 +30,114 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import vad.dashing.tbox.BuildConfig
 import vad.dashing.tbox.CanDataViewModel
+import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherVehicleSettingsActivity
 import vad.dashing.tbox.R
 import vad.dashing.tbox.TboxViewModel
+import vad.dashing.tbox.ui.LaunchableAppEntry
 import vad.dashing.tbox.ui.theme.tboxCaption
+
+@Volatile
+private var classicTargetBeforeSettings: ClassicSavedTarget? = null
+
+internal fun clearSavedAppsBeforeSettings() {
+    classicTargetBeforeSettings = null
+    LauncherVirtualDisplayManager.clearSavedStateForSettings()
+}
+
+private fun hideClassicAppsForNewSettings(context: Context) {
+    val target = captureVisibleClassicTarget(context)
+    classicTargetBeforeSettings = target
+    if (target == null) return
+    minimizeForeignFreeformTasks(context, source = "new_settings_open")
+    LauncherActiveAppTracker.onHomePressed(context)
+    LauncherOverlayElevator.bringLauncherToFront(context)
+}
+
+private fun restoreClassicAppsAfterNewSettings(context: Context?) {
+    val saved = classicTargetBeforeSettings
+    classicTargetBeforeSettings = null
+    if (saved == null) return
+    val launchContext = LauncherHomeActivityHolder.instance
+        ?.takeUnless { it.isFinishing || it.isDestroyed }
+        ?: context
+        ?: return
+    cancelPendingMinimizeTasks()
+    val useVdMode = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(launchContext)
+    when (saved) {
+        is ClassicSavedTarget.Single -> {
+            when (saved.launchKind) {
+                ClassicSingleLaunchKind.FULLSCREEN -> {
+                    launchLauncherAppFullscreen(
+                        context = launchContext,
+                        packageName = saved.packageName,
+                        recordHistory = false,
+                    )
+                }
+                ClassicSingleLaunchKind.FULL_WIDTH -> {
+                    if (useVdMode) {
+                        val component = resolveLaunchIntent(launchContext, saved.packageName)
+                            ?.component?.flattenToString()
+                        LauncherVirtualDisplayManager.launchSingleApp(
+                            context = launchContext,
+                            packageName = saved.packageName,
+                            componentName = component,
+                            fullWidth = true,
+                        )
+                    } else {
+                        launchSingleAppInClassicFreeform(
+                            context = launchContext,
+                            packageName = saved.packageName,
+                            componentName = null,
+                            fullWidth = true,
+                        )
+                    }
+                }
+                ClassicSingleLaunchKind.EMBEDDED -> {
+                    if (useVdMode) {
+                        val component = resolveLaunchIntent(launchContext, saved.packageName)
+                            ?.component?.flattenToString()
+                        LauncherVirtualDisplayManager.launchSingleApp(
+                            context = launchContext,
+                            packageName = saved.packageName,
+                            componentName = component,
+                            fullWidth = false,
+                        )
+                    } else {
+                        launchSingleAppInClassicFreeform(
+                            context = launchContext,
+                            packageName = saved.packageName,
+                            componentName = null,
+                            fullWidth = false,
+                            customBounds = saved.bounds?.toAndroidRect(),
+                        )
+                    }
+                }
+            }
+        }
+        is ClassicSavedTarget.Split -> {
+            val leftApp = LaunchableAppEntry(
+                packageName = saved.leftPackage,
+                label = saved.leftPackage,
+                icon = null,
+                activityName = null,
+            )
+            val rightApp = LaunchableAppEntry(
+                packageName = saved.rightPackage,
+                label = saved.rightPackage,
+                icon = null,
+                activityName = null,
+            )
+            launchSplitApps(
+                context = launchContext,
+                left = leftApp,
+                right = rightApp,
+                leftRatio = saved.leftRatio,
+                recordHistory = false,
+            )
+        }
+    }
+}
 
 /**
  * Opens vehicle settings as a system overlay above freeform windows when possible,
@@ -46,15 +150,30 @@ internal fun shouldOpenNewSettingsInOverlay(
 ): Boolean = useNewSettingsView && (virtualDisplayModeEffective || hasVisibleVirtualDisplays)
 
 internal fun launchVehicleSettingsWindow(context: Context) {
+    if (LauncherAppConfigStore.useNewSettingsView(context) &&
+        (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open)
+    ) {
+        return
+    }
     LauncherVehicleSettingsWindow.hide()
     LauncherVehicleSettingsActivity.finishIfOpen()
     if (LauncherAppConfigStore.useNewSettingsView(context)) {
         LauncherVehicleSettingsOverlayWindow.hide()
+        LauncherRightPanelOverlayWindow.hide()
+        val hadVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays()
         val useVdOverlay = shouldOpenNewSettingsInOverlay(
             useNewSettingsView = true,
             virtualDisplayModeEffective = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context),
-            hasVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays(),
+            hasVisibleVirtualDisplays = hadVisibleVirtualDisplays,
         )
+        if (hadVisibleVirtualDisplays) {
+            classicTargetBeforeSettings = null
+            LauncherVirtualDisplayManager.hideForSettings()
+            LauncherActiveAppTracker.onHomePressed(context)
+        } else {
+            LauncherVirtualDisplayManager.clearSavedStateForSettings()
+            hideClassicAppsForNewSettings(context)
+        }
         if (useVdOverlay && LauncherNewSettingsOverlayWindow.show(context)) {
             LauncherVehicleSettingsUiState.markOpen(context)
             LauncherVehicleBodyRepository.ensurePolling()
@@ -65,6 +184,7 @@ internal fun launchVehicleSettingsWindow(context: Context) {
         LauncherVehicleBodyRepository.ensurePolling()
         return
     }
+    clearSavedAppsBeforeSettings()
     LauncherNewSettingsOverlayWindow.hide()
     val shownAsSystemOverlay = LauncherVehicleSettingsOverlayWindow.show(context)
     // Always mark open so the home 3D SceneView is torn down — two Filament
@@ -78,13 +198,27 @@ internal fun launchVehicleSettingsWindow(context: Context) {
     LauncherVehicleBodyRepository.ensurePolling()
 }
 
-internal fun closeVehicleSettingsOverlay(context: Context? = null) {
+internal fun closeVehicleSettingsOverlay(
+    context: Context? = null,
+    restoreHiddenApps: Boolean = true,
+) {
+    val resolvedContext = context ?: LauncherHomeActivityHolder.instance
     LauncherVehicleSettingsOverlayWindow.hide()
     LauncherNewSettingsOverlayWindow.hide()
     LauncherVehicleSettingsWindow.hide()
     LauncherVehicleSettingsActivity.finishIfOpen()
-    LauncherVehicleSettingsUiState.markClosed(context)
+    LauncherVehicleSettingsUiState.markClosed(resolvedContext)
     LauncherOverlayElevator.setHoldSource("vehicle_settings", false)
+    if (!restoreHiddenApps) {
+        clearSavedAppsBeforeSettings()
+        return
+    }
+    if (LauncherVirtualDisplayManager.hasSavedStateForSettings()) {
+        classicTargetBeforeSettings = null
+        LauncherVirtualDisplayManager.restoreAfterSettings()
+    } else {
+        restoreClassicAppsAfterNewSettings(resolvedContext)
+    }
 }
 
 /**

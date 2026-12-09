@@ -767,7 +767,7 @@ internal fun RenderCamerasNewSetting(
                         style = NewSettingsButtonStyle.Secondary,
                         enabled = isInstalled,
                         onClick = {
-                            closeVehicleSettingsOverlay(context)
+                            closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
                             launchLauncherApp(context, CamdSocketClient.CAMD_PACKAGE_NAME)
                         },
                     )

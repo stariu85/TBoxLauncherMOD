@@ -57,6 +57,7 @@ class BackgroundService : Service() {
         }
         vad.dashing.tbox.camd.CamdCameraRepository.startSideCamerasMonitor(applicationContext)
         scope.launch {
+            UniversalCanRepository.syncModeFromAppConfig(applicationContext)
             DclLogRecorder.log("BACKGROUND_SERVICE", "Triggering UniversalCanRepository.bind")
             UniversalCanRepository.bind(UniversalCanRepository.appScope)
             canBoundByService = true

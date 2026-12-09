@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -95,7 +96,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -1796,7 +1799,6 @@ private fun LauncherBottomDockButtonContent(
                 LauncherSeatHeatIcon(
                     raw = rearLeftRaw,
                     badgeText = "REAR",
-                    modifier = Modifier.scale(0.9f),
                 )
             }
         }
@@ -1815,7 +1817,6 @@ private fun LauncherBottomDockButtonContent(
                     raw = rearRightRaw,
                     mirrored = true,
                     badgeText = "REAR",
-                    modifier = Modifier.scale(0.9f),
                 )
             }
         }
@@ -2372,7 +2373,11 @@ internal fun LauncherSeatHeatIcon(
     val activeColor = if (level > 0) SeatHeatOnColor else HvacOffColor
 
     Box(
-        modifier = modifier.size(iconSizeDp),
+        modifier = if (badgeText != null) {
+            modifier.sizeIn(minWidth = iconSizeDp, minHeight = iconSizeDp)
+        } else {
+            modifier.size(iconSizeDp)
+        },
         contentAlignment = Alignment.Center,
     ) {
         if (badgeText != null) {
@@ -2407,14 +2412,20 @@ internal fun LauncherSeatHeatIcon(
                         )
                     }
                 }
+                @Suppress("DEPRECATION")
                 Text(
                     text = badgeText,
                     color = activeColor,
                     fontSize = dockSp(6.5f),
                     fontWeight = FontWeight.Bold,
-                    lineHeight = dockSp(7f),
+                    lineHeight = dockSp(7.5f),
                     textAlign = TextAlign.Center,
                     maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
+                    style = TextStyle(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                 )
             }
         } else {

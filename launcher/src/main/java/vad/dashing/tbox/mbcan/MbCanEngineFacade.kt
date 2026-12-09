@@ -453,6 +453,75 @@ object MbCanEngineFacade {
         }.getOrNull()
     }
 
+    /**
+     * Sends raw window target bytes via OEM [MBCanEngine.canSetWindowStatus].
+     * Value -1 leaves that pane unchanged.
+     */
+    fun canSetWindowStatus(fr: Int, fl: Int, rr: Int, rl: Int): Int? {
+        if (ensureInitialized() !is MbCanAvailability.Available) return null
+        val inst = engineInstance ?: return null
+        val setWindowMethod = canSetWindowStatusMethod ?: return null
+        val windowClass = getCachedClass("com.mengbo.mbCan.entity.MBCanVehicleWindow") ?: return null
+        vad.dashing.tbox.DclLogRecorder.recordCanTx()
+        return runCatching {
+            synchronized(nativeLock) {
+                val ctor = windowConstructorCache ?: windowClass.getConstructor(
+                    Byte::class.javaPrimitiveType,
+                    Byte::class.javaPrimitiveType,
+                    Byte::class.javaPrimitiveType,
+                    Byte::class.javaPrimitiveType,
+                ).also { windowConstructorCache = it }
+                val command = ctor.newInstance(
+                    fr.toByte(),
+                    fl.toByte(),
+                    rr.toByte(),
+                    rl.toByte(),
+                )
+                (setWindowMethod.invoke(inst, command) as? Number)?.toInt()
+            }
+        }.getOrNull()
+    }
+
+    fun readSunshadeRaw(): Int? = canGetVehicleParam(MbCanKnownVehiclePropertyId.SUNSHADE_POS)
+
+    fun readSunroofRaw(): Int? = canGetVehicleParam(MbCanKnownVehiclePropertyId.SUNROOF_CONTROL)
+
+    fun readBcmBodyComfort(): BodyComfortBcmRaw? {
+        if (ensureInitialized() !is MbCanAvailability.Available) return null
+        val inst = engineInstance ?: return null
+        val getMbCanData = getMbCanDataMethod ?: return null
+        val bcmClass = getCachedClass("com.mengbo.mbCan.entity.MBCanVehicleBcmStatus") ?: return null
+        val windowClass = getCachedClass("com.mengbo.mbCan.entity.MBCanVehicleWindow")
+        return runCatching {
+            synchronized(nativeLock) {
+                val bcm = getMbCanData.invoke(inst, 21, bcmClass) ?: return null
+                val sunRoof = runCatching {
+                    (getCachedZeroArgMethod(bcmClass, "getSunRoof")?.invoke(bcm) as? Number)?.toInt()
+                }.getOrNull()
+                val winObj = getCachedZeroArgMethod(bcmClass, "getVehicleWindow")?.invoke(bcm)
+                val fl = if (winObj != null && windowClass != null) {
+                    (getCachedZeroArgMethod(windowClass, "getFLWindow")?.invoke(winObj) as? Number)?.toInt()
+                } else null
+                val fr = if (winObj != null && windowClass != null) {
+                    (getCachedZeroArgMethod(windowClass, "getFRWindow")?.invoke(winObj) as? Number)?.toInt()
+                } else null
+                val rl = if (winObj != null && windowClass != null) {
+                    (getCachedZeroArgMethod(windowClass, "getRLWindow")?.invoke(winObj) as? Number)?.toInt()
+                } else null
+                val rr = if (winObj != null && windowClass != null) {
+                    (getCachedZeroArgMethod(windowClass, "getRRWindow")?.invoke(winObj) as? Number)?.toInt()
+                } else null
+                BodyComfortBcmRaw(
+                    sunRoof = sunRoof,
+                    windowFl = fl,
+                    windowFr = fr,
+                    windowRl = rl,
+                    windowRr = rr,
+                )
+            }
+        }.getOrNull()
+    }
+
     fun subscribe(dataTypeNames: Set<String>): Int? {
         if (ensureInitialized() !is MbCanAvailability.Available) return null
         if (dataTypeNames.isEmpty()) return 0

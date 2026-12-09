@@ -78,7 +78,7 @@ internal fun launchLauncherAppFullWidth(
     }
     LauncherRightPanelOverlayWindow.hide()
     if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {
-        closeVehicleSettingsOverlay(context)
+        closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
     }
     if (LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
         cancelPendingMinimizeTasks()
@@ -111,6 +111,7 @@ internal fun launchSingleAppInClassicFreeform(
     packageName: String,
     componentName: String?,
     fullWidth: Boolean,
+    customBounds: Rect? = null,
 ) {
     if (packageName.isBlank()) return
     val launchContext: Context = LauncherHomeActivityHolder.instance
@@ -131,6 +132,10 @@ internal fun launchSingleAppInClassicFreeform(
     if (fullWidth) {
         val bounds = LauncherEmbeddedBoundsState.fullWidthBounds() ?: Rect(0, 51, 1920, 998)
         if (tryLaunchIntentInBounds(launchContext, packageName, intent, bounds)) {
+            return
+        }
+    } else if (customBounds != null && !customBounds.isEmpty) {
+        if (tryLaunchIntentInBounds(launchContext, packageName, intent, customBounds)) {
             return
         }
     }
@@ -162,6 +167,9 @@ internal fun launchLauncherAppInAdas(
         return
     }
     LauncherRightPanelOverlayWindow.hide()
+    if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {
+        closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
+    }
     val bounds = LauncherEmbeddedBoundsState.adasSquareBounds(context)
     tryLaunchIntentInBounds(
         context = context,
@@ -185,8 +193,16 @@ internal fun launchLauncherAppFullscreen(
     context: Context,
     packageName: String,
     activityName: String? = null,
+    recordHistory: Boolean = true,
 ) {
-    launchWithTarget(context, packageName, activityName, embedded = false, fullscreen = true)
+    launchWithTarget(
+        context = context,
+        packageName = packageName,
+        activityName = activityName,
+        embedded = false,
+        fullscreen = true,
+        recordHistory = recordHistory,
+    )
 }
 
 
@@ -209,6 +225,9 @@ internal fun launchDestinationShortcut(context: Context, rawUrl: String) {
     if (normalizedUrl == null) {
         Toast.makeText(context, R.string.launcher_destination_invalid_link, Toast.LENGTH_SHORT).show()
         return
+    }
+    if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {
+        closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
     }
     val activity = LauncherHomeActivityHolder.instance
         ?.takeUnless { it.isFinishing || it.isDestroyed }
@@ -268,6 +287,7 @@ private fun launchWithTarget(
     activityName: String?,
     embedded: Boolean,
     fullscreen: Boolean,
+    recordHistory: Boolean = true,
 ) {
     if (packageName.isBlank()) return
     Log.w(
@@ -296,6 +316,7 @@ private fun launchWithTarget(
         intent = intent,
         preferEmbedded = embedded && !fullscreen,
         forceFullscreen = fullscreen,
+        recordHistory = recordHistory,
     )
 }
 
@@ -640,7 +661,7 @@ private fun startResolved(
 
     LauncherRightPanelOverlayWindow.hide()
     if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {
-        closeVehicleSettingsOverlay(context)
+        closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
     }
     if (recordHistory) {
         LauncherHistoryTracker.recordLaunch(

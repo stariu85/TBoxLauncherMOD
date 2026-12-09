@@ -40,6 +40,13 @@ sealed class MbCanCommandPolicy {
     data class SetExact(
         val allowedValues: Set<Int>
     ) : MbCanCommandPolicy()
+
+    data class SetRange(
+        val allowedValues: IntRange
+    ) : MbCanCommandPolicy()
+
+    /** A9 writes via [MbCanEngineFacade.canSetWindowStatus]; A10 writes VHAL window commands. */
+    data object SetWindowPosition : MbCanCommandPolicy()
 }
 
 data class MbCanCommandSpec(
@@ -332,14 +339,99 @@ object MbCanKnownVehiclePropertyId {
     const val WINDOW_AUTOCLOSE_SWITCH = 243
     /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_LIGHT_DOME_DOORCTRL_SWITCH] — 1 off, 2 on. */
     const val LIGHT_DOME_DOORCTRL_SWITCH = 245
+
+    // --- Car Settings properties (ported from TBox preRelease) ---
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_PROPERTY_TSR_SPEED_LIMIT_SIGN] — SLA/TSR; 1 off, 2 on. */
+    const val VEHICLE_TSR_SWITCH = 18
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eTIMEGAPSET1REQ] — 1 medium, 2 far, 3 near. */
+    const val ACC_TIME_GAP_SET = 95
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_PROPERTY_DEFENCES_PROMPT] — 1 light, 2 horn, 3 light+horn. */
+    const val DEFENCES_PROMPT = 3
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_HIGHBEAM_ADJUST] — low beam height 1..4. */
+    const val HIGHBEAM_ADJUST = 129
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_PROPERTY_TURN_FLASH_COUNT] — 1=3, 2=5, 3=7 flashes. */
+    const val TURN_FLASH_COUNT = 8
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_REAR_WIPER] — 1 off, 2 on. */
+    const val REAR_WIPER = 186
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_PROPERTY_ATMO_LIGHT_BRIGHT] — 0 on, 1 off, 2 forced. */
+    const val ATMO_LIGHT_BRIGHT = 26
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_PROPERTY_BRIGHTNESS] — ambient brightness. */
+    const val ATMO_LIGHT_BRIGHTNESS = 27
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_PROPERTY_ATMO_LIGHT_COLOR] — 8-color preset 1..8. */
+    const val ATMO_LIGHT_COLOR = 28
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_64COLOUR] — 64-color palette. */
+    const val SET_64COLOUR = 168
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_PROPERTY_SUNROOF_CONTROL] — 1..11, 12 tilt. */
+    const val SUNROOF_CONTROL = 45
+    const val SUNROOF_TILT = 12
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_PROPERTY_SUNSHADE_POS] — 1..11. */
+    const val SUNSHADE_POS = 46
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_PROPERTY_WINDOW_POS] — all windows. */
+    const val WINDOW_POS = 47
+    const val WINDOW_FR_POS = 55
+    const val WINDOW_FL_POS = 56
+    const val WINDOW_RR_POS = 57
+    const val WINDOW_RL_POS = 58
+    const val WINDOW_A10_CLOSE = 1
+    const val WINDOW_A10_OPEN = 2
+    const val WINDOW_A10_VENT = 3
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eHVAC_CUSTOM] — 1 ECO, 2 Comfort, 3 Strong. */
+    const val HVAC_CUSTOM = 140
+    const val HVAC_CUSTOM_ECO = 1
+    const val HVAC_CUSTOM_COMFORT = 2
+    const val HVAC_CUSTOM_STRONG = 3
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_RRM_ACMAX_REQ] — 1 off, 2 on. */
+    const val HVAC_AC_MAX = 228
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_PROPERTY_FRAGRANCE_SMELL] — 1 Meteor, 2 Boss, 3 Tea. */
+    const val FRAGRANCE_SMELL = 34
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_PROPERTY_FRAGRANCE_CONCENTRATION] — 1..3. */
+    const val FRAGRANCE_CONCENTRATION = 35
+    /** First blowing after vehicle start: mbCAN 1 off / 2 on. */
+    const val POWER_FIRST_BREATH = 53
+    /** Reduce fan speed while Bluetooth is active: mbCAN 1 off / 2 on. */
+    const val BT_REDUCED_WIND_SPEED = 51
+    /** Automatic ventilation: mbCAN 1 off / 2 on. */
+    const val HVAC_VENTILATION_AUTO_SWITCH = 141
+    /** HUD master switch: mbCAN 1 off / 2 on. */
+    const val HUD_SWITCH = 220
+    /** HUD height level, 1..10. */
+    const val HUD_HEIGHT = 221
+    /** HUD brightness level, 1..10. */
+    const val HUD_BRIGHTNESS = 222
+    /** HUD display mode: 1 standard, 2 snow. */
+    const val HUD_DISPLAY_MODE = 223
+    /** HUD automatic brightness: mbCAN 1 off / 2 on. */
+    const val HUD_AUTO_BRIGHTNESS = 227
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_ICM_BRIGHTNESS_MODE] — 0 auto / 1 manual. */
+    const val ICM_BRIGHTNESS_MODE = 208
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_ICM_BRIGHTNESS_MANUAL_ADJ] — manual level 1..10. */
+    const val ICM_BRIGHTNESS_MANUAL = 209
+    /** Overspeed alarm threshold, raw 0..40 -> 30..230 km/h step 5. */
+    const val OVERSPEED_ALARM_SET = 296
 }
 
 /** [com.mengbo.mbCan.defines.MBAudioProperty] integer ids for [com.mengbo.mbCan.MBCanEngine.canGetAudioParam]. */
 object MbCanKnownAudioPropertyId {
     /** [com.mengbo.mbCan.defines.MBAudioProperty.eAUDIO_PROPERTY_VOLUME] */
     const val VOLUME = 2
+    /** `eAUDIO_PROPERTY_BALANCE_BALANCE`: raw 0..14 maps to UI -7..+7. */
+    const val BALANCE = 3
+    /** `eAUDIO_PROPERTY_BALANCE_FADER`: raw 0..14 maps to UI -7..+7. */
+    const val FADER = 4
+    /** `eAUDIO_PROPERTY_EQBAND_BASS`: -7..+7. */
+    const val EQ_BAND_BASS = 5
+    /** `eAUDIO_PROPERTY_EQBAND_MIDDLE`: -7..+7. */
+    const val EQ_BAND_MIDDLE = 6
+    /** `eAUDIO_PROPERTY_EQBAND_TREBLE`: -7..+7. */
+    const val EQ_BAND_TREBLE = 7
+    /** `eAUDIO_PROPERTY_EQMODE`: 1 Pop, 2 Rock, 3 Jazz, 4 Classic, 5 Voice, 255 Custom. */
+    const val EQ_MODE = 10
+    /** `eAUDIO_PROPERTY_VOLUME_RADAS`: 1 Low, 2 Medium, 3 High. */
+    const val VOLUME_RADAR = 11
     /** [com.mengbo.mbCan.defines.MBAudioProperty.eAUDIO_PROPERTY_VOLUME_SPEED] */
     const val VOLUME_SPEED = 13
+    /** `eAUDIO_PROPERTY_VOLUME_KEY`: 0 Mute, 1 Low, 2 Medium, 3 High. */
+    const val VOLUME_KEY = 17
     /** [com.mengbo.mbCan.defines.MBAudioProperty.eAUDIO_AUDIO_HEADREST_SPEAKER] */
     const val HEADREST_SPEAKER = 37
 }
@@ -356,6 +448,46 @@ object MbCanAudioCommandRegistry {
             propertyId = MbCanKnownAudioPropertyId.VOLUME_SPEED,
             policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1, 2, 3, 4)),
             refreshSignal = MbCanSignal.AudioVolumeSpeed,
+        ),
+        MbCanAudioCommandSpec(
+            propertyId = MbCanKnownAudioPropertyId.VOLUME_KEY,
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(0, 1, 2, 3)),
+            refreshSignal = MbCanSignal.AudioKeyToneVolume,
+        ),
+        MbCanAudioCommandSpec(
+            propertyId = MbCanKnownAudioPropertyId.VOLUME_RADAR,
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1, 2, 3)),
+            refreshSignal = MbCanSignal.AudioRadarAlarmVolume,
+        ),
+        MbCanAudioCommandSpec(
+            propertyId = MbCanKnownAudioPropertyId.EQ_MODE,
+            policy = MbCanCommandPolicy.SetExact(allowedValues = CarSettingsAudioDomain.eqModes),
+            refreshSignal = MbCanSignal.AudioEqMode,
+        ),
+        MbCanAudioCommandSpec(
+            propertyId = MbCanKnownAudioPropertyId.EQ_BAND_BASS,
+            policy = MbCanCommandPolicy.SetRange(allowedValues = CarSettingsAudioDomain.eqBandUiRange),
+            refreshSignal = MbCanSignal.AudioEqBass,
+        ),
+        MbCanAudioCommandSpec(
+            propertyId = MbCanKnownAudioPropertyId.EQ_BAND_MIDDLE,
+            policy = MbCanCommandPolicy.SetRange(allowedValues = CarSettingsAudioDomain.eqBandUiRange),
+            refreshSignal = MbCanSignal.AudioEqMiddle,
+        ),
+        MbCanAudioCommandSpec(
+            propertyId = MbCanKnownAudioPropertyId.EQ_BAND_TREBLE,
+            policy = MbCanCommandPolicy.SetRange(allowedValues = CarSettingsAudioDomain.eqBandUiRange),
+            refreshSignal = MbCanSignal.AudioEqTreble,
+        ),
+        MbCanAudioCommandSpec(
+            propertyId = MbCanKnownAudioPropertyId.BALANCE,
+            policy = MbCanCommandPolicy.SetRange(allowedValues = CarSettingsAudioDomain.balanceFaderUiRange),
+            refreshSignal = MbCanSignal.AudioBalance,
+        ),
+        MbCanAudioCommandSpec(
+            propertyId = MbCanKnownAudioPropertyId.FADER,
+            policy = MbCanCommandPolicy.SetRange(allowedValues = CarSettingsAudioDomain.balanceFaderUiRange),
+            refreshSignal = MbCanSignal.AudioFader,
         ),
     ).associateBy { it.propertyId }
 
@@ -665,14 +797,17 @@ object MbCanCommandRegistry {
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.DOOR_AUTO_LOCK,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.AutoLock,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.DOOR_IGNOFF_UNLOCK,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 2, onValue = 1, unknownFallbackValue = 1),
+            refreshSignal = MbCanSignal.AutoUnlock,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.MIRROR_AUTOFOLD,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.MirrorAutoFold,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.MIRROR_FOLD_SWITCH,
@@ -684,11 +819,13 @@ object MbCanCommandRegistry {
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.HEADLIGHTS_HOMELIGHT_DELAY,
-            policy = MbCanCommandPolicy.SetExact(allowedValues = (0..3).toSet()),
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(0, 1, 2, 3, 30, 60)),
+            refreshSignal = MbCanSignal.FollowMeHome,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.LAS_MODE_SELECTION,
             policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1, 2, 3)),
+            refreshSignal = MbCanSignal.LasModeSelection,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.LDW_SWITCH,
@@ -697,6 +834,7 @@ object MbCanCommandRegistry {
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.LAS_SENSITIVITY_LEVEL,
             policy = MbCanCommandPolicy.SetExact(allowedValues = (0..1).toSet()),
+            refreshSignal = MbCanSignal.LdwSensitivity,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.HEADLIGHTS_SWITCH,
@@ -705,66 +843,87 @@ object MbCanCommandRegistry {
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.LIGHT_CONTROL,
             policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1, 2, 3, 4)),
+            refreshSignal = MbCanSignal.LightControl,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.WIPER_SENSITIVITY,
             policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1, 2, 3, 4)),
+            refreshSignal = MbCanSignal.WiperSensitivity,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.HMA_SWITCH,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.HmaSwitch,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.REAR_FOG_LIGHT,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.RearFogLight,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.ACC_AUTOBRAKE_SW,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.Fcw,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.SAFE_DISTANCE_WARNING,
+            policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.Fcw,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.FCW_SWITCH,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.Fcw,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.FCW_OPTION,
             policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(0, 1, 2, 3)),
+            refreshSignal = MbCanSignal.FcwSensitivity,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.BSD_SWITCH,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.Bsd,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.DOW_SWITCH,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.Dow,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.HDC_SWITCH,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.HdcSwitch,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.ESC_OFF_SWITCH,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.EspOffSwitch,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.AVH_SWITCH,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.AvhSwitch,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.MUSICAL_RHYTHM,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.AmbientLight,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.ATMO_LIGHT_ASSOCIATE_DRIVING_MODE,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.AmbientLight,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.WELCOME_LAMP,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.AmbientLight,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.FRAGRANCE_SWITCH,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.FragranceSwitch,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.BREATHING_UNLOCK,
@@ -777,6 +936,7 @@ object MbCanCommandRegistry {
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.DRIVER_UNLOCK_MODE,
             policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1, 2)),
+            refreshSignal = MbCanSignal.DriverUnlockMode,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.DOORKNOB_SWITCH,
@@ -789,6 +949,7 @@ object MbCanCommandRegistry {
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.STATIC_EFFECT,
             policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(0, 1, 3)),
+            refreshSignal = MbCanSignal.AmbientLight,
         ),
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.WELCOME_SEAT,
@@ -809,6 +970,186 @@ object MbCanCommandRegistry {
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.LIGHT_DOME_DOORCTRL_SWITCH,
             policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+        ),
+        // --- Car Settings additional command specs ---
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.VEHICLE_TSR_SWITCH,
+            policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.SlaSpeedLimit,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.ACC_TIME_GAP_SET,
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1, 2, 3)),
+            refreshSignal = MbCanSignal.AccTimeGap,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.DEFENCES_PROMPT,
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1, 2, 3)),
+            refreshSignal = MbCanSignal.RemoteLockFeedback,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.HIGHBEAM_ADJUST,
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1, 2, 3, 4)),
+            refreshSignal = MbCanSignal.LowBeamHeight,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.TURN_FLASH_COUNT,
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1, 2, 3)),
+            refreshSignal = MbCanSignal.TurnFlashCount,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.REAR_WIPER,
+            policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.RearWiper,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.ATMO_LIGHT_BRIGHT,
+            policy = MbCanCommandPolicy.SetExact(
+                allowedValues = setOf(
+                    AmbientLightDomain.MODE_OFF,
+                    AmbientLightDomain.MODE_ON,
+                    AmbientLightDomain.MODE_FORCE,
+                ),
+            ),
+            refreshSignal = MbCanSignal.AmbientLight,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.ATMO_LIGHT_BRIGHTNESS,
+            policy = MbCanCommandPolicy.SetRange(
+                allowedValues = AmbientLightDomain.BRIGHTNESS_RAW_MIN..AmbientLightDomain.BRIGHTNESS_RAW_MAX,
+            ),
+            refreshSignal = MbCanSignal.AmbientLight,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.ATMO_LIGHT_COLOR,
+            policy = MbCanCommandPolicy.SetRange(allowedValues = AmbientLightDomain.COLOR_RANGE),
+            refreshSignal = MbCanSignal.AmbientLight,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.SET_64COLOUR,
+            policy = MbCanCommandPolicy.SetRange(allowedValues = AmbientLightDomain.COLOUR64_RANGE),
+            refreshSignal = MbCanSignal.AmbientLight,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.SUNSHADE_POS,
+            policy = MbCanCommandPolicy.SetRange(allowedValues = BodyComfortWrite.SHADE_VALUES),
+            refreshSignal = MbCanSignal.BodyComfort,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.SUNROOF_CONTROL,
+            policy = MbCanCommandPolicy.SetExact(allowedValues = BodyComfortWrite.ROOF_VALUES),
+            refreshSignal = MbCanSignal.BodyComfort,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.WINDOW_POS,
+            policy = MbCanCommandPolicy.SetWindowPosition,
+            refreshSignal = MbCanSignal.BodyComfort,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.WINDOW_FL_POS,
+            policy = MbCanCommandPolicy.SetWindowPosition,
+            refreshSignal = MbCanSignal.BodyComfort,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.WINDOW_FR_POS,
+            policy = MbCanCommandPolicy.SetWindowPosition,
+            refreshSignal = MbCanSignal.BodyComfort,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.WINDOW_RL_POS,
+            policy = MbCanCommandPolicy.SetWindowPosition,
+            refreshSignal = MbCanSignal.BodyComfort,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.WINDOW_RR_POS,
+            policy = MbCanCommandPolicy.SetWindowPosition,
+            refreshSignal = MbCanSignal.BodyComfort,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.HVAC_CUSTOM,
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1, 2, 3)),
+            refreshSignal = MbCanSignal.HvacCustomMode,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.HVAC_AC_MAX,
+            policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.HvacAcMax,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.FRAGRANCE_SMELL,
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1, 2, 3)),
+            refreshSignal = MbCanSignal.FragranceSmell,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.FRAGRANCE_CONCENTRATION,
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(1, 2, 3)),
+            refreshSignal = MbCanSignal.FragranceConcentration,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.POWER_FIRST_BREATH,
+            policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.FirstBlowing,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.BT_REDUCED_WIND_SPEED,
+            policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.BtReduceFan,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.HVAC_VENTILATION_AUTO_SWITCH,
+            policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.AutoVentilation,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.HUD_SWITCH,
+            policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.HudSwitch,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.HUD_HEIGHT,
+            policy = MbCanCommandPolicy.SetRange(
+                allowedValues = CarSettingsHudDomain.HUD_LEVEL_MIN..CarSettingsHudDomain.HUD_LEVEL_MAX,
+            ),
+            refreshSignal = MbCanSignal.HudHeight,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.HUD_BRIGHTNESS,
+            policy = MbCanCommandPolicy.SetRange(
+                allowedValues = CarSettingsHudDomain.HUD_LEVEL_MIN..CarSettingsHudDomain.HUD_LEVEL_MAX,
+            ),
+            refreshSignal = MbCanSignal.HudBrightness,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.HUD_DISPLAY_MODE,
+            policy = MbCanCommandPolicy.SetExact(
+                allowedValues = setOf(
+                    CarSettingsHudDomain.HUD_MODE_STANDARD,
+                    CarSettingsHudDomain.HUD_MODE_SNOW,
+                ),
+            ),
+            refreshSignal = MbCanSignal.HudDisplayMode,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.HUD_AUTO_BRIGHTNESS,
+            policy = MbCanCommandPolicy.ToggleBinary(offValue = 1, onValue = 2, unknownFallbackValue = 2),
+            refreshSignal = MbCanSignal.HudAutoBrightness,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.ICM_BRIGHTNESS_MODE,
+            policy = MbCanCommandPolicy.SetExact(allowedValues = setOf(0, 1)),
+            refreshSignal = MbCanSignal.IcmBrightnessMode,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.ICM_BRIGHTNESS_MANUAL,
+            policy = MbCanCommandPolicy.SetRange(
+                allowedValues = CarSettingsHudDomain.HUD_LEVEL_MIN..CarSettingsHudDomain.HUD_LEVEL_MAX,
+            ),
+            refreshSignal = MbCanSignal.IcmManualBrightness,
+        ),
+        MbCanCommandSpec(
+            propertyId = MbCanKnownVehiclePropertyId.OVERSPEED_ALARM_SET,
+            policy = MbCanCommandPolicy.SetRange(allowedValues = CarSettingsHudDomain.OVERSPEED_RAW_RANGE),
+            refreshSignal = MbCanSignal.OverspeedAlarm,
         ),
     ).associateBy { it.propertyId }
 

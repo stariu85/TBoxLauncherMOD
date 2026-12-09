@@ -391,6 +391,12 @@ object Android10VhalRepository {
     private const val VHAL_HOOD_STS = 289412338
     private const val VHAL_TAILGATE_STS = 289412273
     private const val VHAL_PARKING_BRAKE_ON = 287310850 // VehiclePropertyIds.PARKING_BRAKE_ON (0x11200402)
+    private const val VHAL_SUNSHADE_CMD_STS_PROPERTY_ID = 289412302 // R_0402_CEM_Abat_VentCMDSts
+    private const val VHAL_SUNROOF_CMD_STS_PROPERTY_ID = 289412303 // R_0402_CEM_PSRFCMDSts
+    private const val VHAL_FL_WIN_POSITION_PROPERTY_ID = 289412305 // R_0402_CEM_4_FL_WIN_Position
+    private const val VHAL_FR_WIN_POSITION_PROPERTY_ID = 289412308 // R_0402_CEM_4_FR_WIN_Position
+    private const val VHAL_RL_WIN_POSITION_PROPERTY_ID = 289412307 // R_0402_CEM_4_RL_WIN_Position
+    private const val VHAL_RR_WIN_POSITION_PROPERTY_ID = 289412306 // R_0402_CEM_4_RR_WIN_Position
     private const val VHAL_ENGINE_RPM_SCALE = 4f
     private const val VHAL_ENGINE_TEMPERATURE_SCALE = 0.75f
     private const val VHAL_ENGINE_TEMPERATURE_OFFSET = -48f
@@ -443,6 +449,18 @@ object Android10VhalRepository {
     private var lastAvailabilityReason: String? = null
     @Volatile
     private var carInfoPermissionDenied: Boolean = false
+    @Volatile
+    private var vhalPollingEnabled: Boolean = false
+
+    fun isPollingEnabled(): Boolean = vhalPollingEnabled
+
+    internal fun setPollingEnabled(enabled: Boolean) {
+        vhalPollingEnabled = enabled
+        if (!enabled) {
+            lastAvailabilityReason = null
+            _availability.value = MbCanAvailability.Unavailable("Android 10 VHAL disabled (Android 9)")
+        }
+    }
 
     private val widgetKeyToSignalMap: Map<String, MbCanSignal> = mapOf(
         "steeringWheelHeatWidget" to MbCanSignal.SteeringWheelHeat,
@@ -528,6 +546,135 @@ object Android10VhalRepository {
     val carSettingsDriveMode6dctWet: StateFlow<Int?> = _carSettingsDriveMode6dctWet.asStateFlow()
     private val _lasModeRaw = MutableStateFlow<Int?>(null)
     val lasModeRaw: StateFlow<Int?> = _lasModeRaw.asStateFlow()
+
+    // Chassis / ADAS
+    private val _avhState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val avhState: StateFlow<MbCanBinaryState> = _avhState.asStateFlow()
+    private val _hdcState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val hdcState: StateFlow<MbCanBinaryState> = _hdcState.asStateFlow()
+    private val _espOffState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val espOffState: StateFlow<MbCanBinaryState> = _espOffState.asStateFlow()
+    private val _hmaState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val hmaState: StateFlow<MbCanBinaryState> = _hmaState.asStateFlow()
+    private val _bsdState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val bsdState: StateFlow<MbCanBinaryState> = _bsdState.asStateFlow()
+    private val _dowState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val dowState: StateFlow<MbCanBinaryState> = _dowState.asStateFlow()
+    private val _fcwState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val fcwState: StateFlow<MbCanBinaryState> = _fcwState.asStateFlow()
+    private val _slaOnOffState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val slaOnOffState: StateFlow<MbCanBinaryState> = _slaOnOffState.asStateFlow()
+    private val _accTimeGap = MutableStateFlow<AccTimeGap?>(null)
+    val accTimeGap: StateFlow<AccTimeGap?> = _accTimeGap.asStateFlow()
+    private val _fcwSensitivity = MutableStateFlow<FcwSensitivity?>(null)
+    val fcwSensitivity: StateFlow<FcwSensitivity?> = _fcwSensitivity.asStateFlow()
+    private val _ldwSensitivity = MutableStateFlow<LdwSensitivity?>(null)
+    val ldwSensitivity: StateFlow<LdwSensitivity?> = _ldwSensitivity.asStateFlow()
+
+    // Locks
+    private val _autoLockState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val autoLockState: StateFlow<MbCanBinaryState> = _autoLockState.asStateFlow()
+    private val _autoUnlockState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val autoUnlockState: StateFlow<MbCanBinaryState> = _autoUnlockState.asStateFlow()
+    private val _followMeHomeMode = MutableStateFlow<FollowMeHomeMode?>(null)
+    val followMeHomeMode: StateFlow<FollowMeHomeMode?> = _followMeHomeMode.asStateFlow()
+    private val _driverUnlockMode = MutableStateFlow<Int?>(null)
+    val driverUnlockMode: StateFlow<Int?> = _driverUnlockMode.asStateFlow()
+    private val _remoteLockFeedback = MutableStateFlow<Int?>(null)
+    val remoteLockFeedback: StateFlow<Int?> = _remoteLockFeedback.asStateFlow()
+
+    // Lights
+    private val _headlightModeRaw = MutableStateFlow<Int?>(null)
+    val headlightModeRaw: StateFlow<Int?> = _headlightModeRaw.asStateFlow()
+    private val _rearFogState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val rearFogState: StateFlow<MbCanBinaryState> = _rearFogState.asStateFlow()
+    private val _lowBeamHeight = MutableStateFlow<Int?>(null)
+    val lowBeamHeight: StateFlow<Int?> = _lowBeamHeight.asStateFlow()
+    private val _turnFlashCount = MutableStateFlow<Int?>(null)
+    val turnFlashCount: StateFlow<Int?> = _turnFlashCount.asStateFlow()
+
+    // Ambient light
+    private val _atmoLightMode = MutableStateFlow<Int?>(null)
+    val atmoLightMode: StateFlow<Int?> = _atmoLightMode.asStateFlow()
+    private val _atmoLightBrightness = MutableStateFlow<Int?>(null)
+    val atmoLightBrightness: StateFlow<Int?> = _atmoLightBrightness.asStateFlow()
+    private val _atmoLightColor = MutableStateFlow<Int?>(null)
+    val atmoLightColor: StateFlow<Int?> = _atmoLightColor.asStateFlow()
+    private val _atmoLightStaticEffect = MutableStateFlow<Int?>(null)
+    val atmoLightStaticEffect: StateFlow<Int?> = _atmoLightStaticEffect.asStateFlow()
+    private val _atmoLight64Colour = MutableStateFlow<Int?>(null)
+    val atmoLight64Colour: StateFlow<Int?> = _atmoLight64Colour.asStateFlow()
+    private val _atmoLightMusicRhythm = MutableStateFlow<Int?>(null)
+    val atmoLightMusicRhythm: StateFlow<Int?> = _atmoLightMusicRhythm.asStateFlow()
+    private val _atmoLightDriveModeLink = MutableStateFlow<Int?>(null)
+    val atmoLightDriveModeLink: StateFlow<Int?> = _atmoLightDriveModeLink.asStateFlow()
+    private val _atmoLightWelcomeLamp = MutableStateFlow<Int?>(null)
+    val atmoLightWelcomeLamp: StateFlow<Int?> = _atmoLightWelcomeLamp.asStateFlow()
+
+    // Wipers & Mirrors
+    private val _wiperSensitivity = MutableStateFlow<Int?>(null)
+    val wiperSensitivity: StateFlow<Int?> = _wiperSensitivity.asStateFlow()
+    private val _rearWiperState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val rearWiperState: StateFlow<MbCanBinaryState> = _rearWiperState.asStateFlow()
+    private val _mirrorAutoFoldState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val mirrorAutoFoldState: StateFlow<MbCanBinaryState> = _mirrorAutoFoldState.asStateFlow()
+
+    // Windows / Sunshade / Sunroof
+    private val _bodyComfortRaw = MutableStateFlow(BodyComfortRawRead())
+    val bodyComfortRaw: StateFlow<BodyComfortRawRead> = _bodyComfortRaw.asStateFlow()
+
+    // Climate extra
+    private val _hvacCustomMode = MutableStateFlow<HvacCustomMode?>(null)
+    val hvacCustomMode: StateFlow<HvacCustomMode?> = _hvacCustomMode.asStateFlow()
+    private val _hvacAcMaxState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val hvacAcMaxState: StateFlow<MbCanBinaryState> = _hvacAcMaxState.asStateFlow()
+    private val _firstBlowingState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val firstBlowingState: StateFlow<MbCanBinaryState> = _firstBlowingState.asStateFlow()
+    private val _btReduceFanState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val btReduceFanState: StateFlow<MbCanBinaryState> = _btReduceFanState.asStateFlow()
+    private val _autoVentilationState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val autoVentilationState: StateFlow<MbCanBinaryState> = _autoVentilationState.asStateFlow()
+
+    // HUD / Screens
+    private val _hudSwitchState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val hudSwitchState: StateFlow<MbCanBinaryState> = _hudSwitchState.asStateFlow()
+    private val _hudHeight = MutableStateFlow<Int?>(null)
+    val hudHeight: StateFlow<Int?> = _hudHeight.asStateFlow()
+    private val _hudBrightness = MutableStateFlow<Int?>(null)
+    val hudBrightness: StateFlow<Int?> = _hudBrightness.asStateFlow()
+    private val _hudDisplayMode = MutableStateFlow<Int?>(null)
+    val hudDisplayMode: StateFlow<Int?> = _hudDisplayMode.asStateFlow()
+    private val _hudAutoBrightnessState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
+    val hudAutoBrightnessState: StateFlow<MbCanBinaryState> = _hudAutoBrightnessState.asStateFlow()
+    private val _icmBrightnessMode = MutableStateFlow<Int?>(null)
+    val icmBrightnessMode: StateFlow<Int?> = _icmBrightnessMode.asStateFlow()
+    private val _icmManualBrightness = MutableStateFlow<Int?>(null)
+    val icmManualBrightness: StateFlow<Int?> = _icmManualBrightness.asStateFlow()
+    private val _overspeedAlarmKmh = MutableStateFlow<Int?>(null)
+    val overspeedAlarmKmh: StateFlow<Int?> = _overspeedAlarmKmh.asStateFlow()
+
+    private val ambientLightPropertyIds: List<Int> = listOf(
+        MbCanKnownVehiclePropertyId.ATMO_LIGHT_BRIGHT,
+        MbCanKnownVehiclePropertyId.ATMO_LIGHT_BRIGHTNESS,
+        MbCanKnownVehiclePropertyId.ATMO_LIGHT_COLOR,
+        MbCanKnownVehiclePropertyId.STATIC_EFFECT,
+        MbCanKnownVehiclePropertyId.SET_64COLOUR,
+        MbCanKnownVehiclePropertyId.MUSICAL_RHYTHM,
+        MbCanKnownVehiclePropertyId.ATMO_LIGHT_ASSOCIATE_DRIVING_MODE,
+        MbCanKnownVehiclePropertyId.WELCOME_LAMP,
+    )
+
+    private val ambientLightSwitchPropertyIds: Set<Int> = setOf(
+        MbCanKnownVehiclePropertyId.MUSICAL_RHYTHM,
+        MbCanKnownVehiclePropertyId.ATMO_LIGHT_ASSOCIATE_DRIVING_MODE,
+        MbCanKnownVehiclePropertyId.WELCOME_LAMP,
+    )
+
+    private fun <T> holdLastKnown(flow: MutableStateFlow<T?>, value: T?) {
+        if (value != null) {
+            flow.value = value
+        }
+    }
 
     private val _bcmLowBeamState = MutableStateFlow<Boolean?>(null)
     val bcmLowBeamState: StateFlow<Boolean?> = _bcmLowBeamState.asStateFlow()
@@ -702,6 +849,11 @@ object Android10VhalRepository {
     }
 
     private suspend fun ensureConnected(): MbCanAvailability = lifecycleMutex.withLock {
+        if (!vhalPollingEnabled) {
+            return@withLock MbCanAvailability.Unavailable("Android 10 VHAL disabled (Android 9)").also {
+                _availability.value = it
+            }
+        }
         val context = AppContextHolder.appContextOrNull
             ?: return@withLock MbCanAvailability.Unavailable("No app context").also {
                 val reason = "No app context"
@@ -737,6 +889,11 @@ object Android10VhalRepository {
     }
 
     suspend fun bind(_scope: CoroutineScope) {
+        if (!vhalPollingEnabled) {
+            logDebug("bind() skipped: Android 10 VHAL disabled")
+            unbind()
+            return
+        }
         logDebug("bind()")
         carInfoPermissionDenied = false
         ensureConnected()
@@ -746,6 +903,8 @@ object Android10VhalRepository {
     suspend fun unbind() {
         lifecycleMutex.withLock {
             logDebug("unbind()")
+            pendingDebouncedClearJobs.values.forEach { it.cancel() }
+            pendingDebouncedClearJobs.clear()
             pollJob?.cancel()
             pollJob = null
             pushCoalesceHandler.removeCallbacks(flushPushStateRunnable)
@@ -765,10 +924,14 @@ object Android10VhalRepository {
                     currentBridge.disconnect()
                 }
             }
+            if (!vhalPollingEnabled) {
+                _availability.value = MbCanAvailability.Unavailable("Android 10 VHAL disabled (Android 9)")
+            }
         }
     }
 
     suspend fun warmUpAvailabilityForUi() {
+        if (!vhalPollingEnabled) return
         logDebug("warmUpAvailabilityForUi()")
         ensureConnected()
     }
@@ -785,7 +948,9 @@ object Android10VhalRepository {
         sourceMutex.withLock {
             if (signals.isEmpty()) sourceSignals.remove(sourceId) else sourceSignals[sourceId] = signals
         }
-        restartPolling()
+        if (vhalPollingEnabled) {
+            restartPolling()
+        }
     }
 
     suspend fun setSourceSignals(sourceId: String, signals: Set<MbCanSignal>) {
@@ -807,17 +972,27 @@ object Android10VhalRepository {
         if (!changed) return
 
         logDebug("setSourceSignals sourceId=$sourceId signals=${signals.joinToString()}")
-        restartPolling()
+        if (vhalPollingEnabled) {
+            restartPolling()
+        }
     }
 
     fun enqueueClearSource(sourceId: String) {
         pendingDebouncedClearJobs.remove(sourceId)?.cancel()
+        if (!vhalPollingEnabled) {
+            debouncedClearSourceScope.launch {
+                sourceMutex.withLock { sourceSignals.remove(sourceId) }
+            }
+            return
+        }
         val job = debouncedClearSourceScope.launch {
             delay(CLEAR_SOURCE_PUSH_DEBOUNCE_MS)
             if (pendingDebouncedClearJobs.remove(sourceId, coroutineContext.job)) {
                 logDebug("enqueueClearSource sourceId=$sourceId")
                 sourceMutex.withLock { sourceSignals.remove(sourceId) }
-                restartPolling()
+                if (vhalPollingEnabled) {
+                    restartPolling()
+                }
             }
         }
         pendingDebouncedClearJobs[sourceId] = job
@@ -832,6 +1007,12 @@ object Android10VhalRepository {
     private suspend fun restartPolling() {
         lifecycleMutex.withLock {
             pollJob?.cancel()
+            pollJob = null
+            if (!vhalPollingEnabled) {
+                syncPushListeners(emptySet())
+                logDebug("polling stopped: Android 10 VHAL disabled")
+                return
+            }
             val interestedSignals = sourceMutex.withLock { sourceSignals.values.flatten().toSet() }
             syncPushListeners(interestedSignals)
             if (interestedSignals.isEmpty()) {
@@ -840,7 +1021,7 @@ object Android10VhalRepository {
             }
             logDebug("polling started: signals=${interestedSignals.size} ${interestedSignals.joinToString()}")
             pollJob = scope.launch {
-                while (true) {
+                while (vhalPollingEnabled) {
                     interestedSignals.forEach { signal -> refreshSignal(signal) }
                     val now = vhalNowElapsedMs()
                     val delayMs = if (now < burstUntilMs) BURST_POLL_INTERVAL_MS else NORMAL_POLL_INTERVAL_MS
@@ -869,13 +1050,74 @@ object Android10VhalRepository {
             MbCanSignal.HvacSync -> setOf(resolved(MbCanKnownVehiclePropertyId.HVAC_SYNC_SWITCH))
             MbCanSignal.HvacDefrosterFront -> setOf(resolved(MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION))
             MbCanSignal.HvacPm25 -> setOf(resolved(MbCanKnownVehiclePropertyId.HVAC_AQS), resolved(MbCanKnownVehiclePropertyId.HVAC_PM25_MONITORING))
-            MbCanSignal.AudioVolume -> setOf(resolved(MbCanKnownAudioPropertyId.VOLUME))
-            MbCanSignal.AudioVolumeSpeed -> setOf(resolved(MbCanKnownAudioPropertyId.VOLUME_SPEED))
+            MbCanSignal.AudioVolume -> setOfNotNull(
+                FirmwareVehicleJsonMapper.resolveAudioReadPropertyId(MbCanKnownAudioPropertyId.VOLUME)
+            )
+            MbCanSignal.AudioVolumeSpeed -> setOfNotNull(
+                FirmwareVehicleJsonMapper.resolveAudioReadPropertyId(MbCanKnownAudioPropertyId.VOLUME_SPEED)
+            )
+            MbCanSignal.AudioKeyToneVolume,
+            MbCanSignal.AudioRadarAlarmVolume,
+            MbCanSignal.AudioEqMode,
+            MbCanSignal.AudioEqBass,
+            MbCanSignal.AudioEqMiddle,
+            MbCanSignal.AudioEqTreble,
+            MbCanSignal.AudioBalance,
+            MbCanSignal.AudioFader -> emptySet()
             MbCanSignal.CarSettingsVehicleParams -> setOf(
                 resolved(MbCanKnownVehiclePropertyId.VEHICLE_PROPERTY_EPS_MODE),
                 resolved(MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE),
                 resolved(MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE_6DCT_WET)
             )
+            MbCanSignal.AvhSwitch -> setOf(resolved(MbCanKnownVehiclePropertyId.AVH_SWITCH))
+            MbCanSignal.HdcSwitch -> setOf(resolved(MbCanKnownVehiclePropertyId.HDC_SWITCH))
+            MbCanSignal.EspOffSwitch -> setOf(resolved(MbCanKnownVehiclePropertyId.ESC_OFF_SWITCH))
+            MbCanSignal.LasModeSelection -> setOf(resolved(MbCanKnownVehiclePropertyId.LAS_MODE_SELECTION))
+            MbCanSignal.AccTimeGap -> setOf(resolved(MbCanKnownVehiclePropertyId.ACC_TIME_GAP_SET))
+            MbCanSignal.HmaSwitch -> setOf(resolved(MbCanKnownVehiclePropertyId.HMA_SWITCH))
+            MbCanSignal.Bsd -> setOf(resolved(MbCanKnownVehiclePropertyId.BSD_SWITCH))
+            MbCanSignal.Dow -> setOf(resolved(MbCanKnownVehiclePropertyId.DOW_SWITCH))
+            MbCanSignal.Fcw -> setOf(resolved(MbCanKnownVehiclePropertyId.FCW_SWITCH))
+            MbCanSignal.FcwSensitivity -> setOf(resolved(MbCanKnownVehiclePropertyId.FCW_OPTION))
+            MbCanSignal.LdwSensitivity -> setOf(resolved(MbCanKnownVehiclePropertyId.LAS_SENSITIVITY_LEVEL))
+            MbCanSignal.SlaSpeedLimit -> setOf(FirmwareVehicleJsonMapper.VHAL_SLA_ON_OFF_STATUS)
+            MbCanSignal.AutoLock -> setOf(resolved(MbCanKnownVehiclePropertyId.DOOR_AUTO_LOCK))
+            MbCanSignal.AutoUnlock -> setOf(resolved(MbCanKnownVehiclePropertyId.DOOR_IGNOFF_UNLOCK))
+            MbCanSignal.FollowMeHome -> setOf(resolved(MbCanKnownVehiclePropertyId.HEADLIGHTS_HOMELIGHT_DELAY))
+            MbCanSignal.DriverUnlockMode -> setOf(resolved(MbCanKnownVehiclePropertyId.DRIVER_UNLOCK_MODE))
+            MbCanSignal.RemoteLockFeedback -> setOf(resolved(MbCanKnownVehiclePropertyId.DEFENCES_PROMPT))
+            MbCanSignal.LightControl -> setOf(resolved(MbCanKnownVehiclePropertyId.LIGHT_CONTROL))
+            MbCanSignal.RearFogLight -> setOf(resolved(MbCanKnownVehiclePropertyId.REAR_FOG_LIGHT))
+            MbCanSignal.LowBeamHeight -> setOf(resolved(MbCanKnownVehiclePropertyId.HIGHBEAM_ADJUST))
+            MbCanSignal.TurnFlashCount -> setOf(resolved(MbCanKnownVehiclePropertyId.TURN_FLASH_COUNT))
+            MbCanSignal.AmbientLight -> ambientLightPropertyIds.map { resolved(it) }.toSet()
+            MbCanSignal.WiperSensitivity -> setOf(resolved(MbCanKnownVehiclePropertyId.WIPER_SENSITIVITY))
+            MbCanSignal.RearWiper -> setOf(resolved(MbCanKnownVehiclePropertyId.REAR_WIPER))
+            MbCanSignal.MirrorAutoFold -> setOf(resolved(MbCanKnownVehiclePropertyId.MIRROR_AUTOFOLD))
+            MbCanSignal.BodyComfort -> setOf(
+                VHAL_SUNSHADE_CMD_STS_PROPERTY_ID,
+                VHAL_SUNROOF_CMD_STS_PROPERTY_ID,
+                VHAL_FL_WIN_POSITION_PROPERTY_ID,
+                VHAL_FR_WIN_POSITION_PROPERTY_ID,
+                VHAL_RL_WIN_POSITION_PROPERTY_ID,
+                VHAL_RR_WIN_POSITION_PROPERTY_ID,
+            )
+            MbCanSignal.HvacCustomMode -> setOf(resolved(MbCanKnownVehiclePropertyId.HVAC_CUSTOM))
+            MbCanSignal.HvacAcMax -> setOf(resolved(MbCanKnownVehiclePropertyId.HVAC_AC_MAX))
+            MbCanSignal.FragranceSwitch,
+            MbCanSignal.FragranceSmell,
+            MbCanSignal.FragranceConcentration -> emptySet()
+            MbCanSignal.FirstBlowing -> setOf(resolved(MbCanKnownVehiclePropertyId.POWER_FIRST_BREATH))
+            MbCanSignal.BtReduceFan -> setOf(resolved(MbCanKnownVehiclePropertyId.BT_REDUCED_WIND_SPEED))
+            MbCanSignal.AutoVentilation -> setOf(resolved(MbCanKnownVehiclePropertyId.HVAC_VENTILATION_AUTO_SWITCH))
+            MbCanSignal.HudSwitch -> setOf(resolved(MbCanKnownVehiclePropertyId.HUD_SWITCH))
+            MbCanSignal.HudHeight -> setOf(resolved(MbCanKnownVehiclePropertyId.HUD_HEIGHT))
+            MbCanSignal.HudBrightness -> setOf(resolved(MbCanKnownVehiclePropertyId.HUD_BRIGHTNESS))
+            MbCanSignal.HudDisplayMode -> setOf(resolved(MbCanKnownVehiclePropertyId.HUD_DISPLAY_MODE))
+            MbCanSignal.HudAutoBrightness -> setOf(resolved(MbCanKnownVehiclePropertyId.HUD_AUTO_BRIGHTNESS))
+            MbCanSignal.IcmBrightnessMode -> setOf(resolved(MbCanKnownVehiclePropertyId.ICM_BRIGHTNESS_MODE))
+            MbCanSignal.IcmManualBrightness -> setOf(resolved(MbCanKnownVehiclePropertyId.ICM_BRIGHTNESS_MANUAL))
+            MbCanSignal.OverspeedAlarm -> setOf(resolved(MbCanKnownVehiclePropertyId.OVERSPEED_ALARM_SET))
             MbCanSignal.FrontLeftSeatMode -> setOf(resolved(MbCanKnownVehiclePropertyId.FRONT_LEFT_SEAT_HEAT_VENT_SWITCH))
             MbCanSignal.FrontRightSeatMode -> setOf(resolved(MbCanKnownVehiclePropertyId.FRONT_RIGHT_SEAT_HEAT_VENT_SWITCH))
             MbCanSignal.RearLeftSeatMode -> setOf(resolved(MbCanKnownVehiclePropertyId.REAR_LEFT_SEAT_HEAT_SWITCH))
@@ -887,6 +1129,43 @@ object Android10VhalRepository {
             MbCanSignal.CarSpeed -> setOf(VHAL_CAR_SPEED_PROPERTY_ID)
             MbCanSignal.SteeringAngle -> emptySet()
         }
+    }
+
+    private fun decodeAvhHdcStatusRaw(raw: Int): MbCanBinaryState = when (raw) {
+        1, 2 -> MbCanBinaryState.On
+        0 -> MbCanBinaryState.Off
+        else -> MbCanBinaryState.Unknown
+    }
+
+    private fun decodeVhalZeroIsOn(raw: Int): MbCanBinaryState =
+        if (raw == 0) MbCanBinaryState.On else MbCanBinaryState.Off
+
+    private fun applyAmbientLightRaw(logicalId: Int, raw: Int?) {
+        val value = AmbientLightDomain.decode(logicalId, raw)
+        when (logicalId) {
+            MbCanKnownVehiclePropertyId.ATMO_LIGHT_BRIGHT -> holdLastKnown(_atmoLightMode, value)
+            MbCanKnownVehiclePropertyId.ATMO_LIGHT_BRIGHTNESS -> holdLastKnown(_atmoLightBrightness, value)
+            MbCanKnownVehiclePropertyId.ATMO_LIGHT_COLOR -> holdLastKnown(_atmoLightColor, value)
+            MbCanKnownVehiclePropertyId.STATIC_EFFECT -> holdLastKnown(_atmoLightStaticEffect, value)
+            MbCanKnownVehiclePropertyId.SET_64COLOUR -> holdLastKnown(_atmoLight64Colour, value)
+            MbCanKnownVehiclePropertyId.MUSICAL_RHYTHM -> holdLastKnown(_atmoLightMusicRhythm, value)
+            MbCanKnownVehiclePropertyId.ATMO_LIGHT_ASSOCIATE_DRIVING_MODE -> holdLastKnown(_atmoLightDriveModeLink, value)
+            MbCanKnownVehiclePropertyId.WELCOME_LAMP -> holdLastKnown(_atmoLightWelcomeLamp, value)
+        }
+    }
+
+    private fun applyVhalShadeRoofRaw(raw: Int?, roof: Boolean) {
+        val value = BodyComfortDomain.sanitizeStatusRaw(raw) ?: return
+        _bodyComfortRaw.value = if (roof) {
+            _bodyComfortRaw.value.copy(sunroof = value)
+        } else {
+            _bodyComfortRaw.value.copy(sunshade = value)
+        }
+    }
+
+    private fun applyVhalWindowRaw(raw: Int?, copyRaw: (BodyComfortRawRead, Int) -> BodyComfortRawRead) {
+        val value = raw?.takeIf { it in BodyComfortDomain.WINDOW_A10_STATUS_RANGE } ?: return
+        _bodyComfortRaw.value = copyRaw(_bodyComfortRaw.value, value)
     }
 
     private fun asIntValue(raw: Any?): Int? {
@@ -944,15 +1223,57 @@ object Android10VhalRepository {
         MbCanKnownVehiclePropertyId.HVAC_SYNC_SWITCH,
         MbCanKnownVehiclePropertyId.HVAC_AQS,
         MbCanKnownVehiclePropertyId.HVAC_PM25_MONITORING,
-        MbCanKnownVehiclePropertyId.TJA_ICA -> true
+        MbCanKnownVehiclePropertyId.TJA_ICA,
+        MbCanKnownVehiclePropertyId.AVH_SWITCH,
+        MbCanKnownVehiclePropertyId.HDC_SWITCH,
+        MbCanKnownVehiclePropertyId.ESC_OFF_SWITCH,
+        MbCanKnownVehiclePropertyId.HMA_SWITCH,
+        MbCanKnownVehiclePropertyId.BSD_SWITCH,
+        MbCanKnownVehiclePropertyId.DOW_SWITCH,
+        MbCanKnownVehiclePropertyId.FCW_SWITCH,
+        MbCanKnownVehiclePropertyId.ACC_AUTOBRAKE_SW,
+        MbCanKnownVehiclePropertyId.SAFE_DISTANCE_WARNING,
+        MbCanKnownVehiclePropertyId.DOOR_AUTO_LOCK,
+        MbCanKnownVehiclePropertyId.DOOR_IGNOFF_UNLOCK,
+        MbCanKnownVehiclePropertyId.REAR_FOG_LIGHT,
+        MbCanKnownVehiclePropertyId.REAR_WIPER,
+        MbCanKnownVehiclePropertyId.MIRROR_AUTOFOLD,
+        MbCanKnownVehiclePropertyId.HVAC_AC_MAX,
+        MbCanKnownVehiclePropertyId.POWER_FIRST_BREATH,
+        MbCanKnownVehiclePropertyId.BT_REDUCED_WIND_SPEED,
+        MbCanKnownVehiclePropertyId.HVAC_VENTILATION_AUTO_SWITCH,
+        MbCanKnownVehiclePropertyId.HUD_SWITCH,
+        MbCanKnownVehiclePropertyId.HUD_AUTO_BRIGHTNESS -> true
         else -> false
     }
 
     private fun decodeVhalBinaryReadState(propertyId: Int, raw: Int): MbCanBinaryState = when (propertyId) {
         MbCanKnownVehiclePropertyId.HVAC_AIR_RECIRCULATION ->
             MbCanSignalStateEngine.decodeHvacAirRecirculationRaw(raw)
+        MbCanKnownVehiclePropertyId.AVH_SWITCH,
+        MbCanKnownVehiclePropertyId.HDC_SWITCH ->
+            decodeAvhHdcStatusRaw(raw)
+        MbCanKnownVehiclePropertyId.MIRROR_AUTOFOLD,
+        MbCanKnownVehiclePropertyId.HVAC_VENTILATION_AUTO_SWITCH ->
+            decodeVhalZeroIsOn(raw)
         MbCanKnownVehiclePropertyId.STEERING_WHEEL_HEAT_SWITCH,
-        MbCanKnownVehiclePropertyId.WIPER_MAINTENANCE_SWITCH ->
+        MbCanKnownVehiclePropertyId.WIPER_MAINTENANCE_SWITCH,
+        MbCanKnownVehiclePropertyId.ESC_OFF_SWITCH,
+        MbCanKnownVehiclePropertyId.HMA_SWITCH,
+        MbCanKnownVehiclePropertyId.BSD_SWITCH,
+        MbCanKnownVehiclePropertyId.DOW_SWITCH,
+        MbCanKnownVehiclePropertyId.FCW_SWITCH,
+        MbCanKnownVehiclePropertyId.ACC_AUTOBRAKE_SW,
+        MbCanKnownVehiclePropertyId.SAFE_DISTANCE_WARNING,
+        MbCanKnownVehiclePropertyId.DOOR_AUTO_LOCK,
+        MbCanKnownVehiclePropertyId.DOOR_IGNOFF_UNLOCK,
+        MbCanKnownVehiclePropertyId.REAR_FOG_LIGHT,
+        MbCanKnownVehiclePropertyId.REAR_WIPER,
+        MbCanKnownVehiclePropertyId.HVAC_AC_MAX,
+        MbCanKnownVehiclePropertyId.POWER_FIRST_BREATH,
+        MbCanKnownVehiclePropertyId.BT_REDUCED_WIND_SPEED,
+        MbCanKnownVehiclePropertyId.HUD_SWITCH,
+        MbCanKnownVehiclePropertyId.HUD_AUTO_BRIGHTNESS ->
             decodeVhalBinaryOneIsOn(raw)
         MbCanKnownVehiclePropertyId.PARKING_RADAR_SWITCH,
         MbCanKnownVehiclePropertyId.FRONT_WINDSCREEN_HEAT_SWITCH,
@@ -970,10 +1291,28 @@ object Android10VhalRepository {
     }
 
     private fun encodeVhalBinaryWriteValue(propertyId: Int, targetOn: Boolean): Int? = when (propertyId) {
-        // Stock: T_0401_SET_MFS_Heat and T_0401_SET_Wiper_Maintenance use 1=on, 2=off.
+        // Stock: 1=on, 2=off.
         MbCanKnownVehiclePropertyId.STEERING_WHEEL_HEAT_SWITCH,
-        MbCanKnownVehiclePropertyId.WIPER_MAINTENANCE_SWITCH ->
+        MbCanKnownVehiclePropertyId.WIPER_MAINTENANCE_SWITCH,
+        MbCanKnownVehiclePropertyId.AVH_SWITCH,
+        MbCanKnownVehiclePropertyId.HDC_SWITCH,
+        MbCanKnownVehiclePropertyId.ESC_OFF_SWITCH,
+        MbCanKnownVehiclePropertyId.BSD_SWITCH,
+        MbCanKnownVehiclePropertyId.DOW_SWITCH,
+        MbCanKnownVehiclePropertyId.DOOR_AUTO_LOCK,
+        MbCanKnownVehiclePropertyId.DOOR_IGNOFF_UNLOCK,
+        MbCanKnownVehiclePropertyId.REAR_FOG_LIGHT,
+        MbCanKnownVehiclePropertyId.REAR_WIPER,
+        MbCanKnownVehiclePropertyId.MIRROR_AUTOFOLD,
+        MbCanKnownVehiclePropertyId.POWER_FIRST_BREATH,
+        MbCanKnownVehiclePropertyId.BT_REDUCED_WIND_SPEED,
+        MbCanKnownVehiclePropertyId.HVAC_VENTILATION_AUTO_SWITCH,
+        MbCanKnownVehiclePropertyId.HUD_SWITCH,
+        MbCanKnownVehiclePropertyId.HUD_AUTO_BRIGHTNESS ->
             if (targetOn) 1 else 2
+        // Stock: T_0B01_IHU_8_HMAOnOffReq — 1=on, 0=off.
+        MbCanKnownVehiclePropertyId.HMA_SWITCH ->
+            if (targetOn) 1 else 0
         // Stock: these writes use 2=on, 1=off.
         MbCanKnownVehiclePropertyId.PARKING_RADAR_SWITCH,
         MbCanKnownVehiclePropertyId.FRONT_WINDSCREEN_HEAT_SWITCH,
@@ -983,6 +1322,10 @@ object Android10VhalRepository {
         MbCanKnownVehiclePropertyId.HVAC_SYNC_SWITCH,
         MbCanKnownVehiclePropertyId.HVAC_AQS,
         MbCanKnownVehiclePropertyId.HVAC_PM25_MONITORING,
+        MbCanKnownVehiclePropertyId.HVAC_AC_MAX,
+        MbCanKnownVehiclePropertyId.FCW_SWITCH,
+        MbCanKnownVehiclePropertyId.ACC_AUTOBRAKE_SW,
+        MbCanKnownVehiclePropertyId.SAFE_DISTANCE_WARNING,
         MbCanKnownVehiclePropertyId.TJA_ICA ->
             if (targetOn) 2 else 1
         // Recirculation: 1=inside(recirc on), 2=outside(recirc off).
@@ -990,6 +1333,44 @@ object Android10VhalRepository {
             if (targetOn) MbCanKnownVehiclePropertyId.HVAC_AIR_RECIRCULATION_VALUE_ON
             else MbCanKnownVehiclePropertyId.HVAC_AIR_RECIRCULATION_VALUE_OFF
         else -> null
+    }
+
+    private fun encodeVhalSetValue(propertyId: Int, value: Int): Int? {
+        if (propertyId in ambientLightSwitchPropertyIds) {
+            return value
+        }
+        val policy = MbCanCommandRegistry.get(propertyId)?.policy
+        if (policy is MbCanCommandPolicy.ToggleBinary && isVhalBinaryToggleProperty(propertyId)) {
+            val targetOn = when (value) {
+                policy.onValue -> true
+                policy.offValue -> false
+                else -> return null
+            }
+            return encodeVhalBinaryWriteValue(propertyId, targetOn)
+        }
+        return when (propertyId) {
+            MbCanKnownVehiclePropertyId.HEADLIGHTS_HOMELIGHT_DELAY ->
+                FollowMeHomeMode.fromMbCanRaw(value)?.vhalWriteValue
+            MbCanKnownVehiclePropertyId.HIGHBEAM_ADJUST ->
+                CarSettingsLocksLightsDomain.encodeLowBeamHeightVhal(value)
+            MbCanKnownVehiclePropertyId.DEFENCES_PROMPT ->
+                CarSettingsLocksLightsDomain.encodeRemoteLockFeedbackVhal(value)
+            MbCanKnownVehiclePropertyId.FCW_OPTION ->
+                CarSettingsAdasDomain.decodeFcwSensitivityMbCan(value)
+                    ?.let(CarSettingsAdasDomain::encodeFcwSensitivityVhal)
+            MbCanKnownVehiclePropertyId.LAS_SENSITIVITY_LEVEL ->
+                CarSettingsAdasDomain.decodeLdwSensitivityMbCan(value)
+                    ?.let(CarSettingsAdasDomain::encodeLdwSensitivityVhal)
+            MbCanKnownVehiclePropertyId.ACC_TIME_GAP_SET ->
+                value.takeIf { CarSettingsAdasDomain.decodeAccTimeGapRequest(it) != null }
+            MbCanKnownVehiclePropertyId.VEHICLE_TSR_SWITCH ->
+                when (value) {
+                    2 -> 1
+                    1, 0 -> 0
+                    else -> null
+                }
+            else -> value
+        }
     }
 
     private fun latestBinaryState(propertyId: Int): MbCanBinaryState = when (propertyId) {
@@ -1006,6 +1387,24 @@ object Android10VhalRepository {
         MbCanKnownVehiclePropertyId.HVAC_PM25_MONITORING -> _hvacPm25State.value
         MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION -> _hvacDefrosterFrontState.value
         MbCanKnownVehiclePropertyId.TJA_ICA -> _tjaIcaState.value
+        MbCanKnownVehiclePropertyId.AVH_SWITCH -> _avhState.value
+        MbCanKnownVehiclePropertyId.HDC_SWITCH -> _hdcState.value
+        MbCanKnownVehiclePropertyId.ESC_OFF_SWITCH -> _espOffState.value
+        MbCanKnownVehiclePropertyId.HMA_SWITCH -> _hmaState.value
+        MbCanKnownVehiclePropertyId.BSD_SWITCH -> _bsdState.value
+        MbCanKnownVehiclePropertyId.DOW_SWITCH -> _dowState.value
+        MbCanKnownVehiclePropertyId.FCW_SWITCH -> _fcwState.value
+        MbCanKnownVehiclePropertyId.DOOR_AUTO_LOCK -> _autoLockState.value
+        MbCanKnownVehiclePropertyId.DOOR_IGNOFF_UNLOCK -> _autoUnlockState.value
+        MbCanKnownVehiclePropertyId.REAR_FOG_LIGHT -> _rearFogState.value
+        MbCanKnownVehiclePropertyId.REAR_WIPER -> _rearWiperState.value
+        MbCanKnownVehiclePropertyId.MIRROR_AUTOFOLD -> _mirrorAutoFoldState.value
+        MbCanKnownVehiclePropertyId.HVAC_AC_MAX -> _hvacAcMaxState.value
+        MbCanKnownVehiclePropertyId.POWER_FIRST_BREATH -> _firstBlowingState.value
+        MbCanKnownVehiclePropertyId.BT_REDUCED_WIND_SPEED -> _btReduceFanState.value
+        MbCanKnownVehiclePropertyId.HVAC_VENTILATION_AUTO_SWITCH -> _autoVentilationState.value
+        MbCanKnownVehiclePropertyId.HUD_SWITCH -> _hudSwitchState.value
+        MbCanKnownVehiclePropertyId.HUD_AUTO_BRIGHTNESS -> _hudAutoBrightnessState.value
         else -> MbCanBinaryState.Unknown
     }
 
@@ -1015,8 +1414,17 @@ object Android10VhalRepository {
         return bridge?.getFloatProperty(propertyId)
     }
 
+    private val pushAudioPropertyIdToCanonical: Map<Int, Int> by lazy {
+        val map = HashMap<Int, Int>(4)
+        FirmwareVehicleJsonMapper.resolveAudioReadPropertyId(MbCanKnownAudioPropertyId.VOLUME)
+            ?.let { map[it] = MbCanKnownAudioPropertyId.VOLUME }
+        FirmwareVehicleJsonMapper.resolveAudioReadPropertyId(MbCanKnownAudioPropertyId.VOLUME_SPEED)
+            ?.let { map[it] = MbCanKnownAudioPropertyId.VOLUME_SPEED }
+        map
+    }
+
     private val pushPropertyIdToCanonical: Map<Int, Int> by lazy {
-        val map = HashMap<Int, Int>(32)
+        val map = HashMap<Int, Int>(64)
         fun register(canonicalId: Int) {
             val resolved = FirmwareVehicleJsonMapper.resolveReadPropertyId(canonicalId) ?: canonicalId
             map[resolved] = canonicalId
@@ -1034,10 +1442,45 @@ object Android10VhalRepository {
         register(MbCanKnownVehiclePropertyId.HVAC_PM25_MONITORING)
         register(MbCanKnownVehiclePropertyId.HVAC_FAN_SPEED)
         register(MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION)
+        register(MbCanKnownVehiclePropertyId.HVAC_CUSTOM)
+        register(MbCanKnownVehiclePropertyId.HVAC_AC_MAX)
+        register(MbCanKnownVehiclePropertyId.POWER_FIRST_BREATH)
+        register(MbCanKnownVehiclePropertyId.BT_REDUCED_WIND_SPEED)
+        register(MbCanKnownVehiclePropertyId.HVAC_VENTILATION_AUTO_SWITCH)
         register(MbCanKnownVehiclePropertyId.TJA_ICA)
         register(MbCanKnownVehiclePropertyId.LAS_MODE_SELECTION)
-        register(MbCanKnownAudioPropertyId.VOLUME)
-        register(MbCanKnownAudioPropertyId.VOLUME_SPEED)
+        register(MbCanKnownVehiclePropertyId.AVH_SWITCH)
+        register(MbCanKnownVehiclePropertyId.HDC_SWITCH)
+        register(MbCanKnownVehiclePropertyId.ESC_OFF_SWITCH)
+        register(MbCanKnownVehiclePropertyId.ACC_TIME_GAP_SET)
+        register(MbCanKnownVehiclePropertyId.HMA_SWITCH)
+        register(MbCanKnownVehiclePropertyId.BSD_SWITCH)
+        register(MbCanKnownVehiclePropertyId.DOW_SWITCH)
+        register(MbCanKnownVehiclePropertyId.FCW_SWITCH)
+        register(MbCanKnownVehiclePropertyId.FCW_OPTION)
+        register(MbCanKnownVehiclePropertyId.LAS_SENSITIVITY_LEVEL)
+        register(MbCanKnownVehiclePropertyId.VEHICLE_TSR_SWITCH)
+        register(MbCanKnownVehiclePropertyId.DOOR_AUTO_LOCK)
+        register(MbCanKnownVehiclePropertyId.DOOR_IGNOFF_UNLOCK)
+        register(MbCanKnownVehiclePropertyId.HEADLIGHTS_HOMELIGHT_DELAY)
+        register(MbCanKnownVehiclePropertyId.DRIVER_UNLOCK_MODE)
+        register(MbCanKnownVehiclePropertyId.DEFENCES_PROMPT)
+        register(MbCanKnownVehiclePropertyId.LIGHT_CONTROL)
+        register(MbCanKnownVehiclePropertyId.REAR_FOG_LIGHT)
+        register(MbCanKnownVehiclePropertyId.HIGHBEAM_ADJUST)
+        register(MbCanKnownVehiclePropertyId.TURN_FLASH_COUNT)
+        register(MbCanKnownVehiclePropertyId.WIPER_SENSITIVITY)
+        register(MbCanKnownVehiclePropertyId.REAR_WIPER)
+        register(MbCanKnownVehiclePropertyId.MIRROR_AUTOFOLD)
+        register(MbCanKnownVehiclePropertyId.HUD_SWITCH)
+        register(MbCanKnownVehiclePropertyId.HUD_HEIGHT)
+        register(MbCanKnownVehiclePropertyId.HUD_BRIGHTNESS)
+        register(MbCanKnownVehiclePropertyId.HUD_DISPLAY_MODE)
+        register(MbCanKnownVehiclePropertyId.HUD_AUTO_BRIGHTNESS)
+        register(MbCanKnownVehiclePropertyId.ICM_BRIGHTNESS_MODE)
+        register(MbCanKnownVehiclePropertyId.ICM_BRIGHTNESS_MANUAL)
+        register(MbCanKnownVehiclePropertyId.OVERSPEED_ALARM_SET)
+        ambientLightPropertyIds.forEach(::register)
         register(MbCanKnownVehiclePropertyId.VEHICLE_PROPERTY_EPS_MODE)
         register(MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE)
         register(MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE_6DCT_WET)
@@ -1066,9 +1509,46 @@ object Android10VhalRepository {
                 }
                 return
             }
+            VHAL_SUNSHADE_CMD_STS_PROPERTY_ID -> {
+                applyVhalShadeRoofRaw(asIntValue(rawValue), roof = false)
+                return
+            }
+            VHAL_SUNROOF_CMD_STS_PROPERTY_ID -> {
+                applyVhalShadeRoofRaw(asIntValue(rawValue), roof = true)
+                return
+            }
+            VHAL_FL_WIN_POSITION_PROPERTY_ID -> {
+                applyVhalWindowRaw(asIntValue(rawValue)) { prev, v -> prev.copy(windowFl = v) }
+                return
+            }
+            VHAL_FR_WIN_POSITION_PROPERTY_ID -> {
+                applyVhalWindowRaw(asIntValue(rawValue)) { prev, v -> prev.copy(windowFr = v) }
+                return
+            }
+            VHAL_RL_WIN_POSITION_PROPERTY_ID -> {
+                applyVhalWindowRaw(asIntValue(rawValue)) { prev, v -> prev.copy(windowRl = v) }
+                return
+            }
+            VHAL_RR_WIN_POSITION_PROPERTY_ID -> {
+                applyVhalWindowRaw(asIntValue(rawValue)) { prev, v -> prev.copy(windowRr = v) }
+                return
+            }
+        }
+        val raw = asIntValue(rawValue)
+        pushAudioPropertyIdToCanonical[propertyId]?.let { audioCanonicalId ->
+            when (audioCanonicalId) {
+                MbCanKnownAudioPropertyId.VOLUME -> raw?.let {
+                    _audioVolumeState.value = it.coerceAtLeast(0)
+                    if (it > 0) _audioVolumeLastNonZeroInSession.value = it
+                }
+                MbCanKnownAudioPropertyId.VOLUME_SPEED -> raw?.let {
+                    holdLastKnown(_audioVolumeSpeedModeState, CarSettingsAudioDomain.decodeVolumeSpeedVhal(it))
+                    stateEngine.applyVolumeSpeedCandidate(MbCanSignalStateEngine.decodeVolumeSpeedRaw(it))
+                }
+            }
+            return
         }
         val canonicalId = pushPropertyIdToCanonical[propertyId] ?: return
-        val raw = asIntValue(rawValue)
         when (canonicalId) {
             MbCanKnownVehiclePropertyId.STEERING_WHEEL_HEAT_SWITCH ->
                 raw?.let { stateEngine.applySteeringCandidate(decodeVhalBinaryOneIsOn(it)) }
@@ -1103,25 +1583,97 @@ object Android10VhalRepository {
                         MbCanSignalStateEngine.decodeHvacFrontDefrostVhalRaw(it)
                     )
                 }
+            MbCanKnownVehiclePropertyId.HVAC_CUSTOM ->
+                holdLastKnown(_hvacCustomMode, raw?.let(HvacCustomMode::fromVhalRaw))
+            MbCanKnownVehiclePropertyId.HVAC_AC_MAX ->
+                raw?.let { _hvacAcMaxState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.POWER_FIRST_BREATH ->
+                raw?.let { _firstBlowingState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.BT_REDUCED_WIND_SPEED ->
+                raw?.let { _btReduceFanState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.HVAC_VENTILATION_AUTO_SWITCH ->
+                raw?.let { _autoVentilationState.value = decodeVhalZeroIsOn(it) }
             MbCanKnownVehiclePropertyId.TJA_ICA ->
                 raw?.let { stateEngine.applyTjaIcaCandidate(decodeVhalBinaryTwoIsOn(it)) }
             MbCanKnownVehiclePropertyId.LAS_MODE_SELECTION ->
                 raw?.let { updateLasModeRaw(it) }
-            MbCanKnownAudioPropertyId.VOLUME -> raw?.let {
-                _audioVolumeState.value = it.coerceAtLeast(0)
-                if (it > 0) _audioVolumeLastNonZeroInSession.value = it
-            }
-            MbCanKnownAudioPropertyId.VOLUME_SPEED ->
-                raw?.let {
-                    _audioVolumeSpeedModeState.value = decodeAudioVolumeSpeedMode(it)
-                    stateEngine.applyVolumeSpeedCandidate(MbCanSignalStateEngine.decodeVolumeSpeedRaw(it))
-                }
+            MbCanKnownVehiclePropertyId.AVH_SWITCH ->
+                raw?.let { _avhState.value = decodeAvhHdcStatusRaw(it) }
+            MbCanKnownVehiclePropertyId.HDC_SWITCH ->
+                raw?.let { _hdcState.value = decodeAvhHdcStatusRaw(it) }
+            MbCanKnownVehiclePropertyId.ESC_OFF_SWITCH ->
+                raw?.let { _espOffState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.ACC_TIME_GAP_SET ->
+                holdLastKnown(_accTimeGap, raw?.let(CarSettingsAdasDomain::decodeAccTimeGapStatus))
+            MbCanKnownVehiclePropertyId.HMA_SWITCH ->
+                raw?.let { _hmaState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.BSD_SWITCH ->
+                raw?.let { _bsdState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.DOW_SWITCH ->
+                raw?.let { _dowState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.FCW_SWITCH ->
+                raw?.let { _fcwState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.FCW_OPTION ->
+                holdLastKnown(_fcwSensitivity, raw?.let(CarSettingsAdasDomain::decodeFcwSensitivityVhal))
+            MbCanKnownVehiclePropertyId.LAS_SENSITIVITY_LEVEL ->
+                holdLastKnown(_ldwSensitivity, raw?.let(CarSettingsAdasDomain::decodeLdwSensitivityVhal))
+            MbCanKnownVehiclePropertyId.VEHICLE_TSR_SWITCH ->
+                raw?.let { _slaOnOffState.value = SlaSpeedLimitDomain.decodeSlaOnOffVhalRaw(it) }
+            MbCanKnownVehiclePropertyId.DOOR_AUTO_LOCK ->
+                raw?.let { _autoLockState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.DOOR_IGNOFF_UNLOCK ->
+                raw?.let { _autoUnlockState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.HEADLIGHTS_HOMELIGHT_DELAY ->
+                holdLastKnown(_followMeHomeMode, raw?.let(FollowMeHomeMode::fromVhalRaw))
+            MbCanKnownVehiclePropertyId.DRIVER_UNLOCK_MODE ->
+                holdLastKnown(_driverUnlockMode, raw?.takeIf { it in 1..2 })
+            MbCanKnownVehiclePropertyId.DEFENCES_PROMPT ->
+                holdLastKnown(_remoteLockFeedback, raw?.let(CarSettingsLocksLightsDomain::decodeRemoteLockFeedbackVhal))
+            MbCanKnownVehiclePropertyId.LIGHT_CONTROL ->
+                holdLastKnown(_headlightModeRaw, raw?.takeIf { it in 1..4 })
+            MbCanKnownVehiclePropertyId.REAR_FOG_LIGHT ->
+                raw?.let { _rearFogState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.HIGHBEAM_ADJUST ->
+                holdLastKnown(_lowBeamHeight, raw?.let(CarSettingsLocksLightsDomain::decodeLowBeamHeightVhal))
+            MbCanKnownVehiclePropertyId.TURN_FLASH_COUNT ->
+                holdLastKnown(_turnFlashCount, raw?.let(CarSettingsLocksLightsDomain::decodeTurnFlashCountVhal))
+            MbCanKnownVehiclePropertyId.WIPER_SENSITIVITY ->
+                holdLastKnown(_wiperSensitivity, raw?.takeIf { it in 1..4 })
+            MbCanKnownVehiclePropertyId.REAR_WIPER ->
+                raw?.let { _rearWiperState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.MIRROR_AUTOFOLD ->
+                raw?.let { _mirrorAutoFoldState.value = decodeVhalZeroIsOn(it) }
+            MbCanKnownVehiclePropertyId.HUD_SWITCH ->
+                raw?.let { _hudSwitchState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.HUD_HEIGHT ->
+                holdLastKnown(_hudHeight, raw?.takeIf { it in 1..10 })
+            MbCanKnownVehiclePropertyId.HUD_BRIGHTNESS ->
+                holdLastKnown(_hudBrightness, raw?.takeIf { it in 1..10 })
+            MbCanKnownVehiclePropertyId.HUD_DISPLAY_MODE ->
+                holdLastKnown(_hudDisplayMode, raw?.takeIf { it in 1..2 })
+            MbCanKnownVehiclePropertyId.HUD_AUTO_BRIGHTNESS ->
+                raw?.let { _hudAutoBrightnessState.value = decodeVhalBinaryOneIsOn(it) }
+            MbCanKnownVehiclePropertyId.ICM_BRIGHTNESS_MODE ->
+                holdLastKnown(_icmBrightnessMode, raw?.takeIf { it in 0..1 })
+            MbCanKnownVehiclePropertyId.ICM_BRIGHTNESS_MANUAL ->
+                holdLastKnown(_icmManualBrightness, raw?.takeIf { it in 1..10 })
+            MbCanKnownVehiclePropertyId.OVERSPEED_ALARM_SET ->
+                holdLastKnown(_overspeedAlarmKmh, raw?.let(CarSettingsHudDomain::decodeOverspeedKmh))
+            MbCanKnownVehiclePropertyId.ATMO_LIGHT_BRIGHT,
+            MbCanKnownVehiclePropertyId.ATMO_LIGHT_BRIGHTNESS,
+            MbCanKnownVehiclePropertyId.ATMO_LIGHT_COLOR,
+            MbCanKnownVehiclePropertyId.STATIC_EFFECT,
+            MbCanKnownVehiclePropertyId.SET_64COLOUR,
+            MbCanKnownVehiclePropertyId.MUSICAL_RHYTHM,
+            MbCanKnownVehiclePropertyId.ATMO_LIGHT_ASSOCIATE_DRIVING_MODE,
+            MbCanKnownVehiclePropertyId.WELCOME_LAMP ->
+                applyAmbientLightRaw(canonicalId, raw)
             MbCanKnownVehiclePropertyId.VEHICLE_PROPERTY_EPS_MODE ->
-                _carSettingsEpsMode.value = decodeCarSettingsIntZeroToSix(raw)
+                holdLastKnown(_carSettingsEpsMode, decodeCarSettingsIntZeroToSix(raw))
             MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE ->
-                _carSettingsDriveMode.value = decodeCarSettingsIntZeroToSix(raw)
+                holdLastKnown(_carSettingsDriveMode, decodeCarSettingsIntZeroToSix(raw))
             MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE_6DCT_WET ->
-                _carSettingsDriveMode6dctWet.value = decodeCarSettingsIntZeroToSix(raw)
+                holdLastKnown(_carSettingsDriveMode6dctWet, decodeCarSettingsIntZeroToSix(raw))
             MbCanKnownVehiclePropertyId.FRONT_LEFT_SEAT_HEAT_VENT_SWITCH ->
                 raw?.let { stateEngine.applySeatCandidate(MbCanSeatSlot.FrontLeft, MbCanSignalStateEngine.decodeSeatModeRaw(it)) }
             MbCanKnownVehiclePropertyId.FRONT_RIGHT_SEAT_HEAT_VENT_SWITCH ->
@@ -1235,11 +1787,90 @@ object Android10VhalRepository {
                 MbCanSignal.WirelessChargingSwitch -> Unit
                 MbCanSignal.TjaIca -> stateEngine.applyTjaIcaCandidate(MbCanBinaryState.Unavailable(reason))
                 MbCanSignal.SteeringAngle -> Unit
+                MbCanSignal.AvhSwitch -> _avhState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.HdcSwitch -> _hdcState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.EspOffSwitch -> _espOffState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.HmaSwitch -> _hmaState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.Bsd -> _bsdState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.Dow -> _dowState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.Fcw -> _fcwState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.SlaSpeedLimit -> _slaOnOffState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.AutoLock -> _autoLockState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.AutoUnlock -> _autoUnlockState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.RearFogLight -> _rearFogState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.RearWiper -> _rearWiperState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.MirrorAutoFold -> _mirrorAutoFoldState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.HvacAcMax -> _hvacAcMaxState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.FirstBlowing -> _firstBlowingState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.BtReduceFan -> _btReduceFanState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.AutoVentilation -> _autoVentilationState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.HudSwitch -> _hudSwitchState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.HudAutoBrightness -> _hudAutoBrightnessState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.AudioKeyToneVolume,
+                MbCanSignal.AudioRadarAlarmVolume,
+                MbCanSignal.AudioEqMode,
+                MbCanSignal.AudioEqBass,
+                MbCanSignal.AudioEqMiddle,
+                MbCanSignal.AudioEqTreble,
+                MbCanSignal.AudioBalance,
+                MbCanSignal.AudioFader,
+                MbCanSignal.LasModeSelection,
+                MbCanSignal.AccTimeGap,
+                MbCanSignal.FcwSensitivity,
+                MbCanSignal.LdwSensitivity,
+                MbCanSignal.FollowMeHome,
+                MbCanSignal.DriverUnlockMode,
+                MbCanSignal.RemoteLockFeedback,
+                MbCanSignal.LightControl,
+                MbCanSignal.LowBeamHeight,
+                MbCanSignal.TurnFlashCount,
+                MbCanSignal.AmbientLight,
+                MbCanSignal.WiperSensitivity,
+                MbCanSignal.BodyComfort,
+                MbCanSignal.HvacCustomMode,
+                MbCanSignal.FragranceSwitch,
+                MbCanSignal.FragranceSmell,
+                MbCanSignal.FragranceConcentration,
+                MbCanSignal.HudHeight,
+                MbCanSignal.HudBrightness,
+                MbCanSignal.HudDisplayMode,
+                MbCanSignal.IcmBrightnessMode,
+                MbCanSignal.IcmManualBrightness,
+                MbCanSignal.OverspeedAlarm -> Unit
             }
         }
     }
 
+    suspend fun refreshSignalsNow(signals: Collection<MbCanSignal>) {
+        if (!vhalPollingEnabled) return
+        signals.forEach { refreshSignal(it) }
+    }
+
+    suspend fun setSlaRecognitionEnabled(enabled: Boolean): MbCanCommandResult {
+        if (!vhalPollingEnabled) {
+            return MbCanCommandResult(false, "Android 10 VHAL disabled (Android 9)")
+        }
+        permissionDeniedReasonOrNull()?.let { deniedReason ->
+            return MbCanCommandResult(false, deniedReason)
+        }
+        val connection = ensureConnected()
+        if (connection !is MbCanAvailability.Available) {
+            return MbCanCommandResult(false, currentUnavailableReason())
+        }
+        val raw = if (enabled) 1 else 0
+        val ok = withContext(Dispatchers.IO) {
+            bridge?.setIntProperty(FirmwareVehicleJsonMapper.VHAL_SLA_ON_OFF_REQ, raw) == true
+        }
+        if (ok) {
+            requestBurstPolling()
+            _slaOnOffState.value = if (enabled) MbCanBinaryState.On else MbCanBinaryState.Off
+        }
+        refreshSignal(MbCanSignal.SlaSpeedLimit)
+        return MbCanCommandResult(ok, if (ok) "Set ok" else "Set failed")
+    }
+
     suspend fun refreshSignal(signal: MbCanSignal) {
+        if (!vhalPollingEnabled) return
         permissionDeniedReasonOrNull()?.let { deniedReason ->
             applySignalUnavailable(signal, deniedReason)
             return
@@ -1343,21 +1974,39 @@ object Android10VhalRepository {
                 }
             }
             MbCanSignal.AudioVolume -> {
-                val raw = readIntOnIo(MbCanKnownAudioPropertyId.VOLUME)
+                val raw = withContext(Dispatchers.IO) {
+                    val propertyId = FirmwareVehicleJsonMapper
+                        .resolveAudioReadPropertyId(MbCanKnownAudioPropertyId.VOLUME)
+                        ?: return@withContext null
+                    bridge?.getIntProperty(propertyId)
+                }
                 withContext(stateApplyDispatcher) {
-                    _audioVolumeState.value = raw?.coerceAtLeast(0)
+                    holdLastKnown(_audioVolumeState, raw?.coerceAtLeast(0))
                     if ((raw ?: 0) > 0) _audioVolumeLastNonZeroInSession.value = raw
                 }
             }
             MbCanSignal.AudioVolumeSpeed -> {
-                val raw = readIntOnIo(MbCanKnownAudioPropertyId.VOLUME_SPEED)
+                val raw = withContext(Dispatchers.IO) {
+                    val propertyId = FirmwareVehicleJsonMapper
+                        .resolveAudioReadPropertyId(MbCanKnownAudioPropertyId.VOLUME_SPEED)
+                        ?: return@withContext null
+                    bridge?.getIntProperty(propertyId)
+                }
                 withContext(stateApplyDispatcher) {
-                    _audioVolumeSpeedModeState.value = raw?.let(::decodeAudioVolumeSpeedMode)
+                    holdLastKnown(_audioVolumeSpeedModeState, raw?.let(CarSettingsAudioDomain::decodeVolumeSpeedVhal))
                     stateEngine.applyVolumeSpeedCandidate(
                         raw?.let(MbCanSignalStateEngine::decodeVolumeSpeedRaw) ?: MbCanBinaryState.Unknown
                     )
                 }
             }
+            MbCanSignal.AudioKeyToneVolume,
+            MbCanSignal.AudioRadarAlarmVolume,
+            MbCanSignal.AudioEqMode,
+            MbCanSignal.AudioEqBass,
+            MbCanSignal.AudioEqMiddle,
+            MbCanSignal.AudioEqTreble,
+            MbCanSignal.AudioBalance,
+            MbCanSignal.AudioFader -> Unit
             MbCanSignal.CarSettingsVehicleParams -> {
                 val (eps, drive, driveWet) = withContext(Dispatchers.IO) {
                     val epsId = FirmwareVehicleJsonMapper
@@ -1376,9 +2025,258 @@ object Android10VhalRepository {
                     )
                 }
                 withContext(stateApplyDispatcher) {
-                    _carSettingsEpsMode.value = eps
-                    _carSettingsDriveMode.value = drive
-                    _carSettingsDriveMode6dctWet.value = driveWet
+                    holdLastKnown(_carSettingsEpsMode, eps)
+                    holdLastKnown(_carSettingsDriveMode, drive)
+                    holdLastKnown(_carSettingsDriveMode6dctWet, driveWet)
+                }
+            }
+            MbCanSignal.AvhSwitch -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.AVH_SWITCH)
+                withContext(stateApplyDispatcher) {
+                    _avhState.value = raw?.let(::decodeAvhHdcStatusRaw) ?: MbCanBinaryState.Unknown
+                }
+            }
+            MbCanSignal.HdcSwitch -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.HDC_SWITCH)
+                withContext(stateApplyDispatcher) {
+                    _hdcState.value = raw?.let(::decodeAvhHdcStatusRaw) ?: MbCanBinaryState.Unknown
+                }
+            }
+            MbCanSignal.EspOffSwitch -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.ESC_OFF_SWITCH)
+                withContext(stateApplyDispatcher) {
+                    _espOffState.value = raw?.let(::decodeVhalBinaryOneIsOn) ?: MbCanBinaryState.Unknown
+                }
+            }
+            MbCanSignal.LasModeSelection -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.LAS_MODE_SELECTION)
+                withContext(stateApplyDispatcher) { updateLasModeRaw(raw) }
+            }
+            MbCanSignal.AccTimeGap -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.ACC_TIME_GAP_SET)
+                withContext(stateApplyDispatcher) {
+                    holdLastKnown(_accTimeGap, raw?.let(CarSettingsAdasDomain::decodeAccTimeGapStatus))
+                }
+            }
+            MbCanSignal.HmaSwitch -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.HMA_SWITCH)
+                withContext(stateApplyDispatcher) {
+                    _hmaState.value = raw?.let(::decodeVhalBinaryOneIsOn) ?: MbCanBinaryState.Unknown
+                }
+            }
+            MbCanSignal.Bsd -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.BSD_SWITCH)
+                withContext(stateApplyDispatcher) {
+                    raw?.let(::decodeVhalBinaryOneIsOn)?.takeIf { it is MbCanBinaryState.On || it is MbCanBinaryState.Off }
+                        ?.let { _bsdState.value = it }
+                }
+            }
+            MbCanSignal.Dow -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.DOW_SWITCH)
+                withContext(stateApplyDispatcher) {
+                    raw?.let(::decodeVhalBinaryOneIsOn)?.takeIf { it is MbCanBinaryState.On || it is MbCanBinaryState.Off }
+                        ?.let { _dowState.value = it }
+                }
+            }
+            MbCanSignal.Fcw -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.FCW_SWITCH)
+                withContext(stateApplyDispatcher) {
+                    raw?.let(::decodeVhalBinaryOneIsOn)?.takeIf { it is MbCanBinaryState.On || it is MbCanBinaryState.Off }
+                        ?.let { _fcwState.value = it }
+                }
+            }
+            MbCanSignal.FcwSensitivity -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.FCW_OPTION)
+                withContext(stateApplyDispatcher) {
+                    holdLastKnown(_fcwSensitivity, raw?.let(CarSettingsAdasDomain::decodeFcwSensitivityVhal))
+                }
+            }
+            MbCanSignal.LdwSensitivity -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.LAS_SENSITIVITY_LEVEL)
+                withContext(stateApplyDispatcher) {
+                    holdLastKnown(_ldwSensitivity, raw?.let(CarSettingsAdasDomain::decodeLdwSensitivityVhal))
+                }
+            }
+            MbCanSignal.SlaSpeedLimit -> {
+                val raw = withContext(Dispatchers.IO) {
+                    bridge?.getIntProperty(FirmwareVehicleJsonMapper.VHAL_SLA_ON_OFF_STATUS)
+                }
+                withContext(stateApplyDispatcher) {
+                    _slaOnOffState.value = raw?.let(SlaSpeedLimitDomain::decodeSlaOnOffVhalRaw) ?: MbCanBinaryState.Unknown
+                }
+            }
+            MbCanSignal.AutoLock -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.DOOR_AUTO_LOCK)
+                withContext(stateApplyDispatcher) {
+                    if (raw != null) _autoLockState.value = decodeVhalBinaryOneIsOn(raw)
+                }
+            }
+            MbCanSignal.AutoUnlock -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.DOOR_IGNOFF_UNLOCK)
+                withContext(stateApplyDispatcher) {
+                    if (raw != null) _autoUnlockState.value = decodeVhalBinaryOneIsOn(raw)
+                }
+            }
+            MbCanSignal.FollowMeHome -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.HEADLIGHTS_HOMELIGHT_DELAY)
+                withContext(stateApplyDispatcher) {
+                    holdLastKnown(_followMeHomeMode, raw?.let(FollowMeHomeMode::fromVhalRaw))
+                }
+            }
+            MbCanSignal.DriverUnlockMode -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.DRIVER_UNLOCK_MODE)
+                withContext(stateApplyDispatcher) {
+                    holdLastKnown(_driverUnlockMode, raw?.takeIf { it in 1..2 })
+                }
+            }
+            MbCanSignal.RemoteLockFeedback -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.DEFENCES_PROMPT)
+                withContext(stateApplyDispatcher) {
+                    holdLastKnown(_remoteLockFeedback, raw?.let(CarSettingsLocksLightsDomain::decodeRemoteLockFeedbackVhal))
+                }
+            }
+            MbCanSignal.LightControl -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.LIGHT_CONTROL)
+                withContext(stateApplyDispatcher) {
+                    holdLastKnown(_headlightModeRaw, raw?.takeIf { it in 1..4 })
+                }
+            }
+            MbCanSignal.RearFogLight -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.REAR_FOG_LIGHT)
+                withContext(stateApplyDispatcher) {
+                    _rearFogState.value = raw?.let(::decodeVhalBinaryOneIsOn) ?: MbCanBinaryState.Unknown
+                }
+            }
+            MbCanSignal.LowBeamHeight -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.HIGHBEAM_ADJUST)
+                withContext(stateApplyDispatcher) {
+                    holdLastKnown(_lowBeamHeight, raw?.let(CarSettingsLocksLightsDomain::decodeLowBeamHeightVhal))
+                }
+            }
+            MbCanSignal.TurnFlashCount -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.TURN_FLASH_COUNT)
+                withContext(stateApplyDispatcher) {
+                    holdLastKnown(_turnFlashCount, raw?.let(CarSettingsLocksLightsDomain::decodeTurnFlashCountVhal))
+                }
+            }
+            MbCanSignal.AmbientLight -> {
+                val reads = withContext(Dispatchers.IO) {
+                    ambientLightPropertyIds.map { id ->
+                        val propId = FirmwareVehicleJsonMapper.resolveReadPropertyId(id) ?: id
+                        id to bridge?.getIntProperty(propId)
+                    }
+                }
+                withContext(stateApplyDispatcher) {
+                    reads.forEach { (id, raw) -> applyAmbientLightRaw(id, raw) }
+                }
+            }
+            MbCanSignal.WiperSensitivity -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.WIPER_SENSITIVITY)
+                withContext(stateApplyDispatcher) {
+                    holdLastKnown(_wiperSensitivity, raw?.takeIf { it in 1..4 })
+                }
+            }
+            MbCanSignal.RearWiper -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.REAR_WIPER)
+                withContext(stateApplyDispatcher) {
+                    if (raw != null) _rearWiperState.value = decodeVhalBinaryOneIsOn(raw)
+                }
+            }
+            MbCanSignal.MirrorAutoFold -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.MIRROR_AUTOFOLD)
+                withContext(stateApplyDispatcher) {
+                    if (raw != null) _mirrorAutoFoldState.value = decodeVhalZeroIsOn(raw)
+                }
+            }
+            MbCanSignal.BodyComfort -> {
+                val reads = withContext(Dispatchers.IO) {
+                    listOf(
+                        bridge?.getIntProperty(VHAL_SUNSHADE_CMD_STS_PROPERTY_ID),
+                        bridge?.getIntProperty(VHAL_SUNROOF_CMD_STS_PROPERTY_ID),
+                        bridge?.getIntProperty(VHAL_FL_WIN_POSITION_PROPERTY_ID),
+                        bridge?.getIntProperty(VHAL_FR_WIN_POSITION_PROPERTY_ID),
+                        bridge?.getIntProperty(VHAL_RL_WIN_POSITION_PROPERTY_ID),
+                        bridge?.getIntProperty(VHAL_RR_WIN_POSITION_PROPERTY_ID),
+                    )
+                }
+                withContext(stateApplyDispatcher) {
+                    applyVhalShadeRoofRaw(reads[0], roof = false)
+                    applyVhalShadeRoofRaw(reads[1], roof = true)
+                    applyVhalWindowRaw(reads[2]) { prev, v -> prev.copy(windowFl = v) }
+                    applyVhalWindowRaw(reads[3]) { prev, v -> prev.copy(windowFr = v) }
+                    applyVhalWindowRaw(reads[4]) { prev, v -> prev.copy(windowRl = v) }
+                    applyVhalWindowRaw(reads[5]) { prev, v -> prev.copy(windowRr = v) }
+                }
+            }
+            MbCanSignal.HvacCustomMode -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.HVAC_CUSTOM)
+                withContext(stateApplyDispatcher) {
+                    holdLastKnown(_hvacCustomMode, raw?.let(HvacCustomMode::fromVhalRaw))
+                }
+            }
+            MbCanSignal.HvacAcMax -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.HVAC_AC_MAX)
+                withContext(stateApplyDispatcher) {
+                    _hvacAcMaxState.value = raw?.let(::decodeVhalBinaryOneIsOn) ?: MbCanBinaryState.Unknown
+                }
+            }
+            MbCanSignal.FragranceSwitch,
+            MbCanSignal.FragranceSmell,
+            MbCanSignal.FragranceConcentration -> Unit
+            MbCanSignal.FirstBlowing -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.POWER_FIRST_BREATH)
+                withContext(stateApplyDispatcher) {
+                    _firstBlowingState.value = raw?.let(::decodeVhalBinaryOneIsOn) ?: MbCanBinaryState.Unknown
+                }
+            }
+            MbCanSignal.BtReduceFan -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.BT_REDUCED_WIND_SPEED)
+                withContext(stateApplyDispatcher) {
+                    _btReduceFanState.value = raw?.let(::decodeVhalBinaryOneIsOn) ?: MbCanBinaryState.Unknown
+                }
+            }
+            MbCanSignal.AutoVentilation -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.HVAC_VENTILATION_AUTO_SWITCH)
+                withContext(stateApplyDispatcher) {
+                    _autoVentilationState.value = raw?.let(::decodeVhalZeroIsOn) ?: MbCanBinaryState.Unknown
+                }
+            }
+            MbCanSignal.HudSwitch -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.HUD_SWITCH)
+                withContext(stateApplyDispatcher) {
+                    _hudSwitchState.value = raw?.let(::decodeVhalBinaryOneIsOn) ?: MbCanBinaryState.Unknown
+                }
+            }
+            MbCanSignal.HudHeight -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.HUD_HEIGHT)
+                withContext(stateApplyDispatcher) { holdLastKnown(_hudHeight, raw?.takeIf { it in 1..10 }) }
+            }
+            MbCanSignal.HudBrightness -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.HUD_BRIGHTNESS)
+                withContext(stateApplyDispatcher) { holdLastKnown(_hudBrightness, raw?.takeIf { it in 1..10 }) }
+            }
+            MbCanSignal.HudDisplayMode -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.HUD_DISPLAY_MODE)
+                withContext(stateApplyDispatcher) { holdLastKnown(_hudDisplayMode, raw?.takeIf { it in 1..2 }) }
+            }
+            MbCanSignal.HudAutoBrightness -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.HUD_AUTO_BRIGHTNESS)
+                withContext(stateApplyDispatcher) {
+                    _hudAutoBrightnessState.value = raw?.let(::decodeVhalBinaryOneIsOn) ?: MbCanBinaryState.Unknown
+                }
+            }
+            MbCanSignal.IcmBrightnessMode -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.ICM_BRIGHTNESS_MODE)
+                withContext(stateApplyDispatcher) { holdLastKnown(_icmBrightnessMode, raw?.takeIf { it in 0..1 }) }
+            }
+            MbCanSignal.IcmManualBrightness -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.ICM_BRIGHTNESS_MANUAL)
+                withContext(stateApplyDispatcher) { holdLastKnown(_icmManualBrightness, raw?.takeIf { it in 1..10 }) }
+            }
+            MbCanSignal.OverspeedAlarm -> {
+                val raw = readIntOnIo(MbCanKnownVehiclePropertyId.OVERSPEED_ALARM_SET)
+                withContext(stateApplyDispatcher) {
+                    holdLastKnown(_overspeedAlarmKmh, raw?.let(CarSettingsHudDomain::decodeOverspeedKmh))
                 }
             }
             MbCanSignal.FrontLeftSeatMode -> {
@@ -1432,6 +2330,7 @@ object Android10VhalRepository {
 
     /** Reads door/trunk status from CEM / PLG VHAL properties. */
     fun readVehicleBodyState(previous: VehicleBodyState = VehicleBodyState()): VehicleBodyState? {
+        if (!vhalPollingEnabled) return null
         val b = bridge ?: return null
         return VehicleBodyState(
             doorFlOpen = decodeVhalDoorOpen(b.getIntProperty(VHAL_DRIVER_DOOR_STS), previous.doorFlOpen),
@@ -1446,10 +2345,14 @@ object Android10VhalRepository {
 
     /** Direct VHAL write, bypassing the mbCAN command registry. */
     internal fun trySetIntProperty(propertyId: Int, value: Int): Boolean {
+        if (!vhalPollingEnabled) return false
         return bridge?.setIntProperty(propertyId, value) == true
     }
 
     suspend fun execute(command: MbCanCommand): MbCanCommandResult {
+        if (!vhalPollingEnabled) {
+            return MbCanCommandResult(false, "Android 10 VHAL disabled (Android 9)")
+        }
         permissionDeniedReasonOrNull()?.let { deniedReason ->
             return MbCanCommandResult(false, deniedReason)
         }
@@ -1458,6 +2361,23 @@ object Android10VhalRepository {
             return MbCanCommandResult(false, currentUnavailableReason())
         }
         return when (command) {
+            is MbCanCommand.SetFcwEnabled -> {
+                val value = if (command.enabled) 2 else 1
+                val ids = listOf(
+                    MbCanKnownVehiclePropertyId.FCW_SWITCH,
+                    MbCanKnownVehiclePropertyId.ACC_AUTOBRAKE_SW,
+                    MbCanKnownVehiclePropertyId.SAFE_DISTANCE_WARNING,
+                )
+                val ok = withContext(Dispatchers.IO) {
+                    ids.all { propertyId ->
+                        val effectiveId = FirmwareVehicleJsonMapper.resolveWritePropertyId(propertyId) ?: propertyId
+                        bridge?.setIntProperty(effectiveId, value) == true
+                    }
+                }
+                if (ok) requestBurstPolling()
+                refreshSignal(MbCanSignal.Fcw)
+                MbCanCommandResult(ok, if (ok) "Set ok" else "Set failed")
+            }
             is MbCanCommand.ToggleProperty -> {
                 val spec = MbCanCommandRegistry.get(command.propertyId)
                     ?: return MbCanCommandResult(false, "No command policy for propertyId=${command.propertyId}")
@@ -1512,10 +2432,17 @@ object Android10VhalRepository {
             is MbCanCommand.SetProperty -> {
                 val spec = MbCanCommandRegistry.get(command.propertyId)
                     ?: return MbCanCommandResult(false, "No command policy for propertyId=${command.propertyId}")
-                val allowedValues = when (val policy = spec.policy) {
-                    is MbCanCommandPolicy.SetExact -> policy.allowedValues
-                    is MbCanCommandPolicy.ToggleBinary -> setOf(policy.offValue, policy.onValue)
-                    is MbCanCommandPolicy.ToggleHvacFrontDefrost -> setOf(
+                val isAllowed = when (val policy = spec.policy) {
+                    is MbCanCommandPolicy.SetExact -> policy.allowedValues.contains(command.value)
+                    is MbCanCommandPolicy.SetRange -> command.value in policy.allowedValues
+                    is MbCanCommandPolicy.ToggleBinary -> if (command.propertyId in ambientLightSwitchPropertyIds) {
+                        command.value in AmbientLightDomain.SWITCH_A10_OFF..AmbientLightDomain.SWITCH_A9_ON
+                    } else {
+                        command.value == policy.offValue || command.value == policy.onValue
+                    }
+                    is MbCanCommandPolicy.SetWindowPosition ->
+                        BodyComfortWrite.isAllowedWindowValue(command.value, android10 = true)
+                    is MbCanCommandPolicy.ToggleHvacFrontDefrost -> command.value in setOf(
                         MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE,
                         MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FOOT,
                         MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE_FOOT,
@@ -1528,17 +2455,24 @@ object Android10VhalRepository {
                     )
                     else -> return MbCanCommandResult(false, "Set unsupported for propertyId=${command.propertyId}")
                 }
-                if (!allowedValues.contains(command.value)) {
+                if (!isAllowed) {
                     return MbCanCommandResult(false, "Value ${command.value} is not allowed")
                 }
-                val effectivePropertyId = FirmwareVehicleJsonMapper.resolveWritePropertyId(command.propertyId)
-                    ?: command.propertyId
+                val encodedValue = encodeVhalSetValue(command.propertyId, command.value)
+                    ?: return MbCanCommandResult(false, "Value ${command.value} cannot be encoded for VHAL")
+                val writePropertyIds = FirmwareVehicleJsonMapper.resolveWindowWritePropertyIds(command.propertyId)
+                    ?: listOf(
+                        FirmwareVehicleJsonMapper.resolveWritePropertyId(command.propertyId)
+                            ?: command.propertyId
+                    )
                 logDebug(
-                    "SetProperty request=${command.propertyId} effective=$effectivePropertyId " +
-                        "value=${command.value}"
+                    "SetProperty request=${command.propertyId} effective=$writePropertyIds " +
+                        "value=${command.value} encoded=$encodedValue"
                 )
-                val ok = bridge?.setIntProperty(effectivePropertyId, command.value) == true
-                logDebug("SetProperty result=$ok propertyId=$effectivePropertyId value=${command.value}")
+                val ok = writePropertyIds.all { writeId ->
+                    bridge?.setIntProperty(writeId, encodedValue) == true
+                }
+                logDebug("SetProperty result=$ok propertyIds=$writePropertyIds encoded=$encodedValue")
                 if (ok) {
                     when (command.propertyId) {
                         MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE -> _carSettingsDriveMode.value = command.value
@@ -1560,8 +2494,8 @@ object Android10VhalRepository {
                     ?: return MbCanCommandResult(false, "No audio command policy for propertyId=${command.propertyId}")
                 val policy = spec.policy as? MbCanCommandPolicy.ToggleBinary
                     ?: return MbCanCommandResult(false, "Toggle unsupported for audio propertyId=${command.propertyId}")
-                val effectivePropertyId = FirmwareVehicleJsonMapper.resolveWritePropertyId(command.propertyId)
-                    ?: command.propertyId
+                val effectivePropertyId = FirmwareVehicleJsonMapper.resolveAudioWritePropertyId(command.propertyId)
+                    ?: return MbCanCommandResult(false, "No VHAL audio mapping for propertyId=${command.propertyId}")
                 logDebug("ToggleAudioProperty request=${command.propertyId} effective=$effectivePropertyId")
                 val current = bridge?.getIntProperty(effectivePropertyId)
                     ?: return MbCanCommandResult(false, "Audio property read failed")
@@ -1579,13 +2513,16 @@ object Android10VhalRepository {
             is MbCanCommand.SetAudioProperty -> {
                 val spec = MbCanAudioCommandRegistry.get(command.propertyId)
                     ?: return MbCanCommandResult(false, "No audio command policy for propertyId=${command.propertyId}")
-                val policy = spec.policy as? MbCanCommandPolicy.SetExact
-                    ?: return MbCanCommandResult(false, "Set unsupported for audio propertyId=${command.propertyId}")
-                if (!policy.allowedValues.contains(command.value)) {
+                val isAllowed = when (val policy = spec.policy) {
+                    is MbCanCommandPolicy.SetExact -> policy.allowedValues.contains(command.value)
+                    is MbCanCommandPolicy.SetRange -> command.value in policy.allowedValues
+                    else -> return MbCanCommandResult(false, "Set unsupported for audio propertyId=${command.propertyId}")
+                }
+                if (!isAllowed) {
                     return MbCanCommandResult(false, "Value ${command.value} is not allowed")
                 }
-                val effectivePropertyId = FirmwareVehicleJsonMapper.resolveWritePropertyId(command.propertyId)
-                    ?: command.propertyId
+                val effectivePropertyId = FirmwareVehicleJsonMapper.resolveAudioWritePropertyId(command.propertyId)
+                    ?: return MbCanCommandResult(false, "No VHAL audio mapping for propertyId=${command.propertyId}")
                 logDebug(
                     "SetAudioProperty request=${command.propertyId} effective=$effectivePropertyId " +
                         "value=${command.value}"
@@ -1605,6 +2542,9 @@ object Android10VhalRepository {
     }
 
     suspend fun setAudioVolume(value: Int): MbCanCommandResult {
+        if (!vhalPollingEnabled) {
+            return MbCanCommandResult(false, "Android 10 VHAL disabled (Android 9)")
+        }
         permissionDeniedReasonOrNull()?.let { deniedReason ->
             return MbCanCommandResult(false, deniedReason)
         }
@@ -1613,8 +2553,8 @@ object Android10VhalRepository {
             return MbCanCommandResult(false, currentUnavailableReason())
         }
         val target = value.coerceAtLeast(0)
-        val effectiveVolumeId = FirmwareVehicleJsonMapper.resolveWritePropertyId(MbCanKnownAudioPropertyId.VOLUME)
-            ?: MbCanKnownAudioPropertyId.VOLUME
+        val effectiveVolumeId = FirmwareVehicleJsonMapper.resolveAudioWritePropertyId(MbCanKnownAudioPropertyId.VOLUME)
+            ?: return MbCanCommandResult(false, "No VHAL audio volume mapping")
         logDebug("setAudioVolume request=$value effectivePropertyId=$effectiveVolumeId")
         val ok = bridge?.setIntProperty(effectiveVolumeId, target) == true
         logDebug("setAudioVolume result=$ok value=$target propertyId=$effectiveVolumeId")

@@ -154,12 +154,12 @@ fun TeslaLauncherScreen(
         launchVehicleSettingsWindow(context)
     }
     val closeVehicleSettings: () -> Unit = {
-        closeVehicleSettingsOverlay()
+        closeVehicleSettingsOverlay(context)
     }
 
     LaunchedEffect(appDrawerVisible) {
         if (appDrawerVisible) {
-            closeVehicleSettings()
+            closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
         }
         LauncherOverlayElevator.setHoldSource("main_overlay", appDrawerVisible)
     }

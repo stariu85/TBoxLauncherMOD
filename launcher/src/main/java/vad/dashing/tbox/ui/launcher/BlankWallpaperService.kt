@@ -112,7 +112,7 @@ class BlankWallpaperService : WallpaperService() {
          * First closes any active settings overlay window, then launches the target settings in embedded mode.
          */
         fun openSystemWallpaperSettings(context: Context) {
-            closeVehicleSettingsOverlay()
+            closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
 
             val wallpaperComponent = ComponentName(context, BlankWallpaperService::class.java)
 

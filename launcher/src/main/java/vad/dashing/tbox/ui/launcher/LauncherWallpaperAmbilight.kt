@@ -2030,15 +2030,18 @@ internal fun resolveLeftPanelHorizonHaze(
     baseLeftPanelBg: Color = LauncherColors.LeftPanelBg,
 ): Pair<Color, Float> {
     if (state.floatingUiEnabledState.value) {
-        val alpha = state.floatingBackdropAlphaState.floatValue
-        val surfaceScale = (state.floatingSurfaceAlphaState.floatValue / FLOATING_GLASS_SURFACE_ALPHA)
-            .coerceIn(0.10f, 1.125f)
+        val alpha = state.floatingBackdropAlphaState.floatValue.coerceIn(0f, 1f)
+        val targetSurfaceAlpha = state.floatingSurfaceAlphaState.floatValue.coerceIn(0.10f, 0.90f)
+        val effectiveSurfaceAlpha = 1f - (1f - targetSurfaceAlpha) * alpha
+        val surfaceScale = (effectiveSurfaceAlpha / FLOATING_GLASS_SURFACE_ALPHA)
+            .coerceIn(0.10f, 1.25f)
+        val hazeAlpha = ((1f - 0.60f * alpha) * surfaceScale).coerceIn(0.05f, 1f)
         if (alpha <= 0.005f || !state.hasDataState.value) {
-            return baseLeftPanelBg to state.floatingSurfaceAlphaState.floatValue.coerceIn(0.10f, 1f)
+            return baseLeftPanelBg to hazeAlpha
         }
         val horizonColor = state.leftHorizonColorState.value
-        val blend = (if (state.isDarkTheme) 0.50f else 0.56f) * alpha
-        val hazeAlpha = ((1f - 0.60f * alpha) * surfaceScale).coerceIn(0.05f, 1f)
+        val wallpaperVisibility = (1f - effectiveSurfaceAlpha).coerceIn(0f, 0.90f)
+        val blend = (wallpaperVisibility * if (state.isDarkTheme) 0.85f else 0.90f).coerceIn(0f, 0.85f)
         return lerp(baseLeftPanelBg, horizonColor, blend) to hazeAlpha
     }
     if (!state.isVisuallyActive) {

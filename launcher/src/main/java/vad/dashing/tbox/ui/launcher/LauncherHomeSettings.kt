@@ -52,28 +52,9 @@ import vad.dashing.tbox.R
 
 @Composable
 internal fun LauncherHomeSettingsContent() {
-    val context = LocalContext.current
-
-    val useNewSettingsViewRevision by LauncherAppConfigStore.useNewSettingsViewRevisionFlow
-        .collectAsStateWithLifecycle()
-    val isUseNewSettingsView = remember(context, useNewSettingsViewRevision) {
-        LauncherAppConfigStore.useNewSettingsView(context)
-    }
-    LauncherSettingsToggleRow(
-        label = stringResource(R.string.launcher_new_settings_view_title),
-        active = isUseNewSettingsView,
-        onClick = {
-            LauncherAppConfigStore.setUseNewSettingsView(context, !isUseNewSettingsView)
-        },
-    )
-    Text(
-        text = stringResource(R.string.launcher_new_settings_view_desc),
-        color = LauncherColors.TextMuted,
-        fontSize = 12.sp,
-    )
-
     AvmCameraActionSelector()
     AdasCompassWidgetToggle()
+    AdasCompassTextScaleSlider()
     NavSpeedWidgetToggle()
     ClassicSpeedLimitWidgetToggle()
     SpeedLimitWarningSoundToggle()
@@ -535,6 +516,69 @@ private fun AdasCompassWidgetToggle() {
             text = stringResource(R.string.launcher_adas_compass_widget_desc),
             color = LauncherColors.TextMuted,
             fontSize = 12.sp,
+        )
+    }
+}
+
+@Composable
+private fun AdasCompassTextScaleSlider() {
+    val context = LocalContext.current
+    val widgetRevision by LauncherAppConfigStore.adasCompassWidgetRevisionFlow
+        .collectAsStateWithLifecycle()
+    val widgetEnabled = remember(context, widgetRevision) {
+        LauncherAppConfigStore.adasCompassWidgetEnabled(context)
+    }
+    if (!widgetEnabled) return
+
+    val scaleRevision by LauncherAppConfigStore.adasCompassTextScaleRevisionFlow
+        .collectAsStateWithLifecycle()
+    var scalePercent by remember(context, scaleRevision) {
+        mutableFloatStateOf(
+            LauncherAppConfigStore.adasCompassTextScalePercent(context).toFloat(),
+        )
+    }
+    val displayPercent = scalePercent.roundToInt()
+    val valueText = if (displayPercent > 0) "+$displayPercent%" else "$displayPercent%"
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.launcher_adas_compass_text_scale_title),
+                color = LauncherColors.TextPrimary,
+                fontSize = 16.sp,
+            )
+            Text(
+                text = valueText,
+                color = LauncherColors.TextSecondary,
+                fontSize = 16.sp,
+            )
+        }
+        Text(
+            text = stringResource(R.string.launcher_adas_compass_text_scale_desc),
+            color = LauncherColors.TextMuted,
+            fontSize = 12.sp,
+        )
+        Slider(
+            value = scalePercent,
+            onValueChange = { next ->
+                val snapped = LauncherAppConfigStore.snapAdasCompassTextScalePercent(
+                    next.roundToInt(),
+                )
+                scalePercent = snapped.toFloat()
+                LauncherAppConfigStore.setAdasCompassTextScalePercent(context, snapped)
+            },
+            valueRange = ADAS_COMPASS_TEXT_SCALE_MIN_PERCENT.toFloat()..
+                ADAS_COMPASS_TEXT_SCALE_MAX_PERCENT.toFloat(),
+            steps = (ADAS_COMPASS_TEXT_SCALE_MAX_PERCENT - ADAS_COMPASS_TEXT_SCALE_MIN_PERCENT) /
+                ADAS_COMPASS_TEXT_SCALE_STEP_PERCENT - 1,
+            colors = SliderDefaults.colors(
+                thumbColor = LauncherColors.AccentCyan,
+                activeTrackColor = LauncherColors.AccentCyan,
+                inactiveTrackColor = LauncherColors.TextMuted,
+            ),
         )
     }
 }

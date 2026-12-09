@@ -60,7 +60,6 @@ import dev.romainguy.kotlin.math.Float3
 import dev.romainguy.kotlin.math.Quaternion
 import io.github.sceneview.EngineDestroyQueue
 import io.github.sceneview.RenderQuality
-import io.github.sceneview.SceneAutoCenterState
 import io.github.sceneview.SceneNodeManager
 import io.github.sceneview.applyRenderQuality
 import io.github.sceneview.drainFramePipeline
@@ -1241,13 +1240,12 @@ private fun LauncherCarFilamentContent(
                             lerp(drivePos.y, SETTINGS_CAMERA_POS.y, transition),
                             lerp(drivePos.z, SETTINGS_CAMERA_POS.z, transition),
                         )
-                        cameraNode.lookAt(
-                            Position(
-                                lerp(driveTargetPos.x, SETTINGS_CAMERA_TARGET.x, transition),
-                                lerp(driveTargetPos.y, SETTINGS_CAMERA_TARGET.y, transition),
-                                lerp(driveTargetPos.z, SETTINGS_CAMERA_TARGET.z, transition),
-                            ),
+                        val cameraTarget = Position(
+                            lerp(driveTargetPos.x, SETTINGS_CAMERA_TARGET.x, transition),
+                            lerp(driveTargetPos.y, SETTINGS_CAMERA_TARGET.y, transition),
+                            lerp(driveTargetPos.z, SETTINGS_CAMERA_TARGET.z, transition),
                         )
+                        cameraNode.lookAt(cameraTarget)
                         orbit?.tickFling(dt)
                         val userYaw = orbit?.yawDeg ?: settingsUserYawRef.value
                         val userScale = orbit?.scale ?: settingsUserScaleRef.value
@@ -1292,6 +1290,7 @@ private fun LauncherCarFilamentContent(
                                 }
                                 if (watchdogReset) {
                                     val vp = cameraNode.viewport
+                                    val contentRootPos = node.parent?.position
                                     DclLogRecorder.logModelRender(
                                         transition = transition,
                                         driveBlend = driveBlend,
@@ -1303,9 +1302,9 @@ private fun LauncherCarFilamentContent(
                                         cameraX = cameraNode.worldPosition.x,
                                         cameraY = cameraNode.worldPosition.y,
                                         cameraZ = cameraNode.worldPosition.z,
-                                        targetX = cameraNode.worldPosition.x,
-                                        targetY = 0f,
-                                        targetZ = 0f,
+                                        targetX = cameraTarget.x,
+                                        targetY = cameraTarget.y,
+                                        targetZ = cameraTarget.z,
                                         viewportW = vp?.width ?: 0,
                                         viewportH = vp?.height ?: 0,
                                         customModelScale = safeCustomScale,
@@ -1313,6 +1312,10 @@ private fun LauncherCarFilamentContent(
                                         userScale = userScale,
                                         isAvmActive = isAvmRef.value,
                                         watchdogTriggered = true,
+                                        customModelDriveScale = safeCustomDriveScale,
+                                        contentRootX = contentRootPos?.x ?: Float.NaN,
+                                        contentRootY = contentRootPos?.y ?: Float.NaN,
+                                        contentRootZ = contentRootPos?.z ?: Float.NaN,
                                     )
                                 }
                             }
@@ -1375,6 +1378,7 @@ private fun LauncherCarFilamentContent(
                                 frameState.dclLastLogNs = frameNs
                                 frameState.dclLastPosX = node.position.x
                                 frameState.dclLastCamX = cameraNode.worldPosition.x
+                                val contentRootPos = node.parent?.position
                                 DclLogRecorder.logModelRender(
                                     transition = transition,
                                     driveBlend = driveBlend,
@@ -1386,9 +1390,9 @@ private fun LauncherCarFilamentContent(
                                     cameraX = cameraNode.worldPosition.x,
                                     cameraY = cameraNode.worldPosition.y,
                                     cameraZ = cameraNode.worldPosition.z,
-                                    targetX = 0f,
-                                    targetY = 0f,
-                                    targetZ = 0f,
+                                    targetX = cameraTarget.x,
+                                    targetY = cameraTarget.y,
+                                    targetZ = cameraTarget.z,
                                     viewportW = widthPx,
                                     viewportH = heightPx,
                                     customModelScale = safeCustomScale,
@@ -1396,6 +1400,10 @@ private fun LauncherCarFilamentContent(
                                     userScale = userScale,
                                     isAvmActive = isAvmRef.value,
                                     watchdogTriggered = false,
+                                    customModelDriveScale = safeCustomDriveScale,
+                                    contentRootX = contentRootPos?.x ?: Float.NaN,
+                                    contentRootY = contentRootPos?.y ?: Float.NaN,
+                                    contentRootZ = contentRootPos?.z ?: Float.NaN,
                                 )
                             }
                         }
@@ -1502,9 +1510,24 @@ private fun LauncherCarFilamentContent(
                 val trunkInteractionModifier = Modifier.combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = { onTrunkClick?.invoke() },
-                    onLongClick = { onTrunkLongClick?.invoke() },
-                    onDoubleClick = { onDoubleClick?.invoke() },
+                    onClick = {
+                        if (onTrunkClick != null) {
+                            playSound()
+                            onTrunkClick.invoke()
+                        }
+                    },
+                    onLongClick = onTrunkLongClick?.let { lc ->
+                        {
+                            playSound()
+                            lc()
+                        }
+                    },
+                    onDoubleClick = onDoubleClick?.let { dc ->
+                        {
+                            playSound()
+                            dc()
+                        }
+                    },
                 )
 
                 Box(
@@ -1602,7 +1625,6 @@ private fun ThrottledCarSceneView(
     }
 
     val contentRoot = remember(engine) { Node(engine) }
-    val autoCenterState = remember { SceneAutoCenterState() }
     DisposableEffect(contentRoot) {
         nodeManager.addNode(contentRoot)
         onDispose { nodeManager.removeNode(contentRoot) }
@@ -1640,7 +1662,6 @@ private fun ThrottledCarSceneView(
     }
     DisposableEffect(modelNode, contentRoot, nodeManager) {
         modelNode.parent = contentRoot
-        autoCenterState.reset()
         onDispose {
             if (modelNode.parent == contentRoot) modelNode.parent = null
             nodeManager.removeNode(modelNode)
@@ -1695,7 +1716,6 @@ private fun ThrottledCarSceneView(
             sceneRenderer.renderFrame(frameTimeNanos) {
                 modelLoader.updateLoad()
                 modelNode.onFrame(frameTimeNanos)
-                autoCenterState.maybeCenter(contentRoot)
                 nextDivisor = currentOnFrame.value(frameTimeNanos)
             }
             if (appliedDivisorRef.getAndSet(nextDivisor) != nextDivisor) {

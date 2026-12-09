@@ -40,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -80,6 +81,7 @@ import vad.dashing.tbox.BuildConfig
 import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.R
 import vad.dashing.tbox.TboxViewModel
+import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.ui.rememberWrappedOnClick
 
 internal const val NEW_SETTINGS_CATEGORY_FAVORITES_ID = "favorites"
@@ -103,6 +105,7 @@ internal const val NEW_SETTINGS_CATEGORY_CONNECTIVITY_ID = "connectivity"
 internal const val NEW_SETTINGS_CATEGORY_SERVICE_ID = "service"
 internal const val NEW_SETTINGS_SUBCATEGORY_SERVICE_EXPERIMENTAL_ID = "experimental"
 internal const val NEW_SETTINGS_SUBCATEGORY_SERVICE_SIMULATION_ID = "simulation"
+internal const val NEW_SETTINGS_SUBCATEGORY_SERVICE_LEGACY_ID = "legacy"
 internal const val NEW_SETTINGS_SERVICE_UNLOCK_TAPS = 5
 private const val NEW_SETTINGS_CATEGORY_DRAG_HOLD_MS = 1000L
 
@@ -124,6 +127,41 @@ internal fun resolveInitialNewSettingsCategoryId(
 ): String = filterVisibleNewSettingsCategoryIds(orderedCategoryIds, serviceUnlocked)
     .firstOrNull()
     ?: NEW_SETTINGS_CATEGORY_FAVORITES_ID
+
+internal data class NewSettingsInitialSelection(
+    val categoryId: String,
+    val tabIndex: Int,
+)
+
+internal fun resolveInitialNewSettingsSelection(
+    savedCategoryId: String?,
+    savedSubcategoryId: String?,
+    orderedCategoryIds: List<String>,
+    categoriesById: Map<String, NewSettingsCategory>,
+    serviceUnlocked: Boolean,
+): NewSettingsInitialSelection {
+    val visibleIds = filterVisibleNewSettingsCategoryIds(orderedCategoryIds, serviceUnlocked)
+    val resolvedCategoryId = if (!savedCategoryId.isNullOrBlank() &&
+        savedCategoryId in visibleIds &&
+        savedCategoryId in categoriesById
+    ) {
+        savedCategoryId
+    } else {
+        resolveInitialNewSettingsCategoryId(orderedCategoryIds, serviceUnlocked)
+    }
+    val subcategories = categoriesById[resolvedCategoryId]?.subcategories.orEmpty()
+    val tabIndex = if (subcategories.isEmpty() || savedSubcategoryId.isNullOrBlank()) {
+        0
+    } else {
+        subcategories.indexOfFirst { it.id == savedSubcategoryId }.let { idx ->
+            if (idx >= 0) idx else 0
+        }
+    }
+    return NewSettingsInitialSelection(
+        categoryId = resolvedCategoryId,
+        tabIndex = tabIndex,
+    )
+}
 
 /**
  * Data structure representing a tab subsection in the new settings UI.
@@ -177,7 +215,7 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
     NewSettingsCategory(
         id = NEW_SETTINGS_CATEGORY_VEHICLE_ID,
         titleRes = R.string.new_settings_category_vehicle,
-        iconRes = R.drawable.ic_tab_car_settings,
+        iconRes = R.drawable.ic_widget_settings_car,
         subcategories = listOf(
             NewSettingsSubcategory(
                 NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID,
@@ -190,18 +228,68 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
                 descriptionRes = R.string.new_settings_vehicle_tires_desc,
                 headerTitleRes = R.string.new_settings_vehicle_tires_title,
             ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_VEHICLE_AUDIO_ID,
+                titleRes = R.string.car_settings_audio_section_title,
+                descriptionRes = R.string.new_settings_sub_vehicle_audio_desc,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_VEHICLE_CHASSIS_ID,
+                titleRes = R.string.car_settings_chassis_section_title,
+                descriptionRes = R.string.new_settings_sub_vehicle_chassis_desc,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_VEHICLE_DRIVER_ASSIST_ID,
+                titleRes = R.string.car_settings_driver_assist_section_title,
+                descriptionRes = R.string.new_settings_sub_vehicle_driver_assist_desc,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_VEHICLE_LOCKS_ID,
+                titleRes = R.string.car_settings_locks_section_title,
+                descriptionRes = R.string.new_settings_sub_vehicle_locks_desc,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_VEHICLE_LIGHTS_ID,
+                titleRes = R.string.car_settings_lights_section_title,
+                descriptionRes = R.string.new_settings_sub_vehicle_lights_desc,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_VEHICLE_AMBIENT_LIGHT_ID,
+                titleRes = R.string.car_settings_ambient_section_title,
+                descriptionRes = R.string.new_settings_sub_vehicle_ambient_light_desc,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_VEHICLE_WIPERS_MIRRORS_ID,
+                titleRes = R.string.car_settings_wipers_mirrors_section_title,
+                descriptionRes = R.string.new_settings_sub_vehicle_wipers_mirrors_desc,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_VEHICLE_WINDOWS_ID,
+                titleRes = R.string.car_settings_windows_section_title,
+                descriptionRes = R.string.new_settings_sub_vehicle_windows_desc,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_VEHICLE_CLIMATE_ID,
+                titleRes = R.string.car_settings_climate_section_title,
+                descriptionRes = R.string.new_settings_sub_vehicle_climate_desc,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_VEHICLE_SCREENS_ID,
+                titleRes = R.string.car_settings_hud_section_title,
+                descriptionRes = R.string.new_settings_sub_vehicle_screens_desc,
+            ),
         ),
     ),
     NewSettingsCategory(
         id = NEW_SETTINGS_CATEGORY_CAR_MODEL_ID,
         titleRes = R.string.new_settings_category_car_model,
-        iconRes = R.drawable.ic_widget_settings_car,
+        iconRes = R.drawable.ic_settings_car_model,
         subcategories = emptyList(),
     ),
     NewSettingsCategory(
         id = NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID,
         titleRes = R.string.launcher_vs_section_cruise,
-        iconRes = R.drawable.ic_vs_section_adas,
+        iconRes = R.drawable.ic_settings_adas_zone,
         subcategories = listOf(
             NewSettingsSubcategory(
                 NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_GENERAL_ID,
@@ -248,7 +336,7 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
     NewSettingsCategory(
         id = NEW_SETTINGS_CATEGORY_CONNECTIVITY_ID,
         titleRes = R.string.new_settings_category_connectivity,
-        iconRes = R.drawable.ic_launcher_wifi_4,
+        iconRes = R.drawable.ic_settings_connectivity,
         subcategories = emptyList(),
         descriptionRes = R.string.new_settings_connectivity_description,
     ),
@@ -273,6 +361,11 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
                 NEW_SETTINGS_SUBCATEGORY_SERVICE_SIMULATION_ID,
                 R.string.launcher_vs_section_simulation,
                 R.string.launcher_vs_section_simulation_sub,
+            ),
+            NewSettingsSubcategory(
+                NEW_SETTINGS_SUBCATEGORY_SERVICE_LEGACY_ID,
+                R.string.new_settings_sub_service_legacy,
+                R.string.new_settings_sub_service_legacy_desc,
             ),
         ),
     ),
@@ -464,24 +557,113 @@ fun LauncherNewSettingsScreen(
         mutableStateOf(LauncherDevVehicleState.simulateEnabled)
     }
 
-    val initialCategoryId = remember(resolvedCategoryIds, serviceUnlocked) {
-        resolveInitialNewSettingsCategoryId(resolvedCategoryIds, serviceUnlocked)
+    val initialSelection = remember {
+        resolveInitialNewSettingsSelection(
+            savedCategoryId = LauncherAppConfigStore.newSettingsLastCategoryId(context),
+            savedSubcategoryId = LauncherAppConfigStore.newSettingsLastSubcategoryId(context),
+            orderedCategoryIds = resolvedCategoryIds,
+            categoriesById = categoriesById,
+            serviceUnlocked = serviceUnlocked,
+        )
     }
-    var selectedCategoryId by rememberSaveable { mutableStateOf(initialCategoryId) }
+    var selectedCategoryId by rememberSaveable { mutableStateOf(initialSelection.categoryId) }
     val effectiveSelectedCategoryId = if (
         (selectedCategoryId == NEW_SETTINGS_CATEGORY_SERVICE_ID) && !serviceUnlocked
     ) {
-        initialCategoryId
+        initialSelection.categoryId
     } else {
         selectedCategoryId
     }
-    var selectedTabIndex by rememberSaveable(effectiveSelectedCategoryId) { mutableIntStateOf(0) }
+    var selectedTabIndex by rememberSaveable { mutableIntStateOf(initialSelection.tabIndex) }
 
     val currentCategory = categoriesById[effectiveSelectedCategoryId]
         ?: categoriesById[resolvedCategoryIds.firstOrNull()]
         ?: NEW_SETTINGS_CATEGORIES.first()
     val currentSubcategories = currentCategory.subcategories
     val validTabIndex = selectedTabIndex.coerceIn(0, (currentSubcategories.size - 1).coerceAtLeast(0))
+    val activeSubcategoryId = currentSubcategories.getOrNull(validTabIndex)?.id
+
+    LaunchedEffect(currentCategory.id, activeSubcategoryId) {
+        LauncherAppConfigStore.setNewSettingsLastSelection(
+            context = context,
+            categoryId = currentCategory.id,
+            subcategoryId = activeSubcategoryId,
+        )
+    }
+
+    val needCarSettingsCan = (
+        currentCategory.id == NEW_SETTINGS_CATEGORY_VEHICLE_ID &&
+            activeSubcategoryId in VEHICLE_CAR_SETTINGS_SUBCATEGORY_IDS
+        ) || (
+        currentCategory.id == NEW_SETTINGS_CATEGORY_FAVORITES_ID &&
+            carSettingsFavoritesNeedCan(favoriteIds)
+        )
+    LaunchedEffect(needCarSettingsCan) {
+        if (needCarSettingsCan) {
+            UniversalCanRepository.setSourceSignals(
+                CAR_SETTINGS_MB_CAN_SOURCE_ID,
+                carSettingsAllVehicleMbCanSignals(),
+            )
+        } else {
+            UniversalCanRepository.enqueueClearSource(CAR_SETTINGS_MB_CAN_SOURCE_ID)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            UniversalCanRepository.enqueueClearSource(CAR_SETTINGS_MB_CAN_SOURCE_ID)
+        }
+    }
+    LaunchedEffect(currentCategory.id, activeSubcategoryId, needCarSettingsCan) {
+        if (!needCarSettingsCan) return@LaunchedEffect
+        val signalsToRefresh = when {
+            currentCategory.id == NEW_SETTINGS_CATEGORY_VEHICLE_ID && activeSubcategoryId != null ->
+                signalsForVehicleCarSettingsSubcategory(activeSubcategoryId)
+            currentCategory.id == NEW_SETTINGS_CATEGORY_FAVORITES_ID ->
+                carSettingsAllVehicleMbCanSignals()
+            else -> emptySet()
+        }
+        if (signalsToRefresh.isNotEmpty()) {
+            UniversalCanRepository.refreshSignalsNow(signalsToRefresh)
+        }
+    }
+
+    val needPlatformAudio = (
+        currentCategory.id == NEW_SETTINGS_CATEGORY_VEHICLE_ID &&
+            activeSubcategoryId == NEW_SETTINGS_SUBCATEGORY_VEHICLE_AUDIO_ID
+        ) || (
+        currentCategory.id == NEW_SETTINGS_CATEGORY_FAVORITES_ID &&
+            carSettingsFavoritesNeedPlatformAudio(favoriteIds)
+        )
+    DisposableEffect(needPlatformAudio, context) {
+        if (needPlatformAudio) {
+            PlatformAudioRepository.startObserving(context)
+        }
+        onDispose {
+            if (needPlatformAudio) {
+                PlatformAudioRepository.stopObserving()
+            }
+        }
+    }
+
+    val needHuScreens = (
+        currentCategory.id == NEW_SETTINGS_CATEGORY_VEHICLE_ID &&
+            activeSubcategoryId == NEW_SETTINGS_SUBCATEGORY_VEHICLE_SCREENS_ID
+        ) || (
+        currentCategory.id == NEW_SETTINGS_CATEGORY_FAVORITES_ID &&
+            carSettingsFavoritesNeedHuScreens(favoriteIds)
+        )
+    DisposableEffect(needHuScreens, context) {
+        if (needHuScreens) {
+            HeadUnitBrightnessRepository.startObserving(context)
+            HeadUnitDayNightRepository.startObserving(context)
+        }
+        onDispose {
+            if (needHuScreens) {
+                HeadUnitBrightnessRepository.stopObserving(context)
+                HeadUnitDayNightRepository.stopObserving(context)
+            }
+        }
+    }
 
     var showRestoreBackupDialog by remember { mutableStateOf(false) }
     var showRestoredRebootDialog by remember { mutableStateOf(false) }
@@ -977,10 +1159,43 @@ fun LauncherNewSettingsScreen(
                                     }
                                 }
                                 NEW_SETTINGS_CATEGORY_VEHICLE_ID -> {
-                                    if (activeSub?.id == NEW_SETTINGS_SUBCATEGORY_VEHICLE_TIRES_ID) {
-                                        NewSettingsVehicleTiresSection(canViewModel = canViewModel)
-                                    } else {
-                                        NewSettingsVehicleGeneralSection()
+                                    when (activeSub?.id) {
+                                        NEW_SETTINGS_SUBCATEGORY_VEHICLE_TIRES_ID -> {
+                                            NewSettingsVehicleTiresSection(canViewModel = canViewModel)
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_VEHICLE_AUDIO_ID -> {
+                                            NewSettingsVehicleAudioSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_VEHICLE_CHASSIS_ID -> {
+                                            NewSettingsVehicleChassisSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_VEHICLE_DRIVER_ASSIST_ID -> {
+                                            NewSettingsVehicleDriverAssistSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_VEHICLE_LOCKS_ID -> {
+                                            NewSettingsVehicleLocksSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_VEHICLE_LIGHTS_ID -> {
+                                            NewSettingsVehicleLightsSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_VEHICLE_AMBIENT_LIGHT_ID -> {
+                                            NewSettingsVehicleAmbientLightSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_VEHICLE_WIPERS_MIRRORS_ID -> {
+                                            NewSettingsVehicleWipersMirrorsSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_VEHICLE_WINDOWS_ID -> {
+                                            NewSettingsVehicleWindowsSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_VEHICLE_CLIMATE_ID -> {
+                                            NewSettingsVehicleClimateSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_VEHICLE_SCREENS_ID -> {
+                                            NewSettingsVehicleScreensSection()
+                                        }
+                                        else -> {
+                                            NewSettingsVehicleGeneralSection()
+                                        }
                                     }
                                 }
                                 NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID -> {
@@ -1015,10 +1230,19 @@ fun LauncherNewSettingsScreen(
                                     )
                                 }
                                 NEW_SETTINGS_CATEGORY_SERVICE_ID -> {
-                                    if (activeSub?.id == NEW_SETTINGS_SUBCATEGORY_SERVICE_SIMULATION_ID) {
-                                        NewSettingsSimulationSection()
-                                    } else {
-                                        NewSettingsExperimentalSection()
+                                    when (activeSub?.id) {
+                                        NEW_SETTINGS_SUBCATEGORY_SERVICE_SIMULATION_ID -> {
+                                            NewSettingsSimulationSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_SERVICE_LEGACY_ID -> {
+                                            NewSettingsLegacySection(
+                                                canViewModel = canViewModel,
+                                                tboxViewModel = tboxViewModel,
+                                            )
+                                        }
+                                        else -> {
+                                            NewSettingsExperimentalSection()
+                                        }
                                     }
                                 }
                                 else -> {

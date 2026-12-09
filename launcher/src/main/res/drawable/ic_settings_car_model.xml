@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <group
+      android:pivotX="12"
+      android:pivotY="12"
+      android:scaleX="1.1"
+      android:scaleY="1.1">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M11.7899,6.0463C11.9232,5.98457 12.0768,5.98457 12.2101,6.0463L17.2101,8.36209C17.3869,8.44395 17.5,8.62101 17.5,8.81579V14.6053C17.5,14.7837 17.4049,14.9486 17.2505,15.038L12.2505,17.9327C12.0956,18.0224 11.9044,18.0224 11.7495,17.9327L6.74948,15.038C6.59507,14.9486 6.5,14.7837 6.5,14.6053V8.81579C6.5,8.62101 6.61312,8.44395 6.78987,8.36209L11.7899,6.0463ZM7.5,9.62608L11.5,11.6331V16.6328L7.5,14.317V9.62608ZM12.5,16.6328L16.5,14.317V9.62608L12.5,11.6331V16.6328ZM12,10.7652L15.8492,8.83381L12,7.05103L8.15082,8.83381L12,10.7652Z"/>
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M2.5,3C2.5,2.72386 2.72386,2.5 3,2.5H6C6.27614,2.5 6.5,2.72386 6.5,3C6.5,3.27614 6.27614,3.5 6,3.5H3.5V6C3.5,6.27614 3.27614,6.5 3,6.5C2.72386,6.5 2.5,6.27614 2.5,6V3Z"/>
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M21,2.5C21.2761,2.5 21.5,2.72386 21.5,3V6C21.5,6.27614 21.2761,6.5 21,6.5C20.7239,6.5 20.5,6.27614 20.5,6V3.5L18,3.5C17.7239,3.5 17.5,3.27614 17.5,3C17.5,2.72386 17.7239,2.5 18,2.5L21,2.5Z"/>
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M3,21.5C2.72386,21.5 2.5,21.2761 2.5,21L2.5,18C2.5,17.7239 2.72386,17.5 3,17.5C3.27614,17.5 3.5,17.7239 3.5,18L3.5,20.5H6C6.27614,20.5 6.5,20.7239 6.5,21C6.5,21.2761 6.27614,21.5 6,21.5H3Z"/>
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M21.5,21C21.5,21.2761 21.2761,21.5 21,21.5H18C17.7239,21.5 17.5,21.2761 17.5,21C17.5,20.7239 17.7239,20.5 18,20.5H20.5V18C20.5,17.7239 20.7239,17.5 21,17.5C21.2761,17.5 21.5,17.7239 21.5,18V21Z"/>
+  </group>
+</vector>

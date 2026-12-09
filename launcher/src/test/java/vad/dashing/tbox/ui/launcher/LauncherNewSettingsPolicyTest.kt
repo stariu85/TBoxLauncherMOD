@@ -4,8 +4,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import vad.dashing.dclwm.Protocol
 
 class LauncherNewSettingsPolicyTest {
 
@@ -58,20 +60,20 @@ class LauncherNewSettingsPolicyTest {
 
     @Test
     fun toggleNewSettingsFavoriteIdAppendsAndRemovesPreservingOrder() {
-        val step1 = toggleNewSettingsFavoriteId(emptyList(), "launcher_new_settings_view")
-        assertEquals(listOf("launcher_new_settings_view"), step1)
+        val step1 = toggleNewSettingsFavoriteId(emptyList(), NEW_SETTING_LAUNCHER_WINDOW_MANAGER_MODE)
+        assertEquals(listOf(NEW_SETTING_LAUNCHER_WINDOW_MANAGER_MODE), step1)
 
         val step2 = toggleNewSettingsFavoriteId(step1, "proto_launcher_home_toggle_1")
-        assertEquals(listOf("launcher_new_settings_view", "proto_launcher_home_toggle_1"), step2)
+        assertEquals(listOf(NEW_SETTING_LAUNCHER_WINDOW_MANAGER_MODE, "proto_launcher_home_toggle_1"), step2)
 
         val step3 = toggleNewSettingsFavoriteId(step2, "proto_launcher_home_toggle_2")
         assertEquals(
-            listOf("launcher_new_settings_view", "proto_launcher_home_toggle_1", "proto_launcher_home_toggle_2"),
+            listOf(NEW_SETTING_LAUNCHER_WINDOW_MANAGER_MODE, "proto_launcher_home_toggle_1", "proto_launcher_home_toggle_2"),
             step3,
         )
 
         val removed = toggleNewSettingsFavoriteId(step3, "proto_launcher_home_toggle_1")
-        assertEquals(listOf("launcher_new_settings_view", "proto_launcher_home_toggle_2"), removed)
+        assertEquals(listOf(NEW_SETTING_LAUNCHER_WINDOW_MANAGER_MODE, "proto_launcher_home_toggle_2"), removed)
 
         val blankIgnored = toggleNewSettingsFavoriteId(removed, "   ")
         assertEquals(removed, blankIgnored)
@@ -179,7 +181,7 @@ class LauncherNewSettingsPolicyTest {
 
     @Test
     fun launcherSettingIdsAreRecognized() {
-        assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_USE_NEW_VIEW))
+        assertFalse(isLauncherNewSettingId("launcher_new_settings_view"))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_WINDOW_MANAGER_MODE))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_FLOATING_HOME))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_FLOATING_HOME_SIZE))
@@ -226,10 +228,29 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_GEARBOX_TYPE))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_CRUISE_TYPE))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_CCS_PULSE_OFF_MS))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_HU_ANDROID_VERSION))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_FUEL_PRICE))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_FUEL_TANK_CAPACITY))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_IGNORE_IDLE_FUEL))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_TIRE_LOW_TEMP_ALERT))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_AUDIO_MEDIA_VOLUME))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_AUDIO_VOLUME_SPEED))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_CHASSIS_EPS_MODE))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_ADAS_FCW))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_LOCKS_AUTO_UNLOCK))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_LIGHTS_HEADLIGHT_MODE))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_AMBIENT_MODE))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_WIPERS_MIRROR_AUTOFOLD))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_WINDOWS_SUNROOF))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_CLIMATE_CUSTOM_MODE))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_SCREENS_HU_BRIGHTNESS))
+        assertTrue(carSettingsFavoritesNeedPlatformAudio(listOf(NEW_SETTING_VEHICLE_AUDIO_MEDIA_VOLUME)))
+        assertFalse(carSettingsFavoritesNeedPlatformAudio(listOf(NEW_SETTING_VEHICLE_CHASSIS_EPS_MODE)))
+        assertTrue(carSettingsFavoritesNeedHuScreens(listOf(NEW_SETTING_VEHICLE_SCREENS_HU_THEME)))
+        assertFalse(carSettingsFavoritesNeedHuScreens(listOf(NEW_SETTING_VEHICLE_SCREENS_HUD_SWITCH)))
+        assertTrue(carSettingsFavoritesNeedCan(listOf(NEW_SETTING_VEHICLE_CHASSIS_EPS_MODE)))
+        assertFalse(carSettingsFavoritesNeedCan(listOf(NEW_SETTING_VEHICLE_AUDIO_MEDIA_VOLUME)))
+        assertTrue(carSettingsAllVehicleMbCanSignals().isNotEmpty())
         assertFalse(isVehicleNewSettingId("unknown_vehicle_setting"))
     }
 
@@ -267,6 +288,7 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_RESET_PANELS_LAYOUT))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_TSR_SYSTEM))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_COMPASS_WIDGET))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_COMPASS_TEXT_SCALE))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_CLASSIC_SPEED_LIMIT_WIDGET))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_MONJARO_STUB_INSTALL))
@@ -362,6 +384,230 @@ class LauncherNewSettingsPolicyTest {
             resolveInitialNewSettingsCategoryId(
                 orderedCategoryIds = emptyList(),
                 serviceUnlocked = false,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveInitialNewSettingsSelectionRestoresSavedCategoryAndTabWithFallbacks() {
+        val categories = mapOf(
+            "favorites" to NewSettingsCategory(id = "favorites", titleRes = 1),
+            "adas_zone" to NewSettingsCategory(
+                id = "adas_zone",
+                titleRes = 2,
+                subcategories = listOf(
+                    NewSettingsSubcategory("general", 10, 11),
+                    NewSettingsSubcategory("panels", 12, 13),
+                    NewSettingsSubcategory("widgets", 14, 15),
+                ),
+            ),
+            NEW_SETTINGS_CATEGORY_SERVICE_ID to NewSettingsCategory(
+                id = NEW_SETTINGS_CATEGORY_SERVICE_ID,
+                titleRes = 3,
+                subcategories = listOf(
+                    NewSettingsSubcategory(NEW_SETTINGS_SUBCATEGORY_SERVICE_EXPERIMENTAL_ID, 20, 21),
+                    NewSettingsSubcategory(NEW_SETTINGS_SUBCATEGORY_SERVICE_SIMULATION_ID, 22, 23),
+                    NewSettingsSubcategory(NEW_SETTINGS_SUBCATEGORY_SERVICE_LEGACY_ID, 24, 25),
+                ),
+            ),
+        )
+        val order = listOf("favorites", "adas_zone", NEW_SETTINGS_CATEGORY_SERVICE_ID)
+
+        assertEquals(
+            NewSettingsInitialSelection(categoryId = "adas_zone", tabIndex = 2),
+            resolveInitialNewSettingsSelection(
+                savedCategoryId = "adas_zone",
+                savedSubcategoryId = "widgets",
+                orderedCategoryIds = order,
+                categoriesById = categories,
+                serviceUnlocked = false,
+            ),
+        )
+
+        // Unknown subcategory falls back to tab 0 inside the remembered category
+        assertEquals(
+            NewSettingsInitialSelection(categoryId = "adas_zone", tabIndex = 0),
+            resolveInitialNewSettingsSelection(
+                savedCategoryId = "adas_zone",
+                savedSubcategoryId = "non_existent",
+                orderedCategoryIds = order,
+                categoriesById = categories,
+                serviceUnlocked = false,
+            ),
+        )
+
+        // Locked service category falls back to the top visible category
+        assertEquals(
+            NewSettingsInitialSelection(categoryId = "favorites", tabIndex = 0),
+            resolveInitialNewSettingsSelection(
+                savedCategoryId = NEW_SETTINGS_CATEGORY_SERVICE_ID,
+                savedSubcategoryId = NEW_SETTINGS_SUBCATEGORY_SERVICE_LEGACY_ID,
+                orderedCategoryIds = order,
+                categoriesById = categories,
+                serviceUnlocked = false,
+            ),
+        )
+
+        // Unlocked service category restores both category and tab (including Legacy settings)
+        assertEquals(
+            NewSettingsInitialSelection(categoryId = NEW_SETTINGS_CATEGORY_SERVICE_ID, tabIndex = 2),
+            resolveInitialNewSettingsSelection(
+                savedCategoryId = NEW_SETTINGS_CATEGORY_SERVICE_ID,
+                savedSubcategoryId = NEW_SETTINGS_SUBCATEGORY_SERVICE_LEGACY_ID,
+                orderedCategoryIds = order,
+                categoriesById = categories,
+                serviceUnlocked = true,
+            ),
+        )
+    }
+
+    @Test
+    fun selectClassicSavedTargetDetectsVisibleSingleSplitAndIgnoresMinimizedOrVdStacks() {
+        val ownPkg = "ras.dashing.tbox.launcher"
+
+        // Empty / parked off-screen / invisible / non-default-display stacks -> null
+        assertNull(
+            selectClassicSavedTarget(
+                visibleStacks = listOf(
+                    ClassicVisibleStackInfo(ownPkg, null, 1, ClassicWindowRect(0, 0, 1920, 1080), true, 5),
+                    ClassicVisibleStackInfo(
+                        "ru.yandex.yandexnavi",
+                        null,
+                        5,
+                        ClassicWindowRect(Protocol.OFF_LEFT, Protocol.OFF_TOP, 2200, 2200),
+                        true,
+                        4,
+                    ),
+                    ClassicVisibleStackInfo(
+                        "com.vk.vkvideo",
+                        null,
+                        5,
+                        ClassicWindowRect(550, 51, 1920, 998),
+                        false,
+                        3,
+                    ),
+                    ClassicVisibleStackInfo(
+                        "com.spotify.music",
+                        null,
+                        1,
+                        ClassicWindowRect(0, 0, 1400, 900),
+                        true,
+                        6,
+                        displayId = 2,
+                    ),
+                ),
+                ownPackage = ownPkg,
+            ),
+        )
+
+        // Single embedded app preserves exact bounds
+        val embeddedBounds = ClassicWindowRect(550, 51, 1920, 998)
+        assertEquals(
+            ClassicSavedTarget.Single(
+                packageName = "ru.yandex.yandexnavi",
+                launchKind = ClassicSingleLaunchKind.EMBEDDED,
+                bounds = embeddedBounds,
+            ),
+            selectClassicSavedTarget(
+                visibleStacks = listOf(
+                    ClassicVisibleStackInfo("ru.yandex.yandexnavi", null, 5, embeddedBounds, true, 4),
+                    ClassicVisibleStackInfo(
+                        "com.vk.vkvideo",
+                        null,
+                        5,
+                        ClassicWindowRect(Protocol.OFF_LEFT, Protocol.OFF_TOP, 2200, 2200),
+                        true,
+                        3,
+                    ),
+                ),
+                ownPackage = ownPkg,
+            ),
+        )
+
+        // Full-width freeform app
+        assertEquals(
+            ClassicSavedTarget.Single(
+                packageName = "com.vk.vkvideo",
+                launchKind = ClassicSingleLaunchKind.FULL_WIDTH,
+                bounds = null,
+            ),
+            selectClassicSavedTarget(
+                visibleStacks = listOf(
+                    ClassicVisibleStackInfo(
+                        "com.vk.vkvideo",
+                        null,
+                        5,
+                        ClassicWindowRect(0, 51, 1920, 998),
+                        true,
+                        5,
+                    ),
+                ),
+                ownPackage = ownPkg,
+            ),
+        )
+
+        // Fullscreen app
+        assertEquals(
+            ClassicSavedTarget.Single(
+                packageName = "com.mxtech.videoplayer.ad",
+                launchKind = ClassicSingleLaunchKind.FULLSCREEN,
+                bounds = null,
+            ),
+            selectClassicSavedTarget(
+                visibleStacks = listOf(
+                    ClassicVisibleStackInfo(
+                        "com.mxtech.videoplayer.ad",
+                        null,
+                        1,
+                        ClassicWindowRect(0, 0, 1920, 1080),
+                        true,
+                        5,
+                    ),
+                ),
+                ownPackage = ownPkg,
+            ),
+        )
+
+        // Two side-by-side visible stacks -> Split with measured ratio
+        val splitResult = selectClassicSavedTarget(
+            visibleStacks = listOf(
+                ClassicVisibleStackInfo(
+                    "com.vk.vkvideo",
+                    null,
+                    5,
+                    ClassicWindowRect(1235, 51, 1920, 998),
+                    true,
+                    6,
+                ),
+                ClassicVisibleStackInfo(
+                    "ru.yandex.yandexnavi",
+                    null,
+                    5,
+                    ClassicWindowRect(550, 51, 1235, 998),
+                    true,
+                    5,
+                ),
+            ),
+            ownPackage = ownPkg,
+        ) as ClassicSavedTarget.Split
+        assertEquals("ru.yandex.yandexnavi", splitResult.leftPackage)
+        assertEquals("com.vk.vkvideo", splitResult.rightPackage)
+        assertEquals(0.5f, splitResult.leftRatio, 0.01f)
+
+        // Fallback to tracked fullscreen app when stack list is unavailable while home is covered
+        assertEquals(
+            ClassicSavedTarget.Single(
+                packageName = "com.example.fullscreen",
+                launchKind = ClassicSingleLaunchKind.FULLSCREEN,
+                bounds = null,
+            ),
+            selectClassicSavedTarget(
+                visibleStacks = emptyList(),
+                ownPackage = ownPkg,
+                trackedActiveApp = ForeignAppTask(42, "com.example.fullscreen", null),
+                trackedLaunchMode = LauncherAppLaunchMode.FULLSCREEN,
+                trackedIsFullscreen = true,
+                homeIsResumed = false,
             ),
         )
     }

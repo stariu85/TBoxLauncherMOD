@@ -91,9 +91,12 @@ internal object PlatformAudioRepository {
     @Volatile private var pollJob: Job? = null
     @Volatile private var isObserving = false
     @Volatile private var appContext: Context? = null
+    private var observeRefCount = 0
 
+    @Synchronized
     fun startObserving(context: Context) {
         appContext = context.applicationContext
+        observeRefCount++
         if (isObserving && pollJob?.isActive == true) return
         isObserving = true
         pollJob?.cancel()
@@ -105,7 +108,10 @@ internal object PlatformAudioRepository {
         }
     }
 
+    @Synchronized
     fun stopObserving() {
+        observeRefCount = (observeRefCount - 1).coerceAtLeast(0)
+        if (observeRefCount > 0) return
         isObserving = false
         pollJob?.cancel()
         pollJob = null

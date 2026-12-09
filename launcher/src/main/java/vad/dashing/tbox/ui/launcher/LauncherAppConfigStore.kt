@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.GearboxType
+import vad.dashing.tbox.HeadUnitCanMode
 import vad.dashing.tbox.api.DclUiStateNotifier
 import vad.dashing.tbox.mbcan.MbCanCommand
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
@@ -184,9 +185,10 @@ internal fun resolveNewSettingsCategoryOrder(
     return normalizedSaved + remaining
 }
 
-private const val KEY_USE_NEW_SETTINGS_VIEW = "use_new_settings_view"
 private const val KEY_NEW_SETTINGS_FAVORITES = "new_settings_favorites"
 private const val KEY_NEW_SETTINGS_CATEGORY_ORDER = "new_settings_category_order"
+private const val KEY_NEW_SETTINGS_LAST_CATEGORY_ID = "new_settings_last_category_id"
+private const val KEY_NEW_SETTINGS_LAST_SUBCATEGORY_ID = "new_settings_last_subcategory_id"
 private const val KEY_BOOT_LOG_ENABLED = "boot_log_enabled"
 private const val KEY_SEAT_MIRROR_LAUNCH_MODE = "seat_mirror_launch_mode"
 private const val KEY_DISABLE_MEDIA_CARD_COVER_COLOR = "disable_media_card_cover_color"
@@ -213,22 +215,29 @@ private const val KEY_CAMERA_ANIMATION_ENABLED = "camera_animation_enabled"
 private const val KEY_TRUNK_LONG_PRESS_ENABLED = "trunk_long_press_enabled"
 private const val KEY_AVM_CAMERA_ACTION = "avm_camera_action"
 private const val KEY_CAMD_USE_STOCK_AVM = "camd_use_stock_avm"
+internal const val DEFAULT_CAMD_USE_STOCK_AVM = true
 private const val KEY_CAMD_STOCK_AVM_SIDE_CAMERAS_MIN_SPEED = "camd_stock_avm_side_cam_min_speed"
-private const val DEFAULT_CAMD_STOCK_AVM_SIDE_CAMERAS_MIN_SPEED = 1
+internal const val DEFAULT_CAMD_STOCK_AVM_SIDE_CAMERAS_MIN_SPEED = 3
 private const val KEY_CAMD_AUTO_DISABLE_STOCK_AVM = "camd_auto_disable_stock_avm"
+internal const val DEFAULT_CAMD_AUTO_DISABLE_STOCK_AVM = true
 private const val KEY_CAMD_AUTO_AVM_ON_SPEED = "camd_auto_avm_on_speed"
 private const val KEY_CAMD_AUTO_AVM_OFF_SPEED = "camd_auto_avm_off_speed"
-private const val DEFAULT_CAMD_AUTO_AVM_ON_SPEED = 2
-private const val DEFAULT_CAMD_AUTO_AVM_OFF_SPEED = 20
+internal const val DEFAULT_CAMD_AUTO_AVM_ON_SPEED = 5
+internal const val DEFAULT_CAMD_AUTO_AVM_OFF_SPEED = 20
 private const val KEY_CAMD_REVERSE_CAMERAS = "camd_reverse_cameras"
 private const val KEY_CAMD_PDC_CAMERAS = "camd_pdc_cameras"
 private const val KEY_CAMD_TURN_SIGNAL_CAMERAS = "camd_turn_signal_cameras"
+internal const val DEFAULT_CAMD_TURN_SIGNAL_CAMERAS = true
 private const val KEY_CAMD_SIDE_CAMERAS_SHAPE_CIRCLE = "camd_side_cameras_shape_circle"
+internal const val DEFAULT_CAMD_SIDE_CAMERAS_SHAPE_CIRCLE = true
 private const val KEY_CAMD_SIDE_CAMERAS_RECT_CORNERS = "camd_side_cameras_rect_corners"
+internal const val DEFAULT_CAMD_SIDE_CAMERAS_RECT_CORNERS = false
 private const val KEY_CAMD_TURN_SIGNAL_LEFT_PRESET = "camd_turn_signal_left_preset"
 private const val KEY_CAMD_TURN_SIGNAL_RIGHT_PRESET = "camd_turn_signal_right_preset"
 private const val KEY_CAMD_SIDE_CAMERAS_SIZE_ADJUSTMENT = "camd_side_cameras_size_adjustment"
+internal const val DEFAULT_CAMD_SIDE_CAMERAS_SIZE_ADJUSTMENT = 0
 private const val KEY_CAMD_LOW_SPEED_SIDE_CAMERAS = "camd_low_speed_side_cameras"
+internal const val DEFAULT_CAMD_LOW_SPEED_SIDE_CAMERAS = false
 private const val KEY_CAMD_LOW_SPEED_THRESHOLD = "camd_low_speed_threshold"
 private const val KEY_CAMD_LOW_SPEED_SIDE_TRIGGER = "camd_low_speed_side_trigger"
 private const val KEY_CAMD_LOW_SPEED_SIDE_WIDTH_PERCENT = "camd_low_speed_side_width_percent"
@@ -258,7 +267,7 @@ private const val KEY_CAMD_RECORDER_ENABLED = "camd_recorder_enabled"
 private const val KEY_CAMD_RECORDER_AUTO_OFF_BY_SPEED = "camd_recorder_auto_off_by_speed"
 private const val KEY_CAMD_RECORDER_AUTO_OFF_SPEED = "camd_recorder_auto_off_speed"
 
-private const val DEFAULT_CAMD_RECORDER_ENABLED = false
+internal const val DEFAULT_CAMD_RECORDER_ENABLED = false
 private const val DEFAULT_CAMD_RECORDER_AUTO_OFF_BY_SPEED = false
 private const val DEFAULT_CAMD_RECORDER_AUTO_OFF_SPEED = 20
 
@@ -313,6 +322,7 @@ private const val KEY_ADAS_ALERTS_IN_LEFT_PANEL = "adas_alerts_in_left_panel"
 private const val KEY_ADAS_BSD_ALERT_OVERLAY = "adas_bsd_alert_overlay_enabled"
 private const val KEY_ADAS_COMPASS_WIDGET_ENABLED = "adas_compass_widget_enabled"
 private const val KEY_ADAS_COMPASS_Y_RATIO = "adas_compass_y_ratio"
+private const val KEY_ADAS_COMPASS_TEXT_SCALE_PERCENT = "adas_compass_text_scale_percent"
 const val DEFAULT_ADAS_COMPASS_Y_RATIO = 0.38f
 private const val KEY_SEAT_MEMORY_ADAS_PANEL_ENABLED = "seat_memory_adas_panel_enabled"
 private const val KEY_SEAT_MEMORY_PRESET_1_NAME = "seat_memory_preset_1_name"
@@ -330,6 +340,7 @@ private const val KEY_SPEED_LIMIT_Y_RATIO = "speed_limit_y_ratio"
 private const val KEY_GEARBOX_TYPE_IS_6DCT = "gearbox_type_is_6dct"
 private const val KEY_GEARBOX_TYPE = "launcher_gearbox_type"
 private const val KEY_CRUISE_TYPE = "cruise_control_type"
+private const val KEY_HEAD_UNIT_ANDROID_VERSION = "head_unit_android_version"
 private const val KEY_INITIAL_VEHICLE_SETUP_COMPLETED = "initial_vehicle_setup_completed"
 internal const val CRUISE_TYPE_ADAPTIVE = 0
 internal const val CRUISE_TYPE_CONVENTIONAL = 1
@@ -510,6 +521,10 @@ internal const val NAV_BG_LANES_OR_TURN_SCALE_DEFAULT_PERCENT = 0
 internal const val NAV_BG_LANES_OR_TURN_SCALE_MIN_PERCENT = -50
 internal const val NAV_BG_LANES_OR_TURN_SCALE_MAX_PERCENT = 100
 internal const val NAV_BG_LANES_OR_TURN_SCALE_STEP_PERCENT = 5
+internal const val ADAS_COMPASS_TEXT_SCALE_DEFAULT_PERCENT = 0
+internal const val ADAS_COMPASS_TEXT_SCALE_MIN_PERCENT = -50
+internal const val ADAS_COMPASS_TEXT_SCALE_MAX_PERCENT = 50
+internal const val ADAS_COMPASS_TEXT_SCALE_STEP_PERCENT = 5
 internal const val DOCK_ICON_SCALE_DEFAULT = 1.00f
 internal const val DOCK_ICON_SCALE_MIN = 1.00f
 internal const val DOCK_ICON_SCALE_MAX = 2.00f
@@ -929,6 +944,8 @@ internal object LauncherAppConfigStore {
     internal val adasCompassWidgetRevisionFlow: StateFlow<Int> = adasCompassWidgetRevision
     private val adasCompassYRatioRevision = registeredRevisionFlow()
     internal val adasCompassYRatioRevisionFlow: StateFlow<Int> = adasCompassYRatioRevision
+    private val adasCompassTextScaleRevision = registeredRevisionFlow()
+    internal val adasCompassTextScaleRevisionFlow: StateFlow<Int> = adasCompassTextScaleRevision
     private val seatMemoryAdasPanelRevision = registeredRevisionFlow()
     internal val seatMemoryAdasPanelRevisionFlow: StateFlow<Int> = seatMemoryAdasPanelRevision
     private val themeButtonOffsetRevision = registeredRevisionFlow()
@@ -1053,6 +1070,8 @@ internal object LauncherAppConfigStore {
     internal val gearboxTypeRevisionFlow: StateFlow<Int> = gearboxTypeRevision
     private val cruiseTypeRevision = registeredRevisionFlow()
     internal val cruiseTypeRevisionFlow: StateFlow<Int> = cruiseTypeRevision
+    private val headUnitCanModeRevision = registeredRevisionFlow()
+    internal val headUnitCanModeRevisionFlow: StateFlow<Int> = headUnitCanModeRevision
     private val cruiseEngageActionRevision = registeredRevisionFlow()
     internal val cruiseEngageActionRevisionFlow: StateFlow<Int> = cruiseEngageActionRevision
     private val launcherSettingsOnDoubleTapRevision = registeredRevisionFlow()
@@ -1481,13 +1500,7 @@ internal object LauncherAppConfigStore {
     fun experimentalHideAppsOnHome(context: Context): Boolean =
         prefs(context).getBoolean(KEY_EXPERIMENTAL_HIDE_APPS_ON_HOME, true)
 
-    fun useNewSettingsView(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_USE_NEW_SETTINGS_VIEW, false)
-
-    fun setUseNewSettingsView(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_USE_NEW_SETTINGS_VIEW, enabled).apply()
-        useNewSettingsViewRevision.value++
-    }
+    fun useNewSettingsView(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = true
 
     fun newSettingsFavorites(context: Context): List<String> {
         val raw = prefs(context).getString(KEY_NEW_SETTINGS_FAVORITES, null) ?: return emptyList()
@@ -1521,6 +1534,28 @@ internal object LauncherAppConfigStore {
         val cleaned = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         prefs(context).edit().putString(KEY_NEW_SETTINGS_CATEGORY_ORDER, cleaned.joinToString("|")).apply()
         newSettingsCategoryOrderRevision.value++
+    }
+
+    fun newSettingsLastCategoryId(context: Context): String? =
+        prefs(context).getString(KEY_NEW_SETTINGS_LAST_CATEGORY_ID, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun newSettingsLastSubcategoryId(context: Context): String? =
+        prefs(context).getString(KEY_NEW_SETTINGS_LAST_SUBCATEGORY_ID, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun setNewSettingsLastSelection(
+        context: Context,
+        categoryId: String,
+        subcategoryId: String?,
+    ) {
+        val editor = prefs(context).edit()
+            .putString(KEY_NEW_SETTINGS_LAST_CATEGORY_ID, categoryId.trim())
+        val trimmedSub = subcategoryId?.trim()?.takeIf { it.isNotEmpty() }
+        if (trimmedSub != null) {
+            editor.putString(KEY_NEW_SETTINGS_LAST_SUBCATEGORY_ID, trimmedSub)
+        } else {
+            editor.remove(KEY_NEW_SETTINGS_LAST_SUBCATEGORY_ID)
+        }
+        editor.apply()
     }
 
     fun setExperimentalHideAppsOnHome(context: Context, enabled: Boolean) {
@@ -2246,6 +2281,33 @@ internal object LauncherAppConfigStore {
     fun setAdasCompassYRatio(context: Context, yRatio: Float) {
         prefs(context).edit().putFloat(KEY_ADAS_COMPASS_Y_RATIO, yRatio.coerceIn(0.05f, 0.95f)).apply()
         adasCompassYRatioRevision.value++
+    }
+
+    internal fun snapAdasCompassTextScalePercent(percent: Int): Int {
+        val clamped = percent.coerceIn(
+            ADAS_COMPASS_TEXT_SCALE_MIN_PERCENT,
+            ADAS_COMPASS_TEXT_SCALE_MAX_PERCENT,
+        )
+        return ADAS_COMPASS_TEXT_SCALE_MIN_PERCENT +
+            ((clamped - ADAS_COMPASS_TEXT_SCALE_MIN_PERCENT + ADAS_COMPASS_TEXT_SCALE_STEP_PERCENT / 2) /
+                ADAS_COMPASS_TEXT_SCALE_STEP_PERCENT) * ADAS_COMPASS_TEXT_SCALE_STEP_PERCENT
+    }
+
+    fun adasCompassTextScalePercent(context: Context): Int =
+        snapAdasCompassTextScalePercent(
+            prefs(context).getInt(
+                KEY_ADAS_COMPASS_TEXT_SCALE_PERCENT,
+                ADAS_COMPASS_TEXT_SCALE_DEFAULT_PERCENT,
+            ),
+        )
+
+    fun adasCompassTextScale(context: Context): Float =
+        1f + adasCompassTextScalePercent(context) / 100f
+
+    fun setAdasCompassTextScalePercent(context: Context, percent: Int) {
+        val snapped = snapAdasCompassTextScalePercent(percent)
+        prefs(context).edit().putInt(KEY_ADAS_COMPASS_TEXT_SCALE_PERCENT, snapped).apply()
+        adasCompassTextScaleRevision.value++
     }
 
     fun seatMemoryAdasPanelEnabled(context: Context): Boolean =
@@ -3014,7 +3076,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun camdUseStockAvm(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_CAMD_USE_STOCK_AVM, true)
+        prefs(context).getBoolean(KEY_CAMD_USE_STOCK_AVM, DEFAULT_CAMD_USE_STOCK_AVM)
 
     fun setCamdUseStockAvm(context: Context, useStock: Boolean) {
         if (camdUseStockAvm(context) != useStock) {
@@ -3043,7 +3105,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun camdAutoDisableStockAvm(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_CAMD_AUTO_DISABLE_STOCK_AVM, false)
+        prefs(context).getBoolean(KEY_CAMD_AUTO_DISABLE_STOCK_AVM, DEFAULT_CAMD_AUTO_DISABLE_STOCK_AVM)
 
     fun setCamdAutoDisableStockAvm(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_CAMD_AUTO_DISABLE_STOCK_AVM, enabled).apply()
@@ -3092,7 +3154,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun camdTurnSignalCameras(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_CAMD_TURN_SIGNAL_CAMERAS, false)
+        prefs(context).getBoolean(KEY_CAMD_TURN_SIGNAL_CAMERAS, DEFAULT_CAMD_TURN_SIGNAL_CAMERAS)
 
     fun setCamdTurnSignalCameras(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_CAMD_TURN_SIGNAL_CAMERAS, enabled).apply()
@@ -3100,7 +3162,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun camdSideCamerasShapeCircle(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_CAMD_SIDE_CAMERAS_SHAPE_CIRCLE, false)
+        prefs(context).getBoolean(KEY_CAMD_SIDE_CAMERAS_SHAPE_CIRCLE, DEFAULT_CAMD_SIDE_CAMERAS_SHAPE_CIRCLE)
 
     fun setCamdSideCamerasShapeCircle(context: Context, enabled: Boolean) {
         val editor = prefs(context).edit().putBoolean(KEY_CAMD_SIDE_CAMERAS_SHAPE_CIRCLE, enabled)
@@ -3112,7 +3174,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun camdSideCamerasRectCorners(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_CAMD_SIDE_CAMERAS_RECT_CORNERS, false)
+        prefs(context).getBoolean(KEY_CAMD_SIDE_CAMERAS_RECT_CORNERS, DEFAULT_CAMD_SIDE_CAMERAS_RECT_CORNERS)
 
     fun setCamdSideCamerasRectCorners(context: Context, enabled: Boolean) {
         val editor = prefs(context).edit().putBoolean(KEY_CAMD_SIDE_CAMERAS_RECT_CORNERS, enabled)
@@ -3142,7 +3204,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun camdSideCamerasSizeAdjustment(context: Context): Int =
-        prefs(context).getInt(KEY_CAMD_SIDE_CAMERAS_SIZE_ADJUSTMENT, 0)
+        prefs(context).getInt(KEY_CAMD_SIDE_CAMERAS_SIZE_ADJUSTMENT, DEFAULT_CAMD_SIDE_CAMERAS_SIZE_ADJUSTMENT)
 
     fun setCamdSideCamerasSizeAdjustment(context: Context, percent: Int) {
         prefs(context).edit().putInt(KEY_CAMD_SIDE_CAMERAS_SIZE_ADJUSTMENT, percent.coerceIn(-50, 100)).apply()
@@ -3150,7 +3212,7 @@ internal object LauncherAppConfigStore {
     }
 
     fun camdLowSpeedSideCameras(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_CAMD_LOW_SPEED_SIDE_CAMERAS, false)
+        prefs(context).getBoolean(KEY_CAMD_LOW_SPEED_SIDE_CAMERAS, DEFAULT_CAMD_LOW_SPEED_SIDE_CAMERAS)
 
     fun setCamdLowSpeedSideCameras(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_CAMD_LOW_SPEED_SIDE_CAMERAS, enabled).apply()
@@ -3730,6 +3792,16 @@ internal object LauncherAppConfigStore {
     fun setCruiseType(context: Context, type: Int) {
         prefs(context).edit().putInt(KEY_CRUISE_TYPE, type).apply()
         cruiseTypeRevision.value++
+    }
+
+    fun headUnitCanMode(context: Context): HeadUnitCanMode =
+        HeadUnitCanMode.fromStorageValue(
+            prefs(context).getString(KEY_HEAD_UNIT_ANDROID_VERSION, null),
+        )
+
+    fun setHeadUnitCanMode(context: Context, mode: HeadUnitCanMode) {
+        prefs(context).edit().putString(KEY_HEAD_UNIT_ANDROID_VERSION, mode.storageValue).apply()
+        headUnitCanModeRevision.value++
     }
 
     fun initialVehicleSetupRequired(context: Context): Boolean {

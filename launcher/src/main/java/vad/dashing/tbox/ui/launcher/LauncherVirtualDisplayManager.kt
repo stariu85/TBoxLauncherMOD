@@ -116,6 +116,40 @@ internal fun resolveVirtualDisplayStateAfterAvm(
     return savedState.copy(revision = revision)
 }
 
+internal fun resolveVirtualDisplayStateAfterSettings(
+    savedState: VirtualDisplayUiState?,
+    currentState: VirtualDisplayUiState,
+    slotPackages: Map<VirtualDisplaySlot, List<String>>,
+    revision: Long,
+): VirtualDisplayUiState? {
+    if (savedState?.hasAnyVisible != true || currentState.hasAnyVisible) return null
+    val primaryPkg = savedState.primaryPackage?.takeIf { it.isNotBlank() } ?: return null
+    if (slotPackages[savedState.primarySlot]?.contains(primaryPkg) != true) return null
+
+    if (savedState.mode == VirtualDisplayLayoutMode.SPLIT) {
+        val secondaryPkg = savedState.secondaryPackage?.takeIf { it.isNotBlank() }
+        val secondaryAlive = secondaryPkg != null &&
+            slotPackages[savedState.secondarySlot]?.contains(secondaryPkg) == true
+        if (secondaryAlive && !savedState.splitPickerVisible) {
+            return savedState.copy(revision = revision)
+        }
+        return savedState.copy(
+            mode = VirtualDisplayLayoutMode.EMBEDDED,
+            secondaryPackage = null,
+            secondarySlot = VirtualDisplaySlot.SECONDARY,
+            splitPickerVisible = false,
+            splitPickerOnLeft = false,
+            revision = revision,
+        )
+    }
+
+    return savedState.copy(
+        splitPickerVisible = false,
+        splitPickerOnLeft = false,
+        revision = revision,
+    )
+}
+
 internal fun resolveVirtualDisplaySplitSwap(
     state: VirtualDisplayUiState,
     revision: Long,
@@ -366,6 +400,9 @@ internal object LauncherVirtualDisplayManager {
 
     @Volatile
     private var stateBeforeAvm: VirtualDisplayUiState? = null
+
+    @Volatile
+    private var stateBeforeSettings: VirtualDisplayUiState? = null
 
     @Volatile
     private var interactiveSplitOriginalState: VirtualDisplayUiState? = null
@@ -825,6 +862,7 @@ internal object LauncherVirtualDisplayManager {
         }
         LauncherVdPauseController.clearAll(source = "vd_agent_died")
         stateBeforeAvm = null
+        stateBeforeSettings = null
         interactiveSplitOriginalState = null
         _visibleSplitResizeInProgress.value = false
         lastFocusedDisplayId = -1
@@ -879,6 +917,7 @@ internal object LauncherVirtualDisplayManager {
         if (packageName.isBlank()) return false
         val appCtx = context.applicationContext
         appContext = appCtx
+        stateBeforeSettings = null
         val oneAppPerDisplay = isOneAppPerDisplayEnabled(appCtx)
         val packageGroup = if (oneAppPerDisplay) resolvePackageGroup(appCtx, packageName) else VirtualDisplayGroup.OTHER
         val targetMode = if (fullWidth) {
@@ -1048,6 +1087,7 @@ internal object LauncherVirtualDisplayManager {
         if (leftPackage.isBlank() || rightPackage.isBlank()) return false
         val appCtx = context.applicationContext
         appContext = appCtx
+        stateBeforeSettings = null
         val oneAppPerDisplay = isOneAppPerDisplayEnabled(appCtx)
         if (oneAppPerDisplay && leftPackage == rightPackage) {
             Toast.makeText(appCtx, "VD: для сплита нужны два разных приложения", Toast.LENGTH_SHORT).show()
@@ -1236,6 +1276,9 @@ internal object LauncherVirtualDisplayManager {
      * reliably transitions those apps into `onStop()` before their surface is detached.
      */
     fun hideAll(source: String = "home") {
+        if (source != "new_settings_open") {
+            stateBeforeSettings = null
+        }
         interactiveSplitOriginalState = null
         _visibleSplitResizeInProgress.value = false
         lastFocusedDisplayId = -1
@@ -1562,6 +1605,95 @@ internal object LauncherVirtualDisplayManager {
         DclLogRecorder.log("VD", "restoreAfterAvm restoredMode=${restored.mode} pkg=${restored.primaryPackage}")
     }
 
+    fun hasSavedStateForSettings(): Boolean = stateBeforeSettings?.hasAnyVisible == true
+
+    fun clearSavedStateForSettings() {
+        stateBeforeSettings = null
+    }
+
+    fun hideForSettings() {
+        val current = _uiState.value
+        stateBeforeSettings = current.takeIf { it.hasAnyVisible }
+        if (stateBeforeSettings != null) {
+            hideAll(source = "new_settings_open")
+        }
+        Log.w(TAG, "hideForSettings savedMode=${stateBeforeSettings?.mode}")
+        DclLogRecorder.log("VD", "hideForSettings savedMode=${stateBeforeSettings?.mode}")
+    }
+
+    fun restoreAfterSettings() {
+        val saved = stateBeforeSettings
+        stateBeforeSettings = null
+        val appCtx = appContext
+        if (appCtx != null && !isVirtualDisplayModeEffective(appCtx)) {
+            Log.w(TAG, "restoreAfterSettings skipped: VD mode no longer effective")
+            DclLogRecorder.log("VD", "restoreAfterSettings skipped: VD mode no longer effective")
+            return
+        }
+        val newRev = seqGen.incrementAndGet()
+        val restored: VirtualDisplayUiState?
+        synchronized(lock) {
+            val slotPackages = slots.mapValues { it.value.packageNames() }
+            restored = resolveVirtualDisplayStateAfterSettings(
+                savedState = saved,
+                currentState = _uiState.value,
+                slotPackages = slotPackages,
+                revision = newRev,
+            )
+            if (restored != null) {
+                if (restored.isPrimaryVisible) {
+                    val id = slots.getValue(restored.primarySlot).displayId
+                    if (id > 0) {
+                        LauncherVdPauseController.resumeDisplay(
+                            displayId = id,
+                            reason = VdPauseReason.HIDDEN,
+                            source = "restore_after_settings_primary",
+                        )
+                    }
+                }
+                if (restored.isSecondaryVisible) {
+                    val id = slots.getValue(restored.secondarySlot).displayId
+                    if (id > 0) {
+                        LauncherVdPauseController.resumeDisplay(
+                            displayId = id,
+                            reason = VdPauseReason.HIDDEN,
+                            source = "restore_after_settings_secondary",
+                        )
+                    }
+                }
+                lastTouchedSlot = restored.primarySlot
+                lastFocusedDisplayId = -1
+            }
+        }
+        if (restored == null) {
+            Log.w(TAG, "restoreAfterSettings skipped savedMode=${saved?.mode} currentMode=${_uiState.value.mode}")
+            DclLogRecorder.log(
+                "VD",
+                "restoreAfterSettings skipped savedMode=${saved?.mode} currentMode=${_uiState.value.mode}",
+            )
+            return
+        }
+        _uiState.value = restored
+        restored.primaryPackage?.let { primaryPkg ->
+            LauncherActiveAppTracker.onAppLaunched(
+                packageName = primaryPkg,
+                topActivityClass = null,
+                isFullscreen = false,
+                launchMode = if (restored.mode == VirtualDisplayLayoutMode.FULL_WIDTH) {
+                    LauncherAppLaunchMode.FULL_WIDTH
+                } else {
+                    LauncherAppLaunchMode.EMBEDDED
+                },
+            )
+        }
+        appCtx?.let {
+            DclUiStateNotifier.notifyUiStateChanged(it, immediate = true)
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(it, reason = "restore_after_settings")
+        } ?: LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "restore_after_settings")
+        Log.w(TAG, "restoreAfterSettings restoredMode=${restored.mode} pkg=${restored.primaryPackage} sec=${restored.secondaryPackage}")
+        DclLogRecorder.log("VD", "restoreAfterSettings restoredMode=${restored.mode} pkg=${restored.primaryPackage} sec=${restored.secondaryPackage}")
+    }
+
     /**
      * Prepare for launching a FULLSCREEN app on the default display (display 0):
      * hides all virtual displays via {@code setSurface(null)} and, if [packageName] was previously
@@ -1576,6 +1708,7 @@ internal object LauncherVirtualDisplayManager {
         val appCtx = context.applicationContext
         appContext = appCtx
         stateBeforeAvm = null
+        stateBeforeSettings = null
         hideAll(source = "fullscreen_launch:$packageName")
         if (packagesOnVirtualDisplays.remove(packageName)) {
             scope.launch {
@@ -1674,6 +1807,14 @@ internal object LauncherVirtualDisplayManager {
                     revision = newState.revision,
                 )
             }
+            stateBeforeSettings = stateBeforeSettings?.let {
+                virtualDisplayStateAfterRelease(
+                    state = it,
+                    releasedSlot = slot,
+                    releasedPackage = releasedPackage,
+                    revision = newState.revision,
+                )
+            }
         }
 
         appContext?.let {
@@ -1759,6 +1900,15 @@ internal object LauncherVirtualDisplayManager {
                         revision = updated.revision,
                     )
                 }
+                stateBeforeSettings = stateBeforeSettings?.let {
+                    virtualDisplayStateAfterPackageRemoved(
+                        state = it,
+                        slot = slot,
+                        removedPackage = packageName,
+                        fallbackPackage = remainingCurrent,
+                        revision = updated.revision,
+                    )
+                }
                 newState = updated
             }
         }
@@ -1791,6 +1941,7 @@ internal object LauncherVirtualDisplayManager {
     fun releaseAll() {
         _visibleSplitResizeInProgress.value = false
         stateBeforeAvm = null
+        stateBeforeSettings = null
         interactiveSplitOriginalState = null
         lastFocusedDisplayId = -1
         val surfacesToRelease = mutableListOf<Surface>()
@@ -2709,6 +2860,7 @@ internal object LauncherVirtualDisplayManager {
         LauncherVdPauseController.clearAll(source = "freeform_fallback:$reason")
 
         stateBeforeAvm = null
+        stateBeforeSettings = null
         interactiveSplitOriginalState = null
         _visibleSplitResizeInProgress.value = false
         lastFocusedDisplayId = -1

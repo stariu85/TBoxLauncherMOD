@@ -91,6 +91,7 @@ internal const val NEW_SETTING_ADAS_ZONE_RESET_PANELS_LAYOUT = "adas_zone_reset_
 
 internal const val NEW_SETTING_ADAS_ZONE_TSR_SYSTEM = "adas_zone_tsr_system"
 internal const val NEW_SETTING_ADAS_ZONE_COMPASS_WIDGET = "adas_zone_compass_widget"
+internal const val NEW_SETTING_ADAS_ZONE_COMPASS_TEXT_SCALE = "adas_zone_compass_text_scale"
 internal const val NEW_SETTING_ADAS_ZONE_CLASSIC_SPEED_LIMIT_WIDGET = "adas_zone_classic_speed_limit_widget"
 internal const val NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND = "adas_zone_speed_limit_warning_sound"
 
@@ -152,6 +153,7 @@ private val ADAS_ZONE_PANELS_NEW_SETTING_IDS = setOf(
 private val ADAS_ZONE_WIDGETS_NEW_SETTING_IDS = setOf(
     NEW_SETTING_ADAS_ZONE_TSR_SYSTEM,
     NEW_SETTING_ADAS_ZONE_COMPASS_WIDGET,
+    NEW_SETTING_ADAS_ZONE_COMPASS_TEXT_SCALE,
     NEW_SETTING_ADAS_ZONE_CLASSIC_SPEED_LIMIT_WIDGET,
     NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND,
     NEW_SETTING_ADAS_ZONE_MONJARO_STUB_INSTALL,
@@ -466,6 +468,12 @@ internal fun NewSettingsAdasZonePanelsSection() {
 
 @Composable
 internal fun NewSettingsAdasZoneWidgetsSection() {
+    val context = LocalContext.current
+    val compassWidgetRev by LauncherAppConfigStore.adasCompassWidgetRevisionFlow
+        .collectAsStateWithLifecycle()
+    val compassWidgetEnabled = remember(context, compassWidgetRev) {
+        LauncherAppConfigStore.adasCompassWidgetEnabled(context)
+    }
     var minimapSettingsExpanded by rememberSaveable { mutableStateOf(false) }
 
     // TSR (20), 3, 4, 5
@@ -478,6 +486,12 @@ internal fun NewSettingsAdasZoneWidgetsSection() {
             settingId = NEW_SETTING_ADAS_ZONE_COMPASS_WIDGET,
             showLocationContext = false,
         )
+        AnimatedVisibility(visible = compassWidgetEnabled) {
+            RenderAdasZoneNewSetting(
+                settingId = NEW_SETTING_ADAS_ZONE_COMPASS_TEXT_SCALE,
+                showLocationContext = false,
+            )
+        }
         RenderAdasZoneNewSetting(
             settingId = NEW_SETTING_ADAS_ZONE_CLASSIC_SPEED_LIMIT_WIDGET,
             showLocationContext = false,
@@ -1420,6 +1434,39 @@ internal fun RenderAdasZoneNewSetting(
                 settingId = settingId,
                 onClick = {
                     LauncherAppConfigStore.setAdasCompassWidgetEnabled(context, !enabled)
+                },
+            )
+        }
+
+        // Виджеты 3.1. Масштаб букв и цифр компаса
+        NEW_SETTING_ADAS_ZONE_COMPASS_TEXT_SCALE -> {
+            val rev by LauncherAppConfigStore.adasCompassTextScaleRevisionFlow
+                .collectAsStateWithLifecycle()
+            var scalePercent by remember(context, rev) {
+                mutableFloatStateOf(
+                    LauncherAppConfigStore.adasCompassTextScalePercent(context).toFloat(),
+                )
+            }
+            val displayPercent = scalePercent.roundToInt()
+            val valueText = if (displayPercent > 0) "+$displayPercent%" else "$displayPercent%"
+            NewSettingsSliderRow(
+                label = stringResource(R.string.launcher_adas_compass_text_scale_title),
+                value = scalePercent,
+                valueText = valueText,
+                valueRange = ADAS_COMPASS_TEXT_SCALE_MIN_PERCENT.toFloat()..
+                    ADAS_COMPASS_TEXT_SCALE_MAX_PERCENT.toFloat(),
+                steps = (ADAS_COMPASS_TEXT_SCALE_MAX_PERCENT - ADAS_COMPASS_TEXT_SCALE_MIN_PERCENT) /
+                    ADAS_COMPASS_TEXT_SCALE_STEP_PERCENT - 1,
+                description = descWithLocation(
+                    stringResource(R.string.launcher_adas_compass_text_scale_desc),
+                ),
+                settingId = settingId,
+                onValueChange = { next ->
+                    val snapped = LauncherAppConfigStore.snapAdasCompassTextScalePercent(
+                        next.roundToInt(),
+                    )
+                    scalePercent = snapped.toFloat()
+                    LauncherAppConfigStore.setAdasCompassTextScalePercent(context, snapped)
                 },
             )
         }

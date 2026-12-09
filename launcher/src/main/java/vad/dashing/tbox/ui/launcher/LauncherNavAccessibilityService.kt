@@ -208,7 +208,9 @@ class LauncherNavAccessibilityService : AccessibilityService() {
                 if (pkg == ownPackage && previousPkg != null && previousPkg != ownPackage) {
                     runCatching { LauncherCar3DModelTrigger.notifyWindowReturned() }
                 }
-                runCatching { LauncherCarSurfaceRecovery.onWindowPackage(pkg) }
+                if (!LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(applicationContext)) {
+                    runCatching { LauncherCarSurfaceRecovery.onWindowPackage(pkg) }
+                }
             }
             runCatching { YandexNavWindowTracker.onWindowStateChanged(pkg, applicationContext) }
         }

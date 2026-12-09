@@ -455,7 +455,7 @@ internal fun executeEdgeGesture(context: Context, actionKey: String) {
             goLauncherBack(
                 context = context,
                 vehicleSettingsOpen = LauncherVehicleSettingsUiState.open,
-                onCloseVehicleSettings = { closeVehicleSettingsOverlay() },
+                onCloseVehicleSettings = { closeVehicleSettingsOverlay(context) },
                 source = "EdgeGesture:back",
             )
         }

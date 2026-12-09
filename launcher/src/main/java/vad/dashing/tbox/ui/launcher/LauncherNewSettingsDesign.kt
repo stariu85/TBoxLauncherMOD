@@ -144,7 +144,7 @@ internal object NewSettingsDesign {
 
     // --- Typography ---
     val ScreenTitleSize = 28.sp
-    val HeaderVersionSize = 16.sp
+    val HeaderVersionSize = 11.2.sp
     val CategoryTitleSize = 20.sp
     val TabTitleSize = 18.sp
     val BreadcrumbSize = 16.sp
@@ -748,7 +748,7 @@ internal fun NewSettingsSliderRow(
 @Composable
 internal fun <T> NewSettingsOptionGroup(
     options: List<NewSettingsOption<T>>,
-    selectedValue: T,
+    selectedValue: T?,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     title: String? = null,

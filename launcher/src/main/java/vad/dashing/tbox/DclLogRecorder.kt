@@ -650,9 +650,13 @@ object DclLogRecorder {
         userScale: Float,
         isAvmActive: Boolean,
         watchdogTriggered: Boolean = false,
+        customModelDriveScale: Float = 1f,
+        contentRootX: Float = 0f,
+        contentRootY: Float = 0f,
+        contentRootZ: Float = 0f,
     ) {
         if (!isSessionActive) return
-        val msg = buildString(256) {
+        val msg = buildString(320) {
             append("MODEL_RENDER ")
             if (watchdogTriggered) append("[WATCHDOG_RESET] ")
             append("trans="); appendFloat(transition, 3)
@@ -662,8 +666,10 @@ object DclLogRecorder {
             append(" scale="); appendFloat(modelScale, 4)
             append(" camPos=("); appendFloat(cameraX, 4); append(','); appendFloat(cameraY, 4); append(','); appendFloat(cameraZ, 4); append(')')
             append(" camTarget=("); appendFloat(targetX, 4); append(','); appendFloat(targetY, 4); append(','); appendFloat(targetZ, 4); append(')')
+            append(" rootPos=("); appendFloat(contentRootX, 4); append(','); appendFloat(contentRootY, 4); append(','); appendFloat(contentRootZ, 4); append(')')
             append(" vp=").append(viewportW).append('x').append(viewportH)
             append(" cfgScale="); appendFloat(customModelScale, 2)
+            append(" drvScale="); appendFloat(customModelDriveScale, 2)
             append(" usrYaw="); appendFloat(userYaw, 1)
             append(" usrScale="); appendFloat(userScale, 2)
             append(" avm=").append(isAvmActive)

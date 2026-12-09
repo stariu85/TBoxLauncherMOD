@@ -69,12 +69,13 @@ internal fun goLauncherHome(
         CamdCameraRepository.hasActiveCameras()
 
     val closedList = mutableListOf<String>()
+    clearSavedAppsBeforeSettings()
     runCatching {
         onCloseOverlays()
         closedList += "CustomOverlays"
     }
     runCatching {
-        closeVehicleSettingsOverlay()
+        closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
         closedList += "VehicleSettings"
     }
     runCatching {
@@ -299,7 +300,7 @@ internal fun goLauncherBack(
             LauncherNewSettingsOverlayWindow.isShowing() ||
             LauncherVehicleSettingsActivity.isOpen() -> {
             onCloseVehicleSettings()
-            closeVehicleSettingsOverlay()
+            closeVehicleSettingsOverlay(context)
             LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Closed VehicleSettingsOverlay")
             return
         }

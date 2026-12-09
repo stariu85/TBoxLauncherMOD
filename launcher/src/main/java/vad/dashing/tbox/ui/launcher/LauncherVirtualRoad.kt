@@ -188,12 +188,14 @@ internal class VirtualRoadDrawCache {
         ) {
             return existing
         }
-        val hazeBottom = horizonY + (canvasHeight - horizonY) * 0.34f
+        val hazeTop = horizonY - canvasHeight * 0.08f
+        val hazeBottom = (horizonY + (canvasHeight - horizonY) * 0.34f).coerceAtLeast(hazeTop + 1f)
         return Brush.verticalGradient(
-            0f to bg.copy(alpha = bg.alpha * clampedScale),
-            0.45f to bg.copy(alpha = bg.alpha * 0.72f * clampedScale),
+            0f to bg.copy(alpha = 0f),
+            0.22f to bg.copy(alpha = bg.alpha * clampedScale),
+            0.56f to bg.copy(alpha = bg.alpha * 0.64f * clampedScale),
             1f to bg.copy(alpha = 0f),
-            startY = horizonY - canvasHeight * 0.06f,
+            startY = hazeTop,
             endY = hazeBottom,
         ).also {
             hazeHorizonY = horizonY
@@ -1218,18 +1220,20 @@ private fun DrawScope.drawHorizonHaze(
 ) {
     val clampedScale = alphaScale.coerceIn(0f, 1f)
     if (clampedScale <= 0.005f) return
-    val hazeBottom = horizonY + (canvasHeight - horizonY) * 0.34f
+    val hazeTop = horizonY - canvasHeight * 0.08f
+    val hazeBottom = (horizonY + (canvasHeight - horizonY) * 0.34f).coerceAtLeast(hazeTop + 1f)
     val brush = drawCache?.horizonHazeBrush(horizonY, canvasHeight, bg, clampedScale) ?: Brush.verticalGradient(
-        0f to bg.copy(alpha = bg.alpha * clampedScale),
-        0.45f to bg.copy(alpha = bg.alpha * 0.72f * clampedScale),
+        0f to bg.copy(alpha = 0f),
+        0.22f to bg.copy(alpha = bg.alpha * clampedScale),
+        0.56f to bg.copy(alpha = bg.alpha * 0.64f * clampedScale),
         1f to bg.copy(alpha = 0f),
-        startY = horizonY - canvasHeight * 0.06f,
+        startY = hazeTop,
         endY = hazeBottom,
     )
     drawRect(
         brush = brush,
-        topLeft = Offset(0f, horizonY - canvasHeight * 0.06f),
-        size = Size(size.width, hazeBottom - horizonY + canvasHeight * 0.06f),
+        topLeft = Offset(0f, hazeTop),
+        size = Size(size.width, hazeBottom - hazeTop),
     )
 }
 

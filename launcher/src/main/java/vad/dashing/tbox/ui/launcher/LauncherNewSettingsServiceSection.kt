@@ -16,8 +16,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.LauncherSafeMode
 import vad.dashing.tbox.R
+import vad.dashing.tbox.TboxViewModel
 import vad.dashing.tbox.mbcan.MbCanBinaryState
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.UniversalCanRepository
@@ -1608,5 +1610,38 @@ private fun NewSettingsSimulationTireSlider(
         description = description,
         settingId = settingId,
         onValueChange = { LauncherDevVehicleState.setTirePressure(corner, it) },
+    )
+}
+
+/**
+ * Third tab of the hidden Service category ("Служебное -> Старые настройки").
+ */
+@Composable
+internal fun NewSettingsLegacySection(
+    canViewModel: CanDataViewModel,
+    tboxViewModel: TboxViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val carPaintRevision by LauncherAppConfigStore.carPaintRevisionFlow
+        .collectAsStateWithLifecycle()
+    val paintId = remember(context, carPaintRevision) {
+        LauncherAppConfigStore.carPaintId(context)
+    }
+    var expandedSection by remember { mutableStateOf<VehicleSettingsSection?>(null) }
+
+    LauncherVehicleSettingsContent(
+        canViewModel = canViewModel,
+        tboxViewModel = tboxViewModel,
+        paintId = paintId,
+        onPaintChanged = { id ->
+            LauncherAppConfigStore.setCarPaintId(context, id)
+        },
+        expandedSection = expandedSection,
+        onSectionToggle = { section ->
+            expandedSection = if (expandedSection == section) null else section
+        },
+        scrollable = false,
+        modifier = modifier.fillMaxWidth(),
     )
 }

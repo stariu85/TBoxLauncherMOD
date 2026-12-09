@@ -64,7 +64,7 @@ internal object LauncherAppDrawerWindow {
         if (LauncherTopShadeWindow.isShowing()) {
             LauncherTopShadeWindow.hide()
         }
-        closeVehicleSettingsOverlay()
+        closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
         LauncherAdasQuickSettingsWindow.hide()
         val activity = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity)
             ?: return false

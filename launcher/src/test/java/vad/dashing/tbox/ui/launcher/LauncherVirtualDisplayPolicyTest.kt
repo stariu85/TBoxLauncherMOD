@@ -99,6 +99,58 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
+    fun settingsRestore_preservesLiveLayoutsAndFallsBackWhenSecondaryClosed() {
+        val split = VirtualDisplayUiState(
+            mode = VirtualDisplayLayoutMode.SPLIT,
+            splitLeftRatio = 0.6f,
+            primaryPackage = "ru.yandex.yandexnavi",
+            secondaryPackage = "com.vk.vkvideo",
+            primarySlot = VirtualDisplaySlot.PRIMARY,
+            secondarySlot = VirtualDisplaySlot.APP_2,
+            revision = 4L,
+        )
+
+        val restoredSplit = resolveVirtualDisplayStateAfterSettings(
+            savedState = split,
+            currentState = split.copy(mode = VirtualDisplayLayoutMode.HIDDEN),
+            slotPackages = mapOf(
+                VirtualDisplaySlot.PRIMARY to listOf("ru.yandex.yandexnavi"),
+                VirtualDisplaySlot.APP_2 to listOf("com.vk.vkvideo"),
+            ),
+            revision = 12L,
+        )
+        assertEquals(VirtualDisplayLayoutMode.SPLIT, restoredSplit?.mode)
+        assertEquals("ru.yandex.yandexnavi", restoredSplit?.primaryPackage)
+        assertEquals("com.vk.vkvideo", restoredSplit?.secondaryPackage)
+        assertEquals(12L, restoredSplit?.revision)
+
+        val fallbackSingle = resolveVirtualDisplayStateAfterSettings(
+            savedState = split,
+            currentState = split.copy(mode = VirtualDisplayLayoutMode.HIDDEN),
+            slotPackages = mapOf(
+                VirtualDisplaySlot.PRIMARY to listOf("ru.yandex.yandexnavi"),
+                VirtualDisplaySlot.APP_2 to emptyList(),
+            ),
+            revision = 13L,
+        )
+        assertEquals(VirtualDisplayLayoutMode.EMBEDDED, fallbackSingle?.mode)
+        assertEquals("ru.yandex.yandexnavi", fallbackSingle?.primaryPackage)
+        assertNull(fallbackSingle?.secondaryPackage)
+
+        assertNull(
+            resolveVirtualDisplayStateAfterSettings(
+                savedState = split,
+                currentState = split.copy(mode = VirtualDisplayLayoutMode.HIDDEN),
+                slotPackages = mapOf(
+                    VirtualDisplaySlot.PRIMARY to emptyList(),
+                    VirtualDisplaySlot.APP_2 to listOf("com.vk.vkvideo"),
+                ),
+                revision = 14L,
+            ),
+        )
+    }
+
+    @Test
     fun splitSwap_exchangesAppsAndPreservesTheirWidths() {
         val split = VirtualDisplayUiState(
             mode = VirtualDisplayLayoutMode.SPLIT,

@@ -225,6 +225,11 @@ fun LauncherLeftPanel(
     LaunchedEffect(compassYRatioRevision) {
         compassYRatio = LauncherAppConfigStore.adasCompassYRatio(context)
     }
+    val compassTextScaleRevision by LauncherAppConfigStore.adasCompassTextScaleRevisionFlow
+        .collectAsStateWithLifecycle()
+    val compassTextScale = remember(context, compassTextScaleRevision) {
+        LauncherAppConfigStore.adasCompassTextScale(context)
+    }
     val tboxConnected by tboxViewModel.tboxConnected.collectAsStateWithLifecycle()
     val gearBoxMode by canViewModel.gearBoxMode.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val gearBoxCurrentGear by canViewModel.gearBoxCurrentGear.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
@@ -1156,12 +1161,20 @@ fun LauncherLeftPanel(
                     isVehicleSettingsOverlayShowing ||
                     isVehicleSettingsActivityOpen
             )
+            val vdRevision by LauncherAppConfigStore.experimentalVirtualDisplayModeRevisionFlow
+                .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+            val freeformFallbackActive by LauncherVirtualDisplayManager.freeformFallbackActiveFlow
+                .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+            val isVirtualDisplayModeEffective = remember(context, vdRevision, freeformFallbackActive) {
+                LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)
+            }
             val isActiveAppFullscreen by LauncherActiveAppTracker.isFullscreenFlow.collectAsStateWithLifecycle()
             val hiddenForExternalApp by LauncherWindowState.hiddenForExternalAppFlow.collectAsStateWithLifecycle()
             val surfaceCoveredBy by LauncherCarSurfaceRecovery.coveredByFlow.collectAsStateWithLifecycle(
                 minActiveState = Lifecycle.State.CREATED,
             )
-            val isCovered = isActiveAppFullscreen || hiddenForExternalApp || surfaceCoveredBy != null
+            val isCoveredBySurface = surfaceCoveredBy != null && !(isVirtualDisplayModeEffective && isAvmActive)
+            val isCovered = isActiveAppFullscreen || hiddenForExternalApp || isCoveredBySurface
             val carHidden = resolveLeftCarHidden(
                 neverHideLeftCarModel = neverHideLeftCarModel,
                 carModelVisible = carModelVisible,
@@ -1170,6 +1183,7 @@ fun LauncherLeftPanel(
                 isVehicleSettingsOpen = isVehicleSettingsOpen,
                 isQuickSettingsOpen = isQuickSettingsOpen,
                 isCovered = isCovered,
+                isVirtualDisplayMode = isVirtualDisplayModeEffective,
             )
             val parkEngagedEvent by LauncherCar3DModelTrigger.parkEngagedEvent.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
             var isParkEngageRecent by remember { mutableStateOf(false) }
@@ -1255,6 +1269,20 @@ fun LauncherLeftPanel(
                     modelRevision = modelRevision,
                     floatingUiEnabled = floatingUiEnabled,
                 )
+                val tapActions = resolveCarModelTapActions(
+                    racing = racing,
+                    launcherSettingsOnDoubleTap = launcherSettingsOnDoubleTap,
+                )
+                fun resolveTapCallback(target: CarModelTapTarget): (() -> Unit)? = when (target) {
+                    CarModelTapTarget.NONE -> null
+                    CarModelTapTarget.QUICK_SETTINGS -> {
+                        {
+                            LauncherAdasQuickSettingsWindow.toggle(context, canViewModel, tboxViewModel)
+                            Unit
+                        }
+                    }
+                    CarModelTapTarget.LAUNCHER_SETTINGS -> onOpenVehicleSettings
+                }
                 LauncherCar3DModel(
                     rigState = rigState,
                     speedKmh = effectiveSpeed,
@@ -1275,22 +1303,10 @@ fun LauncherLeftPanel(
                     customModelScale = carModelScale,
                     customModelDriveScale = carModelDriveScale,
                     cameraSwitchMode = cameraSwitchMode,
-                    onClick = if (!racing) {
-                        if (launcherSettingsOnDoubleTap) {
-                            { LauncherAdasQuickSettingsWindow.toggle(context, canViewModel, tboxViewModel); Unit }
-                        } else {
-                            onOpenVehicleSettings
-                        }
-                    } else null,
-                    onDoubleClick = if (!racing) {
-                        if (launcherSettingsOnDoubleTap) {
-                            onOpenVehicleSettings
-                        } else {
-                            { LauncherAdasQuickSettingsWindow.toggle(context, canViewModel, tboxViewModel); Unit }
-                        }
-                    } else null,
+                    onClick = resolveTapCallback(tapActions.onClick),
+                    onDoubleClick = resolveTapCallback(tapActions.onDoubleClick),
                     onLongClick = null,
-                    onTrunkClick = if (!racing) onOpenVehicleSettings else null,
+                    onTrunkClick = resolveTapCallback(tapActions.onTrunkClick),
                     onTrunkLongClick = if (!racing && trunkLongPressEnabled) {
                         {
                             if (activeGear == 'P') {
@@ -1493,6 +1509,7 @@ fun LauncherLeftPanel(
 
                             LauncherLeftPanelCompassSlot(
                                 tboxViewModel = tboxViewModel,
+                                textScale = compassTextScale,
                                 onDragY = { deltaY ->
                                     if (containerHeightPx > 0f) {
                                         val currentCenterY = containerHeightPx * compassYRatio
@@ -1911,6 +1928,7 @@ private fun LauncherLeftPanelGpsTracker(
 @Composable
 private fun LauncherLeftPanelCompassSlot(
     tboxViewModel: TboxViewModel,
+    textScale: Float,
     onDragY: (Float) -> Unit,
     onDragEnd: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1921,6 +1939,7 @@ private fun LauncherLeftPanelCompassSlot(
         onDragY = onDragY,
         onDragEnd = onDragEnd,
         modifier = modifier,
+        textScale = textScale,
     )
 }
 
@@ -2295,6 +2314,44 @@ private fun BoxScope.LauncherTrunkGearWarningBanner(
     }
 }
 
+internal enum class CarModelTapTarget {
+    NONE,
+    QUICK_SETTINGS,
+    LAUNCHER_SETTINGS,
+}
+
+internal data class CarModelTapActions(
+    val onClick: CarModelTapTarget,
+    val onDoubleClick: CarModelTapTarget,
+    val onTrunkClick: CarModelTapTarget,
+)
+
+internal fun resolveCarModelTapActions(
+    racing: Boolean,
+    launcherSettingsOnDoubleTap: Boolean,
+): CarModelTapActions {
+    if (racing) {
+        return CarModelTapActions(
+            onClick = CarModelTapTarget.NONE,
+            onDoubleClick = CarModelTapTarget.NONE,
+            onTrunkClick = CarModelTapTarget.NONE,
+        )
+    }
+    return if (launcherSettingsOnDoubleTap) {
+        CarModelTapActions(
+            onClick = CarModelTapTarget.QUICK_SETTINGS,
+            onDoubleClick = CarModelTapTarget.LAUNCHER_SETTINGS,
+            onTrunkClick = CarModelTapTarget.QUICK_SETTINGS,
+        )
+    } else {
+        CarModelTapActions(
+            onClick = CarModelTapTarget.LAUNCHER_SETTINGS,
+            onDoubleClick = CarModelTapTarget.QUICK_SETTINGS,
+            onTrunkClick = CarModelTapTarget.LAUNCHER_SETTINGS,
+        )
+    }
+}
+
 internal fun resolveCarModelSurfaceRevision(
     modelRevision: Int,
     floatingUiEnabled: Boolean,
@@ -2308,9 +2365,16 @@ internal fun resolveLeftCarHidden(
     isVehicleSettingsOpen: Boolean,
     isQuickSettingsOpen: Boolean,
     isCovered: Boolean,
+    isVirtualDisplayMode: Boolean = false,
 ): Boolean {
     if (neverHideLeftCarModel) return !carModelVisible
-    return isAvmActive || isReverseCamerasOpen || isVehicleSettingsOpen || isQuickSettingsOpen || !carModelVisible || isCovered
+    val hiddenForStockAvm = !isVirtualDisplayMode && isAvmActive
+    return hiddenForStockAvm ||
+        isReverseCamerasOpen ||
+        isVehicleSettingsOpen ||
+        isQuickSettingsOpen ||
+        !carModelVisible ||
+        isCovered
 }
 
 /**

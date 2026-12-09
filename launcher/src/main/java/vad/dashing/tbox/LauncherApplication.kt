@@ -41,6 +41,7 @@ class LauncherApplication : Application() {
         }
         vad.dashing.tbox.ui.launcher.LauncherFirstInstallDefaults.applyIfNeeded(this)
         vad.dashing.tbox.ui.launcher.LauncherCpuAffinity.syncExperimentalFlagsFromStore(this)
+        UniversalCanRepository.syncModeFromAppConfig(this)
         CanDataRepository.setGearboxType(
             vad.dashing.tbox.ui.launcher.LauncherAppConfigStore.gearboxType(this),
         )

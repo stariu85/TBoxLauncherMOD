@@ -42,7 +42,6 @@ import vad.dashing.tbox.SettingsManager
 import vad.dashing.tbox.ui.rememberWrappedOnClick
 import kotlin.math.roundToInt
 
-internal const val NEW_SETTING_LAUNCHER_USE_NEW_VIEW = "launcher_new_settings_view"
 internal const val NEW_SETTING_LAUNCHER_WINDOW_MANAGER_MODE = "launcher_window_manager_mode"
 internal const val NEW_SETTING_LAUNCHER_FLOATING_HOME = "launcher_floating_home"
 internal const val NEW_SETTING_LAUNCHER_FLOATING_HOME_SIZE = "launcher_floating_home_size"
@@ -80,7 +79,6 @@ private val LAUNCHER_THEME_NEW_SETTING_IDS = setOf(
 )
 
 private val LAUNCHER_NEW_SETTING_IDS = setOf(
-    NEW_SETTING_LAUNCHER_USE_NEW_VIEW,
     NEW_SETTING_LAUNCHER_WINDOW_MANAGER_MODE,
     NEW_SETTING_LAUNCHER_FLOATING_HOME,
     NEW_SETTING_LAUNCHER_FLOATING_HOME_SIZE,
@@ -99,12 +97,8 @@ internal fun isLauncherNewSettingId(settingId: String): Boolean =
 
 @Composable
 internal fun NewSettingsLauncherGeneralSection() {
-    // 1, 2, 25, 26, 27, 40
+    // 2, 25, 26, 27, 40
     NewSettingsSectionCard(compact = true) {
-        RenderLauncherNewSetting(
-            settingId = NEW_SETTING_LAUNCHER_USE_NEW_VIEW,
-            showLocationContext = false,
-        )
         RenderLauncherNewSetting(
             settingId = NEW_SETTING_LAUNCHER_WINDOW_MANAGER_MODE,
             showLocationContext = false,
@@ -251,24 +245,6 @@ internal fun RenderLauncherNewSetting(
     }
 
     when (settingId) {
-        // 1. Новый вид настроек
-        NEW_SETTING_LAUNCHER_USE_NEW_VIEW -> {
-            val useNewSettingsViewRevision by LauncherAppConfigStore.useNewSettingsViewRevisionFlow
-                .collectAsStateWithLifecycle()
-            val isUseNewSettingsView = remember(context, useNewSettingsViewRevision) {
-                LauncherAppConfigStore.useNewSettingsView(context)
-            }
-            NewSettingsToggleRow(
-                label = stringResource(R.string.launcher_new_settings_view_title),
-                active = isUseNewSettingsView,
-                description = descWithLocation(stringResource(R.string.launcher_new_settings_view_desc)),
-                settingId = settingId,
-                onClick = {
-                    LauncherAppConfigStore.setUseNewSettingsView(context, !isUseNewSettingsView)
-                },
-            )
-        }
-
         // 2. Оконный менеджер
         NEW_SETTING_LAUNCHER_WINDOW_MANAGER_MODE -> {
             val vdRevision by LauncherAppConfigStore.experimentalVirtualDisplayModeRevisionFlow
