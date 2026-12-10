@@ -193,6 +193,15 @@ class DclLauncherApiProvider : ContentProvider() {
             return shouldPreserveVirtualDisplaySplit(pkg, launchMode, vdState)
         }
 
+        fun shouldPreserveFullWidth(): Boolean = shouldPreserveActiveFullWidth(
+            packageName = pkg,
+            launchMode = launchMode,
+            virtualDisplayModeEffective = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(appCtx),
+            vdState = LauncherVirtualDisplayManager.uiState.value,
+            activeAppPackage = LauncherActiveAppTracker.activeAppPackage(),
+            activeLaunchMode = LauncherActiveAppTracker.launchMode(),
+        )
+
         if (shouldPreserveSplit()) {
             Log.d(TAG, "Ignored app_area launch for split participant $pkg callerUid=$callingUid")
             return Bundle().apply {
@@ -205,14 +214,34 @@ class DclLauncherApiProvider : ContentProvider() {
             }
         }
 
+        if (shouldPreserveFullWidth()) {
+            Log.d(TAG, "Ignored app_area launch for full_width app $pkg callerUid=$callingUid")
+            return Bundle().apply {
+                putString("status", "ok")
+                putString("mode", mode)
+                putString("packageName", pkg)
+                putBoolean("ignored", true)
+                putString("reason", "already_in_full_width")
+                putString("screenMode", "full_width")
+            }
+        }
+
         mainHandler.post {
             try {
                 if (shouldPreserveSplit()) {
                     Log.d(TAG, "Ignored delayed app_area launch for split participant $pkg")
                     return@post
                 }
+                if (shouldPreserveFullWidth()) {
+                    Log.d(TAG, "Ignored delayed app_area launch for full_width app $pkg")
+                    return@post
+                }
+                val effectiveLaunchMode = resolveEffectiveApiLaunchMode(
+                    requestedMode = launchMode,
+                    configuredMode = LauncherAppConfigStore.appLaunchMode(appCtx, pkg),
+                )
                 val launchCtx = vad.dashing.tbox.LauncherHomeActivityHolder.instance ?: appCtx
-                when (launchMode) {
+                when (effectiveLaunchMode) {
                     LauncherAppLaunchMode.FULLSCREEN -> launchLauncherAppFullscreen(launchCtx, pkg, activityClass)
                     LauncherAppLaunchMode.FULL_WIDTH -> launchLauncherAppFullWidth(launchCtx, pkg, activityClass)
                     LauncherAppLaunchMode.EMBEDDED -> launchLauncherAppEmbedded(launchCtx, pkg, activityClass)
@@ -221,7 +250,7 @@ class DclLauncherApiProvider : ContentProvider() {
                     packageName = pkg,
                     topActivityClass = activityClass,
                     isFullscreen = isFullscreen,
-                    launchMode = launchMode,
+                    launchMode = effectiveLaunchMode,
                 )
                 DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
             } catch (e: Exception) {

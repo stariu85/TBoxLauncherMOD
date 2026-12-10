@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ImageBitmap
@@ -52,6 +53,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -68,6 +72,20 @@ private const val TAG = "LauncherLiveWallpaper"
 private const val WALLPAPER_MAX_DIM_PX = 1920
 private const val WEBP_HEADER_SCAN_BYTES = 128
 private const val MAX_ANIMATED_PAUSE_SAMPLE_DIM = 160
+
+internal object LauncherDesktopWallpaperReadiness {
+    private val _isReady = MutableStateFlow(false)
+    val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
+
+    fun markNotReady() {
+        _isReady.value = false
+    }
+
+    fun markReady() {
+        _isReady.value = true
+        LauncherHomeSnapshotHolder.onWallpaperReady()
+    }
+}
 
 private val VIDEO_EXTENSIONS = setOf("mp4", "m4v", "webm", "mkv", "3gp", "mov")
 
@@ -1528,6 +1546,9 @@ internal fun LauncherDesktopWallpaperLayer(
             detectWallpaperMediaType(activeWallpaperUri)
         }
     }
+    var mediaTypeResolved by remember(activeWallpaperUri, wallpaperRevision) {
+        mutableStateOf(syncMediaType != null)
+    }
     val detectedWebpType by produceState(
         initialValue = WallpaperMediaType.STATIC_IMAGE,
         key1 = activeWallpaperUri,
@@ -1537,6 +1558,7 @@ internal fun LauncherDesktopWallpaperLayer(
             value = withContext(Dispatchers.IO) {
                 detectWallpaperMediaTypeFromPath(activeWallpaperUri)
             }
+            mediaTypeResolved = true
         }
     }
     val mediaType = syncMediaType ?: detectedWebpType
@@ -1545,12 +1567,32 @@ internal fun LauncherDesktopWallpaperLayer(
         LaunchedEffect(activeWallpaperUri, wallpaperRevision, isDarkTheme) {
             LiveWallpaperAmbilightBridge.clear()
         }
+        var loadCompleted by remember(context, activeWallpaperUri, isDarkTheme, wallpaperRevision) {
+            mutableStateOf(false)
+        }
         val staticBitmap by produceState<ImageBitmap?>(
             initialValue = null,
             keys = arrayOf(context, activeWallpaperUri, isDarkTheme, wallpaperRevision),
         ) {
             value = withContext(Dispatchers.IO) {
                 loadWallpaperImageBitmap(context, activeWallpaperUri, isDarkTheme)
+            }
+            loadCompleted = true
+        }
+        LaunchedEffect(
+            mediaTypeResolved,
+            loadCompleted,
+            staticBitmap,
+            activeWallpaperUri,
+            wallpaperRevision,
+            isDarkTheme,
+            scaleMode,
+        ) {
+            if (!mediaTypeResolved || !loadCompleted) {
+                LauncherDesktopWallpaperReadiness.markNotReady()
+            } else {
+                withFrameNanos { }
+                LauncherDesktopWallpaperReadiness.markReady()
             }
         }
         val blurredBitmap by produceState<ImageBitmap?>(
@@ -1701,8 +1743,14 @@ private fun LiveVideoWallpaperLayer(
         skipResumeDebounce = pausedByVirtualDisplay,
     )
 
+    val initialCachedPoster = remember(filePath, wallpaperRevision) {
+        LiveWallpaperPosterCache.get(File(filePath))
+    }
+    var posterLoadCompleted by remember(filePath, wallpaperRevision) {
+        mutableStateOf(initialCachedPoster != null)
+    }
     val posterBitmap by produceState<ImageBitmap?>(
-        initialValue = remember(filePath, wallpaperRevision) { LiveWallpaperPosterCache.get(File(filePath)) },
+        initialValue = initialCachedPoster,
         key1 = filePath,
         key2 = wallpaperRevision,
     ) {
@@ -1712,6 +1760,19 @@ private fun LiveVideoWallpaperLayer(
             value = cached
         } else {
             value = withContext(Dispatchers.IO) { extractVideoPosterBitmap(file) }
+        }
+        posterLoadCompleted = true
+    }
+
+    val videoWallpaperReady = posterBitmap != null ||
+        isVideoFrameVisible ||
+        (posterLoadCompleted && (playbackFailed || effectivePaused))
+    LaunchedEffect(videoWallpaperReady, filePath, wallpaperRevision, isDarkTheme, scaleMode) {
+        if (!videoWallpaperReady) {
+            LauncherDesktopWallpaperReadiness.markNotReady()
+        } else {
+            withFrameNanos { }
+            LauncherDesktopWallpaperReadiness.markReady()
         }
     }
 
@@ -2280,6 +2341,9 @@ private fun AnimatedImageWallpaperLayer(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    var decodeCompleted by remember(filePath, wallpaperRevision) {
+        mutableStateOf(false)
+    }
     val decodedDrawable by produceState<Drawable?>(
         initialValue = null,
         key1 = filePath,
@@ -2287,6 +2351,15 @@ private fun AnimatedImageWallpaperLayer(
     ) {
         value = withContext(Dispatchers.IO) {
             decodeAnimatedWallpaperDrawable(File(filePath))
+        }
+        decodeCompleted = true
+    }
+    LaunchedEffect(decodeCompleted, decodedDrawable, filePath, wallpaperRevision, isDarkTheme, scaleMode) {
+        if (!decodeCompleted) {
+            LauncherDesktopWallpaperReadiness.markNotReady()
+        } else {
+            withFrameNanos { }
+            LauncherDesktopWallpaperReadiness.markReady()
         }
     }
 

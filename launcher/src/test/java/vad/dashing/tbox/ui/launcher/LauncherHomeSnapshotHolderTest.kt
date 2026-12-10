@@ -162,4 +162,136 @@ class LauncherHomeSnapshotHolderTest {
             ),
         )
     }
+
+    @Test
+    fun canCaptureDesktopSnapshot_blocksOnStartupOverlaysForeignWallpaperAndCarModel() {
+        assertFalse(
+            LauncherHomeSnapshotHolder.canCaptureDesktopSnapshot(
+                avmActive = false,
+                blankActivityShowing = false,
+                vehicleSettingsOpen = false,
+                firstDrawComplete = true,
+                activityAlive = true,
+                activityStarted = true,
+                startupReady = false,
+            ),
+        )
+        assertFalse(
+            LauncherHomeSnapshotHolder.canCaptureDesktopSnapshot(
+                avmActive = false,
+                blankActivityShowing = false,
+                vehicleSettingsOpen = false,
+                firstDrawComplete = true,
+                activityAlive = true,
+                activityStarted = true,
+                overlayHoldActive = true,
+            ),
+        )
+        assertFalse(
+            LauncherHomeSnapshotHolder.canCaptureDesktopSnapshot(
+                avmActive = false,
+                blankActivityShowing = false,
+                vehicleSettingsOpen = false,
+                firstDrawComplete = true,
+                activityAlive = true,
+                activityStarted = true,
+                inHomeOverlayOpen = true,
+            ),
+        )
+        assertFalse(
+            LauncherHomeSnapshotHolder.canCaptureDesktopSnapshot(
+                avmActive = false,
+                blankActivityShowing = false,
+                vehicleSettingsOpen = false,
+                firstDrawComplete = true,
+                activityAlive = true,
+                activityStarted = true,
+                foreignAppPresent = true,
+            ),
+        )
+        assertFalse(
+            LauncherHomeSnapshotHolder.canCaptureDesktopSnapshot(
+                avmActive = false,
+                blankActivityShowing = false,
+                vehicleSettingsOpen = false,
+                firstDrawComplete = true,
+                activityAlive = true,
+                activityStarted = true,
+                wallpaperReady = false,
+            ),
+        )
+        assertFalse(
+            LauncherHomeSnapshotHolder.canCaptureDesktopSnapshot(
+                avmActive = false,
+                blankActivityShowing = false,
+                vehicleSettingsOpen = false,
+                firstDrawComplete = true,
+                activityAlive = true,
+                activityStarted = true,
+                carModelReady = false,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldInvalidateSnapshotForWallpaperChange_matchesActiveThemeOrScaleChange() {
+        assertTrue(
+            LauncherHomeSnapshotHolder.shouldInvalidateSnapshotForWallpaperChange(
+                isDarkWallpaper = true,
+                currentDarkTheme = true,
+            ),
+        )
+        assertFalse(
+            LauncherHomeSnapshotHolder.shouldInvalidateSnapshotForWallpaperChange(
+                isDarkWallpaper = true,
+                currentDarkTheme = false,
+            ),
+        )
+        assertTrue(
+            LauncherHomeSnapshotHolder.shouldInvalidateSnapshotForWallpaperChange(
+                isDarkWallpaper = false,
+                currentDarkTheme = false,
+            ),
+        )
+        assertFalse(
+            LauncherHomeSnapshotHolder.shouldInvalidateSnapshotForWallpaperChange(
+                isDarkWallpaper = false,
+                currentDarkTheme = true,
+            ),
+        )
+        assertTrue(
+            LauncherHomeSnapshotHolder.shouldInvalidateSnapshotForWallpaperChange(
+                isDarkWallpaper = null,
+                currentDarkTheme = true,
+            ),
+        )
+        assertTrue(
+            LauncherHomeSnapshotHolder.shouldInvalidateSnapshotForWallpaperChange(
+                isDarkWallpaper = null,
+                currentDarkTheme = false,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldBypassReadinessWait_triggersOnlyAfterFallbackTimeout() {
+        assertFalse(
+            LauncherHomeSnapshotHolder.shouldBypassReadinessWait(
+                lastChangeElapsedMs = 0L,
+                nowElapsedMs = 20_000L,
+            ),
+        )
+        assertFalse(
+            LauncherHomeSnapshotHolder.shouldBypassReadinessWait(
+                lastChangeElapsedMs = 10_000L,
+                nowElapsedMs = 19_999L,
+            ),
+        )
+        assertTrue(
+            LauncherHomeSnapshotHolder.shouldBypassReadinessWait(
+                lastChangeElapsedMs = 10_000L,
+                nowElapsedMs = 20_000L,
+            ),
+        )
+    }
 }

@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,9 +61,46 @@ import vad.dashing.tbox.ui.MyLifecycleOwner
 import vad.dashing.tbox.ui.ProvideUiClickSounds
 import vad.dashing.tbox.ui.theme.TboxAppTheme
 
-internal object PassengerSeatOverlayWindow {
-    private const val TAG = "PassengerSeatOverlayWindow"
+internal data class SeatAdjustSpec(
+    val backrestPropertyId: Int,
+    val positionPropertyId: Int,
+    @StringRes val titleResId: Int,
+    val mirrorIcon: Boolean,
+    val logTag: String,
+    val showFocusReason: String,
+    val hideFocusReason: String,
+)
 
+internal val DriverSeatAdjustSpec = SeatAdjustSpec(
+    backrestPropertyId = MbCanKnownVehiclePropertyId.DRIVER_SEAT_BACK_FR,
+    positionPropertyId = MbCanKnownVehiclePropertyId.DRIVER_SEAT_FR,
+    titleResId = R.string.seat_adjust_driver_title,
+    mirrorIcon = false,
+    logTag = "DriverSeatOverlayWindow",
+    showFocusReason = "driver_seat_overlay_shown",
+    hideFocusReason = "driver_seat_overlay_hidden",
+)
+
+internal val PassengerSeatAdjustSpec = SeatAdjustSpec(
+    backrestPropertyId = MbCanKnownVehiclePropertyId.PASSENGER_SEAT_BACK_FR,
+    positionPropertyId = MbCanKnownVehiclePropertyId.PASSENGER_SEAT_FR,
+    titleResId = R.string.seat_adjust_passenger_title,
+    mirrorIcon = true,
+    logTag = "PassengerSeatOverlayWindow",
+    showFocusReason = "passenger_seat_overlay_shown",
+    hideFocusReason = "passenger_seat_overlay_hidden",
+)
+
+internal fun resolveSeatSliderCommand(sliderValue: Float): Int = when {
+    sliderValue < -0.15f -> 1
+    sliderValue > 0.15f -> 2
+    else -> 0
+}
+
+internal class SeatAdjustOverlayHost(
+    private val spec: SeatAdjustSpec,
+    private val hidePeer: () -> Unit,
+) {
     @Volatile
     private var composeView: ComposeView? = null
     private var lifecycleOwner: MyLifecycleOwner? = null
@@ -74,6 +113,7 @@ internal object PassengerSeatOverlayWindow {
         context: Context,
         onDismiss: () -> Unit = {},
     ): Boolean {
+        hidePeer()
         hide()
         LauncherAdasQuickSettingsWindow.hide()
         val activity = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity)
@@ -104,8 +144,8 @@ internal object PassengerSeatOverlayWindow {
         }
 
         val dismiss = {
-            MbCanEngineFacade.canSetVehicleParam(MbCanKnownVehiclePropertyId.PASSENGER_SEAT_BACK_FR, 0)
-            MbCanEngineFacade.canSetVehicleParam(MbCanKnownVehiclePropertyId.PASSENGER_SEAT_FR, 0)
+            MbCanEngineFacade.canSetVehicleParam(spec.backrestPropertyId, 0)
+            MbCanEngineFacade.canSetVehicleParam(spec.positionPropertyId, 0)
             onDismiss()
             hide()
         }
@@ -157,7 +197,8 @@ internal object PassengerSeatOverlayWindow {
                                 color = LauncherColors.CardDark,
                                 shadowElevation = 12.dp,
                             ) {
-                                PassengerSeatAdjustContent(
+                                SeatAdjustContent(
+                                    spec = spec,
                                     onDismiss = dismiss,
                                 )
                             }
@@ -176,11 +217,11 @@ internal object PassengerSeatOverlayWindow {
             view.requestFocus()
             LauncherOverlayBar.bringToFront()
             LauncherEdgeGestureOverlay.bringToFront()
-            LauncherVirtualDisplayFocusController.syncHostWindowFocus(activity, reason = "passenger_seat_overlay_shown")
-            Log.w(TAG, "passenger seat overlay shown")
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(activity, reason = spec.showFocusReason)
+            Log.w(spec.logTag, "seat overlay shown")
             true
         }.onFailure {
-            Log.e(TAG, "Unable to add passenger seat overlay", it)
+            Log.e(spec.logTag, "Unable to add seat overlay", it)
             lifecycleOwner = null
             windowManager = null
             dismissCallback = null
@@ -195,10 +236,10 @@ internal object PassengerSeatOverlayWindow {
         val cb = dismissCallback
         dismissCallback = null
         runCatching {
-            MbCanEngineFacade.canSetVehicleParam(MbCanKnownVehiclePropertyId.PASSENGER_SEAT_BACK_FR, 0)
-            MbCanEngineFacade.canSetVehicleParam(MbCanKnownVehiclePropertyId.PASSENGER_SEAT_FR, 0)
+            MbCanEngineFacade.canSetVehicleParam(spec.backrestPropertyId, 0)
+            MbCanEngineFacade.canSetVehicleParam(spec.positionPropertyId, 0)
             windowManager?.removeViewImmediate(view)
-        }.onFailure { Log.w(TAG, "Unable to remove passenger seat overlay", it) }
+        }.onFailure { Log.w(spec.logTag, "Unable to remove seat overlay", it) }
         windowManager = null
         lifecycleOwner?.let { owner ->
             owner.setCurrentState(Lifecycle.State.DESTROYED)
@@ -206,72 +247,81 @@ internal object PassengerSeatOverlayWindow {
         }
         lifecycleOwner = null
         cb?.invoke()
-        LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "passenger_seat_overlay_hidden")
-        Log.w(TAG, "passenger seat overlay hidden")
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = spec.hideFocusReason)
+        Log.w(spec.logTag, "seat overlay hidden")
     }
 }
 
+internal object PassengerSeatOverlayWindow {
+    private val host = SeatAdjustOverlayHost(
+        spec = PassengerSeatAdjustSpec,
+        hidePeer = { DriverSeatOverlayWindow.hide() },
+    )
+
+    fun isShowing(): Boolean = host.isShowing()
+
+    fun show(
+        context: Context,
+        onDismiss: () -> Unit = {},
+    ): Boolean = host.show(context, onDismiss)
+
+    fun hide(): Unit = host.hide()
+}
+
 @Composable
-internal fun PassengerSeatAdjustContent(
+internal fun SeatAdjustContent(
+    spec: SeatAdjustSpec,
     onDismiss: () -> Unit,
 ) {
     var sliderBackrest by remember { mutableFloatStateOf(0f) }
     var sliderPosition by remember { mutableFloatStateOf(0f) }
 
     val activeBackrestCommand = remember(sliderBackrest) {
-        when {
-            sliderBackrest < -0.15f -> 1
-            sliderBackrest > 0.15f -> 2
-            else -> 0
-        }
+        resolveSeatSliderCommand(sliderBackrest)
     }
 
     val activePositionCommand = remember(sliderPosition) {
-        when {
-            sliderPosition < -0.15f -> 1
-            sliderPosition > 0.15f -> 2
-            else -> 0
-        }
+        resolveSeatSliderCommand(sliderPosition)
     }
 
-    LaunchedEffect(activeBackrestCommand) {
+    LaunchedEffect(activeBackrestCommand, spec.backrestPropertyId) {
         if (activeBackrestCommand != 0) {
             while (isActive) {
                 MbCanEngineFacade.canSetVehicleParam(
-                    MbCanKnownVehiclePropertyId.PASSENGER_SEAT_BACK_FR,
+                    spec.backrestPropertyId,
                     activeBackrestCommand,
                 )
                 delay(120)
             }
         } else {
             MbCanEngineFacade.canSetVehicleParam(
-                MbCanKnownVehiclePropertyId.PASSENGER_SEAT_BACK_FR,
+                spec.backrestPropertyId,
                 0,
             )
         }
     }
 
-    LaunchedEffect(activePositionCommand) {
+    LaunchedEffect(activePositionCommand, spec.positionPropertyId) {
         if (activePositionCommand != 0) {
             while (isActive) {
                 MbCanEngineFacade.canSetVehicleParam(
-                    MbCanKnownVehiclePropertyId.PASSENGER_SEAT_FR,
+                    spec.positionPropertyId,
                     activePositionCommand,
                 )
                 delay(120)
             }
         } else {
             MbCanEngineFacade.canSetVehicleParam(
-                MbCanKnownVehiclePropertyId.PASSENGER_SEAT_FR,
+                spec.positionPropertyId,
                 0,
             )
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(spec.backrestPropertyId, spec.positionPropertyId) {
         onDispose {
-            MbCanEngineFacade.canSetVehicleParam(MbCanKnownVehiclePropertyId.PASSENGER_SEAT_BACK_FR, 0)
-            MbCanEngineFacade.canSetVehicleParam(MbCanKnownVehiclePropertyId.PASSENGER_SEAT_FR, 0)
+            MbCanEngineFacade.canSetVehicleParam(spec.backrestPropertyId, 0)
+            MbCanEngineFacade.canSetVehicleParam(spec.positionPropertyId, 0)
         }
     }
 
@@ -289,17 +339,24 @@ internal fun PassengerSeatAdjustContent(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
             ) {
                 Image(
                     painter = painterResource(R.drawable.ic_seat_memory_btn),
                     contentDescription = null,
                     modifier = Modifier
                         .size(28.dp)
-                        .graphicsLayer { scaleX = -1f },
+                        .then(
+                            if (spec.mirrorIcon) {
+                                Modifier.graphicsLayer { scaleX = -1f }
+                            } else {
+                                Modifier
+                            }
+                        ),
                     colorFilter = ColorFilter.tint(LauncherColors.TextPrimary),
                 )
                 Text(
-                    text = "Регулировка пассажирского сиденья",
+                    text = stringResource(spec.titleResId),
                     color = LauncherColors.TextPrimary,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
@@ -325,19 +382,19 @@ internal fun PassengerSeatAdjustContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "◄ Вперед",
+                    text = stringResource(R.string.seat_adjust_forward),
                     color = if (sliderBackrest < -0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "Наклон спинки",
+                    text = stringResource(R.string.seat_adjust_backrest),
                     color = LauncherColors.TextPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Назад ►",
+                    text = stringResource(R.string.seat_adjust_backward),
                     color = if (sliderBackrest > 0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -369,19 +426,19 @@ internal fun PassengerSeatAdjustContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "◄ Вперед",
+                    text = stringResource(R.string.seat_adjust_forward),
                     color = if (sliderPosition < -0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "Положение кресла",
+                    text = stringResource(R.string.seat_adjust_position),
                     color = LauncherColors.TextPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Назад ►",
+                    text = stringResource(R.string.seat_adjust_backward),
                     color = if (sliderPosition > 0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,

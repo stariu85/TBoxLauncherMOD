@@ -57,6 +57,9 @@ internal object LauncherOverlayElevator {
                 context = home,
                 reason = "overlay_elevator:$source=$active",
             )
+            if (!shouldHold) {
+                LauncherHomeSnapshotHolder.onDesktopOverlaysClosed()
+            }
         }
     }
 

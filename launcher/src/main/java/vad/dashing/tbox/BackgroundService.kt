@@ -56,6 +56,8 @@ class BackgroundService : Service() {
             }
         }
         vad.dashing.tbox.camd.CamdCameraRepository.startSideCamerasMonitor(applicationContext)
+        vad.dashing.tbox.ui.launcher.LauncherAmbientDriveModeController.start(applicationContext)
+        vad.dashing.tbox.ui.launcher.LauncherAmbientBsdBlinkController.start(applicationContext)
         scope.launch {
             UniversalCanRepository.syncModeFromAppConfig(applicationContext)
             DclLogRecorder.log("BACKGROUND_SERVICE", "Triggering UniversalCanRepository.bind")

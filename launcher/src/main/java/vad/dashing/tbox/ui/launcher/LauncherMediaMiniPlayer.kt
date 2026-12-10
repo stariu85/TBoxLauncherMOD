@@ -65,13 +65,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.palette.graphics.Palette
+import vad.dashing.tbox.BLUETOOTH_MEDIA_PACKAGE
+import vad.dashing.tbox.HeadUnitCanMode
 import vad.dashing.tbox.MediaControlNotificationListenerService
 import vad.dashing.tbox.R
+import vad.dashing.tbox.STOCK_RADIO_MEDIA_PACKAGE
 import vad.dashing.tbox.SharedMediaControlService
+import vad.dashing.tbox.SupportedMediaPlayer
 import vad.dashing.tbox.ui.LaunchableAppEntry
 import vad.dashing.tbox.ui.theme.tboxCaption
 import kotlin.math.abs
@@ -169,6 +174,11 @@ fun LauncherMediaMiniPlayer(
         isNotificationListenerEnabled(context, listenerComponent)
     }
 
+    val headUnitCanModeRev by LauncherAppConfigStore.headUnitCanModeRevisionFlow
+        .collectAsStateWithLifecycle()
+    val headUnitCanMode = remember(context, headUnitCanModeRev) {
+        LauncherAppConfigStore.headUnitCanMode(context)
+    }
     val defaultPackage = remember(context, defaultRevision) {
         LauncherAppConfigStore.defaultMediaPackage(context)
     }
@@ -183,8 +193,15 @@ fun LauncherMediaMiniPlayer(
         }
     }
     val playerStateKeys = remember(playerStates) { playerStates.keys.toList() }
-    val mediaPackages = remember(discoveredPackages, playerStateKeys) {
-        (discoveredPackages + playerStateKeys).distinct()
+    val mediaPackages = remember(discoveredPackages, playerStateKeys, headUnitCanMode) {
+        buildList {
+            addAll(discoveredPackages)
+            addAll(playerStateKeys)
+            add(BLUETOOTH_MEDIA_PACKAGE)
+            if (headUnitCanMode == HeadUnitCanMode.Android9MbCan) {
+                add(STOCK_RADIO_MEDIA_PACKAGE)
+            }
+        }.distinct()
     }
     val monitorPackages = remember(mediaPackages, defaultPackage) {
         buildSet {
@@ -212,18 +229,35 @@ fun LauncherMediaMiniPlayer(
             val pm = context.packageManager
             val sizePx = (64f * res.displayMetrics.density).toInt().coerceIn(96, 256)
             mediaPackages.mapNotNull { pkg ->
-                runCatching {
-                    val info = pm.getApplicationInfo(pkg, 0)
-                    val label = pm.getApplicationLabel(info).toString()
+                val supported = SupportedMediaPlayer.fromPackage(pkg)
+                if (supported != null) {
+                    val label = res.getString(supported.titleRes)
                     val icon = runCatching {
-                        val drawable = pm.getApplicationIcon(info)
+                        val rawDrawable = ContextCompat.getDrawable(context, supported.iconRes) ?: return@runCatching null
+                        val drawable = rawDrawable.mutate()
+                        if (supported == SupportedMediaPlayer.STOCK_RADIO) {
+                            drawable.setTint(0xFFE5E7EB.toInt())
+                        }
                         if (drawable.intrinsicWidth <= 0 || drawable.intrinsicHeight <= 0) {
                             drawable.setBounds(0, 0, sizePx, sizePx)
                         }
                         drawable.toBitmap(sizePx, sizePx).asImageBitmap()
                     }.getOrNull()
                     LaunchableAppEntry(packageName = pkg, label = label, icon = icon, activityName = null)
-                }.getOrNull()
+                } else {
+                    runCatching {
+                        val info = pm.getApplicationInfo(pkg, 0)
+                        val label = pm.getApplicationLabel(info).toString()
+                        val icon = runCatching {
+                            val drawable = pm.getApplicationIcon(info)
+                            if (drawable.intrinsicWidth <= 0 || drawable.intrinsicHeight <= 0) {
+                                drawable.setBounds(0, 0, sizePx, sizePx)
+                            }
+                            drawable.toBitmap(sizePx, sizePx).asImageBitmap()
+                        }.getOrNull()
+                        LaunchableAppEntry(packageName = pkg, label = label, icon = icon, activityName = null)
+                    }.getOrNull()
+                }
             }.sortedBy { it.label.lowercase() }
         }
     }
@@ -291,7 +325,13 @@ fun LauncherMediaMiniPlayer(
         )
     }
     val openActivePlayer: () -> Unit = {
-        activePkg.takeIf { it.isNotBlank() }?.let { pkg -> launchLauncherApp(context, pkg) }
+        activePkg.takeIf { it.isNotBlank() }?.let { pkg ->
+            when (pkg) {
+                STOCK_RADIO_MEDIA_PACKAGE -> switchMbCanAudioSourceToRadio()
+                BLUETOOTH_MEDIA_PACKAGE -> Unit
+                else -> launchLauncherApp(context, pkg)
+            }
+        }
     }
     val title = mediaState.track
     val artist = mediaState.artist
@@ -382,8 +422,9 @@ fun LauncherMediaMiniPlayer(
     }
 
     val fallbackLabel = stringResource(R.string.launcher_media_bind_player)
-    val activePkgLabel = remember(context, activePkg, mediaPickerApps, fallbackLabel) {
+    val activePkgLabel = remember(context, res, activePkg, mediaPickerApps, fallbackLabel) {
         mediaPickerApps.firstOrNull { it.packageName == activePkg }?.label
+            ?: SupportedMediaPlayer.fromPackage(activePkg)?.let { res.getString(it.titleRes) }
             ?: runCatching {
                 val pm = context.packageManager
                 val info = pm.getApplicationInfo(activePkg, 0)
@@ -527,10 +568,10 @@ fun LauncherMediaMiniPlayer(
         val triggerPlayAction = {
             view.playSoundEffect(SoundEffectConstants.CLICK)
             isFlashedState = true
-            if (activePkg.isBlank()) {
-                pickerVisible = true
-            } else {
-                SharedMediaControlService.playPause(
+            when {
+                activePkg.isBlank() -> pickerVisible = true
+                activePkg == STOCK_RADIO_MEDIA_PACKAGE -> switchMbCanAudioSourceToRadio()
+                else -> SharedMediaControlService.playPause(
                     context = context,
                     selectedPackages = monitorPackages.ifEmpty { setOf(activePkg) },
                     preferredPackage = activePkg,

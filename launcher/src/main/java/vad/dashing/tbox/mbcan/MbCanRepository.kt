@@ -1940,11 +1940,8 @@ object MbCanRepository {
     private fun decodeCarSettingsIntZeroToSix(raw: Int): Int? =
         if (raw in carSettingsZeroToSixRange) raw else null
 
-    private fun decodeRearFogMbCanRaw(raw: Int): MbCanBinaryState = when (raw) {
-        1 -> MbCanBinaryState.On
-        0 -> MbCanBinaryState.Off
-        else -> MbCanBinaryState.Unknown
-    }
+    private fun decodeRearFogMbCanRaw(raw: Int): MbCanBinaryState =
+        MbCanSignalStateEngine.decodeRearFogMbCanRaw(raw)
 
     /** Matches our existing app polarity (`MbCanCatalog.kt` & TopShade): 1 = ON, 2 = OFF. */
     private fun decodeDoorIgnoffUnlockRaw(raw: Int): MbCanBinaryState = when (raw) {

@@ -255,6 +255,94 @@ class CamdAutoAvmSpeedHysteresisTest {
     }
 
     @Test
+    fun dvrTargetState_whenAutoDvrAndAutoAvmDisabled_stillUsesLowerOnSpeedAndRestoresAvm() {
+        // Even if autoAvmEnabled is false, auto-DVR uses the lower AVM speed threshold (onSpeed=5):
+        // below onSpeed, DVR turns off first and schedules 1s delayed AVM restore.
+        val belowOn = CamdCameraRepository.resolveDvrTargetState(
+            isDvrEnabled = true,
+            isAutoDvr = true,
+            isAvmActive = false,
+            speed = 3f,
+            activeGear = 'D',
+            autoAvmEnabled = false,
+            onSpeed = 5,
+            offSpeed = 20,
+            disableStockAvm = true,
+            isCurrentlyRecording = true,
+        )
+        assertEquals(false, belowOn.targetRecording)
+        assertEquals(false, belowOn.shouldDisableStockAvm)
+        assertEquals(true, belowOn.scheduleAvmVerification)
+
+        // Reverse-only lower threshold (onSpeed = 0): shifting to R stops DVR and restores AVM.
+        val reverseMode = CamdCameraRepository.resolveDvrTargetState(
+            isDvrEnabled = true,
+            isAutoDvr = true,
+            isAvmActive = false,
+            speed = 0f,
+            activeGear = 'R',
+            autoAvmEnabled = false,
+            onSpeed = 0,
+            offSpeed = 20,
+            disableStockAvm = true,
+            isCurrentlyRecording = true,
+        )
+        assertEquals(false, reverseMode.targetRecording)
+        assertEquals(true, reverseMode.scheduleAvmVerification)
+
+        // Above offSpeed when stock AVM is manually held off: DVR records.
+        val aboveOffWhenAvmHeldOff = CamdCameraRepository.resolveDvrTargetState(
+            isDvrEnabled = true,
+            isAutoDvr = true,
+            isAvmActive = false,
+            speed = 25f,
+            activeGear = 'D',
+            autoAvmEnabled = false,
+            onSpeed = 5,
+            offSpeed = 20,
+            disableStockAvm = true,
+            isCurrentlyRecording = false,
+        )
+        assertEquals(true, aboveOffWhenAvmHeldOff.targetRecording)
+        assertEquals(false, aboveOffWhenAvmHeldOff.scheduleAvmVerification)
+    }
+
+    @Test
+    fun dvrTargetState_whenAutoAvmEnabled_followsAvmSpeedsEvenIfIsAutoDvrFlagFalse() {
+        // When Auto-AVM is enabled, DVR must still only record after AVM turns off (above offSpeed),
+        // never overriding Auto-AVM at low speed.
+        val parked = CamdCameraRepository.resolveDvrTargetState(
+            isDvrEnabled = true,
+            isAutoDvr = false,
+            isAvmActive = false,
+            speed = 0f,
+            activeGear = 'P',
+            autoAvmEnabled = true,
+            onSpeed = 5,
+            offSpeed = 20,
+            disableStockAvm = false,
+            isCurrentlyRecording = false,
+        )
+        assertEquals(false, parked.targetRecording)
+        assertEquals(false, parked.shouldDisableStockAvm)
+
+        val drivingFast = CamdCameraRepository.resolveDvrTargetState(
+            isDvrEnabled = true,
+            isAutoDvr = false,
+            isAvmActive = false,
+            speed = 25f,
+            activeGear = 'D',
+            autoAvmEnabled = true,
+            onSpeed = 5,
+            offSpeed = 20,
+            disableStockAvm = true,
+            isCurrentlyRecording = false,
+        )
+        assertEquals(true, drivingFast.targetRecording)
+        assertEquals(false, drivingFast.shouldDisableStockAvm)
+    }
+
+    @Test
     fun sliderRange_manualGearboxDisallowsReverseZero() {
         val (on1, off1) = clampAndAdjustSliderRange(0f, 15f, currentOn = 2, currentOff = 15, minOnSpeed = 1)
         assertEquals(1, on1)

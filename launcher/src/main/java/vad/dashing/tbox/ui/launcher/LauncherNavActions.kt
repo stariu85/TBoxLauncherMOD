@@ -319,6 +319,11 @@ internal fun goLauncherBack(
             LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Closed DockSlotPickerOverlay")
             return
         }
+        DriverSeatOverlayWindow.isShowing() -> {
+            DriverSeatOverlayWindow.hide()
+            LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Closed DriverSeatOverlay")
+            return
+        }
         PassengerSeatOverlayWindow.isShowing() -> {
             PassengerSeatOverlayWindow.hide()
             LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Closed PassengerSeatOverlay")

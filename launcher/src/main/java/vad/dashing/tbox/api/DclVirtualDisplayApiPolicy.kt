@@ -47,3 +47,34 @@ internal fun shouldPreserveVirtualDisplaySplit(
 ): Boolean = launchMode == LauncherAppLaunchMode.EMBEDDED &&
     state.splitVisible &&
     (packageName == state.leftPackage || packageName == state.rightPackage)
+
+internal fun shouldPreserveActiveFullWidth(
+    packageName: String,
+    launchMode: LauncherAppLaunchMode,
+    virtualDisplayModeEffective: Boolean,
+    vdState: VirtualDisplayUiState,
+    activeAppPackage: String? = null,
+    activeLaunchMode: LauncherAppLaunchMode? = null,
+): Boolean {
+    if (launchMode != LauncherAppLaunchMode.EMBEDDED || packageName.isBlank()) {
+        return false
+    }
+    if (virtualDisplayModeEffective) {
+        return vdState.mode == VirtualDisplayLayoutMode.FULL_WIDTH &&
+            vdState.primaryPackage == packageName
+    }
+    return activeAppPackage == packageName &&
+        activeLaunchMode == LauncherAppLaunchMode.FULL_WIDTH
+}
+
+internal fun resolveEffectiveApiLaunchMode(
+    requestedMode: LauncherAppLaunchMode,
+    configuredMode: LauncherAppLaunchMode,
+): LauncherAppLaunchMode =
+    if (requestedMode == LauncherAppLaunchMode.EMBEDDED &&
+        configuredMode == LauncherAppLaunchMode.FULL_WIDTH
+    ) {
+        LauncherAppLaunchMode.FULL_WIDTH
+    } else {
+        requestedMode
+    }

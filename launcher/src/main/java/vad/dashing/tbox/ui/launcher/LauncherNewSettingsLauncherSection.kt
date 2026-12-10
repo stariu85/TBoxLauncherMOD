@@ -57,6 +57,7 @@ internal const val NEW_SETTING_LAUNCHER_DOCK_COLUMNS = "launcher_dock_columns"
 internal const val NEW_SETTING_LAUNCHER_INTERFACE_STYLE = "launcher_interface_style"
 internal const val NEW_SETTING_LAUNCHER_WALLPAPER_AMBILIGHT = "launcher_wallpaper_ambilight"
 internal const val NEW_SETTING_LAUNCHER_FLOATING_CORNERS = "launcher_floating_corners"
+internal const val NEW_SETTING_LAUNCHER_FLOATING_CORNERS_GLES = "launcher_floating_corners_gles"
 internal const val NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_LIGHT = "launcher_panel_transparency_light"
 internal const val NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_DARK = "launcher_panel_transparency_dark"
 internal const val NEW_SETTING_LAUNCHER_WALLPAPER_ANIMATE_LIVE = "launcher_wallpaper_animate_live"
@@ -69,6 +70,7 @@ private val LAUNCHER_THEME_NEW_SETTING_IDS = setOf(
     NEW_SETTING_LAUNCHER_INTERFACE_STYLE,
     NEW_SETTING_LAUNCHER_WALLPAPER_AMBILIGHT,
     NEW_SETTING_LAUNCHER_FLOATING_CORNERS,
+    NEW_SETTING_LAUNCHER_FLOATING_CORNERS_GLES,
     NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_LIGHT,
     NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_DARK,
     NEW_SETTING_LAUNCHER_WALLPAPER_ANIMATE_LIVE,
@@ -182,6 +184,10 @@ internal fun NewSettingsLauncherThemeSection() {
             ) {
                 RenderLauncherNewSetting(
                     settingId = NEW_SETTING_LAUNCHER_FLOATING_CORNERS,
+                    showLocationContext = false,
+                )
+                RenderLauncherNewSetting(
+                    settingId = NEW_SETTING_LAUNCHER_FLOATING_CORNERS_GLES,
                     showLocationContext = false,
                 )
                 RenderLauncherNewSetting(
@@ -677,6 +683,29 @@ internal fun RenderLauncherNewSetting(
                     LauncherAppConfigStore.setExperimentalFloatingCornersOverlay(
                         context,
                         !overlayCornersEnabled,
+                    )
+                },
+            )
+        }
+
+        // Тема 4б. Скругление углов окон (GLES2-шейдер)
+        NEW_SETTING_LAUNCHER_FLOATING_CORNERS_GLES -> {
+            val glesCornersRevision by LauncherAppConfigStore.experimentalFloatingCornersGlesRevisionFlow
+                .collectAsStateWithLifecycle()
+            val glesCornersEnabled = remember(context, glesCornersRevision) {
+                LauncherAppConfigStore.experimentalFloatingCornersGles(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_vs_exp_floating_corners_gles_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_vs_exp_floating_corners_gles_desc),
+                ),
+                active = glesCornersEnabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setExperimentalFloatingCornersGles(
+                        context,
+                        !glesCornersEnabled,
                     )
                 },
             )

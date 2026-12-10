@@ -37,7 +37,6 @@ internal const val NEW_SETTING_SERVICE_EXP_VD_SURFACE_VIEW = "service_exp_vd_sur
 internal const val NEW_SETTING_SERVICE_EXP_VD_UNFOCUS_IME = "service_exp_vd_unfocus_ime"
 internal const val NEW_SETTING_SERVICE_EXP_VD_DPI = "service_exp_vd_dpi"
 internal const val NEW_SETTING_SERVICE_EXP_YANDEX_NAV_OPT = "service_exp_yandex_nav_opt"
-internal const val NEW_SETTING_SERVICE_EXP_FLOATING_CORNERS_GLES = "service_exp_floating_corners_gles"
 internal const val NEW_SETTING_SERVICE_EXP_PLAYER_LAUNCH_MODE = "service_exp_player_launch_mode"
 internal const val NEW_SETTING_SERVICE_EXP_SEAT_MIRROR_MODE = "service_exp_seat_mirror_mode"
 internal const val NEW_SETTING_SERVICE_EXP_HOME_MOVE_BACK = "service_exp_home_move_back"
@@ -116,7 +115,6 @@ private val EXPERIMENTAL_NEW_SETTING_IDS = setOf(
     NEW_SETTING_SERVICE_EXP_VD_UNFOCUS_IME,
     NEW_SETTING_SERVICE_EXP_VD_DPI,
     NEW_SETTING_SERVICE_EXP_YANDEX_NAV_OPT,
-    NEW_SETTING_SERVICE_EXP_FLOATING_CORNERS_GLES,
     NEW_SETTING_SERVICE_EXP_PLAYER_LAUNCH_MODE,
     NEW_SETTING_SERVICE_EXP_SEAT_MIRROR_MODE,
     NEW_SETTING_SERVICE_EXP_HOME_MOVE_BACK,
@@ -224,7 +222,6 @@ internal fun NewSettingsExperimentalSection(
         ) {
             RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_LIVE_WALLPAPER_SV, showLocationContext = false)
             RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_YANDEX_NAV_OPT, showLocationContext = false)
-            RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_FLOATING_CORNERS_GLES, showLocationContext = false)
             RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_NEVER_HIDE_LEFT_CAR, showLocationContext = false)
             RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_HOME_MOVE_BACK, showLocationContext = false)
             RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_HOME_WINDOWING_MODE, showLocationContext = false)
@@ -491,25 +488,6 @@ internal fun RenderServiceNewSetting(
                 settingId = settingId,
                 onClick = {
                     LauncherAppConfigStore.setExperimentalYandexNavUiOptimization(context, !active)
-                },
-            )
-        }
-
-        NEW_SETTING_SERVICE_EXP_FLOATING_CORNERS_GLES -> {
-            val rev by LauncherAppConfigStore.experimentalFloatingCornersGlesRevisionFlow
-                .collectAsStateWithLifecycle()
-            val active = remember(context, rev) {
-                LauncherAppConfigStore.experimentalFloatingCornersGles(context)
-            }
-            NewSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_exp_floating_corners_gles_title),
-                description = descWithLocation(
-                    stringResource(R.string.launcher_vs_exp_floating_corners_gles_desc),
-                ),
-                active = active,
-                settingId = settingId,
-                onClick = {
-                    LauncherAppConfigStore.setExperimentalFloatingCornersGles(context, !active)
                 },
             )
         }

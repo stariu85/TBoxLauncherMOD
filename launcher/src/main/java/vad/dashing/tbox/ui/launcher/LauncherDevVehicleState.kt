@@ -16,13 +16,24 @@ import kotlin.math.roundToInt
 object LauncherDevVehicleState {
     private val _simulateEnabledFlow = MutableStateFlow(false)
     val simulateEnabledFlow: StateFlow<Boolean> = _simulateEnabledFlow.asStateFlow()
+    private val _bsdAlertOverrideFlow = MutableStateFlow(false)
+    val bsdAlertOverrideFlow: StateFlow<Boolean> = _bsdAlertOverrideFlow.asStateFlow()
     var simulateEnabled: Boolean
         get() = _simulateEnabledState.value
         set(value) {
             _simulateEnabledFlow.value = value
             _simulateEnabledState.value = value
+            syncBsdAlertOverride()
         }
     private val _simulateEnabledState = mutableStateOf(false)
+
+    private fun syncBsdAlertOverride() {
+        _bsdAlertOverrideFlow.value = _simulateEnabledFlow.value && (
+            showAllIndicators ||
+                adasBsdLeft == LauncherRearThreatLevel.Alert ||
+                adasBsdRight == LauncherRearThreatLevel.Alert
+            )
+    }
 
     var showAllIndicators by mutableStateOf(false)
     /**
@@ -92,12 +103,14 @@ object LauncherDevVehicleState {
         simulateEnabled = true
         motionPreviewEnabled = false
         adasBsdLeft = nextThreatLevel(adasBsdLeft)
+        syncBsdAlertOverride()
     }
 
     fun cycleBsdRight() {
         simulateEnabled = true
         motionPreviewEnabled = false
         adasBsdRight = nextThreatLevel(adasBsdRight)
+        syncBsdAlertOverride()
     }
 
     fun toggleAdasCruise() {
@@ -294,6 +307,7 @@ object LauncherDevVehicleState {
             pdcChannels.clear()
             tirePressureOverride = emptyMap()
         }
+        syncBsdAlertOverride()
         LauncherVehicleAlertsRepository.refresh()
     }
 
@@ -589,6 +603,7 @@ object LauncherDevVehicleState {
         highBeam = false
         turnLeft = false
         turnRight = false
+        syncBsdAlertOverride()
         LauncherVehicleAlertsRepository.refresh()
     }
 }

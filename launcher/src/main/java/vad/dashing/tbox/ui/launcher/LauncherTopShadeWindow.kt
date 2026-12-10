@@ -144,6 +144,7 @@ internal object LauncherTopShadeWindow {
         LauncherCar3DModelTrigger.setTopShadeOpen(false)
         context?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
         LauncherVirtualDisplayFocusController.syncHostWindowFocus(context, reason = "top_shade_hidden")
+        LauncherHomeSnapshotHolder.onDesktopOverlaysClosed()
         Log.w(TAG, "Top Shade Window hidden")
     }
 }

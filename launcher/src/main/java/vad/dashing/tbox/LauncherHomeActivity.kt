@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -13,7 +14,9 @@ import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.DisposableEffect
@@ -31,6 +34,7 @@ import vad.dashing.tbox.ui.launcher.LauncherEdgeGestureOverlay
 import vad.dashing.tbox.ui.launcher.LauncherOverlayBar
 import vad.dashing.tbox.ui.launcher.LauncherOverlayElevator
 import vad.dashing.tbox.ui.launcher.LauncherRightPanelOverlayWindow
+import vad.dashing.tbox.ui.launcher.DriverSeatOverlayWindow
 import vad.dashing.tbox.ui.launcher.PassengerSeatOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherThemeState
 import vad.dashing.tbox.ui.launcher.LauncherVehicleSettingsOverlayWindow
@@ -57,6 +61,9 @@ class LauncherHomeActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "LauncherHome"
+        private const val STARTUP_SNAPSHOT_WAIT_TIMEOUT_MS = 8_000L
+        private const val STARTUP_SNAPSHOT_SETTLE_DELAY_MS = 300L
+        private val launcherStartElapsedMs = SystemClock.elapsedRealtime()
         private var autostartFired = false
     }
 
@@ -182,7 +189,6 @@ class LauncherHomeActivity : ComponentActivity() {
             delay(80L)
             LauncherEdgeGestureOverlay.ensureShowing(this@LauncherHomeActivity)
             DclUiStateNotifier.notifyUiStateChanged(this@LauncherHomeActivity)
-            vad.dashing.tbox.ui.launcher.LauncherHomeSnapshotHolder.captureSnapshot(this@LauncherHomeActivity) {}
 
             // --- Stage 2: Heavy subsystems, mbCAN & caches (+400ms after Stage 1) ---
             delay(400L)
@@ -190,6 +196,8 @@ class LauncherHomeActivity : ComponentActivity() {
             LauncherThemeState.syncThemeToSystem(appCtx)
             LauncherWifiApRepository.init(appCtx)
             vad.dashing.tbox.ui.launcher.LauncherAvmRepository.startObserving(appCtx)
+            vad.dashing.tbox.ui.launcher.LauncherAmbientDriveModeController.start(appCtx)
+            vad.dashing.tbox.ui.launcher.LauncherAmbientBsdBlinkController.start(appCtx)
 
             // Start CAN auto-bind now that desktop and UI thread are completely unblocked
             UniversalCanRepository.triggerStartupCanAutoBind(settingsManager, UniversalCanRepository.appScope)
@@ -211,12 +219,39 @@ class LauncherHomeActivity : ComponentActivity() {
             minimizeForeignFreeformTasks(appCtx)
             vad.dashing.tbox.DclLogRecorder.log("WARMUP", "scheduleStagedWarmup completed")
 
+            lifecycleScope.launch(Dispatchers.Main) {
+                waitForDesktopReadyAndCaptureInitialSnapshot(appCtx)
+            }
+
             // Defer auto-backup until 15s after startup so startup I/O remains unburdened
             lifecycleScope.launch(Dispatchers.IO) {
                 delay(15_000L)
                 vad.dashing.tbox.DclLogRecorder.log("WARMUP", "Deferred auto backup start")
                 vad.dashing.tbox.backup.LauncherBackupManager.performAutoBackupIfEnabled(appCtx)
             }
+        }
+    }
+
+    private suspend fun waitForDesktopReadyAndCaptureInitialSnapshot(appCtx: Context) {
+        val ready = withTimeoutOrNull(STARTUP_SNAPSHOT_WAIT_TIMEOUT_MS) {
+            vad.dashing.tbox.ui.launcher.LauncherDesktopWallpaperReadiness.isReady.first { it }
+            val requiresCarModel = vad.dashing.tbox.ui.launcher.LauncherAppConfigStore.adasPanelVisible(appCtx) &&
+                vad.dashing.tbox.ui.launcher.LauncherAppConfigStore.carModelVisible(appCtx)
+            if (requiresCarModel) {
+                vad.dashing.tbox.ui.launcher.LauncherCarRenderTracker.activeModelReady.first { it }
+            }
+            true
+        } ?: false
+        delay(STARTUP_SNAPSHOT_SETTLE_DELAY_MS)
+        if (!isFinishing && !isDestroyed) {
+            vad.dashing.tbox.ui.launcher.LauncherHomeSnapshotHolder.onStartupReady(
+                activity = this@LauncherHomeActivity,
+                timedOut = !ready,
+            )
+            vad.dashing.tbox.ui.launcher.scheduleStartupMediaAutoplay(
+                context = appCtx,
+                launcherStartElapsedMs = launcherStartElapsedMs,
+            )
         }
     }
 
@@ -460,6 +495,7 @@ class LauncherHomeActivity : ComponentActivity() {
         vad.dashing.tbox.ui.launcher.clearSavedAppsBeforeSettings()
         vad.dashing.tbox.ui.launcher.LauncherNewSettingsOverlayWindow.hide()
         LauncherVehicleStatusOverlayWindow.hide()
+        DriverSeatOverlayWindow.hide()
         PassengerSeatOverlayWindow.hide()
         LauncherOverlayBar.hide()
         LauncherEdgeGestureOverlay.hide()

@@ -101,6 +101,7 @@ internal object LauncherVirtualDisplayFocusController {
             LauncherVehicleStatusOverlayWindow.isShowing() ||
             LauncherTopShadeWindow.isShowing() ||
             LauncherAdasQuickSettingsWindow.isShowing() ||
+            DriverSeatOverlayWindow.isShowing() ||
             PassengerSeatOverlayWindow.isShowing() ||
             SeatMemorySlot3SaveOverlayWindow.isShowing() ||
             LauncherRightPanelOverlayWindow.isShowing()

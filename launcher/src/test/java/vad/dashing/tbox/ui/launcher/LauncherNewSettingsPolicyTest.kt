@@ -8,6 +8,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import vad.dashing.dclwm.Protocol
+import vad.dashing.tbox.BLUETOOTH_MEDIA_PACKAGE
+import vad.dashing.tbox.HeadUnitCanMode
+import vad.dashing.tbox.STOCK_RADIO_MEDIA_PACKAGE
+import vad.dashing.tbox.SupportedMediaPlayer
+import vad.dashing.tbox.canonicalMediaPlayerPackage
 
 class LauncherNewSettingsPolicyTest {
 
@@ -176,6 +181,7 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_SIM_ALL_INDICATORS))
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_SIM_PDC_FRONT))
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_SIM_RESET))
+        assertFalse(isServiceNewSettingId("service_exp_floating_corners_gles"))
         assertFalse(isServiceNewSettingId("unknown_service_setting"))
     }
 
@@ -196,6 +202,7 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_INTERFACE_STYLE))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_WALLPAPER_AMBILIGHT))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_FLOATING_CORNERS))
+        assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_FLOATING_CORNERS_GLES))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_LIGHT))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_DARK))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_WALLPAPER_ANIMATE_LIVE))
@@ -240,6 +247,8 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_LOCKS_AUTO_UNLOCK))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_LIGHTS_HEADLIGHT_MODE))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_AMBIENT_MODE))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_AMBIENT_DRIVE_LINK))
+        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_AMBIENT_BSD_BLINK))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_WIPERS_MIRROR_AUTOFOLD))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_WINDOWS_SUNROOF))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_CLIMATE_CUSTOM_MODE))
@@ -275,6 +284,7 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_WEATHER_AUTO))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_PANELS_SELECTOR))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_PLAYER_PANEL))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_ON_START))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_SHOW_PLAYER_NAME))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_MEDIA_TEXT_ANIM))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_DISABLE_COVER_COLOR))
@@ -330,6 +340,7 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_STATUS))
         assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_STOCK_AVM_ON_PARKING))
         assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_REVERSE_CAMERAS))
+        assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_REVERSE_REAR_ONLY))
         assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_PDC_CAMERAS))
         assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_AUTO_DISABLE_STOCK_AVM))
         assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_AUTO_AVM_SPEEDS))
@@ -608,6 +619,70 @@ class LauncherNewSettingsPolicyTest {
                 trackedLaunchMode = LauncherAppLaunchMode.FULLSCREEN,
                 trackedIsFullscreen = true,
                 homeIsResumed = false,
+            ),
+        )
+    }
+
+    @Test
+    fun mediaAutoplayEligibilityAndPlayerResolutionWorkAsExpected() {
+        assertEquals(BLUETOOTH_MEDIA_PACKAGE, canonicalMediaPlayerPackage("com.android.bluetooth"))
+        assertEquals(STOCK_RADIO_MEDIA_PACKAGE, canonicalMediaPlayerPackage("mbcan.stock.radio"))
+        assertEquals(SupportedMediaPlayer.BLUETOOTH_PHONE, SupportedMediaPlayer.fromPackage(BLUETOOTH_MEDIA_PACKAGE))
+        assertEquals(SupportedMediaPlayer.STOCK_RADIO, SupportedMediaPlayer.fromPackage(STOCK_RADIO_MEDIA_PACKAGE))
+
+        assertTrue(
+            isStartupAutoplayEligible(
+                safeModeActive = false,
+                miniPlayerVisible = true,
+                autoplayEnabled = true,
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+            ),
+        )
+        assertFalse(
+            isStartupAutoplayEligible(
+                safeModeActive = true,
+                miniPlayerVisible = true,
+                autoplayEnabled = true,
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+            ),
+        )
+        assertFalse(
+            isStartupAutoplayEligible(
+                safeModeActive = false,
+                miniPlayerVisible = false,
+                autoplayEnabled = true,
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+            ),
+        )
+        assertFalse(
+            isStartupAutoplayEligible(
+                safeModeActive = false,
+                miniPlayerVisible = true,
+                autoplayEnabled = false,
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+            ),
+        )
+        assertFalse(
+            isStartupAutoplayEligible(
+                safeModeActive = false,
+                miniPlayerVisible = true,
+                autoplayEnabled = true,
+                headUnitCanMode = HeadUnitCanMode.Android10Vhal,
+            ),
+        )
+
+        assertEquals(
+            STOCK_RADIO_MEDIA_PACKAGE,
+            resolveSelectedWidgetPlayerPackage(
+                defaultMediaPackage = STOCK_RADIO_MEDIA_PACKAGE,
+                selectedMediaPackages = setOf(BLUETOOTH_MEDIA_PACKAGE, STOCK_RADIO_MEDIA_PACKAGE),
+            ),
+        )
+        assertEquals(
+            BLUETOOTH_MEDIA_PACKAGE,
+            resolveSelectedWidgetPlayerPackage(
+                defaultMediaPackage = "ru.yandex.music",
+                selectedMediaPackages = setOf(BLUETOOTH_MEDIA_PACKAGE),
             ),
         )
     }

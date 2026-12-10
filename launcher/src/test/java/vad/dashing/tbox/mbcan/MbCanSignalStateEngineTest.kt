@@ -44,4 +44,12 @@ class MbCanSignalStateEngineTest {
             )
         )
     }
+
+    @Test
+    fun decodeRearFogMbCanRaw_uses1OffAnd2On() {
+        assertEquals(MbCanBinaryState.Off, MbCanSignalStateEngine.decodeRearFogMbCanRaw(1))
+        assertEquals(MbCanBinaryState.On, MbCanSignalStateEngine.decodeRearFogMbCanRaw(2))
+        assertEquals(MbCanBinaryState.Unknown, MbCanSignalStateEngine.decodeRearFogMbCanRaw(0))
+        assertEquals(MbCanBinaryState.Unknown, MbCanSignalStateEngine.decodeRearFogMbCanRaw(-1))
+    }
 }

@@ -111,4 +111,98 @@ class DclVirtualDisplayApiPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun embeddedLaunch_preservesActiveFullWidthForSamePackageInVdAndFreeformModes() {
+        val fullWidthVdState = VirtualDisplayUiState(
+            mode = VirtualDisplayLayoutMode.FULL_WIDTH,
+            primaryPackage = "vad.dashing.tbox",
+        )
+
+        assertTrue(
+            shouldPreserveActiveFullWidth(
+                packageName = "vad.dashing.tbox",
+                launchMode = LauncherAppLaunchMode.EMBEDDED,
+                virtualDisplayModeEffective = true,
+                vdState = fullWidthVdState,
+            ),
+        )
+        assertFalse(
+            shouldPreserveActiveFullWidth(
+                packageName = "vad.dashing.tbox",
+                launchMode = LauncherAppLaunchMode.FULL_WIDTH,
+                virtualDisplayModeEffective = true,
+                vdState = fullWidthVdState,
+            ),
+        )
+        assertFalse(
+            shouldPreserveActiveFullWidth(
+                packageName = "vad.dashing.tbox",
+                launchMode = LauncherAppLaunchMode.FULLSCREEN,
+                virtualDisplayModeEffective = true,
+                vdState = fullWidthVdState,
+            ),
+        )
+        assertFalse(
+            shouldPreserveActiveFullWidth(
+                packageName = "com.example.other",
+                launchMode = LauncherAppLaunchMode.EMBEDDED,
+                virtualDisplayModeEffective = true,
+                vdState = fullWidthVdState,
+            ),
+        )
+        assertFalse(
+            shouldPreserveActiveFullWidth(
+                packageName = "vad.dashing.tbox",
+                launchMode = LauncherAppLaunchMode.EMBEDDED,
+                virtualDisplayModeEffective = true,
+                vdState = VirtualDisplayUiState(mode = VirtualDisplayLayoutMode.EMBEDDED, primaryPackage = "vad.dashing.tbox"),
+            ),
+        )
+        assertTrue(
+            shouldPreserveActiveFullWidth(
+                packageName = "com.android.settings",
+                launchMode = LauncherAppLaunchMode.EMBEDDED,
+                virtualDisplayModeEffective = false,
+                vdState = VirtualDisplayUiState(),
+                activeAppPackage = "com.android.settings",
+                activeLaunchMode = LauncherAppLaunchMode.FULL_WIDTH,
+            ),
+        )
+        assertFalse(
+            shouldPreserveActiveFullWidth(
+                packageName = "com.android.settings",
+                launchMode = LauncherAppLaunchMode.EMBEDDED,
+                virtualDisplayModeEffective = false,
+                vdState = VirtualDisplayUiState(),
+                activeAppPackage = "com.android.settings",
+                activeLaunchMode = LauncherAppLaunchMode.EMBEDDED,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveEffectiveApiLaunchMode_preservesConfiguredFullWidthOverAppAreaRequest() {
+        assertEquals(
+            LauncherAppLaunchMode.FULL_WIDTH,
+            resolveEffectiveApiLaunchMode(
+                requestedMode = LauncherAppLaunchMode.EMBEDDED,
+                configuredMode = LauncherAppLaunchMode.FULL_WIDTH,
+            ),
+        )
+        assertEquals(
+            LauncherAppLaunchMode.FULLSCREEN,
+            resolveEffectiveApiLaunchMode(
+                requestedMode = LauncherAppLaunchMode.FULLSCREEN,
+                configuredMode = LauncherAppLaunchMode.FULL_WIDTH,
+            ),
+        )
+        assertEquals(
+            LauncherAppLaunchMode.EMBEDDED,
+            resolveEffectiveApiLaunchMode(
+                requestedMode = LauncherAppLaunchMode.EMBEDDED,
+                configuredMode = LauncherAppLaunchMode.EMBEDDED,
+            ),
+        )
+    }
 }

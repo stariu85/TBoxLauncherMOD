@@ -886,4 +886,189 @@ class LauncherCar3DAndSurfaceRecoveryTest {
         assertEquals(CarModelTapTarget.NONE, racingActions.onTrunkClick)
         assertEquals(CarModelTapTarget.NONE, racingActions.onDoubleClick)
     }
+
+    @Test
+    fun surfaceRecovery_resetsStartupTopViewAndRecordsPendingReason() {
+        LauncherCar3DModelTrigger.notifyStartupTopViewDone()
+        assertTrue(LauncherCar3DModelTrigger.startupTopViewDone.value)
+
+        LauncherCarSurfaceRecovery.requestRecovery(reason = "manual_test")
+
+        assertEquals(1, LauncherCarSurfaceRecovery.epoch.value)
+        assertFalse(LauncherCar3DModelTrigger.startupTopViewDone.value)
+
+        val mount = LauncherCarRenderTracker.onHomeContentMounted(
+            modelRevision = 1,
+            inDriveGear = true,
+            steerPreview = false,
+        )
+        assertEquals(1, mount.sessionId)
+        assertFalse(mount.isRestart)
+
+        LauncherCar3DModelTrigger.notifyStartupTopViewDone()
+        fakeClockMs += 3_000L
+        LauncherCarSurfaceRecovery.onFramesStalled(neverStarted = false)
+
+        assertEquals(2, LauncherCarSurfaceRecovery.epoch.value)
+        assertFalse(LauncherCar3DModelTrigger.startupTopViewDone.value)
+
+        val remount = LauncherCarRenderTracker.onHomeContentMounted(
+            modelRevision = 2,
+            inDriveGear = true,
+            steerPreview = false,
+        )
+        assertEquals(2, remount.sessionId)
+        assertTrue(remount.isRestart)
+        assertTrue(remount.restartReason?.contains("frames stalled") == true)
+        assertEquals(1, LauncherCarRenderTracker.state.value.restartCount)
+    }
+
+    @Test
+    fun renderTracker_tracksComposeKeySwapDisposeOrderAndMetrics() {
+        val logs = mutableListOf<String>()
+        LauncherCarRenderTracker.resetForTesting(
+            clock = { fakeClockMs },
+            logger = { level, _, message, _ -> logs += "$level:$message" },
+        )
+
+        val s1 = LauncherCarRenderTracker.onHomeContentMounted(
+            modelRevision = 0,
+            inDriveGear = false,
+            steerPreview = false,
+        )
+        assertEquals(1, s1.sessionId)
+        assertFalse(s1.isRestart)
+
+        fakeClockMs += 50L
+        LauncherCarRenderTracker.onHomeFrameObserved(s1.sessionId)
+        fakeClockMs += 50L
+        LauncherCarRenderTracker.onHomeFrameObserved(s1.sessionId)
+        fakeClockMs += 400L
+        LauncherCarRenderTracker.onHomeModelReady(s1.sessionId)
+
+        // Compose key() can mount the replacement session before disposing the old one.
+        fakeClockMs += 1_000L
+        val s2 = LauncherCarRenderTracker.onHomeContentMounted(
+            modelRevision = 1,
+            inDriveGear = true,
+            steerPreview = false,
+        )
+        assertEquals(2, s2.sessionId)
+        assertTrue(s2.isRestart)
+        assertEquals("revision_changed(0->1)", s2.restartReason)
+        assertEquals(1, LauncherCarRenderTracker.state.value.restartCount)
+        assertEquals(2, LauncherCarRenderTracker.state.value.activeSessionId)
+
+        // Disposing superseded session 1 must not wipe active session 2.
+        LauncherCarRenderTracker.onHomeContentDisposed(s1.sessionId)
+        assertEquals(2, LauncherCarRenderTracker.state.value.activeSessionId)
+        assertEquals(2, LauncherCarRenderTracker.state.value.lastSessionFrames)
+        assertTrue(LauncherCarRenderTracker.state.value.lastSessionReady)
+        assertEquals(1_500L, LauncherCarRenderTracker.state.value.lastSessionDurationMs)
+
+        // Surface recreation inside session 2 counts as restart and logs SURFACE_RECREATED.
+        fakeClockMs += 200L
+        LauncherCarRenderTracker.onHomeSurfaceRecreated(s2.sessionId, "native_window_recreated")
+        assertEquals(2, LauncherCarRenderTracker.state.value.restartCount)
+        assertEquals(1, LauncherCarRenderTracker.state.value.surfaceRecreatedCount)
+        assertTrue(logs.any { it.contains("INITIAL_MOUNT") })
+        assertTrue(logs.any { it.contains("RENDER_RESTARTED") })
+        assertTrue(logs.any { it.contains("SURFACE_RECREATED") })
+    }
+
+    @Test
+    fun renderTracker_throttlesRepeatedFrameErrors() {
+        val errorLogs = mutableListOf<String>()
+        LauncherCarRenderTracker.resetForTesting(
+            clock = { fakeClockMs },
+            logger = { level, _, message, _ ->
+                if (level == "E") errorLogs += message
+            },
+        )
+
+        LauncherCarRenderTracker.onFrameError(1, isHomeScene = true, IllegalStateException("boom1"))
+        fakeClockMs += 1_000L
+        LauncherCarRenderTracker.onFrameError(1, isHomeScene = true, IllegalStateException("boom2"))
+        fakeClockMs += 4_500L
+        LauncherCarRenderTracker.onFrameError(1, isHomeScene = true, IllegalStateException("boom3"))
+
+        assertEquals(2, errorLogs.size)
+        assertTrue(errorLogs[0].contains("boom1"))
+        assertTrue(errorLogs[1].contains("boom3"))
+    }
+
+    @Test
+    fun resolveCar3dMountStartParams_forcesTopViewOnEveryHomeMountEvenDuringDrive() {
+        val initialTop = resolveCar3dMountStartParams(
+            currentTransition = 0f,
+            cameraAnimEnabled = true,
+            startupTopViewDone = false,
+            inDriveGear = true,
+            steerPreview = false,
+            isHomeScene = true,
+        )
+        assertTrue(initialTop.startInTopView)
+        assertEquals(0f, initialTop.initialDriveBlend, 0.0001f)
+        assertFalse(initialTop.pendingTopViewResetConfirm)
+
+        // Even on the very first home mount when model was disabled at boot (startupTopViewDone=true),
+        // enabling it in settings while driving must start in top view.
+        val firstEnableWhileDriving = resolveCar3dMountStartParams(
+            currentTransition = 0f,
+            cameraAnimEnabled = true,
+            startupTopViewDone = true,
+            inDriveGear = true,
+            steerPreview = false,
+            isHomeScene = true,
+        )
+        assertTrue(firstEnableWhileDriving.startInTopView)
+        assertEquals(0f, firstEnableWhileDriving.initialDriveBlend, 0.0001f)
+        assertTrue(firstEnableWhileDriving.pendingTopViewResetConfirm)
+
+        val settingsPreview = resolveCar3dMountStartParams(
+            currentTransition = 1f,
+            cameraAnimEnabled = true,
+            startupTopViewDone = true,
+            inDriveGear = false,
+            steerPreview = false,
+            isHomeScene = false,
+        )
+        assertFalse(settingsPreview.startInTopView)
+        assertEquals(0f, settingsPreview.initialDriveBlend, 0.0001f)
+        assertFalse(settingsPreview.pendingTopViewResetConfirm)
+    }
+
+    @Test
+    fun shouldCompleteTopViewHold_waits2SecondsAfterRenderCompletion() {
+        // Must NOT fire before render/fade-in completion.
+        assertFalse(
+            shouldCompleteTopViewHold(
+                cameraAnimEnabled = true,
+                nowMs = 3_500L,
+                renderCompletedTimeMs = 0L,
+            ),
+        )
+        // Once render completes at 2_000L, wait full 2000ms before switching by speed/gear.
+        assertFalse(
+            shouldCompleteTopViewHold(
+                cameraAnimEnabled = true,
+                nowMs = 3_999L,
+                renderCompletedTimeMs = 2_000L,
+            ),
+        )
+        assertTrue(
+            shouldCompleteTopViewHold(
+                cameraAnimEnabled = true,
+                nowMs = 4_000L,
+                renderCompletedTimeMs = 2_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun renderTracker_recordsPostRestartTopViewCompletionEvent() {
+        LauncherCarRenderTracker.onPostRestartTopViewCompleted(sessionId = 3, holdAfterRenderMs = 2_000L)
+        val events = LauncherCarRenderTracker.state.value.recentEvents
+        assertTrue(events.any { it.kind == CarRenderEventKind.POST_RESTART_TOP_VIEW_DONE && it.sessionId == 3 })
+    }
 }

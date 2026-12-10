@@ -99,7 +99,8 @@ internal fun nextManualMotionDriveViewState(
     racing: Boolean = false,
     accActive: Boolean = false,
 ): Boolean {
-    if (isStartupGracePeriod || hasBodyOpen || isParkingBrakeOn) return false
+    if (hasBodyOpen || isParkingBrakeOn) return false
+    if (isStartupGracePeriod) return currentActive
     if (racing || accActive || speedKmh > 0.5f) return true
     return currentActive
 }
@@ -654,12 +655,17 @@ fun LauncherLeftPanel(
     val startupTopViewDone by LauncherCar3DModelTrigger.startupTopViewDone.collectAsStateWithLifecycle()
     val isStartupGracePeriod = cameraAnimEnabled && carModelVisible && !startupTopViewDone
 
+    LaunchedEffect(carModelVisible) {
+        if (carModelVisible) {
+            LauncherCar3DModelTrigger.resetStartupTopView()
+        }
+    }
+
     // Safety fallback: if 3D model takes abnormally long or is disabled, release startup grace period after 15s
-    LaunchedEffect(cameraAnimEnabled, carModelVisible) {
+    LaunchedEffect(cameraAnimEnabled, carModelVisible, startupTopViewDone) {
+        if (startupTopViewDone) return@LaunchedEffect
         if (!cameraAnimEnabled || !carModelVisible) {
-            if (!LauncherCar3DModelTrigger.startupTopViewDone.value) {
-                LauncherCar3DModelTrigger.notifyStartupTopViewDone()
-            }
+            LauncherCar3DModelTrigger.notifyStartupTopViewDone()
         } else {
             delay(15_000L)
             if (!LauncherCar3DModelTrigger.startupTopViewDone.value) {
@@ -669,9 +675,9 @@ fun LauncherLeftPanel(
     }
 
     LaunchedEffect(effectiveSpeed, pasObstacle, hasBodyOpen, activeGear, accActive, racing, cameraSwitchMode, isStartupGracePeriod) {
-        if (isStartupGracePeriod || activeGear == 'P' || pasObstacle || hasBodyOpen) {
+        if (activeGear == 'P' || pasObstacle || hasBodyOpen) {
             smartDriveViewActive = false
-        } else if (racing || accActive || effectiveSpeed >= 20f) {
+        } else if (!isStartupGracePeriod && (racing || accActive || effectiveSpeed >= 20f)) {
             smartDriveViewActive = true
         }
     }

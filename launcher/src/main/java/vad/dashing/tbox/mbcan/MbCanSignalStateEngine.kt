@@ -298,5 +298,8 @@ internal class MbCanSignalStateEngine(
             2, 3, 4 -> MbCanBinaryState.On
             else -> MbCanBinaryState.Unknown
         }
+
+        /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_REARFOGLIGHT] — 1 off, 2 on. */
+        fun decodeRearFogMbCanRaw(raw: Int): MbCanBinaryState = decodeSteeringWheelHeatRaw(raw)
     }
 }

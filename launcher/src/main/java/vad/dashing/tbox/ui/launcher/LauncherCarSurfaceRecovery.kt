@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import vad.dashing.tbox.BuildConfig
+import vad.dashing.tbox.DclLogRecorder
+import vad.dashing.tbox.DiagFileLog
 import vad.dashing.tbox.LauncherWindowState
 
 /**
@@ -48,6 +50,8 @@ internal object LauncherCarSurfaceRecovery {
 
     private fun logWarn(message: String) {
         runCatching { Log.w(TAG, message) }
+        runCatching { DiagFileLog.w(TAG, message) }
+        runCatching { DclLogRecorder.log(TAG, message) }
     }
 
     fun isCoveringPackage(packageName: String): Boolean {
@@ -176,6 +180,8 @@ internal object LauncherCarSurfaceRecovery {
         lastRecoverAtMs = now
         val next = _epoch.value + 1
         _epoch.value = next
+        LauncherCarRenderTracker.onRecoveryTriggered(epoch = next, reason = reason)
+        LauncherCar3DModelTrigger.resetStartupTopView()
         logWarn("requestRecovery SceneView epoch=$next reason=$reason")
     }
 
@@ -202,6 +208,8 @@ internal object LauncherCarSurfaceRecovery {
         lastRecoverAtMs = now
         val next = _epoch.value + 1
         _epoch.value = next
+        LauncherCarRenderTracker.onRecoveryTriggered(epoch = next, reason = reason)
+        LauncherCar3DModelTrigger.resetStartupTopView()
         logWarn("recover SceneView epoch=$next reason=$reason")
     }
 
@@ -213,5 +221,7 @@ internal object LauncherCarSurfaceRecovery {
         lastRecoverAtMs = 0L
         lastAvmClosedAtMs = 0L
         pendingRecoverOnHomeResume = false
+        LauncherCarRenderTracker.resetForTesting(clock = clock)
+        LauncherCar3DModelTrigger.resetStartupTopView()
     }
 }

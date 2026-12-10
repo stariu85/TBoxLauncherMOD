@@ -200,6 +200,7 @@ private const val BASE_MODEL_SCALE = 0.378f
 private const val PREPARED_FRAMES_WARMUP = 15
 internal const val CAR_3D_VIEW_TRANSITION_DURATION_MS = 1000
 internal const val CAR_3D_VIEW_TRANSITION_DURATION_SEC = CAR_3D_VIEW_TRANSITION_DURATION_MS / 1000f
+internal const val CAR_3D_TOP_VIEW_HOLD_MS = 2_000L
 internal const val CAR_3D_TRANSITION_TICK_DIVISOR = 1 // 30 FPS (2 VSYNC ticks at 60 Hz, synced with road)
 internal const val CAR_3D_WAKEUP_TICK_DIVISOR = 2 // 15 FPS (4 VSYNC ticks at 60 Hz, synced with PDC)
 internal const val CAR_3D_STATIC_TICK_DIVISOR = 30 // ~1 FPS steady-state idle rendering when visible
@@ -272,6 +273,49 @@ internal fun canResumeAdasSceneForHostState(
     if (hostState == Lifecycle.State.DESTROYED) return false
     return neverPauseOnHostStop || hostState.isAtLeast(Lifecycle.State.STARTED)
 }
+
+internal data class Car3dMountStartParams(
+    val startInTopView: Boolean,
+    val initialDriveBlend: Float,
+    val pendingTopViewResetConfirm: Boolean,
+)
+
+internal fun resolveCar3dMountStartParams(
+    currentTransition: Float,
+    cameraAnimEnabled: Boolean,
+    startupTopViewDone: Boolean,
+    inDriveGear: Boolean,
+    steerPreview: Boolean,
+    isHomeScene: Boolean,
+): Car3dMountStartParams {
+    val isTopViewByTrigger = cameraAnimEnabled && !startupTopViewDone
+    val isTopViewByHomeMount = isHomeScene && cameraAnimEnabled && currentTransition <= 0.02f
+    val startInTopView = isTopViewByTrigger || isTopViewByHomeMount
+    val initialDriveBlend = if (
+        currentTransition <= 0.02f &&
+        !startInTopView &&
+        (inDriveGear || steerPreview)
+    ) {
+        1f
+    } else {
+        0f
+    }
+    return Car3dMountStartParams(
+        startInTopView = startInTopView,
+        initialDriveBlend = initialDriveBlend,
+        pendingTopViewResetConfirm = isTopViewByHomeMount && startupTopViewDone,
+    )
+}
+
+internal fun shouldCompleteTopViewHold(
+    cameraAnimEnabled: Boolean,
+    nowMs: Long,
+    renderCompletedTimeMs: Long,
+    holdDurationMs: Long = CAR_3D_TOP_VIEW_HOLD_MS,
+): Boolean {
+    if (!cameraAnimEnabled) return true
+    return renderCompletedTimeMs > 0L && (nowMs - renderCompletedTimeMs) >= holdDurationMs
+}
 // Settings uses the full SceneView bounds; visual size is controlled only here/camera.
 private const val SETTINGS_MODEL_SCALE = 0.48f
 private const val HOME_MODEL_X = 0f
@@ -311,6 +355,8 @@ private class FrameLoopState(
     initialRigState: LauncherCarRigState,
     initialDriveBlend: Float = 0f,
     initialWasHoldingStartupTopView: Boolean = true,
+    var pendingTopViewResetConfirm: Boolean = false,
+    var isRestartTopViewHold: Boolean = false,
 ) {
     var wasCameraSwitching: Boolean = false
     var isRollingPtoD: Boolean = false
@@ -325,6 +371,7 @@ private class FrameLoopState(
     var dclLastCamX: Float = 0f
     var lastDynamicNs: Long = 0L
     var firstRenderTimeMs: Long = 0L
+    var renderCompletedTimeMs: Long = 0L
     var currentDriveBlend: Float = initialDriveBlend
     var lastTargetDriveBlend: Float = initialDriveBlend
     var lastFrameTransition: Float = initialTransition
@@ -495,6 +542,7 @@ private fun LauncherCarFilamentModel(
         key(contentKey) {
             LauncherCarFilamentContent(
                 modifier = Modifier.fillMaxSize(),
+                modelRevision = modelRevision,
                 onClick = onClick,
                 onLongClick = onLongClick,
                 onDoubleClick = onDoubleClick,
@@ -538,6 +586,7 @@ private fun LauncherCarFilamentModel(
 @Composable
 private fun LauncherCarFilamentContent(
     modifier: Modifier = Modifier,
+    modelRevision: Int = 0,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onDoubleClick: (() -> Unit)? = null,
@@ -625,9 +674,16 @@ private fun LauncherCarFilamentContent(
     }
     val modelInstance = remember(modelLoader, modelBuffer) {
         val buf = modelBuffer ?: return@remember null
-        runCatching {
+        val fromBuffer = runCatching {
             modelLoader.createModelInstance(buf.duplicate())
-        }.getOrNull() ?: modelLoader.createModelInstance(LAUNCHER_CAR_MODEL_ASSET)
+        }
+        fromBuffer.getOrNull() ?: run {
+            LauncherCarRenderTracker.onModelInstanceFallback(
+                isHomeScene = !lowPowerPreview,
+                error = fromBuffer.exceptionOrNull(),
+            )
+            modelLoader.createModelInstance(LAUNCHER_CAR_MODEL_ASSET)
+        }
     }
     val currentTransition = settingsProgress.coerceIn(0f, 1f)
 
@@ -665,26 +721,47 @@ private fun LauncherCarFilamentContent(
     }
     val cameraAnimEnabledRef = rememberUpdatedState(cameraAnimEnabled)
     val startupTopViewDone by LauncherCar3DModelTrigger.startupTopViewDone.collectAsStateWithLifecycle()
-    val isStartupTopViewActive = cameraAnimEnabled && !startupTopViewDone
-    val initialDriveBlendForMount = if (
-        currentTransition <= 0.02f &&
-        !isStartupTopViewActive &&
-        (inDriveGear || steerPreview)
-    ) {
-        1f
-    } else {
-        0f
+    val mountSession = remember(modelInstance, lowPowerPreview) {
+        if (!lowPowerPreview && modelInstance != null) {
+            LauncherCarRenderTracker.onHomeContentMounted(
+                modelRevision = modelRevision,
+                inDriveGear = inDriveGear,
+                steerPreview = steerPreview,
+            )
+        } else {
+            null
+        }
     }
+    if (mountSession != null) {
+        DisposableEffect(mountSession) {
+            if (LauncherCar3DModelTrigger.startupTopViewDone.value) {
+                LauncherCar3DModelTrigger.resetStartupTopView()
+            }
+            onDispose {
+                LauncherCarRenderTracker.onHomeContentDisposed(mountSession.sessionId)
+            }
+        }
+    }
+    val startParams = resolveCar3dMountStartParams(
+        currentTransition = currentTransition,
+        cameraAnimEnabled = cameraAnimEnabled,
+        startupTopViewDone = startupTopViewDone,
+        inDriveGear = inDriveGear,
+        steerPreview = steerPreview,
+        isHomeScene = !lowPowerPreview,
+    )
     val frameState = remember(modelInstance) {
         FrameLoopState(
             initialTransition = settingsProgress.coerceIn(0f, 1f),
             initialSteeringDeg = steeringDeg,
             initialRigState = rigState,
-            initialDriveBlend = initialDriveBlendForMount,
-            initialWasHoldingStartupTopView = isStartupTopViewActive,
+            initialDriveBlend = startParams.initialDriveBlend,
+            initialWasHoldingStartupTopView = startParams.startInTopView,
+            pendingTopViewResetConfirm = startParams.pendingTopViewResetConfirm,
+            isRestartTopViewHold = mountSession?.isRestart == true,
         )
     }
-    var isDriveLayout by remember(modelInstance) { mutableStateOf(initialDriveBlendForMount >= 0.5f) }
+    var isDriveLayout by remember(modelInstance) { mutableStateOf(startParams.initialDriveBlend >= 0.5f) }
     var isCameraSwitchingState by remember(modelInstance) { mutableStateOf(false) }
     val inDriveGearRef = rememberUpdatedState(inDriveGear || steerPreview)
     val topShadeOpen by LauncherCar3DModelTrigger.topShadeOpen.collectAsStateWithLifecycle()
@@ -734,6 +811,7 @@ private fun LauncherCarFilamentContent(
     }
 
     var modelReady by remember(modelInstance) { mutableStateOf(false) }
+    var renderGeneration by remember(modelInstance) { mutableIntStateOf(0) }
     val modelAlpha by rememberSyncedFloatAsState(
         targetValue = if (modelReady) 1f else 0f,
         durationMillis = 1000,
@@ -741,14 +819,16 @@ private fun LauncherCarFilamentContent(
         tickDivisor = 1,
         sharedClock = syncedClock,
     )
-    LaunchedEffect(modelReady) {
+    LaunchedEffect(modelReady, renderGeneration) {
         if (modelReady) {
             // Model has started rendering. Wait for fade-in (1000ms) to complete so model is fully rendered.
             delay(1000L)
+            frameState.renderCompletedTimeMs = SystemClock.uptimeMillis()
             overlayPublishHandler.post {
                 modelReadyCallbackRef.value(true)
             }
         } else {
+            frameState.renderCompletedTimeMs = 0L
             overlayPublishHandler.post {
                 modelReadyCallbackRef.value(false)
             }
@@ -770,6 +850,7 @@ private fun LauncherCarFilamentContent(
     // Camera switching or drive gear blend transition
     val rawTransition = settingsProgress.coerceIn(0f, 1f)
     val transition = if (rawTransition < 0.001f) 0f else rawTransition
+    val isStartupTopViewActive = cameraAnimEnabled && !startupTopViewDone
     val targetDriveBlend = if (transition > 0.02f || isStartupTopViewActive) {
         0f
     } else if (inDriveGear || steerPreview) {
@@ -1056,6 +1137,31 @@ private fun LauncherCarFilamentContent(
                 cameraNode = cameraNode,
                 modelInstance = modelInstance,
                 isOpaque = lowPowerPreview && !transparentBackground,
+                isHomeScene = !lowPowerPreview,
+                onSurfaceRecreated = if (mountSession != null) {
+                    {
+                        LauncherCarRenderTracker.onHomeSurfaceRecreated(
+                            sessionId = mountSession.sessionId,
+                            reason = "native_window_recreated",
+                        )
+                        LauncherCar3DModelTrigger.resetStartupTopView()
+                        frameState.isRestartTopViewHold = true
+                        frameState.preparedFrames = 0
+                        frameState.currentDriveBlend = 0f
+                        frameState.lastTargetDriveBlend = 0f
+                        frameState.firstRenderTimeMs = 0L
+                        frameState.renderCompletedTimeMs = 0L
+                        frameState.wasHoldingStartupTopView = cameraAnimEnabledRef.value
+                        frameState.isRollingPtoD = false
+                        frameState.pendingTopViewResetConfirm = false
+                        modelNodeRef.get()?.isVisible = false
+                        modelReady = false
+                        renderGeneration++
+                        isDriveLayout = false
+                    }
+                } else {
+                    null
+                },
                 initialScale = Scale(if (initialTransition >= 0.99f) 0.001f else initialTargetScale),
                 initialPosition = Position(
                     x = lerp(initialDriveModelX, SETTINGS_MODEL_X, initialTransition),
@@ -1095,7 +1201,12 @@ private fun LauncherCarFilamentContent(
                         val rawTransition = settingsProgressRef.value.coerceIn(0f, 1f)
                         val transition = if (rawTransition < 0.001f) 0f else rawTransition
 
-                        val isHoldingStartupTopView = cameraAnimEnabledRef.value && !LauncherCar3DModelTrigger.startupTopViewDone.value
+                        val topViewDoneNow = LauncherCar3DModelTrigger.startupTopViewDone.value
+                        if (!topViewDoneNow) {
+                            frameState.pendingTopViewResetConfirm = false
+                        }
+                        val isHoldingStartupTopView = cameraAnimEnabledRef.value &&
+                            (!topViewDoneNow || frameState.pendingTopViewResetConfirm)
                         val exitedStartupTopView = frameState.wasHoldingStartupTopView && !isHoldingStartupTopView
                         frameState.wasHoldingStartupTopView = isHoldingStartupTopView
 
@@ -1207,6 +1318,7 @@ private fun LauncherCarFilamentContent(
                         frameState.lastFrameNs = frameNs
                         if (!lowPowerPreview) {
                             LauncherCarSurfaceRecovery.onFrameObserved()
+                            mountSession?.let { LauncherCarRenderTracker.onHomeFrameObserved(it.sessionId) }
                         }
 
                         val driveBlend = if (cameraAnimEnabledRef.value) {
@@ -1347,6 +1459,7 @@ private fun LauncherCarFilamentContent(
                             if (frameState.preparedFrames >= PREPARED_FRAMES_WARMUP && materialsReady && animatorReady && widthPx > 0 && heightPx > 0) {
                                 modelReady = true
                                 node.isVisible = true
+                                mountSession?.let { LauncherCarRenderTracker.onHomeModelReady(it.sessionId) }
                             }
                         } else {
                             node.isVisible = true
@@ -1359,13 +1472,34 @@ private fun LauncherCarFilamentContent(
                             node.scale = Scale(frameState.renderedScale)
                         }
 
-                        if (modelReady && widthPx > 0 && heightPx > 0) {
+                        if (!lowPowerPreview && modelReady && widthPx > 0 && heightPx > 0) {
                             if (frameState.firstRenderTimeMs == 0L) {
                                 frameState.firstRenderTimeMs = nowMs
                                 DclLogRecorder.log("ModelRender", "First 3D model frame rendered in top view at nowMs=$nowMs")
-                            } else if (!LauncherCar3DModelTrigger.startupTopViewDone.value) {
-                                if (!cameraAnimEnabledRef.value || nowMs - frameState.firstRenderTimeMs >= 2000L) {
-                                    DclLogRecorder.log("ModelRender", "Startup top view hold 2000ms completed, transitioning view")
+                            }
+                            if (!LauncherCar3DModelTrigger.startupTopViewDone.value && !frameState.pendingTopViewResetConfirm) {
+                                if (shouldCompleteTopViewHold(
+                                        cameraAnimEnabled = cameraAnimEnabledRef.value,
+                                        nowMs = nowMs,
+                                        renderCompletedTimeMs = frameState.renderCompletedTimeMs,
+                                    )
+                                ) {
+                                    if (frameState.isRestartTopViewHold) {
+                                        DclLogRecorder.log(
+                                            "ModelRender",
+                                            "Post-restart top view hold ${CAR_3D_TOP_VIEW_HOLD_MS}ms after render completion finished, transitioning view",
+                                        )
+                                        LauncherCarRenderTracker.onPostRestartTopViewCompleted(
+                                            sessionId = mountSession?.sessionId ?: 0,
+                                            holdAfterRenderMs = CAR_3D_TOP_VIEW_HOLD_MS,
+                                        )
+                                        frameState.isRestartTopViewHold = false
+                                    } else {
+                                        DclLogRecorder.log(
+                                            "ModelRender",
+                                            "Startup top view hold ${CAR_3D_TOP_VIEW_HOLD_MS}ms after render completion finished, transitioning view",
+                                        )
+                                    }
                                     LauncherCar3DModelTrigger.notifyStartupTopViewDone()
                                 }
                             }
@@ -1481,6 +1615,12 @@ private fun LauncherCarFilamentContent(
                                 headlightFrameCallbackRef.value(headlights)
                             }
                         }
+                    }.onFailure { err ->
+                        LauncherCarRenderTracker.onFrameError(
+                            sessionId = mountSession?.sessionId ?: 0,
+                            isHomeScene = !lowPowerPreview,
+                            error = err,
+                        )
                     }
                     nextTickDivisor
                 },
@@ -1568,6 +1708,8 @@ private fun ThrottledCarSceneView(
     cameraNode: CameraNode,
     modelInstance: ModelInstance,
     isOpaque: Boolean,
+    isHomeScene: Boolean = false,
+    onSurfaceRecreated: (() -> Unit)? = null,
     initialScale: Scale,
     initialPosition: Position,
     initialRotation: Rotation,
@@ -1601,7 +1743,10 @@ private fun ThrottledCarSceneView(
     }
 
     LaunchedEffect(view) {
-        view.applyRenderQuality(RenderQuality.Default)
+        view.applyRenderQuality(RenderQuality.Performance)
+        view.dynamicResolutionOptions = view.dynamicResolutionOptions.apply {
+            enabled = false
+        }
     }
 
     LaunchedEffect(renderer, isOpaque) {
@@ -1634,8 +1779,8 @@ private fun ThrottledCarSceneView(
     val display = remember(context) {
         (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay
     }
-    val sceneRenderer = remember(engine, view, renderer) {
-        CarTextureSceneRenderer(engine, view, renderer)
+    val sceneRenderer = remember(engine, view, renderer, isHomeScene) {
+        CarTextureSceneRenderer(engine, view, renderer, isHomeScene)
     }
     SideEffect {
         sceneRenderer.onSurfaceResized = { _, _ ->
@@ -1644,6 +1789,7 @@ private fun ThrottledCarSceneView(
         sceneRenderer.onSurfaceReady = { _ ->
             syncedClock.wakeNow()
         }
+        sceneRenderer.onSurfaceRecreated = onSurfaceRecreated
     }
     DisposableEffect(sceneRenderer) {
         onDispose { sceneRenderer.destroy() }
@@ -1762,15 +1908,19 @@ private class CarTextureSceneRenderer(
     private val engine: Engine,
     private val view: FilamentView,
     private val renderer: Renderer,
+    private val isHomeScene: Boolean,
 ) {
     private val swapChainRef = AtomicReference<SwapChain?>(null)
     private val uiHelper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
     private var displayHelper: DisplayHelper? = null
     private var display: Display? = null
+    private var hasAttachedWindow = false
+    private var detachedSinceLastAttach = false
 
     var onSurfaceResized: ((width: Int, height: Int) -> Unit)? = null
     var onSurfaceReady: ((viewHeight: () -> Int) -> Unit)? = null
     var onSurfaceDestroyed: (() -> Unit)? = null
+    var onSurfaceRecreated: (() -> Unit)? = null
 
     fun attachToTextureView(
         textureView: TextureView,
@@ -1809,23 +1959,36 @@ private class CarTextureSceneRenderer(
 
     private fun makeRendererCallback(viewHeight: () -> Int) = object : UiHelper.RendererCallback {
         override fun onNativeWindowChanged(surface: Surface) {
-            replaceCarSceneSwapChain(
-                swapChainRef = swapChainRef,
-                destroyOld = { old ->
-                    runCatching { engine.destroySwapChain(old) }
-                    engine.flushAndWait()
-                },
-                createNew = {
-                    engine.createSwapChain(surface, uiHelper.swapChainFlags)
-                },
-            )
+            val isRecreation = hasAttachedWindow && detachedSinceLastAttach
+            hasAttachedWindow = true
+            detachedSinceLastAttach = false
+
+            runCatching {
+                replaceCarSceneSwapChain(
+                    swapChainRef = swapChainRef,
+                    destroyOld = { old ->
+                        runCatching { engine.destroySwapChain(old) }
+                        engine.flushAndWait()
+                    },
+                    createNew = {
+                        engine.createSwapChain(surface, uiHelper.swapChainFlags)
+                    },
+                )
+            }.onFailure { err ->
+                LauncherCarRenderTracker.onSwapChainError(isHomeScene = isHomeScene, error = err)
+                return
+            }
             displayHelper?.let { dh ->
                 display?.let { d -> dh.attach(renderer, d) }
+            }
+            if (isRecreation) {
+                onSurfaceRecreated?.invoke()
             }
             onSurfaceReady?.invoke(viewHeight)
         }
 
         override fun onDetachedFromSurface() {
+            detachedSinceLastAttach = true
             onSurfaceDestroyed?.invoke()
             swapChainRef.getAndSet(null)?.let { old ->
                 runCatching { engine.destroySwapChain(old) }

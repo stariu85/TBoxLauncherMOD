@@ -16,23 +16,29 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.LauncherHomeActivityHolder
+import vad.dashing.tbox.LauncherVehicleSettingsActivity
+import vad.dashing.tbox.LauncherWindowState
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
  * Snapshot holder capturing the desktop (Home screen) before launching [LauncherAvmBlankActivity].
  * Retains snapshot in memory so activations of 360 camera reuse the cached desktop snapshot instantly.
- * Automatically invalidates and recaptures the desktop snapshot a couple of seconds after theme changes.
+ * Captures after initial startup completes (once wallpaper and 3D model are ready) and
+ * invalidates/recaptures when theme or desktop wallpaper changes.
  */
 object LauncherHomeSnapshotHolder {
     private const val TAG = "LauncherHomeSnapshot"
     internal const val THEME_CHANGE_CAPTURE_DELAY_MS = 2_000L
     internal const val SETTINGS_CLOSE_CAPTURE_DELAY_MS = 500L
+    internal const val SNAPSHOT_READY_SETTLE_DELAY_MS = 300L
+    internal const val READINESS_FALLBACK_TIMEOUT_MS = 10_000L
     private const val SCREENCAP_TIMEOUT_MS = 3_000L
 
     private val snapshotScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -59,10 +65,19 @@ object LauncherHomeSnapshotHolder {
         private set
 
     @Volatile
+    internal var startupReady: Boolean = false
+        private set
+
+    @Volatile
     private var lastThemeChangeElapsedMs: Long = 0L
 
-    private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
+    private val mainHandler: Handler? by lazy {
+        Looper.getMainLooper()?.let { Handler(it) }
+    }
     private var themeRefreshRunnable: Runnable? = null
+
+    private fun safeElapsedRealtime(): Long =
+        runCatching { SystemClock.elapsedRealtime() }.getOrDefault(0L)
 
     private fun currentDarkTheme(): Boolean =
         runCatching { LauncherThemeState.darkTheme }.getOrDefault(true)
@@ -73,6 +88,16 @@ object LauncherHomeSnapshotHolder {
         currentDarkTheme: Boolean,
     ): Boolean = hasBitmap && snapshotDarkTheme == currentDarkTheme
 
+    internal fun shouldInvalidateSnapshotForWallpaperChange(
+        isDarkWallpaper: Boolean?,
+        currentDarkTheme: Boolean,
+    ): Boolean = isDarkWallpaper == null || isDarkWallpaper == currentDarkTheme
+
+    internal fun shouldBypassReadinessWait(
+        lastChangeElapsedMs: Long,
+        nowElapsedMs: Long,
+    ): Boolean = lastChangeElapsedMs > 0L && (nowElapsedMs - lastChangeElapsedMs) >= READINESS_FALLBACK_TIMEOUT_MS
+
     internal fun canCaptureDesktopSnapshot(
         avmActive: Boolean,
         blankActivityShowing: Boolean,
@@ -80,12 +105,24 @@ object LauncherHomeSnapshotHolder {
         firstDrawComplete: Boolean,
         activityAlive: Boolean,
         activityStarted: Boolean,
+        startupReady: Boolean = true,
+        overlayHoldActive: Boolean = false,
+        inHomeOverlayOpen: Boolean = false,
+        foreignAppPresent: Boolean = false,
+        wallpaperReady: Boolean = true,
+        carModelReady: Boolean = true,
     ): Boolean = !avmActive &&
         !blankActivityShowing &&
         !vehicleSettingsOpen &&
         firstDrawComplete &&
         activityAlive &&
-        activityStarted
+        activityStarted &&
+        startupReady &&
+        !overlayHoldActive &&
+        !inHomeOverlayOpen &&
+        !foreignAppPresent &&
+        wallpaperReady &&
+        carModelReady
 
     internal fun computeRemainingRefreshDelayMs(
         lastThemeChangeElapsedMs: Long,
@@ -114,17 +151,36 @@ object LauncherHomeSnapshotHolder {
     }
 
     /**
+     * Called once initial staged warmup finishes and desktop wallpaper/3D model are ready.
+     */
+    fun onStartupReady(activity: Activity, timedOut: Boolean = false) {
+        startupReady = true
+        if (timedOut && lastThemeChangeElapsedMs == 0L) {
+            lastThemeChangeElapsedMs = (safeElapsedRealtime() - READINESS_FALLBACK_TIMEOUT_MS).coerceAtLeast(1L)
+        } else if (lastThemeChangeElapsedMs == 0L) {
+            lastThemeChangeElapsedMs = safeElapsedRealtime()
+        }
+        if (!hasValidSnapshot() || pendingThemeRefresh) {
+            pendingThemeRefresh = true
+            captureDesktopSnapshotIfReady(activity)
+        }
+    }
+
+    /**
      * Called when launcher light/dark theme changes.
      * Clears any cached snapshot from the previous theme and schedules a fresh desktop snapshot
-     * after [THEME_CHANGE_CAPTURE_DELAY_MS] so the UI finishes redrawing in the new theme.
+     * after [THEME_CHANGE_CAPTURE_DELAY_MS] so the UI, wallpaper and 3D model finish redrawing.
      */
     fun onThemeChanged(darkTheme: Boolean) {
-        Log.i(
-            TAG,
-            "Theme changed (darkTheme=$darkTheme) -> invalidating stale snapshot and scheduling refresh in ${THEME_CHANGE_CAPTURE_DELAY_MS}ms",
-        )
-        lastThemeChangeElapsedMs = SystemClock.elapsedRealtime()
+        runCatching {
+            Log.i(
+                TAG,
+                "Theme changed (darkTheme=$darkTheme) -> invalidating stale snapshot and scheduling refresh in ${THEME_CHANGE_CAPTURE_DELAY_MS}ms",
+            )
+        }
+        lastThemeChangeElapsedMs = safeElapsedRealtime()
         pendingThemeRefresh = true
+        LauncherDesktopWallpaperReadiness.markNotReady()
         if (snapshotDarkTheme != darkTheme) {
             clearSnapshot(recycleBitmap = !LauncherAvmBlankActivity.isShowing())
         }
@@ -133,75 +189,153 @@ object LauncherHomeSnapshotHolder {
     }
 
     /**
+     * Called when desktop wallpaper URI or scale mode changes.
+     * Invalidates the cached snapshot if the change affects the currently active theme
+     * and schedules recapture once the new wallpaper finishes loading.
+     */
+    fun onWallpaperChanged(isDarkWallpaper: Boolean? = null) {
+        val activeDark = currentDarkTheme()
+        if (!shouldInvalidateSnapshotForWallpaperChange(isDarkWallpaper, activeDark)) {
+            return
+        }
+        runCatching {
+            Log.i(
+                TAG,
+                "Wallpaper changed (isDarkWallpaper=$isDarkWallpaper, activeDark=$activeDark) -> invalidating stale snapshot and scheduling refresh",
+            )
+        }
+        lastThemeChangeElapsedMs = safeElapsedRealtime()
+        pendingThemeRefresh = true
+        LauncherDesktopWallpaperReadiness.markNotReady()
+        clearSnapshot(recycleBitmap = !LauncherAvmBlankActivity.isShowing())
+        LauncherAvmBlankActivity.onThemeChanged()
+        scheduleDesktopSnapshotRefresh(THEME_CHANGE_CAPTURE_DELAY_MS)
+    }
+
+    /**
+     * Called when desktop wallpaper finishes loading and renders a frame.
+     */
+    fun onWallpaperReady() {
+        if (!startupReady) return
+        if (!pendingThemeRefresh && hasValidSnapshot()) return
+        val delayMs = computeRemainingRefreshDelayMs(
+            lastThemeChangeElapsedMs = lastThemeChangeElapsedMs,
+            nowElapsedMs = safeElapsedRealtime(),
+            minDelayMs = SNAPSHOT_READY_SETTLE_DELAY_MS,
+        )
+        scheduleDesktopSnapshotRefresh(delayMs)
+    }
+
+    /**
+     * Called when the home 3D car model reaches ready state.
+     */
+    fun onCarModelReady() {
+        if (!startupReady) return
+        if (!pendingThemeRefresh && hasValidSnapshot()) return
+        val delayMs = computeRemainingRefreshDelayMs(
+            lastThemeChangeElapsedMs = lastThemeChangeElapsedMs,
+            nowElapsedMs = safeElapsedRealtime(),
+            minDelayMs = SNAPSHOT_READY_SETTLE_DELAY_MS,
+        )
+        scheduleDesktopSnapshotRefresh(delayMs)
+    }
+
+    /**
      * Called from [vad.dashing.tbox.LauncherHomeActivity.onResume] when Home is visible without foreign apps.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun onHomeResumed(activity: Activity) {
-        if (pendingThemeRefresh) {
+        if (!startupReady) return
+        if (pendingThemeRefresh || !hasValidSnapshot()) {
             val delayMs = computeRemainingRefreshDelayMs(
                 lastThemeChangeElapsedMs = lastThemeChangeElapsedMs,
-                nowElapsedMs = SystemClock.elapsedRealtime(),
-                minDelayMs = THEME_CHANGE_CAPTURE_DELAY_MS,
+                nowElapsedMs = safeElapsedRealtime(),
+                minDelayMs = SETTINGS_CLOSE_CAPTURE_DELAY_MS,
             )
             scheduleDesktopSnapshotRefresh(delayMs)
-        } else if (!hasValidSnapshot()) {
-            captureSnapshot(activity) {}
         }
     }
 
     /**
-     * Called when in-window settings overlay closes so a deferred theme-change snapshot can be captured.
+     * Called when in-window settings or desktop overlays close so a deferred snapshot can be captured.
      */
     fun onDesktopOverlaysClosed() {
-        if (!pendingThemeRefresh) return
+        if (!startupReady) return
+        if (!pendingThemeRefresh && hasValidSnapshot()) return
         val delayMs = computeRemainingRefreshDelayMs(
             lastThemeChangeElapsedMs = lastThemeChangeElapsedMs,
-            nowElapsedMs = SystemClock.elapsedRealtime(),
+            nowElapsedMs = safeElapsedRealtime(),
             minDelayMs = SETTINGS_CLOSE_CAPTURE_DELAY_MS,
         )
         scheduleDesktopSnapshotRefresh(delayMs)
     }
 
     /**
-     * Called when 360 camera (AVM) closes so a theme change that occurred during AVM triggers a desktop snapshot.
+     * Called when 360 camera (AVM) closes so a theme/wallpaper change that occurred during AVM triggers a desktop snapshot.
      */
     fun onAvmClosed() {
-        if (!pendingThemeRefresh) return
+        if (!startupReady) return
+        if (!pendingThemeRefresh && hasValidSnapshot()) return
         val delayMs = computeRemainingRefreshDelayMs(
             lastThemeChangeElapsedMs = lastThemeChangeElapsedMs,
-            nowElapsedMs = SystemClock.elapsedRealtime(),
+            nowElapsedMs = safeElapsedRealtime(),
             minDelayMs = THEME_CHANGE_CAPTURE_DELAY_MS,
         )
         scheduleDesktopSnapshotRefresh(delayMs)
     }
 
     fun scheduleDesktopSnapshotRefresh(delayMs: Long = THEME_CHANGE_CAPTURE_DELAY_MS) {
-        mainHandler.post {
-            themeRefreshRunnable?.let { mainHandler.removeCallbacks(it) }
+        val handler = mainHandler ?: return
+        handler.post {
+            themeRefreshRunnable?.let { handler.removeCallbacks(it) }
             val runnable = Runnable {
                 themeRefreshRunnable = null
                 captureDesktopSnapshotIfReady()
             }
             themeRefreshRunnable = runnable
-            mainHandler.postDelayed(runnable, delayMs)
+            handler.postDelayed(runnable, delayMs)
         }
     }
 
-    private fun captureDesktopSnapshotIfReady() {
-        val act = LauncherHomeActivityHolder.instance
+    private fun captureDesktopSnapshotIfReady(activityOverride: Activity? = null) {
+        val act = activityOverride ?: LauncherHomeActivityHolder.instance
+        val nowMs = safeElapsedRealtime()
+        val readinessTimedOut = shouldBypassReadinessWait(lastThemeChangeElapsedMs, nowMs)
+        val requiresCarModel = act != null &&
+            LauncherAppConfigStore.adasPanelVisible(act) &&
+            LauncherAppConfigStore.carModelVisible(act)
+        val wallpaperReady = LauncherDesktopWallpaperReadiness.isReady.value || readinessTimedOut
+        val carModelReady = !requiresCarModel || LauncherCarRenderTracker.activeModelReady.value || readinessTimedOut
+        val inHomeOverlayOpen = LauncherNewSettingsOverlayWindow.isShowing() ||
+            LauncherVehicleSettingsOverlayWindow.isShowing() ||
+            LauncherVehicleSettingsActivity.isOpen() ||
+            LauncherAppDrawerWindow.isShowing() ||
+            LauncherTopShadeWindow.isShowing()
+        val foreignAppPresent = act != null &&
+            (LauncherWindowState.hiddenForExternalApp || findForeignAppTask(act) != null)
+        val lifecycleState = (act as? LifecycleOwner)?.lifecycle?.currentState
         val canCapture = canCaptureDesktopSnapshot(
             avmActive = LauncherAvmRepository.isAvmActive.value,
             blankActivityShowing = LauncherAvmBlankActivity.isShowing(),
             vehicleSettingsOpen = LauncherVehicleSettingsUiState.open,
             firstDrawComplete = LauncherHomeActivityHolder.isFirstDrawComplete,
             activityAlive = act != null && !act.isFinishing && !act.isDestroyed,
-            activityStarted = act?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true,
+            activityStarted = lifecycleState?.isAtLeast(Lifecycle.State.STARTED) == true,
+            startupReady = startupReady,
+            overlayHoldActive = LauncherOverlayElevator.overlayHoldActive,
+            inHomeOverlayOpen = inHomeOverlayOpen,
+            foreignAppPresent = foreignAppPresent,
+            wallpaperReady = wallpaperReady,
+            carModelReady = carModelReady,
         )
         if (!canCapture || act == null) {
             Log.i(
                 TAG,
-                "Deferring theme-change desktop snapshot (avm=${LauncherAvmRepository.isAvmActive.value}, " +
+                "Deferring desktop snapshot (avm=${LauncherAvmRepository.isAvmActive.value}, " +
                     "blank=${LauncherAvmBlankActivity.isShowing()}, settings=${LauncherVehicleSettingsUiState.open}, " +
-                    "started=${act?.lifecycle?.currentState})",
+                    "overlayHold=${LauncherOverlayElevator.overlayHoldActive}, overlay=$inHomeOverlayOpen, " +
+                    "foreign=$foreignAppPresent, wallpaperReady=$wallpaperReady, carModelReady=$carModelReady, " +
+                    "startupReady=$startupReady, started=$lifecycleState)",
             )
             return
         }
@@ -217,7 +351,7 @@ object LauncherHomeSnapshotHolder {
     fun captureSnapshot(activity: Activity?, onComplete: () -> Unit) {
         if (hasValidSnapshot()) {
             Log.i(TAG, "Reusing cached screen snapshot")
-            mainHandler.post { onComplete() }
+            mainHandler?.post { onComplete() } ?: onComplete()
             return
         }
 
@@ -245,7 +379,7 @@ object LauncherHomeSnapshotHolder {
                     bitmap.recycle()
                 }
             }
-            mainHandler.post { onComplete() }
+            mainHandler?.post { onComplete() } ?: onComplete()
         }
     }
 
@@ -336,6 +470,15 @@ object LauncherHomeSnapshotHolder {
             return
         }
 
+        val handler = mainHandler ?: run {
+            if (allowScreencapFallback) {
+                launchScreencapFallback(targetDarkTheme, onComplete)
+            } else {
+                onComplete()
+            }
+            return
+        }
+
         var allocatedBitmap: Bitmap? = null
         runCatching {
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -364,7 +507,7 @@ object LauncherHomeSnapshotHolder {
                         }
                     }
                 },
-                mainHandler,
+                handler,
             )
         }.onFailure { e ->
             allocatedBitmap?.let { bmp ->

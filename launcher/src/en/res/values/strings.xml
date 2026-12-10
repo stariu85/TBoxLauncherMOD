@@ -32,6 +32,8 @@
     <string name="launcher_show_player_name_in_widget_desc">Display rotating player app name around the play button</string>
     <string name="launcher_enable_media_text_animation_title">Enable text animation</string>
     <string name="launcher_enable_media_text_animation_desc">Rotate player name around the play button when idle and scroll long track titles during playback</string>
+    <string name="launcher_media_autoplay_on_start_title">Autoplay on startup</string>
+    <string name="launcher_media_autoplay_on_start_desc">Start playing the selected widget player after full launcher startup (Android 9). For Bluetooth, waits up to 2 minutes for a phone connection</string>
     <string name="launcher_close_player_after_playback_title">Close player after playback start</string>
     <string name="launcher_close_player_after_playback_desc">Automatically close the player application window after playback starts</string>
     <string name="launcher_open_player_in_adas_window_title">Open player in ADAS window</string>
@@ -261,6 +263,8 @@
     <string name="camd_stock_avm_min_speed_desc">When OEM AVM is enabled, side cameras do not activate below this speed</string>
     <string name="camd_reverse_cameras_title">Enable cameras on R</string>
     <string name="camd_reverse_cameras_desc">Show 4-camera 360 view between top and bottom panels when in reverse gear (R). Closes in P or in D above 15 km/h</string>
+    <string name="camd_reverse_rear_only_title">Enable rear camera only on R</string>
+    <string name="camd_reverse_rear_only_desc">Show rear camera (from widget preset) full-width between top and bottom panels when in reverse gear (R). Closes in P or in D above 15 km/h</string>
     <string name="camd_pdc_cameras_title">Enable cameras on parking sensors</string>
     <string name="camd_pdc_cameras_desc">Show 4-camera 360 view when front or rear parking sensors detect an obstacle. Closes 3 seconds after detection ceases (unless in reverse gear R)</string>
     <string name="camd_auto_disable_stock_avm_title">Auto disable OEM AVM</string>
@@ -304,10 +308,18 @@
     <string name="camd_widget_ud_bottom_preset_title">Rear camera preset</string>
     <string name="camd_widget_360_info">The \"360\" button uses the selected presets for left, right, front, and rear cameras.</string>
     <string name="camd_recorder_title">Dashcam (DVR)</string>
-    <string name="camd_recorder_desc">Recording settings in the camd app</string>
+    <string name="camd_recorder_desc">Video recording via camd service</string>
+    <string name="camd_recorder_blocked_by_stock_avm_desc">Dashcam can only work when the OEM 360 system is turned off</string>
+    <string name="camd_recorder_auto_avm_hint_desc">Dashcam will only turn on after the OEM 360 system is turned off. On/off speed settings match the Auto-disable OEM 360 system settings.</string>
+    <string name="camd_recorder_status_active_desc">Recording active (%1$ds segment)</string>
+    <string name="camd_recorder_status_standby_desc">Standby in camd service</string>
+    <string name="camd_recorder_status_waiting_speed_desc">Waiting for speed / AVM-off conditions</string>
+    <string name="camd_recorder_status_sos_desc">Emergency save (SOS) in progress!</string>
     <string name="camd_open_app_button">Open camd</string>
     <string name="camd_recorder_auto_off_title">Automatic dashcam recording</string>
-    <string name="camd_recorder_auto_off_desc">Recording runs while OEM AVM is inactive (by speed). When OEM AVM activates, recording stops.</string>
+    <string name="camd_recorder_auto_off_desc">Auto-off speed uses the lower Auto-AVM threshold. Dashcam stops first, then OEM AVM turns on after a 1s delay.</string>
+    <string name="camd_recorder_auto_off_speed_desc">Auto-off threshold: &lt; %1$d km/h (lower AVM slider value). Dashcam stops first, then OEM AVM turns on after 1s.</string>
+    <string name="camd_recorder_auto_off_reverse_desc">Auto-off threshold: R gear only (lower AVM slider value). Dashcam stops first, then OEM AVM turns on after 1s.</string>
     <string name="launcher_vs_auto_theme_system">Auto theme by system</string>
     <string name="launcher_vs_auto_theme_system_desc">Follow head unit system theme (light/dark)</string>
     <string name="launcher_vs_auto_theme_solar">Auto theme by sunrise/sunset (GPS)</string>
@@ -673,6 +685,7 @@
     <string name="media_player_yandex_navi">Yandex Navigator</string>
     <string name="media_player_wt_local_multimedia">Stock Player</string>
     <string name="media_player_bluetooth_phone">Bluetooth from phone</string>
+    <string name="media_player_stock_radio">Radio</string>
     <string name="media_player_vkx">VKX</string>
 
     <string name="logs_filter_label">Text filter (minimum 3 characters)</string>
@@ -2013,6 +2026,9 @@
     <string name="car_settings_atmo_64colour_title">64 colours</string>
     <string name="car_settings_atmo_music_title">Music rhythm</string>
     <string name="car_settings_atmo_drive_mode_link_title">Link to drive mode</string>
+    <string name="car_settings_atmo_drive_mode_link_desc">Available in Forced ambient mode. Changes colour by drive mode: ECO — green, NOR — blue, SPT — red, SNOW — cyan, MUD — orange, SAND — yellow</string>
+    <string name="car_settings_atmo_bsd_blink_title">Blink ambient light on BSD</string>
+    <string name="car_settings_atmo_bsd_blink_desc">Available when ambient light is enabled. On red blind-spot (BSD) alert, toggles ambient light between Off and Forced once per second and leaves it On</string>
     <string name="car_settings_atmo_welcome_lamp_title">Welcome / farewell effect</string>
     <string name="car_settings_auto_lock_title">Auto lock</string>
     <string name="car_settings_auto_lock_desc">Automatically lock doors while driving</string>
@@ -2152,6 +2168,7 @@
     <string name="new_settings_cameras_side_desc">Auxiliary camera settings during maneuvers (uses camd)</string>
     <string name="new_settings_cameras_stock_avm_title">OEM 360 system when parking</string>
     <string name="new_settings_cameras_stock_avm_desc">When disabled, keeps com.mengbo.avm forced off via vad.dashing.camd (AVM ON / AVM OFF)</string>
+    <string name="new_settings_cameras_stock_avm_blocked_by_dvr_desc">Disabled while manual dashcam is active without automatic mode</string>
     <string name="new_settings_cameras_auto_avm_speeds_title">Auto AVM disable speed thresholds</string>
     <string name="new_settings_cameras_window_shape_title">Camera window shape</string>
     <string name="new_settings_cameras_window_shape_desc">Circle or 4:3 rectangle (30 dp corner margin); when none selected, shown in ADAS zone</string>
@@ -2239,4 +2256,11 @@
     <string name="safe_mode_dialog_backups_title">Restore from backup</string>
     <string name="safe_mode_dialog_backups_empty">No backups found in Download/DCLbackups</string>
     <string name="safe_mode_dialog_backups_restoring">Restoring…</string>
+
+    <string name="seat_adjust_driver_title">Driver seat adjustment</string>
+    <string name="seat_adjust_passenger_title">Passenger seat adjustment</string>
+    <string name="seat_adjust_backrest">Backrest incline</string>
+    <string name="seat_adjust_position">Seat position</string>
+    <string name="seat_adjust_forward">◄ Forward</string>
+    <string name="seat_adjust_backward">Backward ►</string>
 </resources>

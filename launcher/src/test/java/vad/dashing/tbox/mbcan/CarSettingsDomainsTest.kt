@@ -118,6 +118,15 @@ class CarSettingsDomainsTest {
         assertEquals(8, AmbientLightDomain.brightnessLevelFromRaw(7, android10 = true))
         assertEquals(8, AmbientLightDomain.brightnessLevelFromRaw(8, android10 = false))
 
+        assertEquals(AmbientLightDomain.COLOR_GREEN, AmbientLightDomain.colorForDriveMode("ECO"))
+        assertEquals(AmbientLightDomain.COLOR_BLUE, AmbientLightDomain.colorForDriveMode("NOR"))
+        assertEquals(AmbientLightDomain.COLOR_RED, AmbientLightDomain.colorForDriveMode("SPT"))
+        assertEquals(AmbientLightDomain.COLOR_CYAN, AmbientLightDomain.colorForDriveMode("SNOW"))
+        assertEquals(AmbientLightDomain.COLOR_ORANGE, AmbientLightDomain.colorForDriveMode("MUD"))
+        assertEquals(AmbientLightDomain.COLOR_YELLOW, AmbientLightDomain.colorForDriveMode("SAND"))
+        assertNull(AmbientLightDomain.colorForDriveMode("SMART"))
+        assertNull(AmbientLightDomain.colorForDriveMode(""))
+
         assertEquals(HvacCustomMode.Eco, HvacCustomMode.fromMbCanRaw(1))
         assertEquals(HvacCustomMode.Comfort, HvacCustomMode.fromVhalRaw(1))
         assertEquals(HvacCustomMode.Strong, HvacCustomMode.fromVhalRaw(2))

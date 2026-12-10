@@ -25,6 +25,7 @@ private const val KEY_SELECTED_MEDIA_PACKAGES = "selected_media_packages"
 private const val KEY_MEDIA_CARD_ALPHA = "media_card_alpha"
 private const val KEY_MEDIA_CARD_HEIGHT_SCALE = "media_card_height_scale"
 private const val KEY_MEDIA_MINI_PLAYER_VISIBLE = "media_mini_player_visible"
+private const val KEY_MEDIA_AUTOPLAY_ON_START = "media_autoplay_on_start"
 private const val KEY_SHOW_PLAYER_NAME_IN_WIDGET = "show_player_name_in_widget"
 private const val KEY_ENABLE_MEDIA_TEXT_ANIMATION = "enable_media_text_animation"
 private const val KEY_EXPERIMENTAL_PLAYER_LAUNCH_MODE = "exp_player_launch_mode"
@@ -225,6 +226,7 @@ private const val KEY_CAMD_AUTO_AVM_OFF_SPEED = "camd_auto_avm_off_speed"
 internal const val DEFAULT_CAMD_AUTO_AVM_ON_SPEED = 5
 internal const val DEFAULT_CAMD_AUTO_AVM_OFF_SPEED = 20
 private const val KEY_CAMD_REVERSE_CAMERAS = "camd_reverse_cameras"
+private const val KEY_CAMD_REVERSE_REAR_ONLY_CAMERA = "camd_reverse_rear_only_camera"
 private const val KEY_CAMD_PDC_CAMERAS = "camd_pdc_cameras"
 private const val KEY_CAMD_TURN_SIGNAL_CAMERAS = "camd_turn_signal_cameras"
 internal const val DEFAULT_CAMD_TURN_SIGNAL_CAMERAS = true
@@ -265,11 +267,9 @@ const val DEFAULT_CAMD_WIDGET_UD_BOTTOM_PRESET = "dcl_rear"
 
 private const val KEY_CAMD_RECORDER_ENABLED = "camd_recorder_enabled"
 private const val KEY_CAMD_RECORDER_AUTO_OFF_BY_SPEED = "camd_recorder_auto_off_by_speed"
-private const val KEY_CAMD_RECORDER_AUTO_OFF_SPEED = "camd_recorder_auto_off_speed"
 
 internal const val DEFAULT_CAMD_RECORDER_ENABLED = false
 private const val DEFAULT_CAMD_RECORDER_AUTO_OFF_BY_SPEED = false
-private const val DEFAULT_CAMD_RECORDER_AUTO_OFF_SPEED = 20
 
 private const val DEFAULT_CAMD_WIDGET_X_RATIO = 0.82f
 private const val DEFAULT_CAMD_WIDGET_Y_RATIO = 0.50f
@@ -652,6 +652,8 @@ private const val KEY_SMART_PANEL_ENABLED = "smart_panel_enabled"
 private const val KEY_ADAS_TOP_PANELS = "adas_top_panels"
 private const val KEY_ADAS_BOTTOM_PANELS = "adas_bottom_panels"
 private const val KEY_DRIVE_MODE_GLOW_VISIBLE = "drive_mode_glow_visible"
+private const val KEY_AMBIENT_DRIVE_MODE_LINK = "ambient_drive_mode_link"
+private const val KEY_AMBIENT_BSD_BLINK = "ambient_bsd_blink"
 private const val KEY_LAUNCHER_SETTINGS_ON_DOUBLE_TAP = "launcher_settings_on_double_tap"
 private const val KEY_PANEL_SWIPE_LEFT_MAP = "panel_swipe_left_map"
 private const val KEY_PANEL_SWIPE_RIGHT_MAP = "panel_swipe_right_map"
@@ -731,6 +733,7 @@ internal object LauncherAppConfigStore {
         prefs(context).edit().putString(KEY_WALLPAPER_DARK_URI, uri).apply()
         wallpaperDarkRevision.update { it + 1 }
         wallpaperRevision.update { it + 1 }
+        LauncherHomeSnapshotHolder.onWallpaperChanged(isDarkWallpaper = true)
     }
 
     fun wallpaperLightUri(context: Context): String =
@@ -740,6 +743,7 @@ internal object LauncherAppConfigStore {
         prefs(context).edit().putString(KEY_WALLPAPER_LIGHT_URI, uri).apply()
         wallpaperLightRevision.update { it + 1 }
         wallpaperRevision.update { it + 1 }
+        LauncherHomeSnapshotHolder.onWallpaperChanged(isDarkWallpaper = false)
     }
 
     fun wallpaperScaleMode(context: Context): WallpaperScaleMode =
@@ -748,6 +752,7 @@ internal object LauncherAppConfigStore {
     fun setWallpaperScaleMode(context: Context, mode: WallpaperScaleMode) {
         prefs(context).edit().putInt(KEY_WALLPAPER_SCALE_MODE, mode.code).apply()
         wallpaperRevision.update { it + 1 }
+        LauncherHomeSnapshotHolder.onWallpaperChanged(isDarkWallpaper = null)
     }
 
     private val wallpaperAmbilightRevision = registeredRevisionFlow()
@@ -789,6 +794,8 @@ internal object LauncherAppConfigStore {
     internal val mediaCardHeightScaleRevisionFlow: StateFlow<Int> = mediaCardHeightScaleRevision
     private val mediaMiniPlayerRevision = registeredRevisionFlow()
     internal val mediaMiniPlayerRevisionFlow: StateFlow<Int> = mediaMiniPlayerRevision
+    private val mediaAutoPlayOnStartRevision = registeredRevisionFlow()
+    internal val mediaAutoPlayOnStartRevisionFlow: StateFlow<Int> = mediaAutoPlayOnStartRevision
     private val showPlayerNameInWidgetRevision = registeredRevisionFlow()
     internal val showPlayerNameInWidgetRevisionFlow: StateFlow<Int> = showPlayerNameInWidgetRevision
     private val enableMediaTextAnimationRevision = registeredRevisionFlow()
@@ -1066,6 +1073,10 @@ internal object LauncherAppConfigStore {
     internal val adasPanelsRevisionFlow: StateFlow<Int> = adasPanelsRevision
     private val driveModeGlowRevision = registeredRevisionFlow()
     internal val driveModeGlowRevisionFlow: StateFlow<Int> = driveModeGlowRevision
+    private val ambientDriveModeLinkRevision = registeredRevisionFlow()
+    internal val ambientDriveModeLinkRevisionFlow: StateFlow<Int> = ambientDriveModeLinkRevision
+    private val ambientBsdBlinkRevision = registeredRevisionFlow()
+    internal val ambientBsdBlinkRevisionFlow: StateFlow<Int> = ambientBsdBlinkRevision
     private val gearboxTypeRevision = registeredRevisionFlow()
     internal val gearboxTypeRevisionFlow: StateFlow<Int> = gearboxTypeRevision
     private val cruiseTypeRevision = registeredRevisionFlow()
@@ -1374,6 +1385,14 @@ internal object LauncherAppConfigStore {
         mediaMiniPlayerRevision.value++
     }
 
+    fun mediaAutoPlayOnStart(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MEDIA_AUTOPLAY_ON_START, false)
+
+    fun setMediaAutoPlayOnStart(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_MEDIA_AUTOPLAY_ON_START, enabled).apply()
+        mediaAutoPlayOnStartRevision.value++
+    }
+
     fun showPlayerNameInWidget(context: Context): Boolean =
         prefs(context).getBoolean(KEY_SHOW_PLAYER_NAME_IN_WIDGET, true)
 
@@ -1505,7 +1524,17 @@ internal object LauncherAppConfigStore {
     fun newSettingsFavorites(context: Context): List<String> {
         val raw = prefs(context).getString(KEY_NEW_SETTINGS_FAVORITES, null) ?: return emptyList()
         if (raw.isBlank()) return emptyList()
-        return raw.split('|').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        return raw.split('|')
+            .map { id ->
+                val trimmed = id.trim()
+                if (trimmed == "service_exp_floating_corners_gles") {
+                    "launcher_floating_corners_gles"
+                } else {
+                    trimmed
+                }
+            }
+            .filter { it.isNotEmpty() }
+            .distinct()
     }
 
     fun setNewSettingsFavorites(context: Context, ids: List<String>) {
@@ -3141,7 +3170,23 @@ internal object LauncherAppConfigStore {
         prefs(context).getBoolean(KEY_CAMD_REVERSE_CAMERAS, false)
 
     fun setCamdReverseCameras(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_CAMD_REVERSE_CAMERAS, enabled).apply()
+        val editor = prefs(context).edit().putBoolean(KEY_CAMD_REVERSE_CAMERAS, enabled)
+        if (enabled) {
+            editor.putBoolean(KEY_CAMD_REVERSE_REAR_ONLY_CAMERA, false)
+        }
+        editor.apply()
+        camdConfigRevision.value++
+    }
+
+    fun camdReverseRearOnlyCamera(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_CAMD_REVERSE_REAR_ONLY_CAMERA, false)
+
+    fun setCamdReverseRearOnlyCamera(context: Context, enabled: Boolean) {
+        val editor = prefs(context).edit().putBoolean(KEY_CAMD_REVERSE_REAR_ONLY_CAMERA, enabled)
+        if (enabled) {
+            editor.putBoolean(KEY_CAMD_REVERSE_CAMERAS, false)
+        }
+        editor.apply()
         camdConfigRevision.value++
     }
 
@@ -3372,17 +3417,6 @@ internal object LauncherAppConfigStore {
     fun setCamdRecorderAutoOffBySpeed(context: Context, enabled: Boolean) {
         if (camdRecorderAutoOffBySpeed(context) != enabled) {
             prefs(context).edit().putBoolean(KEY_CAMD_RECORDER_AUTO_OFF_BY_SPEED, enabled).apply()
-            camdConfigRevision.value++
-        }
-    }
-
-    fun camdRecorderAutoOffSpeed(context: Context): Int =
-        prefs(context).getInt(KEY_CAMD_RECORDER_AUTO_OFF_SPEED, DEFAULT_CAMD_RECORDER_AUTO_OFF_SPEED).coerceIn(1, 30)
-
-    fun setCamdRecorderAutoOffSpeed(context: Context, speed: Int) {
-        val coerced = speed.coerceIn(1, 30)
-        if (camdRecorderAutoOffSpeed(context) != coerced) {
-            prefs(context).edit().putInt(KEY_CAMD_RECORDER_AUTO_OFF_SPEED, coerced).apply()
             camdConfigRevision.value++
         }
     }
@@ -3741,6 +3775,22 @@ internal object LauncherAppConfigStore {
         driveModeGlowRevision.value++
     }
 
+    fun ambientDriveModeLinkEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AMBIENT_DRIVE_MODE_LINK, false)
+
+    fun setAmbientDriveModeLinkEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AMBIENT_DRIVE_MODE_LINK, enabled).apply()
+        ambientDriveModeLinkRevision.value++
+    }
+
+    fun ambientBsdBlinkEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AMBIENT_BSD_BLINK, false)
+
+    fun setAmbientBsdBlinkEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AMBIENT_BSD_BLINK, enabled).apply()
+        ambientBsdBlinkRevision.value++
+    }
+
     fun gearboxType(context: Context): GearboxType {
         val prefs = prefs(context)
         return if (prefs.contains(KEY_GEARBOX_TYPE)) {
@@ -3941,7 +3991,7 @@ internal object LauncherAppConfigStore {
     fun fullscreenPackages(context: Context): Set<String> =
         prefs(context).getStringSet(KEY_FULLSCREEN, emptySet()).orEmpty()
 
-    val DEFAULT_FULL_WIDTH_PACKAGES = setOf("vad.dashing.tbox", "com.android.settings")
+    val DEFAULT_FULL_WIDTH_PACKAGES = setOf("com.android.settings")
 
     fun fullWidthPackages(context: Context): Set<String> =
         prefs(context).getStringSet(KEY_FULL_WIDTH, DEFAULT_FULL_WIDTH_PACKAGES).orEmpty()

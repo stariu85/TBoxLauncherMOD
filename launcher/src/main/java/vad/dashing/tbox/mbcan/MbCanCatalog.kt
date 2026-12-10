@@ -327,6 +327,10 @@ object MbCanKnownVehiclePropertyId {
     const val MIRROR_SET_RMIRROR_LR_LOCATION = 202
     /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_MIRROR_SET_RMIRROR_UD_LOCATON] — 1 up, 2 down, 0 stop. */
     const val MIRROR_SET_RMIRROR_UD_LOCATION = 203
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_DRIVER_SEAT_BACK_FR] — driver seat back incline. */
+    const val DRIVER_SEAT_BACK_FR = 173
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_DRIVER_SEAT_FR] — driver seat forward/backward. */
+    const val DRIVER_SEAT_FR = 174
     /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_PASSENGER_SEAT_BACK_FR] — passenger seat back incline. */
     const val PASSENGER_SEAT_BACK_FR = 179
     /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_PASSENGER_SEAT_FR] — passenger seat forward/backward. */

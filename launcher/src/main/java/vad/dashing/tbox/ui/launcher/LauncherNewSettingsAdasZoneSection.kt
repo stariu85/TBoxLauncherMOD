@@ -77,6 +77,7 @@ internal const val NEW_SETTING_ADAS_ZONE_WEATHER_AUTO = "adas_zone_weather_auto"
 
 internal const val NEW_SETTING_ADAS_ZONE_PANELS_SELECTOR = "adas_zone_panels_selector"
 internal const val NEW_SETTING_ADAS_ZONE_PLAYER_PANEL = "adas_zone_player_panel"
+internal const val NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_ON_START = "adas_zone_media_autoplay_on_start"
 internal const val NEW_SETTING_ADAS_ZONE_SHOW_PLAYER_NAME = "adas_zone_show_player_name"
 internal const val NEW_SETTING_ADAS_ZONE_MEDIA_TEXT_ANIM = "adas_zone_media_text_anim"
 internal const val NEW_SETTING_ADAS_ZONE_DISABLE_COVER_COLOR = "adas_zone_disable_cover_color"
@@ -137,6 +138,7 @@ private val ADAS_ZONE_PANELS_NEW_SETTING_IDS = setOf(
     NEW_SETTING_ADAS_ZONE_CRUISE_PRESET_2,
     NEW_SETTING_ADAS_ZONE_CRUISE_PRESET_3,
     NEW_SETTING_ADAS_ZONE_PLAYER_PANEL,
+    NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_ON_START,
     NEW_SETTING_ADAS_ZONE_SHOW_PLAYER_NAME,
     NEW_SETTING_ADAS_ZONE_MEDIA_TEXT_ANIM,
     NEW_SETTING_ADAS_ZONE_DISABLE_COVER_COLOR,
@@ -405,6 +407,10 @@ internal fun NewSettingsAdasZonePanelsSection() {
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.CardRowListSpacing),
             ) {
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_ON_START,
+                    showLocationContext = false,
+                )
                 RenderAdasZoneNewSetting(
                     settingId = NEW_SETTING_ADAS_ZONE_SHOW_PLAYER_NAME,
                     showLocationContext = false,
@@ -1128,6 +1134,26 @@ internal fun RenderAdasZoneNewSetting(
                 settingId = settingId,
                 onClick = {
                     LauncherAppConfigStore.setMediaMiniPlayerVisible(context, !visible)
+                },
+            )
+        }
+
+        // Панели 2a (плеер). Автовоспроизведение при старте (Android 9)
+        NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_ON_START -> {
+            val rev by LauncherAppConfigStore.mediaAutoPlayOnStartRevisionFlow
+                .collectAsStateWithLifecycle()
+            val autoplayEnabled = remember(context, rev) {
+                LauncherAppConfigStore.mediaAutoPlayOnStart(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_media_autoplay_on_start_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_media_autoplay_on_start_desc),
+                ),
+                active = autoplayEnabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setMediaAutoPlayOnStart(context, !autoplayEnabled)
                 },
             )
         }

@@ -1,5 +1,6 @@
 package vad.dashing.tbox.mbcan
 
+import java.util.Locale
 import vad.dashing.tbox.HeadUnitCanMode
 
 /**
@@ -236,6 +237,15 @@ object AmbientLightDomain {
     const val BRIGHTNESS_RAW_MAX = 8
 
     val COLOR_RANGE = 1..8
+    const val COLOR_BLUE = 1
+    const val COLOR_CYAN = 2
+    const val COLOR_GREEN = 3
+    const val COLOR_YELLOW = 4
+    const val COLOR_ORANGE = 5
+    const val COLOR_RED = 6
+    const val COLOR_PINK = 7
+    const val COLOR_VIOLET = 8
+
     const val EFFECT_OFF = 0
     const val EFFECT_MONO_BREATHING = 1
     const val EFFECT_MULTI_BREATHING = 3
@@ -255,6 +265,19 @@ object AmbientLightDomain {
 
     fun decodeBrightness(raw: Int?): Int? = raw?.takeIf { it in BRIGHTNESS_RAW_MIN..BRIGHTNESS_RAW_MAX }
     fun decodeColor(raw: Int?): Int? = raw?.takeIf { it in COLOR_RANGE }
+
+    fun colorForDriveMode(driveModeLabel: String?): Int? {
+        val normalized = driveModeLabel?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        return when (normalized) {
+            "ECO", "ЭКО" -> COLOR_GREEN
+            "NOR", "NORMAL", "COMFORT", "КОМФОРТ", "НОРМА" -> COLOR_BLUE
+            "SPT", "SPORT", "СПОРТ" -> COLOR_RED
+            "SNOW", "СНЕГ" -> COLOR_CYAN
+            "MUD", "ГРЯЗЬ" -> COLOR_ORANGE
+            "SAND", "ПЕСОК" -> COLOR_YELLOW
+            else -> null
+        }
+    }
     fun decodeStaticEffect(raw: Int?): Int? =
         raw?.takeIf { it == EFFECT_OFF || it == EFFECT_MONO_BREATHING || it == EFFECT_MULTI_BREATHING }
 

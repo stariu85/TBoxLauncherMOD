@@ -188,5 +188,6 @@ internal object LauncherAppDrawerWindow {
         onConfigChanged = null
         LauncherDropTargetState.clearDrag()
         LauncherVirtualDisplayFocusController.syncHostWindowFocus(reason = "app_drawer_hidden")
+        LauncherHomeSnapshotHolder.onDesktopOverlaysClosed()
     }
 }

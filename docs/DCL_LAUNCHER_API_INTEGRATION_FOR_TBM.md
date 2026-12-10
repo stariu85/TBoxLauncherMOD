@@ -234,7 +234,7 @@ fun launchApp(
 }
 ```
 
-Если в VD-режиме уже открыт split, повторный `launchApp` с режимом `app_area` для любого из двух видимых пакетов сохраняет текущий split и не переводит приложение в одиночный режим. В ответе возвращаются `status = "ok"`, `ignored = true`, `reason = "already_in_split"` и `screenMode = "split"`. Это позволяет безопасно повторно применять предпочтительный режим из `onResume`/`onNewIntent`, не разрушая split. Запуск другого пакета, а также явные режимы `full_width` и `fullscreen`, выполняются как обычно.
+Если в VD-режиме уже открыт split, повторный `launchApp` с режимом `app_area` для любого из двух видимых пакетов сохраняет текущий split и не переводит приложение в одиночный режим. В ответе возвращаются `status = "ok"`, `ignored = true`, `reason = "already_in_split"` и `screenMode = "split"`. Аналогично, если приложение уже открыто в режиме `full_width` (или для него в настройках лаунчера выбран режим `FULL_WIDTH`), повторный `launchApp` с режимом `app_area` не перебивает `full_width`: при уже активном `full_width` возвращаются `status = "ok"`, `ignored = true`, `reason = "already_in_full_width"` и `screenMode = "full_width"`. Это позволяет безопасно повторно применять предпочтительный режим из `onResume`/`onNewIntent`, не разрушая split и режим на всю ширину. Запуск другого пакета, а также явные режимы `full_width` и `fullscreen`, выполняются как обычно.
 
 ---
 

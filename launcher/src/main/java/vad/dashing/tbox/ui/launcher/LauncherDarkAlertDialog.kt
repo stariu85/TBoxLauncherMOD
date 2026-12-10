@@ -38,6 +38,7 @@ private fun isOverlayMode(): Boolean {
             LauncherTopBarPickerOverlayWindow.isShowing() ||
             LauncherBsdAlertOverlayWindow.isShowing() ||
             LauncherRightPanelOverlayWindow.isShowing() ||
+            DriverSeatOverlayWindow.isShowing() ||
             PassengerSeatOverlayWindow.isShowing()
 }
 

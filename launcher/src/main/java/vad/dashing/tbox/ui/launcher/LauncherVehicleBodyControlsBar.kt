@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -36,6 +35,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -60,10 +60,10 @@ private val ButtonHeight = 60.dp
  * Page 0:
  *   1. Trunk Button (long-click opens/closes trunk if gear is 'P', else warns "Переключите передачу в P")
  *   2. Windows Button (single tap to close all, double tap to open all, sent sequentially with 1s delay)
- * Page 1 (Swipe Left):
- *   1. Driver Seat Memory Button (opens SeatAdjustmentDialogActivity)
- *   2. Rearview Mirror Adjustment Button (opens RearviewMirrorAngleAdjustmentDialogActivity)
- *   3. Passenger Seat Adjustment Button (opens PassengerSeatAdjustDialog)
+ * Page 2 (Swipe Left):
+ *   1. Driver Seat Adjustment Button (opens DriverSeatOverlayWindow)
+ *   2. Stock Seat & Mirror Adjustment Settings Button (opens RearviewMirrorAngleAdjustmentDialogActivity)
+ *   3. Passenger Seat Adjustment Button (opens PassengerSeatOverlayWindow)
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -74,8 +74,6 @@ fun LauncherVehicleBodyControlsBar(
     reportSubPanel: Boolean = true,
     initialPage: Int = 1,
 ) {
-    val context = LocalContext.current
-
     val pagerState = rememberPagerState(initialPage = initialPage) { 3 }
     LaunchedEffect(initialPage) {
         if (pagerState.currentPage != initialPage) {
@@ -114,74 +112,85 @@ fun LauncherVehicleBodyControlsBar(
                 LauncherSeatMemoryPresetsBar(modifier = Modifier.fillMaxWidth())
             }
             else -> {
-                // Page 2 (Swipe Left from Central): Seat & Mirror adjustment buttons
-                val cardColor = rememberLeftPanelCardColor()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(ButtonHeight),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // Combined Button (Weight 2f): Sliders + Driver Seat + Mirror -> Opens Mirror Adjustment Settings
-                    Box(
-                        modifier = Modifier
-                            .weight(2f)
-                            .height(ButtonHeight)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(cardColor)
-                            .clickable { launchMirrorAdjustSettingsEmbedded(context) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Image(
-                                painter = painterResource(R.drawable.ic_settings_sliders),
-                                contentDescription = "Настройки",
-                                modifier = Modifier.size(28.dp),
-                                colorFilter = ColorFilter.tint(LauncherColors.LeftTextPrimary),
-                            )
-                            Image(
-                                painter = painterResource(R.drawable.ic_seat_memory_btn),
-                                contentDescription = "Регулировка водительского сиденья",
-                                modifier = Modifier.size(30.dp),
-                                colorFilter = ColorFilter.tint(LauncherColors.LeftTextPrimary),
-                            )
-                            Image(
-                                painter = painterResource(R.drawable.ic_rearview_mirror),
-                                contentDescription = "Регулировка зеркал",
-                                modifier = Modifier.size(36.dp),
-                                colorFilter = ColorFilter.tint(LauncherColors.LeftTextPrimary),
-                            )
-                        }
-                    }
-
-                    // Button 2 (Weight 1f): Passenger Seat Adjustment Button
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(ButtonHeight)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(cardColor)
-                            .clickable { PassengerSeatOverlayWindow.show(context) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_seat_memory_btn),
-                            contentDescription = "Регулировка пассажирского сиденья",
-                            modifier = Modifier
-                                .size(32.dp)
-                                .graphicsLayer { scaleX = -1f },
-                            colorFilter = ColorFilter.tint(LauncherColors.LeftTextPrimary),
-                        )
-                    }
-                }
+                // Page 2 (Swipe Left from Central): Driver seat, stock settings, and passenger seat buttons
+                LauncherSeatAdjustmentButtonsRow(
+                    cornerRadius = 16.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
+        }
+    }
+}
+
+@Composable
+internal fun LauncherSeatAdjustmentButtonsRow(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 16.dp,
+) {
+    val context = LocalContext.current
+    val cardColor = rememberLeftPanelCardColor()
+    val buttonShape = RoundedCornerShape(cornerRadius)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(ButtonHeight),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Button 1 (Weight 1f): Driver Seat Adjustment Button
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(ButtonHeight)
+                .clip(buttonShape)
+                .background(cardColor)
+                .clickable { DriverSeatOverlayWindow.show(context) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_seat_memory_btn),
+                contentDescription = "Регулировка водительского сиденья",
+                modifier = Modifier.size(32.dp),
+                colorFilter = ColorFilter.tint(LauncherColors.LeftTextPrimary),
+            )
+        }
+
+        // Button 2 (Weight 1f): Stock Seat & Mirror Settings Button
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(ButtonHeight)
+                .clip(buttonShape)
+                .background(cardColor)
+                .clickable { launchMirrorAdjustSettingsEmbedded(context) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_settings_sliders),
+                contentDescription = "Настройки",
+                modifier = Modifier.size(28.dp),
+                colorFilter = ColorFilter.tint(LauncherColors.LeftTextPrimary),
+            )
+        }
+
+        // Button 3 (Weight 1f): Passenger Seat Adjustment Button
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(ButtonHeight)
+                .clip(buttonShape)
+                .background(cardColor)
+                .clickable { PassengerSeatOverlayWindow.show(context) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_seat_memory_btn),
+                contentDescription = "Регулировка пассажирского сиденья",
+                modifier = Modifier
+                    .size(32.dp)
+                    .graphicsLayer { scaleX = -1f },
+                colorFilter = ColorFilter.tint(LauncherColors.LeftTextPrimary),
+            )
         }
     }
 }

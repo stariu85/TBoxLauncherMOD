@@ -400,6 +400,7 @@ object LauncherSafeMode {
         appCtx.getSharedPreferences("tbox_launcher_app_config", Context.MODE_PRIVATE)
             .edit()
             .remove("autostart_item_key")
+            .putBoolean("media_autoplay_on_start", false)
             .commit()
         appCtx.getSharedPreferences("tbox_launcher_theme", Context.MODE_PRIVATE)
             .edit()

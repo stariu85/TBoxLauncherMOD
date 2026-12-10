@@ -109,6 +109,7 @@ internal const val NEW_SETTING_VEHICLE_AMBIENT_EFFECT = "vehicle_ambient_effect"
 internal const val NEW_SETTING_VEHICLE_AMBIENT_64COLOUR = "vehicle_ambient_64colour"
 internal const val NEW_SETTING_VEHICLE_AMBIENT_MUSIC = "vehicle_ambient_music"
 internal const val NEW_SETTING_VEHICLE_AMBIENT_DRIVE_LINK = "vehicle_ambient_drive_link"
+internal const val NEW_SETTING_VEHICLE_AMBIENT_BSD_BLINK = "vehicle_ambient_bsd_blink"
 internal const val NEW_SETTING_VEHICLE_AMBIENT_WELCOME_LAMP = "vehicle_ambient_welcome_lamp"
 
 // Wipers & mirrors
@@ -224,6 +225,7 @@ private val VEHICLE_CAR_SETTINGS_SUBCATEGORY_TITLE_BY_ID: Map<String, Int> = map
     NEW_SETTING_VEHICLE_AMBIENT_64COLOUR to R.string.car_settings_ambient_section_title,
     NEW_SETTING_VEHICLE_AMBIENT_MUSIC to R.string.car_settings_ambient_section_title,
     NEW_SETTING_VEHICLE_AMBIENT_DRIVE_LINK to R.string.car_settings_ambient_section_title,
+    NEW_SETTING_VEHICLE_AMBIENT_BSD_BLINK to R.string.car_settings_ambient_section_title,
     NEW_SETTING_VEHICLE_AMBIENT_WELCOME_LAMP to R.string.car_settings_ambient_section_title,
 
     NEW_SETTING_VEHICLE_WIPERS_MAINTENANCE to R.string.car_settings_wipers_mirrors_section_title,
@@ -501,6 +503,7 @@ internal fun NewSettingsVehicleAmbientLightSection() {
     NewSettingsSectionCard(compact = true) {
         RenderVehicleCarSettingsNewSetting(NEW_SETTING_VEHICLE_AMBIENT_MUSIC, showLocationContext = false)
         RenderVehicleCarSettingsNewSetting(NEW_SETTING_VEHICLE_AMBIENT_DRIVE_LINK, showLocationContext = false)
+        RenderVehicleCarSettingsNewSetting(NEW_SETTING_VEHICLE_AMBIENT_BSD_BLINK, showLocationContext = false)
         RenderVehicleCarSettingsNewSetting(NEW_SETTING_VEHICLE_AMBIENT_WELCOME_LAMP, showLocationContext = false)
     }
 }
@@ -1221,7 +1224,10 @@ internal fun RenderVehicleCarSettingsNewSetting(
                 ),
                 selectedValue = mode,
                 settingId = settingId,
-                onSelect = { setProp(MbCanKnownVehiclePropertyId.ATMO_LIGHT_BRIGHT, it) },
+                onSelect = {
+                    LauncherAmbientBsdBlinkController.onManualModeSelected(it)
+                    setProp(MbCanKnownVehiclePropertyId.ATMO_LIGHT_BRIGHT, it)
+                },
             )
         }
         NEW_SETTING_VEHICLE_AMBIENT_BRIGHTNESS -> {
@@ -1253,14 +1259,14 @@ internal fun RenderVehicleCarSettingsNewSetting(
                 title = stringResource(R.string.car_settings_atmo_color_title),
                 description = descWithLocation(),
                 options = listOf(
-                    NewSettingsOption(1, stringResource(R.string.car_settings_atmo_color_blue), enabled = enabled),
-                    NewSettingsOption(2, stringResource(R.string.car_settings_atmo_color_cyan), enabled = enabled),
-                    NewSettingsOption(3, stringResource(R.string.car_settings_atmo_color_green), enabled = enabled),
-                    NewSettingsOption(4, stringResource(R.string.car_settings_atmo_color_yellow), enabled = enabled),
-                    NewSettingsOption(5, stringResource(R.string.car_settings_atmo_color_orange), enabled = enabled),
-                    NewSettingsOption(6, stringResource(R.string.car_settings_atmo_color_red), enabled = enabled),
-                    NewSettingsOption(7, stringResource(R.string.car_settings_atmo_color_pink), enabled = enabled),
-                    NewSettingsOption(8, stringResource(R.string.car_settings_atmo_color_violet), enabled = enabled),
+                    NewSettingsOption(AmbientLightDomain.COLOR_BLUE, stringResource(R.string.car_settings_atmo_color_blue), enabled = enabled),
+                    NewSettingsOption(AmbientLightDomain.COLOR_CYAN, stringResource(R.string.car_settings_atmo_color_cyan), enabled = enabled),
+                    NewSettingsOption(AmbientLightDomain.COLOR_GREEN, stringResource(R.string.car_settings_atmo_color_green), enabled = enabled),
+                    NewSettingsOption(AmbientLightDomain.COLOR_YELLOW, stringResource(R.string.car_settings_atmo_color_yellow), enabled = enabled),
+                    NewSettingsOption(AmbientLightDomain.COLOR_ORANGE, stringResource(R.string.car_settings_atmo_color_orange), enabled = enabled),
+                    NewSettingsOption(AmbientLightDomain.COLOR_RED, stringResource(R.string.car_settings_atmo_color_red), enabled = enabled),
+                    NewSettingsOption(AmbientLightDomain.COLOR_PINK, stringResource(R.string.car_settings_atmo_color_pink), enabled = enabled),
+                    NewSettingsOption(AmbientLightDomain.COLOR_VIOLET, stringResource(R.string.car_settings_atmo_color_violet), enabled = enabled),
                 ),
                 selectedValue = color,
                 singleRowSegmented = false,
@@ -1328,18 +1334,49 @@ internal fun RenderVehicleCarSettingsNewSetting(
             )
         }
         NEW_SETTING_VEHICLE_AMBIENT_DRIVE_LINK -> {
-            val driveModeLink by UniversalCanRepository.atmoLightDriveModeLink.collectAsStateWithLifecycle()
-            val onRaw = if (isAndroid10) AmbientLightDomain.SWITCH_A10_ON else AmbientLightDomain.SWITCH_A9_ON
-            val offRaw = if (isAndroid10) AmbientLightDomain.SWITCH_A10_OFF else AmbientLightDomain.SWITCH_A9_OFF
-            val isOn = driveModeLink == onRaw
+            val mode by UniversalCanRepository.atmoLightMode.collectAsStateWithLifecycle()
+            val driveModeLinkRev by LauncherAppConfigStore.ambientDriveModeLinkRevisionFlow
+                .collectAsStateWithLifecycle()
+            val isOn = remember(context, driveModeLinkRev) {
+                LauncherAppConfigStore.ambientDriveModeLinkEnabled(context)
+            }
+            val enabled = mbCanOk && mode == AmbientLightDomain.MODE_FORCE
             NewSettingsToggleRow(
                 label = stringResource(R.string.car_settings_atmo_drive_mode_link_title),
-                description = descWithLocation(),
+                description = descWithLocation(stringResource(R.string.car_settings_atmo_drive_mode_link_desc)),
                 active = isOn,
-                enabled = mbCanOk,
+                enabled = enabled,
                 settingId = settingId,
                 onClick = {
-                    setProp(MbCanKnownVehiclePropertyId.ATMO_LIGHT_ASSOCIATE_DRIVING_MODE, if (isOn) offRaw else onRaw)
+                    val next = !isOn
+                    LauncherAppConfigStore.setAmbientDriveModeLinkEnabled(context, next)
+                    if (next) {
+                        LauncherAmbientDriveModeController.start(context)
+                    }
+                },
+            )
+        }
+        NEW_SETTING_VEHICLE_AMBIENT_BSD_BLINK -> {
+            val mode by UniversalCanRepository.atmoLightMode.collectAsStateWithLifecycle()
+            val isBlinking by LauncherAmbientBsdBlinkController.isBlinkingFlow.collectAsStateWithLifecycle()
+            val bsdBlinkRev by LauncherAppConfigStore.ambientBsdBlinkRevisionFlow
+                .collectAsStateWithLifecycle()
+            val isOn = remember(context, bsdBlinkRev) {
+                LauncherAppConfigStore.ambientBsdBlinkEnabled(context)
+            }
+            val enabled = mbCanOk && ((mode != AmbientLightDomain.MODE_OFF && mode != null) || isBlinking)
+            NewSettingsToggleRow(
+                label = stringResource(R.string.car_settings_atmo_bsd_blink_title),
+                description = descWithLocation(stringResource(R.string.car_settings_atmo_bsd_blink_desc)),
+                active = isOn,
+                enabled = enabled,
+                settingId = settingId,
+                onClick = {
+                    val next = !isOn
+                    LauncherAppConfigStore.setAmbientBsdBlinkEnabled(context, next)
+                    if (next) {
+                        LauncherAmbientBsdBlinkController.start(context)
+                    }
                 },
             )
         }

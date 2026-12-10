@@ -28,9 +28,12 @@ import vad.dashing.tbox.ui.launcher.ExperimentalPlayerLaunchMode
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.launchLauncherApp
 import vad.dashing.tbox.ui.launcher.removeAppTaskWindow
+import vad.dashing.tbox.ui.launcher.switchMbCanAudioSourceToRadio
 import java.util.LinkedHashSet
 
 const val MUSIC_WIDGET_DATA_KEY = "musicWidget"
+internal const val BLUETOOTH_MEDIA_PACKAGE = "com.android.bluetooth"
+internal const val STOCK_RADIO_MEDIA_PACKAGE = "mbcan.stock.radio"
 
 /** After [launchPlayerApp] from a cold start, re-send play if session still not playing (matches widget auto-play verify). */
 private const val LAUNCH_PLAYER_VERIFY_DELAY_MS = 4000L
@@ -45,9 +48,14 @@ enum class SupportedMediaPlayer(
     val iconRes: Int
 ) {
     BLUETOOTH_PHONE(
-        packageName = "com.android.bluetooth",
-        titleRes = R.string.media_player_bluetooth_phone,
+        packageName = BLUETOOTH_MEDIA_PACKAGE,
+        titleRes = R.string.launcher_vs_bluetooth,
         iconRes = R.drawable.player_bluetooth
+    ),
+    STOCK_RADIO(
+        packageName = STOCK_RADIO_MEDIA_PACKAGE,
+        titleRes = R.string.media_player_stock_radio,
+        iconRes = R.drawable.radio_vtkb246z55e9
     );
 
     companion object {
@@ -326,6 +334,10 @@ object SharedMediaControlService {
         keepPlayerForeground: Boolean = false,
         launchAppIfNeeded: Boolean = true,
     ) {
+        if (canonicalMediaPlayerPackage(preferredPackage) == STOCK_RADIO_MEDIA_PACKAGE) {
+            switchMbCanAudioSourceToRadio()
+            return
+        }
         var controllerHandled = false
         synchronized(this) {
             syncControllersLocked()
@@ -404,6 +416,10 @@ object SharedMediaControlService {
         preferredPackage: String = "",
         keepPlayerForeground: Boolean = false // anymani: опция для отключения возврата лаунчера
     ) {
+        if (canonicalMediaPlayerPackage(preferredPackage) == STOCK_RADIO_MEDIA_PACKAGE) {
+            switchMbCanAudioSourceToRadio()
+            return
+        }
         var controllerHandled = false
         synchronized(this) {
             syncControllersLocked()
@@ -1025,6 +1041,20 @@ private fun launchPlayerApp(
     keepPlayerForeground: Boolean = false, // anymani: флаг для контроля возврата лаунчера
     scheduleLateSessionPlayRetry: Boolean = false
 ) {
+    if (packageName == STOCK_RADIO_MEDIA_PACKAGE) {
+        switchMbCanAudioSourceToRadio()
+        return
+    }
+    if (packageName == BLUETOOTH_MEDIA_PACKAGE) {
+        sendDirectMediaButtonBroadcast(context, packageName)
+        if (scheduleColdStartPlayRetry) {
+            SharedMediaControlService.scheduleColdStartPlayRetryIfNeeded(context.applicationContext, packageName)
+        }
+        if (scheduleLateSessionPlayRetry) {
+            SharedMediaControlService.scheduleLateSessionPlayRetryIfNeeded(context.applicationContext, packageName)
+        }
+        return
+    }
     val expMode = LauncherAppConfigStore.experimentalPlayerLaunchMode(context)
     if (expMode != ExperimentalPlayerLaunchMode.DISABLED) {
         DiagFileLog.i("MediaLaunch", "launchPlayerApp expMode=$expMode pkg=$packageName")

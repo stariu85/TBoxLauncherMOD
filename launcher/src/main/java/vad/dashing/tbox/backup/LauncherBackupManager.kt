@@ -693,7 +693,7 @@ object LauncherBackupManager {
                 "tire_pressure_low_threshold", "fuel_price" -> PrefType.FLOAT
 
                 "top_bar_left_indicators_visible", "top_bar_indicators_border_enabled",
-                "media_mini_player_visible", "show_player_name_in_widget", "enable_media_text_animation",
+                "media_mini_player_visible", "media_autoplay_on_start", "show_player_name_in_widget", "enable_media_text_animation",
                 "disable_media_card_cover_color", "exp_pin_3d_render_cpu45", "exp_pin_can_bus_cpu45",
                 "exp_pin_render_thread_always_cpu05", "exp_pin_render_thread_smart_cpu05",
                 "exp_pin_service_bg_threads_cpu05", "exp_pin_light_pollers_cpu05",
@@ -724,7 +724,7 @@ object LauncherBackupManager {
                 "tire_pressure_show_hundredths", "tire_pressure_show_temperature",
                 "fuel_shows_range", "cruise_panel_visible", "swap_top_bottom_panels",
                 "drive_mode_bar_visible", "assist_panel_visible", "body_controls_panel_visible",
-                "drive_mode_glow_visible", "headlight_beams_visible", "ngp_enabled",
+                "drive_mode_glow_visible", "ambient_drive_mode_link", "headlight_beams_visible", "ngp_enabled",
                 "classic_speed_limit_visible", "speed_limit_warning_sound_enabled",
                 "launcher_settings_on_double_tap", "dock_second_row_enabled",
                 "wallpaper_ambilight_animate_live" -> PrefType.BOOLEAN

@@ -204,6 +204,27 @@ class LauncherDriveViewConditionTest {
     }
 
     @Test
+    fun manualMotionModePreservesActiveDriveStateAcrossRestartTopViewHold() {
+        val preserved = nextManualMotionDriveViewState(
+            currentActive = true,
+            speedKmh = 0f,
+            hasBodyOpen = false,
+            isParkingBrakeOn = false,
+            isStartupGracePeriod = true,
+        )
+        assertTrue(preserved)
+
+        val clearedByHandbrake = nextManualMotionDriveViewState(
+            currentActive = true,
+            speedKmh = 0f,
+            hasBodyOpen = false,
+            isParkingBrakeOn = true,
+            isStartupGracePeriod = true,
+        )
+        assertFalse(clearedByHandbrake)
+    }
+
+    @Test
     fun decodeMbCanParkingBrakeHandlesBcmLampAndEpbActuator() {
         assertTrue(decodeMbCanParkingBrake(epbActuatorSts = 2, epbParkLampSts = null, previousOn = false))
         assertTrue(decodeMbCanParkingBrake(epbActuatorSts = null, epbParkLampSts = 2, previousOn = false))

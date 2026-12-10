@@ -228,6 +228,10 @@ object CamdCameraRepository {
     @Volatile
     private var pdcCamerasTriggered: Boolean = false
     @Volatile
+    private var activeReverseCameraLayout: ReverseCameraLayout = ReverseCameraLayout.NONE
+    @Volatile
+    private var pendingReverseCameraLayout: ReverseCameraLayout = ReverseCameraLayout.NONE
+    @Volatile
     private var currentSteerSide: TurnSignalSide? = null
     @Volatile
     private var lastAutoAvmHoldOff: Boolean? = null
@@ -394,12 +398,14 @@ object CamdCameraRepository {
         val turnSignalCameras = LauncherAppConfigStore.camdTurnSignalCameras(context)
         val lowSpeedEnabled = LauncherAppConfigStore.camdLowSpeedSideCameras(context)
         val reverseCameras = LauncherAppConfigStore.camdDisableStockAvm(context) &&
-            LauncherAppConfigStore.camdReverseCameras(context)
+            (LauncherAppConfigStore.camdReverseCameras(context) ||
+                LauncherAppConfigStore.camdReverseRearOnlyCamera(context))
         val pdcCameras = LauncherAppConfigStore.camdDisableStockAvm(context) &&
             LauncherAppConfigStore.camdPdcCameras(context)
         val trigger = LauncherAppConfigStore.camdLowSpeedSideTrigger(context)
         val recorderAutoOff = LauncherAppConfigStore.camdRecorderEnabled(context) &&
-            LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context)
+            (LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context) ||
+                LauncherAppConfigStore.camdAutoDisableStockAvm(context))
 
         val signals = mutableSetOf<MbCanSignal>()
         if (lowSpeedEnabled || turnSignalCameras || reverseCameras || pdcCameras || recorderAutoOff) {
@@ -530,8 +536,8 @@ object CamdCameraRepository {
             )
         }
 
-        if (!isAutoDvr) {
-            // Manual DVR mode: DVR is on, auto-off is disabled.
+        if (!isAutoDvr && !autoAvmEnabled) {
+            // Manual DVR mode: DVR is on, auto-off and auto-AVM are disabled.
             // Stock AVM must be automatically disabled so DVR can work.
             return DvrTargetState(
                 targetRecording = true,
@@ -550,16 +556,18 @@ object CamdCameraRepository {
             )
         }
 
-        // AVM is not active. Check speed / gear requirement.
-        val shouldHoldOff = if (autoAvmEnabled) {
-            resolveAutoAvmHoldOff(speed, activeGear, onSpeed, offSpeed)
-        } else {
-            disableStockAvm
+        // AVM is not active. Check lower/upper speed thresholds from Auto-AVM slider.
+        val speedHoldOff = resolveAutoAvmHoldOff(speed, activeGear, onSpeed, offSpeed)
+        val shouldHoldOff = when {
+            autoAvmEnabled -> speedHoldOff
+            speedHoldOff == false -> false
+            speedHoldOff == true -> disableStockAvm
+            else -> if (disableStockAvm) null else false
         }
 
         return when (shouldHoldOff) {
             false -> {
-                // Stock AVM should be on (AVM active). Stop DVR so AVM can work.
+                // Stock AVM should turn on (or stay on). Stop DVR first; restore AVM after 1s if needed.
                 DvrTargetState(
                     targetRecording = false,
                     shouldDisableStockAvm = false,
@@ -694,7 +702,7 @@ object CamdCameraRepository {
                     "DVR is enabled without auto-DVR -> turning OFF stock AVM (setHoldStockAvm=true)"
                 )
                 LauncherAppConfigStore.setCamdDisableStockAvm(context, true)
-                setHoldStockAvm(context, true)
+                setHoldStockAvm(context, holdOff = true, refreshStatus = false)
             }
 
             if (target.targetRecording) {
@@ -705,7 +713,7 @@ object CamdCameraRepository {
             if (isDvrInTargetState(target.targetRecording, recEnabled = recEnabled, recActive = recActive)) {
                 dvrRetryJob?.cancel()
                 dvrRetryJob = null
-                if (lastRequestedRecording == target.targetRecording) {
+                if (lastRequestedRecording != null) {
                     lastRequestedRecording = null
                     lastRequestedRecordingSucceeded = false
                 }
@@ -775,10 +783,9 @@ object CamdCameraRepository {
     }
 
     private fun shouldRestoreStockAvm(context: Context): Boolean {
-        if (!LauncherAppConfigStore.camdRecorderEnabled(context) ||
-            !LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context) ||
-            !LauncherAppConfigStore.camdAutoDisableStockAvm(context)
-        ) {
+        val autoDvrActive = LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context) ||
+            LauncherAppConfigStore.camdAutoDisableStockAvm(context)
+        if (!LauncherAppConfigStore.camdRecorderEnabled(context) || !autoDvrActive) {
             return false
         }
         return resolveAutoAvmHoldOff(
@@ -946,11 +953,10 @@ object CamdCameraRepository {
         val targetHoldOff = decision.applyHoldOff ?: return@withLock
 
         val connected = _status.value as? CamdConnectionStatus.Connected
-        val isRecording = connected?.recEnabled == true || connected?.recActive == true
-        val autoDvr = LauncherAppConfigStore.camdRecorderEnabled(context) &&
-            LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context)
+        val isRecording = connected?.let { it.recEnabled || it.recActive } ?: (lastRequestedRecording == true)
+        val autoDvr = LauncherAppConfigStore.camdRecorderEnabled(context)
         if (targetHoldOff == false && autoDvr &&
-            (isRecording || avmVerificationJob?.isActive == true)
+            (isRecording || avmVerificationJob?.isActive == true || (dvrCommandMutex.isLocked && lastRequestedRecording != false))
         ) {
             vad.dashing.tbox.DclLogRecorder.log(
                 "CAMD_AUTO_AVM",
@@ -1124,6 +1130,10 @@ object CamdCameraRepository {
         val res = cameraOperationMutex.withLock {
             CamdSocketClient.setAvmHold(context, holdOff)
         }
+        if (isCamdCommandSuccessful(res) && LauncherAppConfigStore.camdAutoDisableStockAvm(context)) {
+            lastAutoAvmHoldOff = holdOff
+            pendingAutoAvmHoldOff = null
+        }
         if (refreshStatus) {
             refreshStatusNow(context, fetchPresets = false, forceLog = true)
         }
@@ -1135,7 +1145,83 @@ object CamdCameraRepository {
         enabled: Boolean,
         updateUserPreference: Boolean = true,
     ): Result<String> = dvrCommandMutex.withLock {
-        setRecorderEnabledLocked(context, enabled, updateUserPreference)
+        if (updateUserPreference) {
+            LauncherAppConfigStore.setCamdRecorderEnabled(context, enabled)
+        }
+        if (!enabled) {
+            avmVerificationJob?.cancel()
+            avmVerificationJob = null
+            dvrRetryJob?.cancel()
+            dvrRetryJob = null
+            return@withLock setRecorderEnabledLocked(
+                context = context,
+                enabled = false,
+                updateUserPreference = false,
+                refreshStatus = true,
+            )
+        }
+
+        val autoAvmEnabled = LauncherAppConfigStore.camdAutoDisableStockAvm(context)
+        val effectiveAutoDvr = LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context) || autoAvmEnabled
+        if (effectiveAutoDvr) {
+            val liveSpeed = UniversalCanRepository.carSpeedState.value
+            val liveAvmActive = LauncherAvmRepository.isAvmActive.value
+            val disableStockAvm = LauncherAppConfigStore.camdDisableStockAvm(context)
+            val onSpeed = LauncherAppConfigStore.camdAutoAvmOnSpeed(context)
+            val offSpeed = LauncherAppConfigStore.camdAutoAvmOffSpeed(context)
+            val activeGear = getCurrentActiveGear()
+            val s = _status.value as? CamdConnectionStatus.Connected
+            val isCurrentlyRecording = s?.recActive == true || s?.recEnabled == true
+            val target = resolveDvrTargetState(
+                isDvrEnabled = true,
+                isAutoDvr = effectiveAutoDvr,
+                isAvmActive = liveAvmActive,
+                speed = liveSpeed,
+                activeGear = activeGear,
+                autoAvmEnabled = autoAvmEnabled,
+                onSpeed = onSpeed,
+                offSpeed = offSpeed,
+                disableStockAvm = disableStockAvm,
+                isCurrentlyRecording = isCurrentlyRecording,
+            )
+            if (!target.targetRecording) {
+                avmVerificationJob?.cancel()
+                avmVerificationJob = null
+                dvrRetryJob?.cancel()
+                dvrRetryJob = null
+                if (isCurrentlyRecording) {
+                    val deferStatusUntilAvmRestore = target.scheduleAvmVerification
+                    val res = setRecorderEnabledLocked(
+                        context = context,
+                        enabled = false,
+                        updateUserPreference = false,
+                        refreshStatus = !deferStatusUntilAvmRestore,
+                    )
+                    if (isCamdCommandSuccessful(res) && target.scheduleAvmVerification) {
+                        scheduleAvmVerification(context)
+                    }
+                    return@withLock res
+                }
+                return@withLock Result.success("OK standby")
+            }
+        } else {
+            // Manual DVR mode: turn OFF stock AVM before starting REC ON.
+            if (!LauncherAppConfigStore.camdDisableStockAvm(context)) {
+                LauncherAppConfigStore.setCamdDisableStockAvm(context, true)
+                setHoldStockAvm(context, holdOff = true, refreshStatus = false)
+            }
+        }
+
+        val res = setRecorderEnabledLocked(
+            context = context,
+            enabled = true,
+            updateUserPreference = false,
+            refreshStatus = true,
+        )
+        if (res.isSuccess && !isCamdCommandSuccessful(res)) {
+            scheduleDvrRetry(context)
+        }
+        return@withLock res
     }
 
     private suspend fun setRecorderEnabledLocked(
@@ -1144,24 +1230,23 @@ object CamdCameraRepository {
         updateUserPreference: Boolean,
         refreshStatus: Boolean = true,
     ): Result<String> {
+        if (updateUserPreference) {
+            LauncherAppConfigStore.setCamdRecorderEnabled(context, enabled)
+        }
+        if (enabled &&
+            !LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context) &&
+            !LauncherAppConfigStore.camdAutoDisableStockAvm(context)
+        ) {
+            if (!LauncherAppConfigStore.camdDisableStockAvm(context)) {
+                LauncherAppConfigStore.setCamdDisableStockAvm(context, true)
+                setHoldStockAvm(context, holdOff = true, refreshStatus = false)
+            }
+        }
         val res = CamdSocketClient.setRecorder(context, enabled)
         val succeeded = isCamdCommandSuccessful(res)
         lastRequestedRecording = enabled
         lastRequestedRecordingAtMs = SystemClock.elapsedRealtime()
-        // On socket connect failure, keep the longer dedup window to avoid wakeup spam;
-        // on camd error response (e.g. camera busy), use the shorter retry backoff.
-        lastRequestedRecordingSucceeded = succeeded || res.isFailure
-        if (updateUserPreference) {
-            LauncherAppConfigStore.setCamdRecorderEnabled(context, enabled)
-        }
-        if (enabled && !LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context)) {
-            // "Если тумблер видеорегистратора включен а тумблер автоматического включения выключен-
-            // то автоматически должна выключаться штатная AVM (тк видеорегистратор не может работать когда включена AVM)"
-            if (!LauncherAppConfigStore.camdDisableStockAvm(context)) {
-                LauncherAppConfigStore.setCamdDisableStockAvm(context, true)
-                CamdSocketClient.setAvmHold(context, true)
-            }
-        }
+        lastRequestedRecordingSucceeded = succeeded
         if (refreshStatus) {
             refreshStatusNow(context, fetchPresets = false, forceLog = true)
         }
@@ -1190,6 +1275,29 @@ object CamdCameraRepository {
         )
     }
 
+    internal enum class ReverseCameraLayout {
+        NONE,
+        ALL_360,
+        REAR_ONLY,
+    }
+
+    internal data class RearOnlyReverseCommandPlan(
+        val primaryCmd: String,
+        val fallbackCmd: String?,
+    )
+
+    internal fun resolveReverseCameraLayout(
+        reverseCamerasTriggered: Boolean,
+        pdcCamerasTriggered: Boolean,
+        reverseRearOnlyEnabled: Boolean,
+    ): ReverseCameraLayout {
+        return when {
+            reverseCamerasTriggered && reverseRearOnlyEnabled -> ReverseCameraLayout.REAR_ONLY
+            reverseCamerasTriggered || pdcCamerasTriggered -> ReverseCameraLayout.ALL_360
+            else -> ReverseCameraLayout.NONE
+        }
+    }
+
     private fun check360CamerasWithObstacle(
         context: Context,
         speed: Float?,
@@ -1199,6 +1307,8 @@ object CamdCameraRepository {
     ) {
         val disableStockAvm = LauncherAppConfigStore.camdDisableStockAvm(context)
         val reverseCamerasEnabled = LauncherAppConfigStore.camdReverseCameras(context)
+        val reverseRearOnlyEnabled = LauncherAppConfigStore.camdReverseRearOnlyCamera(context)
+        val reverseAnyEnabled = reverseCamerasEnabled || reverseRearOnlyEnabled
         val pdcCamerasEnabled = LauncherAppConfigStore.camdPdcCameras(context)
         val isInstalled = CamdSocketClient.isInstalled(context)
 
@@ -1208,7 +1318,7 @@ object CamdCameraRepository {
             reverseCamerasTriggered = false
             pdcCamerasTriggered = false
             lastLogged360State = null
-            apply360CamerasState(context, false)
+            apply360CamerasState(context, ReverseCameraLayout.NONE)
             return
         }
 
@@ -1220,7 +1330,7 @@ object CamdCameraRepository {
             currentTriggered = reverseCamerasTriggered,
             activeGear = activeGear,
             speed = speed,
-            enabled = reverseCamerasEnabled,
+            enabled = reverseAnyEnabled,
         )
 
         val pdcState = resolvePdcCamerasState(
@@ -1244,23 +1354,31 @@ object CamdCameraRepository {
                     if (!isActive) return@launch
                     pdcOffJob = null
                     pdcCamerasTriggered = false
-                    val target = reverseCamerasTriggered
-                    apply360CamerasState(context, target)
+                    val targetLayout = resolveReverseCameraLayout(
+                        reverseCamerasTriggered = reverseCamerasTriggered,
+                        pdcCamerasTriggered = false,
+                        reverseRearOnlyEnabled = LauncherAppConfigStore.camdReverseRearOnlyCamera(context),
+                    )
+                    apply360CamerasState(context, targetLayout)
                     evaluateSideCameraState(context)
                 }
             }
         }
 
-        val target360 = reverseCamerasTriggered || pdcCamerasTriggered
-        val logKey = "$target360:$reverseCamerasTriggered:$pdcCamerasTriggered:$activeGear"
+        val targetLayout = resolveReverseCameraLayout(
+            reverseCamerasTriggered = reverseCamerasTriggered,
+            pdcCamerasTriggered = pdcCamerasTriggered,
+            reverseRearOnlyEnabled = reverseRearOnlyEnabled,
+        )
+        val logKey = "$targetLayout:$reverseCamerasTriggered:$pdcCamerasTriggered:$activeGear"
         if (logKey != lastLogged360State) {
             lastLogged360State = logKey
             vad.dashing.tbox.DclLogRecorder.log(
                 "CamdCameraRepository",
-                "check360Cameras: target360=$target360 (revTriggered=$reverseCamerasTriggered, pdcTriggered=$pdcCamerasTriggered, gear=$activeGear, speed=$speed)"
+                "check360Cameras: targetLayout=$targetLayout (revTriggered=$reverseCamerasTriggered, pdcTriggered=$pdcCamerasTriggered, rearOnly=$reverseRearOnlyEnabled, gear=$activeGear, speed=$speed)"
             )
         }
-        apply360CamerasState(context, target360)
+        apply360CamerasState(context, targetLayout)
     }
 
     data class PdcCameraTransition(
@@ -1447,43 +1565,72 @@ object CamdCameraRepository {
         return false
     }
 
-    private fun apply360CamerasState(context: Context, targetActive: Boolean) {
-        if (targetActive == _isReverseCamerasOpen.value && reverseCamerasJob?.isActive != true) {
-            return
-        }
-        vad.dashing.tbox.DclLogRecorder.log(
-            "CamdCameraRepository",
-            "apply360CamerasState: targetActive=$targetActive currentOpen=${_isReverseCamerasOpen.value}"
-        )
-
-        if (targetActive) {
-            if (!_isReverseCamerasOpen.value && reverseCamerasJob?.isActive != true) {
-                sideCameraReconciler.clearDesired(immediateClose = true)
-                manualTestSideCameraJob?.cancel()
-                val active = _activeTurnSignalCamera.value
-                _activeTurnSignalCamera.value = null
-                _activeTurnSignalSide.value = null
-                _activeIsLowSpeed = false
-
-                reverseCamerasJob = scope.launch {
-                    if (active != null) {
-                        closeCamera(context, active, clearSideState = true)
-                        sideCameraReconciler.onExternalClosedAll()
-                    }
-                    openReverseCameras(context)
-                }
-            }
-        } else {
+    private fun apply360CamerasState(context: Context, targetLayout: ReverseCameraLayout) {
+        if (targetLayout == ReverseCameraLayout.NONE) {
             if (_isReverseCamerasOpen.value || reverseCamerasJob?.isActive == true) {
+                pendingReverseCameraLayout = ReverseCameraLayout.NONE
                 reverseCamerasJob?.cancel()
                 reverseCamerasJob = scope.launch {
                     closeReverseCameras(context)
                 }
             }
+            return
+        }
+
+        if (_isReverseCamerasOpen.value &&
+            activeReverseCameraLayout == targetLayout &&
+            reverseCamerasJob?.isActive != true
+        ) {
+            return
+        }
+        if (reverseCamerasJob?.isActive == true && pendingReverseCameraLayout == targetLayout) {
+            return
+        }
+
+        vad.dashing.tbox.DclLogRecorder.log(
+            "CamdCameraRepository",
+            "apply360CamerasState: targetLayout=$targetLayout activeLayout=$activeReverseCameraLayout currentOpen=${_isReverseCamerasOpen.value}"
+        )
+
+        val needsCloseBeforeOpen = _isReverseCamerasOpen.value ||
+            (reverseCamerasJob?.isActive == true && pendingReverseCameraLayout != targetLayout)
+        if (reverseCamerasJob?.isActive == true) {
+            reverseCamerasJob?.cancel()
+        }
+        pendingReverseCameraLayout = targetLayout
+
+        sideCameraReconciler.clearDesired(immediateClose = true)
+        manualTestSideCameraJob?.cancel()
+        val active = _activeTurnSignalCamera.value
+        _activeTurnSignalCamera.value = null
+        _activeTurnSignalSide.value = null
+        _activeIsLowSpeed = false
+
+        reverseCamerasJob = scope.launch {
+            if (active != null) {
+                closeCamera(context, active, clearSideState = true)
+                sideCameraReconciler.onExternalClosedAll()
+            } else if (needsCloseBeforeOpen) {
+                closeReverseCamerasForSwitch(context)
+            }
+            openReverseCameras(context, targetLayout)
         }
     }
 
-    private suspend fun openReverseCameras(context: Context) = cameraOperationMutex.withLock {
+    private suspend fun closeReverseCamerasForSwitch(context: Context) = cameraOperationMutex.withLock {
+        vad.dashing.tbox.DclLogRecorder.log("CamdCameraRepository", "closeReverseCamerasForSwitch: sending CLOSE")
+        val res = CamdSocketClient.sendCommand("CLOSE")
+        if (res.isFailure) {
+            CamdSocketClient.sendCommandWithWakeup(context, "CLOSE")
+        }
+        _isReverseCamerasOpen.value = false
+        activeReverseCameraLayout = ReverseCameraLayout.NONE
+    }
+
+    private suspend fun openReverseCameras(
+        context: Context,
+        layout: ReverseCameraLayout,
+    ) = cameraOperationMutex.withLock {
         val screen = LauncherEmbeddedBoundsState.screenBounds
         val dispW = (screen?.width()?.takeIf { it > 0 } ?: 1920).toFloat()
         val dispH = (screen?.height()?.takeIf { it > 0 } ?: 1080).toFloat()
@@ -1492,37 +1639,78 @@ object CamdCameraRepository {
             ?: LauncherEmbeddedBoundsState.embeddedBounds()
             ?: Rect(0, 51, 1920, 998)
 
-        val commands = build360CameraCommands(context, appRect, dispW, dispH)
-        vad.dashing.tbox.DclLogRecorder.log(
-            "CamdCameraRepository",
-            "openReverseCameras: commands=$commands bounds=$appRect"
-        )
-        if (commands.isEmpty()) {
-            _isReverseCamerasOpen.value = false
-            return@withLock
-        }
-
         var successCount = 0
-        for ((idx, cmd) in commands.withIndex()) {
-            val res = if (idx == 0) {
-                CamdSocketClient.sendCommandWithWakeup(context, cmd)
-            } else {
-                CamdSocketClient.sendCommand(cmd)
+        when (layout) {
+            ReverseCameraLayout.REAR_ONLY -> {
+                val plan = buildRearOnlyReverseCommandPlan(context, appRect, dispW, dispH)
+                vad.dashing.tbox.DclLogRecorder.log(
+                    "CamdCameraRepository",
+                    "openReverseCameras(REAR_ONLY): primary='${plan.primaryCmd}' fallback='${plan.fallbackCmd}' bounds=$appRect"
+                )
+                val res = CamdSocketClient.sendCommandWithWakeup(context, plan.primaryCmd)
+                val responseText = res.getOrNull().orEmpty()
+                val primarySuccess = res.isSuccess && CamdSocketClient.isSuccessResponse(responseText)
+                vad.dashing.tbox.DclLogRecorder.log(
+                    "CamdCameraRepository",
+                    "openReverseCameras(REAR_ONLY): cmd='${plan.primaryCmd}' success=$primarySuccess resp='$responseText' err=${res.exceptionOrNull()?.message}"
+                )
+                if (primarySuccess) {
+                    successCount = 1
+                } else {
+                    Log.w(TAG, "Failed reverse rear-only command '${plan.primaryCmd}': $responseText err=${res.exceptionOrNull()?.message}")
+                    val fallback = plan.fallbackCmd
+                    if (fallback != null) {
+                        val fbRes = CamdSocketClient.sendCommand(fallback)
+                        val fbText = fbRes.getOrNull().orEmpty()
+                        val fbSuccess = fbRes.isSuccess && CamdSocketClient.isSuccessResponse(fbText)
+                        vad.dashing.tbox.DclLogRecorder.log(
+                            "CamdCameraRepository",
+                            "openReverseCameras(REAR_ONLY): fallback='$fallback' success=$fbSuccess resp='$fbText' err=${fbRes.exceptionOrNull()?.message}"
+                        )
+                        if (fbSuccess) {
+                            successCount = 1
+                        }
+                    }
+                }
             }
-            val responseText = res.getOrNull().orEmpty()
-            val isSuccess = res.isSuccess && CamdSocketClient.isSuccessResponse(responseText)
-            vad.dashing.tbox.DclLogRecorder.log(
-                "CamdCameraRepository",
-                "openReverseCameras: cmd='$cmd' success=$isSuccess resp='$responseText' err=${res.exceptionOrNull()?.message}"
-            )
-            if (isSuccess) {
-                successCount++
-            } else {
-                Log.w(TAG, "Failed reverse camera command '$cmd': $responseText err=${res.exceptionOrNull()?.message}")
+            ReverseCameraLayout.ALL_360 -> {
+                val commands = build360CameraCommands(context, appRect, dispW, dispH)
+                vad.dashing.tbox.DclLogRecorder.log(
+                    "CamdCameraRepository",
+                    "openReverseCameras(ALL_360): commands=$commands bounds=$appRect"
+                )
+                if (commands.isEmpty()) {
+                    _isReverseCamerasOpen.value = false
+                    activeReverseCameraLayout = ReverseCameraLayout.NONE
+                    pendingReverseCameraLayout = ReverseCameraLayout.NONE
+                    return@withLock
+                }
+
+                for ((idx, cmd) in commands.withIndex()) {
+                    val res = if (idx == 0) {
+                        CamdSocketClient.sendCommandWithWakeup(context, cmd)
+                    } else {
+                        CamdSocketClient.sendCommand(cmd)
+                    }
+                    val responseText = res.getOrNull().orEmpty()
+                    val isSuccess = res.isSuccess && CamdSocketClient.isSuccessResponse(responseText)
+                    vad.dashing.tbox.DclLogRecorder.log(
+                        "CamdCameraRepository",
+                        "openReverseCameras: cmd='$cmd' success=$isSuccess resp='$responseText' err=${res.exceptionOrNull()?.message}"
+                    )
+                    if (isSuccess) {
+                        successCount++
+                    } else {
+                        Log.w(TAG, "Failed reverse camera command '$cmd': $responseText err=${res.exceptionOrNull()?.message}")
+                    }
+                }
             }
+            ReverseCameraLayout.NONE -> Unit
         }
 
         _isReverseCamerasOpen.value = (successCount > 0)
+        activeReverseCameraLayout = if (successCount > 0) layout else ReverseCameraLayout.NONE
+        pendingReverseCameraLayout = ReverseCameraLayout.NONE
     }
 
     private suspend fun closeReverseCameras(context: Context) {
@@ -1533,9 +1721,69 @@ object CamdCameraRepository {
                 CamdSocketClient.sendCommandWithWakeup(context, "CLOSE")
             }
             _isReverseCamerasOpen.value = false
+            activeReverseCameraLayout = ReverseCameraLayout.NONE
+            pendingReverseCameraLayout = ReverseCameraLayout.NONE
             LauncherCar3DModelTrigger.notifyReverseCamerasClosed()
         }
         flushPendingAutoAvmIfIdle(context)
+    }
+
+    internal fun buildRearOnlyReverseCommandPlan(
+        context: Context,
+        appRect: Rect,
+        dispW: Float,
+        dispH: Float,
+    ): RearOnlyReverseCommandPlan {
+        val connectedPresets = (_status.value as? CamdConnectionStatus.Connected)?.presets
+        val udBottomPreset = LauncherAppConfigStore.camdWidgetUdBottomPreset(context)
+        return resolveRearOnlyReverseCommandPlan(
+            presetName = udBottomPreset,
+            connectedPresets = connectedPresets,
+            leftEdge = appRect.left.toFloat(),
+            topEdge = appRect.top.toFloat(),
+            rightEdge = appRect.right.toFloat(),
+            bottomEdge = appRect.bottom.toFloat(),
+            dispW = dispW,
+            dispH = dispH,
+        )
+    }
+
+    internal fun resolveRearOnlyReverseCommandPlan(
+        presetName: String,
+        connectedPresets: List<CamdPreset>?,
+        leftEdge: Float,
+        topEdge: Float,
+        rightEdge: Float,
+        bottomEdge: Float,
+        dispW: Float,
+        dispH: Float,
+    ): RearOnlyReverseCommandPlan {
+        val safeDispW = dispW.coerceAtLeast(1f)
+        val safeDispH = dispH.coerceAtLeast(1f)
+        val x = leftEdge / safeDispW
+        val y = topEdge / safeDispH
+        val w = (rightEdge - leftEdge) / safeDispW
+        val h = (bottomEdge - topEdge) / safeDispH
+
+        val trimmed = presetName.trim()
+        val numId = trimmed.toIntOrNull()
+        val fallbackCmd = formatCmd(CAMERA_ID_REAR, x, y, w, h)
+        return when {
+            numId != null -> RearOnlyReverseCommandPlan(
+                primaryCmd = formatCmd(numId, x, y, w, h),
+                fallbackCmd = null,
+            )
+            trimmed.isNotEmpty() && (connectedPresets == null || connectedPresets.any { it.name == trimmed }) -> {
+                RearOnlyReverseCommandPlan(
+                    primaryCmd = formatPresetCmd(trimmed, x, y, w, h),
+                    fallbackCmd = fallbackCmd,
+                )
+            }
+            else -> RearOnlyReverseCommandPlan(
+                primaryCmd = fallbackCmd,
+                fallbackCmd = null,
+            )
+        }
     }
 
     internal fun build360CameraCommands(
@@ -1914,6 +2162,8 @@ object CamdCameraRepository {
             _isDesktopCamerasOpen.value = false
             _activeWidgetCameraMode.value = CamdWidgetCameraMode.NONE
             _isReverseCamerasOpen.value = false
+            activeReverseCameraLayout = ReverseCameraLayout.NONE
+            pendingReverseCameraLayout = ReverseCameraLayout.NONE
             reverseCamerasTriggered = false
             pdcCamerasTriggered = false
             _activeIsLowSpeed = false
@@ -2042,7 +2292,8 @@ object CamdCameraRepository {
         val triggerMode = LauncherAppConfigStore.camdLowSpeedSideTrigger(context)
         val isReverseActive = _isReverseCamerasOpen.value || reverseCamerasTriggered || pdcCamerasTriggered
         val isWidgetActive = _activeWidgetCameraMode.value != CamdWidgetCameraMode.NONE || _isDesktopCamerasOpen.value
-        val reverseCamerasEnabled = LauncherAppConfigStore.camdReverseCameras(context)
+        val reverseCamerasEnabled = LauncherAppConfigStore.camdReverseCameras(context) ||
+            LauncherAppConfigStore.camdReverseRearOnlyCamera(context)
         val invertSteerOnReverse = disableStockAvm && !reverseCamerasEnabled
 
         val effectiveActiveSide = _activeTurnSignalSide.value ?: sideCameraReconciler.currentDesiredTarget()?.side
