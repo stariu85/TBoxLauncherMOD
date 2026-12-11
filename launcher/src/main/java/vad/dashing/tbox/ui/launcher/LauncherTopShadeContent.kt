@@ -97,6 +97,7 @@ import vad.dashing.tbox.BackgroundService
 import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.R
+import vad.dashing.tbox.mbcan.HvacCustomMode
 import vad.dashing.tbox.mbcan.MbCanBinaryState
 import vad.dashing.tbox.mbcan.MbCanEngineFacade
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
@@ -118,6 +119,7 @@ import vad.dashing.tbox.ui.sendCycleFrontSeatHeat
 import vad.dashing.tbox.ui.sendCycleFrontSeatVent
 import vad.dashing.tbox.ui.sendCycleHeadlightsSwitch
 import vad.dashing.tbox.ui.sendCycleHomelightDelay
+import vad.dashing.tbox.ui.sendCycleHvacCustomMode
 import vad.dashing.tbox.ui.sendCycleHvacFanDirection
 import vad.dashing.tbox.ui.sendCycleHvacFanSpeed
 import vad.dashing.tbox.ui.sendCycleLasSensitivity
@@ -821,6 +823,7 @@ private data class ResolvedTopShadeTileState(
     val hvacFanDirection: Int = MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FOOT,
     val isRecircOn: Boolean = false,
     val isPm25On: Boolean = false,
+    val hvacCustomMode: HvacCustomMode? = null,
     val temp: Float? = null,
     val vehicleControls: LauncherVehicleControlSnapshot = LauncherVehicleControlSnapshot(),
     val adas: LauncherAdasState = LauncherAdasState(),
@@ -929,6 +932,20 @@ private fun rememberResolvedTileState(
         "hvac_ac" -> {
             val hvacAc by UniversalCanRepository.hvacAcPowerState.collectAsStateWithLifecycle()
             ResolvedTopShadeTileState(isActive = hvacAc is MbCanBinaryState.On, activeColor = HvacOnColor)
+        }
+        "hvac_custom_mode" -> {
+            val customMode by UniversalCanRepository.hvacCustomMode.collectAsStateWithLifecycle()
+            val color = when (customMode) {
+                HvacCustomMode.Eco -> Color(0xFF22C55E)
+                HvacCustomMode.Comfort -> HvacOnColor
+                HvacCustomMode.Strong -> SeatHeatOnColor
+                null -> LauncherColors.AccentBlue
+            }
+            ResolvedTopShadeTileState(
+                isActive = customMode != null,
+                activeColor = color,
+                hvacCustomMode = customMode,
+            )
         }
         "hvac_sync" -> {
             val hvacSync by UniversalCanRepository.hvacSyncState.collectAsStateWithLifecycle()
@@ -1383,6 +1400,7 @@ private fun TopShadeTileCanvasItemView(
                                 hvacFanDirectionRaw = tileState.hvacFanDirection,
                                 isRecircOn = tileState.isRecircOn,
                                 isPm25On = tileState.isPm25On,
+                                hvacCustomMode = tileState.hvacCustomMode,
                                 adas = tileState.adas,
                                 tboxCruise = tileState.tboxCruise,
                                 driveModeText = tileState.driveModeText,
@@ -2379,6 +2397,7 @@ private fun StandardTileContent(
     hvacFanDirectionRaw: Int = MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FOOT,
     isRecircOn: Boolean = false,
     isPm25On: Boolean = false,
+    hvacCustomMode: HvacCustomMode? = null,
     adas: LauncherAdasState = LauncherAdasState(),
     tboxCruise: UInt? = null,
     driveModeText: String = "",
@@ -2387,7 +2406,7 @@ private fun StandardTileContent(
 ) {
     val context = LocalContext.current
 
-    val displayTitle = remember(spec, vehicleControls, adas, tboxCruise, driveModeText) {
+    val displayTitle = remember(spec, vehicleControls, adas, tboxCruise, driveModeText, hvacCustomMode) {
         when (spec.actionKey) {
             "fcw" -> {
                 val isFcwActive = vehicleControls.fcw == true || adas.fcwActive
@@ -2420,6 +2439,12 @@ private fun StandardTileContent(
             }
             "wiper_sensitivity" -> "Авто ${vehicleControls.wiperSensitivity ?: 1}"
             "drive_mode" -> if (driveModeText.isNotBlank()) "Режим $driveModeText" else "Режим"
+            "hvac_custom_mode" -> when (hvacCustomMode) {
+                HvacCustomMode.Eco -> "Мощность: Эко"
+                HvacCustomMode.Comfort -> "Мощность: Комфорт"
+                HvacCustomMode.Strong -> "Мощность: Сильный"
+                null -> spec.title
+            }
             "seat_memory_1" -> "DRV1"
             "seat_memory_2" -> "DRV2"
             "seat_memory_3" -> "DRV3"
@@ -2461,6 +2486,7 @@ private fun StandardTileContent(
             "hvac_pm25" -> {
                 if (isPm25On) R.drawable.ic_widget_pm25_on else R.drawable.ic_widget_pm25_off
             }
+            "hvac_custom_mode" -> R.drawable.ic_widget_hvac_custom_mode
             "mirror_fold" -> R.drawable.ic_launcher_mirror
             "windows" -> R.drawable.ic_widget_side_window
             "trunk_door" -> R.drawable.ic_launcher_trunk
@@ -2702,6 +2728,7 @@ private fun executeTileAction(
         "hvac_recirc", "recirc" -> sendToggleHvacAirRecirculation(context)
         "hvac_power" -> sendToggleHvacPower(context)
         "hvac_ac" -> sendToggleHvacAc(context)
+        "hvac_custom_mode" -> sendCycleHvacCustomMode(context, UniversalCanRepository.hvacCustomMode.value)
         "hvac_sync" -> sendToggleHvacSync(context)
         "hvac_pm25" -> sendToggleHvacPm25(context)
         "hvac_fan_speed" -> sendCycleHvacFanSpeed(context)
@@ -3013,6 +3040,7 @@ private fun AddTopShadeTileModal(
         listOf(
             TopShadeTileSpec("opt_hvac_power", "Питание климата", TopShadeTileType.CAR_CONTROL, "hvac_power", "ic_widget_hvac_power", 1, 1),
             TopShadeTileSpec("opt_hvac_ac", "Кондиционер AC", TopShadeTileType.CAR_CONTROL, "hvac_ac", "ic_widget_hvac_ac", 1, 1),
+            TopShadeTileSpec("opt_hvac_custom_mode", "Мощность кондиционера", TopShadeTileType.CAR_CONTROL, "hvac_custom_mode", "ic_widget_hvac_custom_mode", 1, 1),
             TopShadeTileSpec("opt_hvac_auto", "Климат AUTO", TopShadeTileType.CAR_CONTROL, "hvac_auto", null, 1, 1),
             TopShadeTileSpec("opt_hvac_sync", "Синхронизация SYNC", TopShadeTileType.CAR_CONTROL, "hvac_sync", null, 1, 1),
             TopShadeTileSpec("opt_temp_driver", "Температура водителя", TopShadeTileType.CAR_CONTROL, "temp_driver", null, 2, 1),

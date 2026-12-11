@@ -43,6 +43,7 @@ private const val KEY_EXPERIMENTAL_LIVE_WALLPAPER_SURFACE_VIEW = "exp_live_wallp
 private const val KEY_EXPERIMENTAL_NEVER_HIDE_LEFT_CAR_MODEL = "exp_never_hide_left_car_model"
 private const val KEY_EXPERIMENTAL_YANDEX_NAV_UI_OPTIMIZATION = "exp_yandex_nav_ui_optimization"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE = "exp_virtual_display_mode"
+private const val KEY_EXPERIMENTAL_APP_MANAGEMENT_VIA_ROOT_SERVICE = "exp_app_management_via_root_service"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY = "exp_virtual_display_one_app_per_display"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW = "exp_virtual_display_surface_view"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_UNFOCUS_IME = "exp_virtual_display_unfocus_ime"
@@ -653,7 +654,6 @@ private const val KEY_ADAS_TOP_PANELS = "adas_top_panels"
 private const val KEY_ADAS_BOTTOM_PANELS = "adas_bottom_panels"
 private const val KEY_DRIVE_MODE_GLOW_VISIBLE = "drive_mode_glow_visible"
 private const val KEY_AMBIENT_DRIVE_MODE_LINK = "ambient_drive_mode_link"
-private const val KEY_AMBIENT_BSD_BLINK = "ambient_bsd_blink"
 private const val KEY_LAUNCHER_SETTINGS_ON_DOUBLE_TAP = "launcher_settings_on_double_tap"
 private const val KEY_PANEL_SWIPE_LEFT_MAP = "panel_swipe_left_map"
 private const val KEY_PANEL_SWIPE_RIGHT_MAP = "panel_swipe_right_map"
@@ -835,6 +835,9 @@ internal object LauncherAppConfigStore {
     private val experimentalVirtualDisplayModeRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplayModeRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplayModeRevision
+    private val experimentalAppManagementViaRootServiceRevision = registeredRevisionFlow()
+    internal val experimentalAppManagementViaRootServiceRevisionFlow: StateFlow<Int> =
+        experimentalAppManagementViaRootServiceRevision
     private val experimentalVirtualDisplayOneAppPerDisplayRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplayOneAppPerDisplayRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplayOneAppPerDisplayRevision
@@ -1075,8 +1078,6 @@ internal object LauncherAppConfigStore {
     internal val driveModeGlowRevisionFlow: StateFlow<Int> = driveModeGlowRevision
     private val ambientDriveModeLinkRevision = registeredRevisionFlow()
     internal val ambientDriveModeLinkRevisionFlow: StateFlow<Int> = ambientDriveModeLinkRevision
-    private val ambientBsdBlinkRevision = registeredRevisionFlow()
-    internal val ambientBsdBlinkRevisionFlow: StateFlow<Int> = ambientBsdBlinkRevision
     private val gearboxTypeRevision = registeredRevisionFlow()
     internal val gearboxTypeRevisionFlow: StateFlow<Int> = gearboxTypeRevision
     private val cruiseTypeRevision = registeredRevisionFlow()
@@ -1687,6 +1688,17 @@ internal object LauncherAppConfigStore {
     fun setExperimentalVirtualDisplayMode(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE, enabled).apply()
         experimentalVirtualDisplayModeRevision.update { it + 1 }
+    }
+
+    fun experimentalAppManagementViaRootService(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXPERIMENTAL_APP_MANAGEMENT_VIA_ROOT_SERVICE, false)
+
+    fun setExperimentalAppManagementViaRootService(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_EXPERIMENTAL_APP_MANAGEMENT_VIA_ROOT_SERVICE, enabled).apply()
+        experimentalAppManagementViaRootServiceRevision.update { it + 1 }
+        if (!enabled) {
+            RootSvcWmBridge.invalidateCaps()
+        }
     }
 
     fun experimentalVirtualDisplayOneAppPerDisplay(context: Context): Boolean =
@@ -3781,14 +3793,6 @@ internal object LauncherAppConfigStore {
     fun setAmbientDriveModeLinkEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AMBIENT_DRIVE_MODE_LINK, enabled).apply()
         ambientDriveModeLinkRevision.value++
-    }
-
-    fun ambientBsdBlinkEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_AMBIENT_BSD_BLINK, false)
-
-    fun setAmbientBsdBlinkEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_AMBIENT_BSD_BLINK, enabled).apply()
-        ambientBsdBlinkRevision.value++
     }
 
     fun gearboxType(context: Context): GearboxType {

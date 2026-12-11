@@ -2,6 +2,7 @@ package vad.dashing.tbox.ui.launcher
 
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mengbo.mbCan.defines.MBAudioSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -174,6 +175,7 @@ class LauncherNewSettingsPolicyTest {
 
     @Test
     fun serviceSettingIdsAreRecognized() {
+        assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_EXP_APP_MANAGEMENT_ROOT_SVC))
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_EXP_VD_MODE))
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_EXP_PIN_3D_RENDER_CPU45))
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_EXP_SAFE_MODE))
@@ -248,7 +250,6 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_LIGHTS_HEADLIGHT_MODE))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_AMBIENT_MODE))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_AMBIENT_DRIVE_LINK))
-        assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_AMBIENT_BSD_BLINK))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_WIPERS_MIRROR_AUTOFOLD))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_WINDOWS_SUNROOF))
         assertTrue(isVehicleNewSettingId(NEW_SETTING_VEHICLE_CLIMATE_CUSTOM_MODE))
@@ -684,6 +685,65 @@ class LauncherNewSettingsPolicyTest {
                 defaultMediaPackage = "ru.yandex.music",
                 selectedMediaPackages = setOf(BLUETOOTH_MEDIA_PACKAGE),
             ),
+        )
+    }
+
+    @Test
+    fun stockRadioPlayingRequiresAndroid9MbCanStockRadioPackageAndRadioAudioSource() {
+        assertTrue(
+            isStockRadioPlaying(
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+                activePackage = STOCK_RADIO_MEDIA_PACKAGE,
+                audioSource = MBAudioSource.eAUDIO_SOURCE_RADIO.value,
+            ),
+        )
+        assertFalse(
+            isStockRadioPlaying(
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+                activePackage = STOCK_RADIO_MEDIA_PACKAGE,
+                audioSource = MBAudioSource.eAUDIO_SOURCE_MEDIA.value,
+            ),
+        )
+        assertFalse(
+            isStockRadioPlaying(
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+                activePackage = STOCK_RADIO_MEDIA_PACKAGE,
+                audioSource = null,
+            ),
+        )
+        assertFalse(
+            isStockRadioPlaying(
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+                activePackage = BLUETOOTH_MEDIA_PACKAGE,
+                audioSource = MBAudioSource.eAUDIO_SOURCE_RADIO.value,
+            ),
+        )
+        assertFalse(
+            isStockRadioPlaying(
+                headUnitCanMode = HeadUnitCanMode.Android10Vhal,
+                activePackage = STOCK_RADIO_MEDIA_PACKAGE,
+                audioSource = MBAudioSource.eAUDIO_SOURCE_RADIO.value,
+            ),
+        )
+    }
+
+    @Test
+    fun miniPlayerClickOpensRadioAppWhenRadioIconIsDisplayed() {
+        assertEquals(
+            MiniPlayerClickAction.OPEN_PICKER,
+            resolveMiniPlayerClickAction(activePackage = "", radioPlaying = false),
+        )
+        assertEquals(
+            MiniPlayerClickAction.SWITCH_TO_RADIO,
+            resolveMiniPlayerClickAction(activePackage = STOCK_RADIO_MEDIA_PACKAGE, radioPlaying = false),
+        )
+        assertEquals(
+            MiniPlayerClickAction.OPEN_RADIO_APP,
+            resolveMiniPlayerClickAction(activePackage = STOCK_RADIO_MEDIA_PACKAGE, radioPlaying = true),
+        )
+        assertEquals(
+            MiniPlayerClickAction.PLAY_PAUSE,
+            resolveMiniPlayerClickAction(activePackage = BLUETOOTH_MEDIA_PACKAGE, radioPlaying = false),
         )
     }
 }

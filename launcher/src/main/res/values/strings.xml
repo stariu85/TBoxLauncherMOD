@@ -838,6 +838,8 @@
     <string name="launcher_vs_exp_enable_api28_render_node_compat_desc">Разблокировать нативный android.view.RenderNode (GraphicsLayerV23) для Jetpack Compose на Android 9 (API 28) вместо GraphicsViewLayer — снижает нагрузку на CPU/GPU и убирает лишние кадры. Изменение вступает в силу после перезапуска лаунчера</string>
     <string name="launcher_vs_exp_live_wallpaper_surface_view_title">Видеообои SurfaceView</string>
     <string name="launcher_vs_exp_live_wallpaper_surface_view_desc">Выводить видеообои напрямую через SurfaceView (SurfaceFlinger) вместо TextureView — кадры видео не будят UI-поток и RenderThread лаунчера. При выключении используется стандартный TextureView</string>
+    <string name="launcher_vs_exp_app_management_root_svc_title">Работа с приложениями через рут службу</string>
+    <string name="launcher_vs_exp_app_management_root_svc_desc">Использовать root-службу (rootsvc / dclwm) для закрытия, сворачивания, возврата «Домой» и отслеживания окон приложений. При выключении используются стандартные механизмы Android и shell</string>
     <string name="launcher_vs_exp_never_hide_left_car_model_title">Никогда не скрывать модель авто слева</string>
     <string name="launcher_vs_exp_never_hide_left_car_model_desc">Оставлять 3D-модель авто на левой панели видимой и ни при каких условиях не замораживать её рендер даже при перекрытии приложениями, камерами, шторкой или настройками (частота 30/15/1 FPS работает по стандартным правилам)</string>
     <string name="launcher_vs_exp_welcome_lamp">Подсветка встречи / прощания</string>
@@ -2030,8 +2032,6 @@
     <string name="car_settings_atmo_music_title">Ритм музыки</string>
     <string name="car_settings_atmo_drive_mode_link_title">Связь с режимом вождения</string>
     <string name="car_settings_atmo_drive_mode_link_desc">Доступно в принудительном режиме подсветки. Меняет цвет в зависимости от режима вождения: ECO — зелёный, NOR — синий, SPT — красный, SNOW — голубой, MUD — оранжевый, SAND — жёлтый</string>
-    <string name="car_settings_atmo_bsd_blink_title">Мигать подсветкой при BSD</string>
-    <string name="car_settings_atmo_bsd_blink_desc">Доступно при включённой подсветке. При срабатывании системы мёртвых зон красного уровня переключает подсветку между «Выкл» и «Принудительно» раз в секунду, последнее мигание остаётся включённым</string>
     <string name="car_settings_atmo_welcome_lamp_title">Эффект приветствия / прощания</string>
     <string name="car_settings_auto_lock_title">Автоматическое запирание</string>
     <string name="car_settings_auto_lock_desc">Автоматически запирать двери во время движения</string>
@@ -2266,4 +2266,25 @@
     <string name="seat_adjust_position">Положение кресла</string>
     <string name="seat_adjust_forward">◄ Вперед</string>
     <string name="seat_adjust_backward">Назад ►</string>
+
+    <string name="new_settings_service_exp_radio_group">Радио</string>
+    <string name="new_settings_service_exp_radio_desc">Тестовые команды mbCAN для штатного радио (canRadioSet и свойства MBVehicleProperty)</string>
+    <string name="new_settings_service_exp_radio_cmd_value_title">Аргумент value для canRadioSet(cmd, value)</string>
+    <string name="new_settings_service_exp_radio_read_can">Прочитать CAN (19 / 30 / 158 / 159)</string>
+    <string name="new_settings_service_exp_radio_source_radio">Источник: Радио (Audio=2)</string>
+    <string name="new_settings_service_exp_radio_cmd_band">BAND (1) — Диапазон FM/AM</string>
+    <string name="new_settings_service_exp_radio_cmd_seek_up">SEEK_UP (2) — Поиск ▶</string>
+    <string name="new_settings_service_exp_radio_cmd_seek_down">SEEK_DOWN (3) — ◀ Поиск</string>
+    <string name="new_settings_service_exp_radio_cmd_step_up">STEP_UP (7) — Шаг +</string>
+    <string name="new_settings_service_exp_radio_cmd_step_down">STEP_DOWN (8) — Шаг −</string>
+    <string name="new_settings_service_exp_radio_cmd_seek_cancel">SEEK_CANCEL (4) — Стоп поиск</string>
+    <string name="new_settings_service_exp_radio_cmd_seek_auto">SEEK_AUTO (5) — Автопоиск</string>
+    <string name="new_settings_service_exp_radio_cmd_freq_check">FREQUENCY_CHECK (9)</string>
+    <string name="new_settings_service_exp_radio_cmd_param">PARAM (10)</string>
+    <string name="new_settings_service_exp_radio_prop_fm_read">FM (158) — Прочитать</string>
+    <string name="new_settings_service_exp_radio_prop_am_read">AM (159) — Прочитать</string>
+    <string name="new_settings_service_exp_radio_prop_fm_set">FM (158) = %1$d</string>
+    <string name="new_settings_service_exp_radio_prop_am_set">AM (159) = %1$d</string>
+    <string name="new_settings_service_exp_radio_last_action_idle">Последнее действие: —</string>
+    <string name="new_settings_service_exp_radio_telemetry_idle">Нажмите кнопку чтения или команды для проверки ответа mbCAN</string>
 </resources>

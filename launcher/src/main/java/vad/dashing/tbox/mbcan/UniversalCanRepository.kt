@@ -401,6 +401,8 @@ object UniversalCanRepository {
         }.stateIn(scope, SharingStarted.WhileSubscribed(5_000L), initial)
 
     // Audio config (A9-only)
+    val audioSourceState: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.audioSourceState }
+    val wpcStatus: StateFlow<WirelessChargingCanSnapshot?> = a9OnlyFlow(null) { MbCanRepository.wpcStatus }
     val audioKeyToneVolume: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.audioKeyToneVolume }
     val audioRadarAlarmVolume: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.audioRadarAlarmVolume }
     val audioEqMode: StateFlow<Int?> = a9OnlyFlow(null) { MbCanRepository.audioEqMode }

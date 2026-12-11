@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
@@ -27,10 +29,127 @@ import vad.dashing.tbox.mbcan.MbCanSignal
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.resolveDriveModeDisplayLabel
 
+private const val DRIVE_MODE_RAW_SMART = 6
+private val DRIVE_MODE_OFFROAD_RANGE = 3..5
+
+internal enum class AmbientDriveModeSourcePreference {
+    AUTO,
+    PREFER_PROPERTY,
+    PREFER_GEARBOX_CAN,
+}
+
+internal data class AmbientDriveModeInputs(
+    val driveModeRaw: Int?,
+    val driveModeWetRaw: Int?,
+    val gearBoxDriveMode: String,
+    val is6DctGearbox: Boolean,
+)
+
 internal data class AmbientDriveModeColorDecision(
     val shouldApplyColor: Int?,
     val nextLastAppliedKey: String?,
 )
+
+internal fun normalizeLiveGearBoxDriveMode(gearBoxDriveMode: String?): String? {
+    val raw = gearBoxDriveMode?.trim().orEmpty()
+    if (raw.isBlank() || raw.equals("N/A", ignoreCase = true)) return null
+    val normalized = when (raw.uppercase(Locale.ROOT)) {
+        "ECO", "ЭКО" -> "ECO"
+        "NOR", "NORMAL", "COMFORT", "КОМФОРТ", "НОРМА" -> "NOR"
+        "SPT", "SPORT", "СПОРТ" -> "SPT"
+        "SNOW", "СНЕГ" -> "SNOW"
+        "MUD", "ГРЯЗЬ" -> "MUD"
+        "SAND", "ПЕСОК" -> "SAND"
+        else -> null
+    }
+    return normalized?.takeIf { AmbientLightDomain.colorForDriveMode(it) != null }
+}
+
+internal fun resolveNextAmbientDriveModeSourcePreference(
+    previous: AmbientDriveModeInputs?,
+    current: AmbientDriveModeInputs,
+    previousPreference: AmbientDriveModeSourcePreference,
+): AmbientDriveModeSourcePreference {
+    if (previous == null || current.is6DctGearbox != previous.is6DctGearbox) {
+        return AmbientDriveModeSourcePreference.AUTO
+    }
+    val propertyChanged = if (current.is6DctGearbox) {
+        previous.driveModeWetRaw != null && current.driveModeWetRaw != previous.driveModeWetRaw
+    } else {
+        previous.driveModeRaw != null && current.driveModeRaw != previous.driveModeRaw
+    }
+    val prevLiveGearBox = normalizeLiveGearBoxDriveMode(previous.gearBoxDriveMode)
+    val currLiveGearBox = normalizeLiveGearBoxDriveMode(current.gearBoxDriveMode)
+    val gearBoxChanged = currLiveGearBox != null && currLiveGearBox != prevLiveGearBox
+
+    return when {
+        propertyChanged && !gearBoxChanged -> AmbientDriveModeSourcePreference.PREFER_PROPERTY
+        gearBoxChanged -> AmbientDriveModeSourcePreference.PREFER_GEARBOX_CAN
+        else -> previousPreference
+    }
+}
+
+internal fun resolveAmbientDriveModeLabel(
+    driveModeRaw: Int?,
+    driveModeWetRaw: Int?,
+    gearBoxDriveMode: String?,
+    is6DctGearbox: Boolean,
+    sourcePreference: AmbientDriveModeSourcePreference = AmbientDriveModeSourcePreference.AUTO,
+): String {
+    val liveGearBoxMode = normalizeLiveGearBoxDriveMode(gearBoxDriveMode)
+    if (is6DctGearbox) {
+        if (sourcePreference == AmbientDriveModeSourcePreference.PREFER_PROPERTY) {
+            val wetLabel = resolveDriveModeDisplayLabel(
+                driveModeRaw = null,
+                driveModeWetRaw = driveModeWetRaw,
+                gearBoxDriveMode = null,
+                is6DCT = true,
+            )
+            if (wetLabel.isNotBlank()) return wetLabel
+            if (liveGearBoxMode != null) return liveGearBoxMode
+        } else if (liveGearBoxMode != null) {
+            return liveGearBoxMode
+        }
+        return resolveDriveModeDisplayLabel(
+            driveModeRaw = driveModeRaw,
+            driveModeWetRaw = driveModeWetRaw,
+            gearBoxDriveMode = gearBoxDriveMode,
+            is6DCT = true,
+        )
+    }
+
+    // Standard / 7DCT:
+    // 1) In SMART mode (raw == 6), the car switches automatically between ECO/NOR/SPT on CAN 0x300.
+    if (driveModeRaw == DRIVE_MODE_RAW_SMART) {
+        return liveGearBoxMode ?: "SMART"
+    }
+    // 2) Offroad modes (SNOW=3, MUD=4, SAND=5) are not encoded distinctly in CAN 0x300 (which stays NOR/N/A).
+    //    Only override from CAN 0x300 if CAN explicitly moved to ECO/SPT on a live gearbox transition.
+    if (driveModeRaw in DRIVE_MODE_OFFROAD_RANGE) {
+        if (sourcePreference == AmbientDriveModeSourcePreference.PREFER_GEARBOX_CAN &&
+            liveGearBoxMode != null &&
+            liveGearBoxMode != "NOR"
+        ) {
+            return liveGearBoxMode
+        }
+        return resolveDriveModeDisplayLabel(
+            driveModeRaw = driveModeRaw,
+            driveModeWetRaw = driveModeWetRaw,
+            gearBoxDriveMode = gearBoxDriveMode,
+            is6DCT = false,
+        )
+    }
+    // 3) Standard modes (NOR/SPT/ECO): when CAN 0x300 updated without a property write/push, prefer live CAN.
+    if (sourcePreference == AmbientDriveModeSourcePreference.PREFER_GEARBOX_CAN && liveGearBoxMode != null) {
+        return liveGearBoxMode
+    }
+    return resolveDriveModeDisplayLabel(
+        driveModeRaw = driveModeRaw,
+        driveModeWetRaw = driveModeWetRaw,
+        gearBoxDriveMode = gearBoxDriveMode,
+        is6DCT = false,
+    )
+}
 
 internal fun resolveAmbientDriveModeColorDecision(
     linkEnabled: Boolean,
@@ -42,6 +161,7 @@ internal fun resolveAmbientDriveModeColorDecision(
     gearBoxDriveMode: String?,
     is6DctGearbox: Boolean,
     lastAppliedKey: String?,
+    sourcePreference: AmbientDriveModeSourcePreference = AmbientDriveModeSourcePreference.AUTO,
 ): AmbientDriveModeColorDecision {
     if (!linkEnabled || !canAvailable || atmoLightMode != AmbientLightDomain.MODE_FORCE) {
         return AmbientDriveModeColorDecision(
@@ -49,11 +169,12 @@ internal fun resolveAmbientDriveModeColorDecision(
             nextLastAppliedKey = null,
         )
     }
-    val driveMode = resolveDriveModeDisplayLabel(
+    val driveMode = resolveAmbientDriveModeLabel(
         driveModeRaw = driveModeRaw,
         driveModeWetRaw = driveModeWetRaw,
         gearBoxDriveMode = gearBoxDriveMode,
-        is6DCT = is6DctGearbox,
+        is6DctGearbox = is6DctGearbox,
+        sourcePreference = sourcePreference,
     ).trim().uppercase(Locale.ROOT)
     val targetColor = AmbientLightDomain.colorForDriveMode(driveMode)
         ?: return AmbientDriveModeColorDecision(
@@ -95,18 +216,17 @@ object LauncherAmbientDriveModeController {
         MbCanSignal.CarSettingsVehicleParams,
     )
 
-    private data class DriveModeInputs(
-        val driveModeRaw: Int?,
-        val driveModeWetRaw: Int?,
-        val gearBoxDriveMode: String,
-        val is6DctGearbox: Boolean,
+    private data class TrackedDriveModeInputs(
+        val inputs: AmbientDriveModeInputs? = null,
+        val sourcePreference: AmbientDriveModeSourcePreference = AmbientDriveModeSourcePreference.AUTO,
     )
 
     private data class ObservedInputs(
         val linkEnabled: Boolean,
         val canAvailable: Boolean,
         val atmoLightMode: Int?,
-        val driveMode: DriveModeInputs,
+        val driveMode: AmbientDriveModeInputs,
+        val sourcePreference: AmbientDriveModeSourcePreference,
     )
 
     private val started = AtomicBoolean(false)
@@ -133,32 +253,74 @@ object LauncherAmbientDriveModeController {
             }
         }
 
-        val driveModeFlow = combine(
+        val availabilityFlow = UniversalCanRepository.availability
+            .map { it is MbCanAvailability.Available }
+            .distinctUntilChanged()
+
+        // Keep CarSettingsVehicleParams synced promptly when live CAN 0x300 reports an automatic switch
+        // (for example, auto-exiting SNOW/MUD/SAND to NOR).
+        scope.launch {
+            var previousLiveMode: String? = null
+            combine(
+                linkEnabledFlow,
+                availabilityFlow,
+                CanDataRepository.gearBoxDriveMode
+                    .map(::normalizeLiveGearBoxDriveMode)
+                    .distinctUntilChanged(),
+            ) { linkEnabled, canAvailable, liveMode ->
+                Triple(linkEnabled, canAvailable, liveMode)
+            }
+                .distinctUntilChanged()
+                .collectLatest { (linkEnabled, canAvailable, liveMode) ->
+                    val changed = liveMode != null && liveMode != previousLiveMode
+                    previousLiveMode = liveMode
+                    if (changed && linkEnabled && canAvailable) {
+                        UniversalCanRepository.execute(
+                            MbCanCommand.RefreshSignal(MbCanSignal.CarSettingsVehicleParams),
+                        )
+                    }
+                }
+        }
+
+        val trackedDriveModeFlow = combine(
             UniversalCanRepository.carSettingsDriveMode,
             UniversalCanRepository.carSettingsDriveMode6dctWet,
             CanDataRepository.gearBoxDriveMode,
             CanDataRepository.is6DctGearbox,
         ) { driveRaw, driveWetRaw, gearBoxDriveMode, is6Dct ->
-            DriveModeInputs(
+            AmbientDriveModeInputs(
                 driveModeRaw = driveRaw,
                 driveModeWetRaw = driveWetRaw,
                 gearBoxDriveMode = gearBoxDriveMode,
                 is6DctGearbox = is6Dct,
             )
         }
+            .distinctUntilChanged()
+            .scan(TrackedDriveModeInputs()) { previous, current ->
+                TrackedDriveModeInputs(
+                    inputs = current,
+                    sourcePreference = resolveNextAmbientDriveModeSourcePreference(
+                        previous = previous.inputs,
+                        current = current,
+                        previousPreference = previous.sourcePreference,
+                    ),
+                )
+            }
+            .drop(1)
 
         scope.launch {
             combine(
                 linkEnabledFlow,
-                UniversalCanRepository.availability.map { it is MbCanAvailability.Available },
+                availabilityFlow,
                 UniversalCanRepository.atmoLightMode,
-                driveModeFlow,
-            ) { linkEnabled, canAvailable, atmoMode, driveMode ->
+                trackedDriveModeFlow,
+            ) { linkEnabled, canAvailable, atmoMode, tracked ->
                 ObservedInputs(
                     linkEnabled = linkEnabled,
                     canAvailable = canAvailable,
                     atmoLightMode = atmoMode,
-                    driveMode = driveMode,
+                    driveMode = tracked.inputs!!,
+                    sourcePreference = tracked.sourcePreference,
                 )
             }
                 .distinctUntilChanged()
@@ -174,6 +336,7 @@ object LauncherAmbientDriveModeController {
                         gearBoxDriveMode = inputs.driveMode.gearBoxDriveMode,
                         is6DctGearbox = inputs.driveMode.is6DctGearbox,
                         lastAppliedKey = lastAppliedKey,
+                        sourcePreference = inputs.sourcePreference,
                     )
                     val color = decision.shouldApplyColor
                     if (color == null) {

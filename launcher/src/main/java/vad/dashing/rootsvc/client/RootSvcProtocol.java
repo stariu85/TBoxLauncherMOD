@@ -3,7 +3,7 @@ package vad.dashing.rootsvc.client;
 /** Wire constants for rootsvc v1. */
 public final class RootSvcProtocol {
     public static final int PROTO = 1;
-    public static final String SERVER_VERSION = "1.1.0";
+    public static final String SERVER_VERSION = "1.1.2";
     public static final int EXIT_UPGRADE = 42;
     public static final int EXIT_RESTART = 43;
     public static final String SOCKET = "vad.dashing.rootsvc";
@@ -43,6 +43,10 @@ public final class RootSvcProtocol {
     public static final String CMD_SETTINGS_A11Y_ADD = "settings.a11y.add";
     public static final String CMD_SETTINGS_A11Y_REMOVE = "settings.a11y.remove";
     public static final String CMD_VD_ENSURE_AGENT = "vd.ensure_agent";
+    public static final String CMD_WM_LIST = "wm.list";
+    public static final String CMD_WM_DISMISS = "wm.dismiss";
+    public static final String CMD_WM_MOVE_TO_BACK = "wm.move_to_back";
+    public static final String CMD_WM_FORCE_STOP = "wm.force_stop";
     public static final String HELLO_DCLWM_PROTOCOL_VERSION = "dclwmProtocolVersion";
     public static final String HELLO_VD_BINDER_VERSION = "vdBinderVersion";
     public static final String HELLO_VD_MULTI_CLIENT = "vdMultiClient";

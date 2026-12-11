@@ -377,6 +377,7 @@ object LauncherSafeMode {
             .putBoolean("exp_home_move_task_to_back", false)
             .putBoolean("exp_home_windowing_mode", false)
             .putBoolean("exp_virtual_display_mode", false)
+            .putBoolean("exp_app_management_via_root_service", false)
             .putBoolean("exp_virtual_display_one_app_per_display", false)
             .putBoolean("exp_virtual_display_surface_view", false)
             .putBoolean("exp_virtual_display_unfocus_ime", false)

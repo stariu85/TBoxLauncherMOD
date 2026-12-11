@@ -81,9 +81,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import vad.dashing.tbox.CanDataViewModel
+import vad.dashing.tbox.HeadUnitCanMode
 import vad.dashing.tbox.LocValues
 import vad.dashing.tbox.R
 import vad.dashing.tbox.TboxViewModel
+import vad.dashing.tbox.mbcan.MbCanSignal
+import vad.dashing.tbox.mbcan.UniversalCanRepository
+import vad.dashing.tbox.mbcan.isWirelessChargingActive
 import vad.dashing.tbox.tbm.TbmConnectionState
 import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
@@ -127,6 +131,7 @@ import vad.dashing.tbox.ui.sendToggleRearFogLight
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.ui.platform.LocalLocale
 
 private val StatusIconTint: Color
     get() = if (LauncherThemeState.darkTheme) Color.White else Color(0xFF111827)
@@ -738,7 +743,7 @@ internal fun LauncherTopHeaderBar(
 
 @Composable
 private fun rememberTopBarClockText(pattern: String): String {
-    val locale = Locale.getDefault()
+    val locale = LocalLocale.current.platformLocale
     val formatter = remember(pattern, locale) { SimpleDateFormat(pattern, locale) }
     var formatted by remember(formatter) { mutableStateOf(formatter.format(Date())) }
     LaunchedEffect(formatter) {
@@ -1760,7 +1765,27 @@ internal fun LauncherHeaderStatusIcons(
     val netState by tboxViewModel.netState.collectAsStateWithLifecycle()
     val wifiConnected = rememberWifiConnected()
     val wifiLevel = rememberWifiLevel(wifiConnected)
-    val bluetoothConnected = rememberBluetoothConnected()
+    val bluetoothStatus = rememberBluetoothStatus()
+    val canMode by UniversalCanRepository.mode.collectAsStateWithLifecycle()
+    val watchWpcStatus = canMode == HeadUnitCanMode.Android9MbCan
+    val wpcStatus by UniversalCanRepository.wpcStatus.collectAsStateWithLifecycle()
+    LaunchedEffect(watchWpcStatus) {
+        if (watchWpcStatus) {
+            UniversalCanRepository.setSourceSignals(
+                "status_bar_wpc",
+                setOf(MbCanSignal.WirelessChargingStatus),
+            )
+            UniversalCanRepository.refreshSignalsNow(listOf(MbCanSignal.WirelessChargingStatus))
+        } else {
+            UniversalCanRepository.enqueueClearSource("status_bar_wpc")
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            UniversalCanRepository.enqueueClearSource("status_bar_wpc")
+        }
+    }
+    val wirelessChargingActive = watchWpcStatus && isWirelessChargingActive(wpcStatus)
 
     val tbmRepo = remember(context) { TbmRepositoryProvider.get(context) }
     val tbmConnState by tbmRepo.connectionState.collectAsStateWithLifecycle()
@@ -1835,17 +1860,26 @@ internal fun LauncherHeaderStatusIcons(
                     if (tboxConnected || isTbmConnected) Color(0xFF22C55E) else Color(0xFFEF4444),
                 ),
         )
-        val bluetoothTint = if (bluetoothConnected) {
-            StatusIconTint
-        } else {
-            LauncherColors.TextMuted
+        if (wirelessChargingActive) {
+            Image(
+                painter = painterResource(R.drawable.ic_launcher_wireless_charging),
+                contentDescription = stringResource(R.string.launcher_vs_exp_wireless),
+                modifier = Modifier.size(indicatorIconSizeDp),
+                colorFilter = ColorFilter.tint(StatusIconTint),
+            )
         }
-        Image(
-            painter = painterResource(R.drawable.ic_launcher_bluetooth),
-            contentDescription = stringResource(R.string.launcher_vs_bluetooth),
-            modifier = Modifier.size((indicatorIconSizeDp.value * 1.15f).dp),
-            colorFilter = ColorFilter.tint(bluetoothTint),
+        val bluetoothTint = resolveBluetoothStatusIconTint(
+            state = bluetoothStatus,
+            darkTheme = LauncherThemeState.darkTheme,
         )
+        if (bluetoothTint != null) {
+            Image(
+                painter = painterResource(R.drawable.ic_launcher_bluetooth),
+                contentDescription = stringResource(R.string.launcher_vs_bluetooth),
+                modifier = Modifier.size((indicatorIconSizeDp.value * 1.15f).dp),
+                colorFilter = ColorFilter.tint(bluetoothTint),
+            )
+        }
         if (wifiConnected) {
             WifiArcsIcon(level = wifiLevel.coerceIn(1, 4), tint = StatusIconTint, modifier = Modifier.size(indicatorIconSizeDp))
         }
@@ -2378,37 +2412,89 @@ private fun readWifiSignalLevel(context: Context): Int {
     }.getOrDefault(0)
 }
 
+private const val BT_PROFILE_A2DP_SINK = 11
+private const val BT_PROFILE_HEADSET_CLIENT = 16
+private const val ACTION_A2DP_CONNECTION_STATE_CHANGED =
+    "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED"
+private const val ACTION_HEADSET_CONNECTION_STATE_CHANGED =
+    "android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED"
+private const val ACTION_A2DP_SINK_CONNECTION_STATE_CHANGED =
+    "android.bluetooth.a2dp-sink.profile.action.CONNECTION_STATE_CHANGED"
+private const val ACTION_HFP_CLIENT_CONNECTION_STATE_CHANGED =
+    "android.bluetooth.headsetclient.profile.action.CONNECTION_STATE_CHANGED"
+
+internal enum class BluetoothStatusBarState {
+    Disabled,
+    EnabledDisconnected,
+    Connected,
+}
+
+internal fun resolveBluetoothStatusIconTint(
+    state: BluetoothStatusBarState,
+    darkTheme: Boolean,
+): Color? = when (state) {
+    BluetoothStatusBarState.Disabled -> null
+    BluetoothStatusBarState.EnabledDisconnected ->
+        if (darkTheme) Color(0xFF6B7280) else Color(0xFF9CA3AF)
+    BluetoothStatusBarState.Connected -> LauncherColors.AccentBlue
+}
+
 @Composable
-private fun rememberBluetoothConnected(): Boolean {
+private fun rememberBluetoothStatus(): BluetoothStatusBarState {
     val context = LocalContext.current
-    var isConnected by remember { mutableStateOf(readBluetoothConnected(context)) }
+    var status by remember { mutableStateOf(readBluetoothStatus(context)) }
 
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 val action = intent?.action
-                if (action == BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED) {
-                    val state = intent.getIntExtra(BluetoothAdapter.EXTRA_CONNECTION_STATE, -1)
-                    if (state == BluetoothAdapter.STATE_CONNECTED) {
-                        isConnected = true
-                        return
-                    } else if (state == BluetoothAdapter.STATE_DISCONNECTED) {
-                        isConnected = false
-                        return
+                status = when (action) {
+                    BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                        val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)
+                        if (btState == BluetoothAdapter.STATE_OFF || btState == BluetoothAdapter.STATE_TURNING_OFF) {
+                            BluetoothStatusBarState.Disabled
+                        } else {
+                            readBluetoothStatus(context)
+                        }
                     }
-                } else if (action == BluetoothDevice.ACTION_ACL_CONNECTED) {
-                    isConnected = true
-                    return
-                } else if (action == BluetoothDevice.ACTION_ACL_DISCONNECTED) {
-                    isConnected = readBluetoothConnected(context)
-                    return
+                    BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED -> {
+                        val connState = intent.getIntExtra(BluetoothAdapter.EXTRA_CONNECTION_STATE, -1)
+                        if (connState == BluetoothAdapter.STATE_CONNECTED && isBluetoothAdapterEnabled(context)) {
+                            BluetoothStatusBarState.Connected
+                        } else {
+                            readBluetoothStatus(context)
+                        }
+                    }
+                    ACTION_A2DP_CONNECTION_STATE_CHANGED,
+                    ACTION_HEADSET_CONNECTION_STATE_CHANGED,
+                    ACTION_A2DP_SINK_CONNECTION_STATE_CHANGED,
+                    ACTION_HFP_CLIENT_CONNECTION_STATE_CHANGED -> {
+                        val profileState = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+                        if (profileState == BluetoothProfile.STATE_CONNECTED && isBluetoothAdapterEnabled(context)) {
+                            BluetoothStatusBarState.Connected
+                        } else {
+                            readBluetoothStatus(context)
+                        }
+                    }
+                    BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                        if (isBluetoothAdapterEnabled(context)) {
+                            BluetoothStatusBarState.Connected
+                        } else {
+                            BluetoothStatusBarState.Disabled
+                        }
+                    }
+                    BluetoothDevice.ACTION_ACL_DISCONNECTED -> readBluetoothStatus(context)
+                    else -> readBluetoothStatus(context)
                 }
-                isConnected = readBluetoothConnected(context)
             }
         }
         val filter = IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
+            addAction(ACTION_A2DP_CONNECTION_STATE_CHANGED)
+            addAction(ACTION_HEADSET_CONNECTION_STATE_CHANGED)
+            addAction(ACTION_A2DP_SINK_CONNECTION_STATE_CHANGED)
+            addAction(ACTION_HFP_CLIENT_CONNECTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
         }
@@ -2421,28 +2507,64 @@ private fun rememberBluetoothConnected(): Boolean {
     LaunchedEffect(Unit) {
         while (isActive) {
             delay(5000L)
-            isConnected = readBluetoothConnected(context)
+            status = readBluetoothStatus(context)
         }
     }
 
-    return isConnected
+    return status
 }
 
 @Suppress("MissingPermission")
-private fun readBluetoothConnected(context: Context): Boolean {
+private fun resolveBluetoothAdapter(context: Context): BluetoothAdapter? {
+    val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    return bluetoothManager?.adapter ?: @Suppress("DEPRECATION") BluetoothAdapter.getDefaultAdapter()
+}
+
+@Suppress("MissingPermission")
+private fun isBluetoothAdapterEnabled(context: Context): Boolean {
+    return runCatching { resolveBluetoothAdapter(context)?.isEnabled == true }.getOrDefault(false)
+}
+
+internal fun resolveBluetoothStatusState(
+    adapterEnabled: Boolean,
+    hasConnectedProfile: Boolean,
+    adapterConnectionStateConnected: Boolean,
+): BluetoothStatusBarState {
+    if (!adapterEnabled) return BluetoothStatusBarState.Disabled
+    return if (hasConnectedProfile || adapterConnectionStateConnected) {
+        BluetoothStatusBarState.Connected
+    } else {
+        BluetoothStatusBarState.EnabledDisconnected
+    }
+}
+
+@Suppress("MissingPermission")
+private fun readBluetoothStatus(context: Context): BluetoothStatusBarState {
     return runCatching {
-        val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        val adapter = bluetoothManager?.adapter ?: @Suppress("DEPRECATION") BluetoothAdapter.getDefaultAdapter()
-        if (adapter == null || !adapter.isEnabled) return false
+        val adapter = resolveBluetoothAdapter(context)
+        if (adapter == null || !adapter.isEnabled) return BluetoothStatusBarState.Disabled
 
-        val a2dp = adapter.getProfileConnectionState(BluetoothProfile.A2DP)
-        val headset = adapter.getProfileConnectionState(BluetoothProfile.HEADSET)
-        val gatt = adapter.getProfileConnectionState(BluetoothProfile.GATT)
+        val profiles = intArrayOf(
+            BluetoothProfile.A2DP,
+            BluetoothProfile.HEADSET,
+            BT_PROFILE_A2DP_SINK,
+            BT_PROFILE_HEADSET_CLIENT,
+            BluetoothProfile.GATT,
+        )
+        val hasConnectedProfile = profiles.any { profile ->
+            runCatching { adapter.getProfileConnectionState(profile) }.getOrNull() ==
+                BluetoothProfile.STATE_CONNECTED
+        }
+        val adapterConnState = runCatching {
+            adapter.javaClass.getMethod("getConnectionState").invoke(adapter) as? Int
+        }.getOrNull()
 
-        a2dp == BluetoothProfile.STATE_CONNECTED ||
-                headset == BluetoothProfile.STATE_CONNECTED ||
-                gatt == BluetoothProfile.STATE_CONNECTED
-    }.getOrDefault(false)
+        resolveBluetoothStatusState(
+            adapterEnabled = true,
+            hasConnectedProfile = hasConnectedProfile,
+            adapterConnectionStateConnected = adapterConnState == BluetoothAdapter.STATE_CONNECTED,
+        )
+    }.getOrDefault(BluetoothStatusBarState.Disabled)
 }
 
 @Composable

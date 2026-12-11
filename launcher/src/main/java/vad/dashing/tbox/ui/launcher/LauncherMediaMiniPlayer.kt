@@ -70,6 +70,7 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.palette.graphics.Palette
+import com.mengbo.mbCan.defines.MBAudioSource
 import vad.dashing.tbox.BLUETOOTH_MEDIA_PACKAGE
 import vad.dashing.tbox.HeadUnitCanMode
 import vad.dashing.tbox.MediaControlNotificationListenerService
@@ -77,6 +78,8 @@ import vad.dashing.tbox.R
 import vad.dashing.tbox.STOCK_RADIO_MEDIA_PACKAGE
 import vad.dashing.tbox.SharedMediaControlService
 import vad.dashing.tbox.SupportedMediaPlayer
+import vad.dashing.tbox.mbcan.MbCanSignal
+import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.ui.LaunchableAppEntry
 import vad.dashing.tbox.ui.theme.tboxCaption
 import kotlin.math.abs
@@ -94,6 +97,34 @@ private const val MEDIA_MARQUEE_REPEAT_DELAY_MS = 3_000
 
 internal fun shouldRunMediaMarquee(animate: Boolean, isPlaying: Boolean): Boolean =
     animate && isPlaying
+
+internal const val STOCK_RADIO_APP_PACKAGE = "com.wt.multimedia.local"
+
+internal enum class MiniPlayerClickAction {
+    OPEN_PICKER,
+    OPEN_RADIO_APP,
+    SWITCH_TO_RADIO,
+    PLAY_PAUSE,
+}
+
+internal fun isStockRadioPlaying(
+    headUnitCanMode: HeadUnitCanMode,
+    activePackage: String,
+    audioSource: Int?,
+): Boolean =
+    headUnitCanMode == HeadUnitCanMode.Android9MbCan &&
+        activePackage == STOCK_RADIO_MEDIA_PACKAGE &&
+        audioSource == MBAudioSource.eAUDIO_SOURCE_RADIO.value
+
+internal fun resolveMiniPlayerClickAction(
+    activePackage: String,
+    radioPlaying: Boolean,
+): MiniPlayerClickAction = when {
+    activePackage.isBlank() -> MiniPlayerClickAction.OPEN_PICKER
+    radioPlaying -> MiniPlayerClickAction.OPEN_RADIO_APP
+    activePackage == STOCK_RADIO_MEDIA_PACKAGE -> MiniPlayerClickAction.SWITCH_TO_RADIO
+    else -> MiniPlayerClickAction.PLAY_PAUSE
+}
 
 internal fun advanceRotatingPlayerNameAngle(
     currentAngleDeg: Float,
@@ -288,6 +319,28 @@ fun LauncherMediaMiniPlayer(
         )
     }
     val activePkg = preferredPackage.ifBlank { activeSelectedPackages.firstOrNull().orEmpty() }
+    val audioSource by UniversalCanRepository.audioSourceState.collectAsStateWithLifecycle()
+    val canSourceId = remember(sourceId) { "media_mini_player_$sourceId" }
+    val watchStockRadioSource =
+        headUnitCanMode == HeadUnitCanMode.Android9MbCan && activePkg == STOCK_RADIO_MEDIA_PACKAGE
+    LaunchedEffect(watchStockRadioSource, canSourceId) {
+        if (watchStockRadioSource) {
+            UniversalCanRepository.setSourceSignals(canSourceId, setOf(MbCanSignal.AudioSource))
+            UniversalCanRepository.refreshSignalsNow(listOf(MbCanSignal.AudioSource))
+        } else {
+            UniversalCanRepository.enqueueClearSource(canSourceId)
+        }
+    }
+    DisposableEffect(canSourceId) {
+        onDispose {
+            UniversalCanRepository.enqueueClearSource(canSourceId)
+        }
+    }
+    val radioPlaying = isStockRadioPlaying(
+        headUnitCanMode = headUnitCanMode,
+        activePackage = activePkg,
+        audioSource = audioSource,
+    )
 
     val switchPlayer: (Boolean) -> Unit = { toNext ->
         if (activeSelectedPackages.size > 1) {
@@ -327,7 +380,11 @@ fun LauncherMediaMiniPlayer(
     val openActivePlayer: () -> Unit = {
         activePkg.takeIf { it.isNotBlank() }?.let { pkg ->
             when (pkg) {
-                STOCK_RADIO_MEDIA_PACKAGE -> switchMbCanAudioSourceToRadio()
+                STOCK_RADIO_MEDIA_PACKAGE -> if (radioPlaying) {
+                    launchLauncherApp(context, STOCK_RADIO_APP_PACKAGE)
+                } else {
+                    switchMbCanAudioSourceToRadio()
+                }
                 BLUETOOTH_MEDIA_PACKAGE -> Unit
                 else -> launchLauncherApp(context, pkg)
             }
@@ -568,10 +625,11 @@ fun LauncherMediaMiniPlayer(
         val triggerPlayAction = {
             view.playSoundEffect(SoundEffectConstants.CLICK)
             isFlashedState = true
-            when {
-                activePkg.isBlank() -> pickerVisible = true
-                activePkg == STOCK_RADIO_MEDIA_PACKAGE -> switchMbCanAudioSourceToRadio()
-                else -> SharedMediaControlService.playPause(
+            when (resolveMiniPlayerClickAction(activePackage = activePkg, radioPlaying = radioPlaying)) {
+                MiniPlayerClickAction.OPEN_PICKER -> pickerVisible = true
+                MiniPlayerClickAction.OPEN_RADIO_APP -> launchLauncherApp(context, STOCK_RADIO_APP_PACKAGE)
+                MiniPlayerClickAction.SWITCH_TO_RADIO -> switchMbCanAudioSourceToRadio()
+                MiniPlayerClickAction.PLAY_PAUSE -> SharedMediaControlService.playPause(
                     context = context,
                     selectedPackages = monitorPackages.ifEmpty { setOf(activePkg) },
                     preferredPackage = activePkg,
@@ -582,6 +640,8 @@ fun LauncherMediaMiniPlayer(
         }
 
         val playButtonSize = activePlayerHeight * 0.6f
+        val radioPlayingIconSize = (playButtonSize + 40.dp)
+            .coerceAtMost((activePlayerHeight - 4.dp).coerceAtLeast(playButtonSize))
         Box(
             modifier = modifier
                 .fillMaxWidth()
@@ -593,28 +653,37 @@ fun LauncherMediaMiniPlayer(
                 .clickable(onClick = triggerPlayAction),
             contentAlignment = Alignment.Center,
         ) {
-            if (showPlayerName) {
-                RotatingPlayerNameText(
-                    text = activePkgLabel,
-                    playButtonSize = playButtonSize,
-                    textColor = secondaryTextColor,
-                    animate = effectiveRotateAnimate,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(playButtonSize)
-                    .clip(CircleShape)
-                    .background(if (isDark) Color(0x33FFFFFF) else Color(0x1A000000)),
-                contentAlignment = Alignment.Center,
-            ) {
+            if (radioPlaying) {
                 Icon(
-                    painter = painterResource(R.drawable.play),
-                    contentDescription = null,
+                    painter = painterResource(R.drawable.radio_vtkb246z55e9),
+                    contentDescription = activePkgLabel,
                     tint = primaryTextColor,
-                    modifier = Modifier.size(playButtonSize * 0.45f),
+                    modifier = Modifier.size(radioPlayingIconSize),
                 )
+            } else {
+                if (showPlayerName) {
+                    RotatingPlayerNameText(
+                        text = activePkgLabel,
+                        playButtonSize = playButtonSize,
+                        textColor = secondaryTextColor,
+                        animate = effectiveRotateAnimate,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(playButtonSize)
+                        .clip(CircleShape)
+                        .background(if (isDark) Color(0x33FFFFFF) else Color(0x1A000000)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.play),
+                        contentDescription = null,
+                        tint = primaryTextColor,
+                        modifier = Modifier.size(playButtonSize * 0.45f),
+                    )
+                }
             }
             Box(
                 modifier = Modifier

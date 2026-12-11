@@ -31,6 +31,7 @@ import vad.dashing.dclwm.Protocol as DclwmProtocol
 import vad.dashing.dclwm.Starter as DclwmStarter
 import vad.dashing.dclwm.WindowTask as DclwmWindowTask
 import vad.dashing.rootsvc.client.RootSvcClient
+import vad.dashing.rootsvc.client.RootSvcProtocol
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
@@ -269,7 +270,7 @@ internal fun removeAppTaskWindow(context: Context, packageName: String) {
     if (packageName.isBlank()) return
     val appCtx = context.applicationContext
     val myPkg = appCtx.packageName
-    if (packageName == myPkg) return
+    if (!isPackageSafeToStop(appCtx, packageName)) return
 
     Log.w(TAG, "removeAppTaskWindow: removing task window for package=$packageName")
     val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -288,9 +289,23 @@ internal fun removeAppTaskWindow(context: Context, packageName: String) {
     }
 
     val shellRemove: () -> Unit = {
+        val useRootSvc = RootSvcWmBridge.isEnabled(appCtx)
+        var launcherStackIds: Set<Int> = emptySet()
+        if (useRootSvc) {
+            runCatching {
+                val ownPackages = setOf(myPkg, DclwmProtocol.LAUNCHER_PACKAGE, RootSvcProtocol.PACKAGE)
+                val tasks = RootSvcWmBridge.listTasks(appCtx)
+                launcherStackIds = collectLauncherStackIds(tasks, ownPackages)
+                for (task in tasks) {
+                    if (task.packageName == packageName && (task.stackId <= 0 || task.stackId !in launcherStackIds)) {
+                        RootSvcWmBridge.dismissTask(appCtx, task.id)
+                    }
+                }
+            }
+        }
         runCatching {
             for (s in LauncherAmStackShell.listStacks()) {
-                if (s.packageName == packageName && s.packageName != myPkg) {
+                if (s.packageName == packageName && s.packageName != myPkg && s.stackId !in launcherStackIds) {
                     LauncherAmStackShell.removeStack(s.stackId)
                 }
             }
@@ -315,8 +330,30 @@ internal fun closeAppPackage(context: Context, packageName: String) {
     }
 
     val doClose: () -> Unit = {
-        val res = ShellExecutor.exec(listOf("am", "force-stop", packageName), timeoutMs = 2_000L)
-        Log.w(TAG, "closeAppPackage: am force-stop $packageName ok=${res.isSuccess} exit=${res.exitCode}")
+        if (RootSvcWmBridge.isEnabled(appCtx)) {
+            val stopRes = RootSvcWmBridge.forceStopPackage(appCtx, packageName)
+            var amFallbackOk = false
+            if (!stopRes.ok && stopRes.backend != "protected") {
+                amFallbackOk = ShellExecutor.exec(listOf("am", "force-stop", packageName), timeoutMs = 2_000L).isSuccess
+            }
+            runCatching {
+                val ownPackages = setOf(appCtx.packageName, DclwmProtocol.LAUNCHER_PACKAGE, RootSvcProtocol.PACKAGE)
+                val tasks = RootSvcWmBridge.listTasks(appCtx)
+                val launcherStackIds = collectLauncherStackIds(tasks, ownPackages)
+                for (task in tasks) {
+                    if (task.packageName == packageName && (task.stackId <= 0 || task.stackId !in launcherStackIds)) {
+                        RootSvcWmBridge.dismissTask(appCtx, task.id)
+                    }
+                }
+            }
+            Log.w(
+                TAG,
+                "closeAppPackage: force-stop $packageName backend=${stopRes.backend} ok=${stopRes.ok} amFallbackOk=$amFallbackOk",
+            )
+        } else {
+            val res = ShellExecutor.exec(listOf("am", "force-stop", packageName), timeoutMs = 2_000L)
+            Log.w(TAG, "closeAppPackage: am force-stop $packageName ok=${res.isSuccess} exit=${res.exitCode}")
+        }
         val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val taskId = findTaskIdForPackage(am, packageName)
         if (taskId != null) {
@@ -991,6 +1028,8 @@ private fun isPackageSafeToStop(context: Context, pkg: String): Boolean {
     val myPkg = context.packageName
     if (pkg.isBlank()) return false
     if (pkg == myPkg) return false
+    if (pkg == DclwmProtocol.LAUNCHER_PACKAGE) return false
+    if (pkg == RootSvcProtocol.PACKAGE) return false
     if (pkg in SYSTEM_PROTECTED_PACKAGES) return false
     if (pkg.startsWith("com.android.system")) return false
     return true
@@ -1229,38 +1268,60 @@ internal fun moveForeignFreeformTasksToBackViaDclwm(
     source: String = "unknown",
     isActiveCheck: () -> Boolean = { true },
 ): Boolean {
-    val client = DclwmClient()
-    val tasks = runCatching {
-        client.list()
-    }.recoverCatching { err ->
-        Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, checking rootsvc before legacy fallback")
-        ensureDclwmStartedWithCooldown(context, respectCooldown = false)
-        client.list()
-    }.getOrNull() ?: return false
+    val appCtx = context.applicationContext
+    val useRootSvc = RootSvcWmBridge.isEnabled(appCtx)
+    val client = if (useRootSvc) null else DclwmClient()
+    val tasks = if (useRootSvc) {
+        runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull() ?: return false
+    } else {
+        runCatching {
+            client!!.list()
+        }.recoverCatching { err ->
+            Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, checking rootsvc before legacy fallback")
+            ensureDclwmStartedWithCooldown(context, respectCooldown = false)
+            client!!.list()
+        }.getOrNull() ?: return false
+    }
 
-    val launcherPackage = DclwmProtocol.LAUNCHER_PACKAGE
+    val ownPackages = setOf(appCtx.packageName, DclwmProtocol.LAUNCHER_PACKAGE, RootSvcProtocol.PACKAGE)
+    val launcherStackIds = if (useRootSvc) collectLauncherStackIds(tasks, ownPackages) else emptySet()
     var movedCount = 0
     for (task in tasks) {
         if (!isActiveCheck()) return false
-        if (task.packageName == launcherPackage) continue
-        if (task.packageName in SYSTEM_PROTECTED_PACKAGES) continue
+        if (task.packageName in ownPackages) continue
+        if (!isPackageSafeToStop(appCtx, task.packageName)) continue
+        if (useRootSvc && task.stackId > 0 && task.stackId in launcherStackIds) continue
         if (isPackageCurrentlyLaunching(task.packageName)) {
             Log.w("LauncherAppLaunch", "dclwm moveTaskToBack: skipping launching package ${task.packageName}")
             continue
         }
-        runCatching {
-            client.moveTaskToBack(task.id)
-            movedCount++
-            LauncherActiveAppTracker.recordKnownTaskId(task.packageName, task.id)
-            if (isYandexNavigationPackage(task.packageName)) {
-                YandexNavWindowTracker.onWindowMinimized(task.packageName)
+        if (useRootSvc) {
+            val res = RootSvcWmBridge.moveTaskToBack(appCtx, task.id)
+            if (res.ok) {
+                movedCount++
+                LauncherActiveAppTracker.recordKnownTaskId(task.packageName, task.id)
+                if (isYandexNavigationPackage(task.packageName)) {
+                    YandexNavWindowTracker.onWindowMinimized(task.packageName)
+                }
+                Log.w("LauncherAppLaunch", "wm moveTaskToBack (${res.backend}) id=${task.id} pkg=${task.packageName}")
+            } else {
+                Log.w("LauncherAppLaunch", "wm moveTaskToBack failed (${res.backend}) id=${task.id} pkg=${task.packageName}: ${res.detail}")
             }
-            Log.w("LauncherAppLaunch", "dclwm moved task to back id=${task.id} pkg=${task.packageName}")
-        }.onFailure { err ->
-            Log.w("LauncherAppLaunch", "dclwm moveTaskToBack failed for task id=${task.id} pkg=${task.packageName}", err)
+        } else {
+            runCatching {
+                client!!.moveTaskToBack(task.id)
+                movedCount++
+                LauncherActiveAppTracker.recordKnownTaskId(task.packageName, task.id)
+                if (isYandexNavigationPackage(task.packageName)) {
+                    YandexNavWindowTracker.onWindowMinimized(task.packageName)
+                }
+                Log.w("LauncherAppLaunch", "dclwm moved task to back id=${task.id} pkg=${task.packageName}")
+            }.onFailure { err ->
+                Log.w("LauncherAppLaunch", "dclwm moveTaskToBack failed for task id=${task.id} pkg=${task.packageName}", err)
+            }
         }
     }
-    Log.w("LauncherAppLaunch", "dclwm moveTaskToBack complete: moved $movedCount tasks (source=$source)")
+    Log.w("LauncherAppLaunch", "dclwm moveTaskToBack complete: moved $movedCount tasks (source=$source, useRootSvc=$useRootSvc)")
     return true
 }
 
@@ -1508,7 +1569,20 @@ internal fun minimizeForeignFreeformTasks(
             }
 
             // Shell stack dismiss for OEM HU freeform / split / embedded stacks
-            val removed = LauncherAmStackShell.dismissForeign(launcherPackage, tracked)
+            val useRootSvc = RootSvcWmBridge.isEnabled(appCtx)
+            val launcherStackIds = if (useRootSvc) {
+                runCatching {
+                    val ownPackages = setOf(launcherPackage, DclwmProtocol.LAUNCHER_PACKAGE, RootSvcProtocol.PACKAGE)
+                    collectLauncherStackIds(RootSvcWmBridge.listTasks(appCtx), ownPackages)
+                }.getOrDefault(emptySet())
+            } else {
+                emptySet()
+            }
+            val removed = LauncherAmStackShell.dismissForeign(
+                launcherPackage = launcherPackage,
+                packages = tracked,
+                protectedStackIds = launcherStackIds,
+            )
             LauncherNavLogger.logNavAction(
                 action = "MINIMIZE_APPS",
                 source = source,
@@ -1527,7 +1601,8 @@ internal fun minimizeForeignFreeformTasks(
 
 /**
  * Hide/dismiss freeform, full-width, or split windows left above the desktop.
- * Force-stops external app packages so windows disappear instantly without freezing or dropping down.
+ * When the experimental root-service toggle is enabled, closes tasks via rootsvc `wm.*` / `dclwm`
+ * with launcher-stack protection before releasing empty VDs; otherwise uses the classic `HEAD` flow.
  */
 internal fun dismissForeignFreeformTasks(
     context: Context,
@@ -1536,32 +1611,135 @@ internal fun dismissForeignFreeformTasks(
 ) {
     cancelPendingSplitRightLaunch()
     val appCtx = context.applicationContext
+    val useRootSvc = RootSvcWmBridge.isEnabled(appCtx)
     val launcherPackage = appCtx.packageName
     val virtualDisplayPackages = LauncherVirtualDisplayManager.activePackagesSnapshot()
     val tracked = FreeformLaunchRegistry.snapshot() + virtualDisplayPackages
     val stateBefore = LauncherNavLogger.captureCurrentState(context)
+    if (useRootSvc) {
+        cancelPendingDeferredLaunches()
+        cancelPendingPinJobs()
+    }
     LauncherActiveAppTracker.clearAll()
     FreeformLaunchRegistry.clear()
     if (virtualDisplayPackages.isNotEmpty() || LauncherVirtualDisplayManager.hasVisibleDisplays()) {
-        LauncherVirtualDisplayManager.hideAll(source = source)
+        LauncherVirtualDisplayManager.hideAll(
+            source = source,
+            pauseDisplays = !useRootSvc,
+        )
     }
 
     // Show desktop overlay immediately on click
     LauncherRightPanelOverlayWindow.show(context)
 
+    if (!useRootSvc) {
+        dismissScope.launch {
+            runCatching {
+                val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                val packagesToStop = mutableSetOf<String>()
+                packagesToStop += tracked
+
+                // Collect packages from visible foreign tasks
+                for (taskId in listForeignFreeformTaskIds(launcherPackage, visibleOnly = true)) {
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        am.getRunningTasks(32)?.firstOrNull { it.id == taskId }?.let { taskInfo ->
+                            val pkg = taskInfo.topActivity?.packageName ?: taskInfo.baseActivity?.packageName
+                            if (!pkg.isNullOrBlank()) packagesToStop += pkg
+                        }
+                    }
+                }
+
+                LauncherNavLogger.logNavAction(
+                    action = "CLOSE_APPS",
+                    source = source,
+                    stateBefore = stateBefore,
+                    decision = "Closing foreign packages=[${packagesToStop.joinToString()}]",
+                )
+
+                for (pkg in packagesToStop) {
+                    if (!isPackageSafeToStop(appCtx, pkg)) {
+                        LauncherNavLogger.logNavAction(
+                            action = "CLOSE_APPS",
+                            source = source,
+                            decision = "Skipped force-stop for protected system/launcher package: $pkg",
+                        )
+                        continue
+                    }
+
+                    // Force-stop the package via bounded ShellExecutor
+                    val res = ShellExecutor.exec(listOf("am", "force-stop", pkg), timeoutMs = 2_000L)
+                    val forceStopOk = res.isSuccess
+                    Log.w("LauncherAppLaunch", "am force-stop $pkg completed ok=$forceStopOk exit=${res.exitCode} timedOut=${res.timedOut}")
+
+                    val taskId = findTaskIdForPackage(am, pkg)
+                    var removedTaskOk = false
+                    if (taskId != null) {
+                        removedTaskOk = removeTaskId(am, taskId)
+                    }
+
+                    LauncherNavLogger.logNavAction(
+                        action = "CLOSE_APP_PKG",
+                        source = source,
+                        decision = "force-stop pkg=$pkg (taskId=$taskId)",
+                        result = "am force-stop ok=$forceStopOk, removeTask ok=$removedTaskOk",
+                    )
+                }
+
+                // Shell fallback: am stack remove
+                val removedStacks = LauncherAmStackShell.dismissForeign(launcherPackage, tracked)
+                if (LauncherAppConfigStore.experimentalHideAppsOnHome(appCtx)) {
+                    runCatching {
+                        val client = DclwmClient()
+                        val tasks = client.list()
+                        for (task in tasks) {
+                            if (task.packageName != launcherPackage && task.packageName !in SYSTEM_PROTECTED_PACKAGES) {
+                                runCatching { client.dismiss(task.id) }
+                            }
+                        }
+                    }
+                }
+                LauncherNavLogger.logNavAction(
+                    action = "CLOSE_APPS",
+                    source = source,
+                    stateBefore = stateBefore,
+                    result = "Closed packages count=${packagesToStop.size}, shell removed stacks count=$removedStacks",
+                )
+            }.onFailure { err ->
+                Log.w("LauncherAppLaunch", "dismissForeignFreeform failed", err)
+                LauncherNavLogger.logNavError("CLOSE_APPS", source, "Failed dismissing foreign freeform tasks", err, stateBefore)
+            }
+            if (LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(appCtx)) {
+                LauncherVirtualDisplayManager.releaseAll()
+            }
+            withContext(Dispatchers.Main) {
+                onComplete()
+            }
+        }
+        return
+    }
+
     dismissScope.launch {
         runCatching {
+            val ownPackages = setOf(launcherPackage, DclwmProtocol.LAUNCHER_PACKAGE, RootSvcProtocol.PACKAGE)
+            val initialTasks = runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull()
+            val launcherStackIds = initialTasks?.let { collectLauncherStackIds(it, ownPackages) }.orEmpty()
             val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            val packagesToStop = mutableSetOf<String>()
-            packagesToStop += tracked
+            val packagesToStop = linkedSetOf<String>()
 
-            // Collect packages from visible foreign tasks
-            for (taskId in listForeignFreeformTaskIds(launcherPackage, visibleOnly = true)) {
+            tracked.filterTo(packagesToStop) { isPackageSafeToStop(appCtx, it) }
+            initialTasks?.let { tasks ->
+                selectForeignTasksToDismiss(tasks, ownPackages, launcherStackIds)
+                    .mapTo(packagesToStop) { it.packageName }
+            }
+            for (taskId in listForeignFreeformTaskIds(launcherPackage, visibleOnly = false)) {
                 runCatching {
                     @Suppress("DEPRECATION")
                     am.getRunningTasks(32)?.firstOrNull { it.id == taskId }?.let { taskInfo ->
                         val pkg = taskInfo.topActivity?.packageName ?: taskInfo.baseActivity?.packageName
-                        if (!pkg.isNullOrBlank()) packagesToStop += pkg
+                        if (!pkg.isNullOrBlank() && isPackageSafeToStop(appCtx, pkg)) {
+                            packagesToStop += pkg
+                        }
                     }
                 }
             }
@@ -1570,9 +1748,10 @@ internal fun dismissForeignFreeformTasks(
                 action = "CLOSE_APPS",
                 source = source,
                 stateBefore = stateBefore,
-                decision = "Closing foreign packages=[${packagesToStop.joinToString()}]",
+                decision = "Closing foreign packages=[${packagesToStop.joinToString()}] via rootsvc (launcherStacks=$launcherStackIds)",
             )
 
+            val tasksByPackage = initialTasks.orEmpty().groupBy { it.packageName }
             for (pkg in packagesToStop) {
                 if (!isPackageSafeToStop(appCtx, pkg)) {
                     LauncherNavLogger.logNavAction(
@@ -1583,52 +1762,85 @@ internal fun dismissForeignFreeformTasks(
                     continue
                 }
 
-                // Force-stop the package via bounded ShellExecutor
-                val res = ShellExecutor.exec(listOf("am", "force-stop", pkg), timeoutMs = 2_000L)
-                val forceStopOk = res.isSuccess
-                Log.w("LauncherAppLaunch", "am force-stop $pkg completed ok=$forceStopOk exit=${res.exitCode} timedOut=${res.timedOut}")
+                val stopRes = RootSvcWmBridge.forceStopPackage(appCtx, pkg)
+                var amFallbackOk = false
+                if (!stopRes.ok && stopRes.backend != "protected") {
+                    amFallbackOk = ShellExecutor.exec(listOf("am", "force-stop", pkg), timeoutMs = 2_000L).isSuccess
+                }
+
+                val matchingTasks = tasksByPackage[pkg].orEmpty().filter {
+                    it.stackId <= 0 || it.stackId !in launcherStackIds
+                }
+                for (task in matchingTasks) {
+                    RootSvcWmBridge.dismissTask(appCtx, task.id)
+                }
 
                 val taskId = findTaskIdForPackage(am, pkg)
-                var removedTaskOk = false
-                if (taskId != null) {
-                    removedTaskOk = removeTaskId(am, taskId)
-                }
+                val removedTaskOk = if (taskId != null) removeTaskId(am, taskId) else false
 
                 LauncherNavLogger.logNavAction(
                     action = "CLOSE_APP_PKG",
                     source = source,
                     decision = "force-stop pkg=$pkg (taskId=$taskId)",
-                    result = "am force-stop ok=$forceStopOk, removeTask ok=$removedTaskOk",
+                    result = "forceStopBackend=${stopRes.backend} ok=${stopRes.ok}, amFallbackOk=$amFallbackOk, removeTask ok=$removedTaskOk",
                 )
             }
 
-            // Shell fallback: am stack remove
-            val removedStacks = LauncherAmStackShell.dismissForeign(launcherPackage, tracked)
-            if (LauncherAppConfigStore.experimentalHideAppsOnHome(appCtx)) {
-                runCatching {
-                    val client = DclwmClient()
-                    val tasks = client.list()
-                    for (task in tasks) {
-                        if (task.packageName != launcherPackage && task.packageName !in SYSTEM_PROTECTED_PACKAGES) {
-                            runCatching { client.dismiss(task.id) }
+            val remainingTasks = runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull()
+            if (remainingTasks != null) {
+                val remainingLauncherStacks = collectLauncherStackIds(remainingTasks, ownPackages)
+                for (task in selectForeignTasksToDismiss(remainingTasks, ownPackages, remainingLauncherStacks)) {
+                    if (task.packageName in packagesToStop || task.visible || task.displayId > 0) {
+                        val stopRes = RootSvcWmBridge.forceStopPackage(appCtx, task.packageName)
+                        if (!stopRes.ok && stopRes.backend != "protected") {
+                            ShellExecutor.exec(listOf("am", "force-stop", task.packageName), timeoutMs = 2_000L)
                         }
+                        RootSvcWmBridge.dismissTask(appCtx, task.id)
                     }
                 }
             }
+
+            val removedStacks = LauncherAmStackShell.dismissForeign(
+                launcherPackage = launcherPackage,
+                packages = tracked + packagesToStop,
+                protectedStackIds = launcherStackIds,
+            )
+
+            val finalTasks = runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull()
+            if (LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(appCtx)) {
+                if (finalTasks != null) {
+                    LauncherVirtualDisplayManager.releaseDisplaysWithoutForeignTasks(finalTasks, ownPackages)
+                } else {
+                    LauncherVirtualDisplayManager.releaseAll()
+                }
+            }
+
             LauncherNavLogger.logNavAction(
                 action = "CLOSE_APPS",
                 source = source,
                 stateBefore = stateBefore,
-                result = "Closed packages count=${packagesToStop.size}, shell removed stacks count=$removedStacks",
+                result = "Closed packages count=${packagesToStop.size}, shell removed stacks count=$removedStacks (rootsvc)",
             )
         }.onFailure { err ->
             Log.w("LauncherAppLaunch", "dismissForeignFreeform failed", err)
             LauncherNavLogger.logNavError("CLOSE_APPS", source, "Failed dismissing foreign freeform tasks", err, stateBefore)
-        }
-        if (LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(appCtx)) {
-            LauncherVirtualDisplayManager.releaseAll()
+            if (LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(appCtx)) {
+                LauncherVirtualDisplayManager.releaseAll()
+            }
         }
         withContext(Dispatchers.Main) {
+            val home = LauncherHomeActivityHolder.instance
+            if (home != null && !home.isFinishing && !home.isDestroyed &&
+                (!LauncherHomeActivityHolder.isResumed || LauncherWindowState.hiddenForExternalApp)
+            ) {
+                runCatching { LauncherOverlayElevator.bringLauncherToFront(appCtx) }
+                runCatching {
+                    val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                    if (home.taskId > 0) {
+                        am.moveTaskToFront(home.taskId, ActivityManager.MOVE_TASK_WITH_HOME)
+                    }
+                }
+            }
             onComplete()
         }
     }

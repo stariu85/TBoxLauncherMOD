@@ -13,6 +13,7 @@ internal data class RootSvcDclwmProbe(
     val compatible: Boolean,
     val allowFallback: Boolean,
     val detail: String,
+    val caps: Set<String> = emptySet(),
 )
 
 internal object RootSvcDclwmBridge {
@@ -112,6 +113,7 @@ internal fun parseRootSvcDclwmHello(raw: String?): RootSvcDclwmProbe {
         compatible = compatible,
         allowFallback = !compatible,
         detail = "server=$server dclwm=$protocolVersion binder=$binderVersion multiClient=$multiClient",
+        caps = caps,
     )
 }
 

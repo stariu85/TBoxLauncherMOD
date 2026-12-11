@@ -63,6 +63,11 @@ internal fun launchAppFromWidget(context: Context, packageName: String) {
         val pm = context.packageManager
         val launchIntent = pm.getLaunchIntentForPackage(packageName) ?: return
         MainActivityIntentHelper.applyExternalAppLaunchFlags(launchIntent, context)
+        vad.dashing.tbox.ui.launcher.LauncherHistoryTracker.recordLaunch(
+            context,
+            vad.dashing.tbox.ui.launcher.LaunchedTarget.SingleApp(packageName),
+            isExplicit = true,
+        )
         LastAppTracker.recordLaunch(context, packageName)
         context.startActivity(launchIntent)
     } catch (e: Exception) {

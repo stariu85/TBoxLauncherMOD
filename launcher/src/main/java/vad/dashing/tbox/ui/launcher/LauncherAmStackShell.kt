@@ -137,18 +137,23 @@ internal object LauncherAmStackShell {
 
     /**
      * Remove freeform stacks and any stack whose top package is in [packages].
-     * Never touches the HOME launcher package.
+     * Never touches the HOME launcher package, protected system packages, or [protectedStackIds].
      */
     fun dismissForeign(
         launcherPackage: String,
         packages: Set<String> = emptySet(),
+        protectedStackIds: Set<Int> = emptySet(),
+        protectedPackages: Set<String> = SYSTEM_PROTECTED_PACKAGES,
     ): Int {
         val stacks = listStacks()
-        Log.w(TAG, "dismissForeign stacks=${stacks.size} tracked=$packages")
+        Log.w(TAG, "dismissForeign stacks=${stacks.size} tracked=$packages protectedStacks=$protectedStackIds")
         var removed = 0
         for (s in stacks) {
             val pkg = s.packageName ?: continue
-            if (pkg == launcherPackage) continue
+            if (pkg == launcherPackage || pkg in protectedPackages || pkg.startsWith("com.android.system")) {
+                continue
+            }
+            if (s.stackId in protectedStackIds) continue
             val isFreeformMode = s.windowingMode.equals("freeform", ignoreCase = true) ||
                 s.windowingMode.equals("extend", ignoreCase = true)
             val isFullscreenBounds = s.bounds == null || s.bounds.left == 0

@@ -197,7 +197,6 @@ class LauncherHomeActivity : ComponentActivity() {
             LauncherWifiApRepository.init(appCtx)
             vad.dashing.tbox.ui.launcher.LauncherAvmRepository.startObserving(appCtx)
             vad.dashing.tbox.ui.launcher.LauncherAmbientDriveModeController.start(appCtx)
-            vad.dashing.tbox.ui.launcher.LauncherAmbientBsdBlinkController.start(appCtx)
 
             // Start CAN auto-bind now that desktop and UI thread are completely unblocked
             UniversalCanRepository.triggerStartupCanAutoBind(settingsManager, UniversalCanRepository.appScope)

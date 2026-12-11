@@ -557,6 +557,250 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
+    fun resolveAvailableUndoTarget_keepsFullscreenTargetsInOneAppPerDisplayMode() {
+        val vdApp = LaunchedTarget.SingleApp("com.example.vd")
+        val deadVdApp = LaunchedTarget.SingleApp("com.example.dead")
+        val fullscreenApp = LaunchedTarget.SingleApp("com.example.full")
+        val adHocFullscreenApp = LaunchedTarget.SingleApp("com.example.adhoc")
+        val split = LaunchedTarget.SplitPreset(
+            leftPackage = "com.example.vd",
+            rightPackage = "com.example.vd2",
+        )
+        val liveResolver: (LaunchedTarget) -> LaunchedTarget? = { target ->
+            when (target) {
+                vdApp, split -> target
+                else -> null
+            }
+        }
+
+        assertEquals(
+            vdApp,
+            resolveAvailableUndoTarget(
+                target = vdApp,
+                oneAppPerDisplay = true,
+                activeFullscreenPackage = null,
+                isFullscreenPackage = { it == fullscreenApp.packageName },
+                resolveVirtualDisplayTarget = liveResolver,
+            ),
+        )
+        assertNull(
+            resolveAvailableUndoTarget(
+                target = deadVdApp,
+                oneAppPerDisplay = true,
+                activeFullscreenPackage = null,
+                isFullscreenPackage = { it == fullscreenApp.packageName },
+                resolveVirtualDisplayTarget = liveResolver,
+            ),
+        )
+        assertEquals(
+            fullscreenApp,
+            resolveAvailableUndoTarget(
+                target = fullscreenApp,
+                oneAppPerDisplay = true,
+                activeFullscreenPackage = null,
+                isFullscreenPackage = { it == fullscreenApp.packageName },
+                resolveVirtualDisplayTarget = liveResolver,
+            ),
+        )
+        assertEquals(
+            adHocFullscreenApp,
+            resolveAvailableUndoTarget(
+                target = adHocFullscreenApp,
+                oneAppPerDisplay = true,
+                activeFullscreenPackage = adHocFullscreenApp.packageName,
+                isFullscreenPackage = { false },
+                resolveVirtualDisplayTarget = liveResolver,
+            ),
+        )
+        assertEquals(
+            split,
+            resolveAvailableUndoTarget(
+                target = split,
+                oneAppPerDisplay = true,
+                activeFullscreenPackage = fullscreenApp.packageName,
+                isFullscreenPackage = { false },
+                resolveVirtualDisplayTarget = liveResolver,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveUndoLaunchState_treatsActiveFullscreenAppAsInAppInVdMode() {
+        val vdApp = LaunchedTarget.SingleApp("com.example.vd")
+        val fullApp = LaunchedTarget.SingleApp("com.example.full")
+        val split = LaunchedTarget.SplitPreset(
+            leftPackage = "com.example.c",
+            rightPackage = "com.example.d",
+        )
+
+        val stateFromFullscreen = resolveUndoLaunchState(
+            settingsWereOpen = false,
+            oneAppPerDisplay = true,
+            hasVisibleVirtualDisplays = false,
+            visibleVirtualDisplayTarget = null,
+            activeFullscreenPackage = fullApp.packageName,
+            hasActiveTrackedApp = true,
+            fallbackCurrentTarget = fullApp,
+        )
+        assertFalse(stateFromFullscreen.isHomeActive)
+        assertEquals(fullApp, stateFromFullscreen.currentTarget)
+        assertEquals(
+            vdApp,
+            selectPreviousLaunchTarget(
+                history = listOf(vdApp, fullApp),
+                currentTarget = stateFromFullscreen.currentTarget,
+                isHomeActive = stateFromFullscreen.isHomeActive,
+            ),
+        )
+        assertEquals(
+            split,
+            selectPreviousLaunchTarget(
+                history = listOf(split, fullApp),
+                currentTarget = stateFromFullscreen.currentTarget,
+                isHomeActive = stateFromFullscreen.isHomeActive,
+            ),
+        )
+
+        val stateOnHome = resolveUndoLaunchState(
+            settingsWereOpen = false,
+            oneAppPerDisplay = true,
+            hasVisibleVirtualDisplays = false,
+            visibleVirtualDisplayTarget = null,
+            activeFullscreenPackage = null,
+            hasActiveTrackedApp = false,
+            fallbackCurrentTarget = fullApp,
+        )
+        assertTrue(stateOnHome.isHomeActive)
+        assertNull(stateOnHome.currentTarget)
+        assertEquals(
+            fullApp,
+            selectPreviousLaunchTarget(
+                history = listOf(vdApp, fullApp),
+                currentTarget = stateOnHome.currentTarget,
+                isHomeActive = stateOnHome.isHomeActive,
+            ),
+        )
+
+        val stateFromSettingsOverFullscreen = resolveUndoLaunchState(
+            settingsWereOpen = true,
+            oneAppPerDisplay = true,
+            hasVisibleVirtualDisplays = false,
+            visibleVirtualDisplayTarget = null,
+            activeFullscreenPackage = fullApp.packageName,
+            hasActiveTrackedApp = true,
+            fallbackCurrentTarget = fullApp,
+        )
+        assertTrue(stateFromSettingsOverFullscreen.isHomeActive)
+    }
+
+    @Test
+    fun shouldBringHostToFrontForVirtualDisplay_detectsCoveredHost() {
+        assertFalse(
+            shouldBringHostToFrontForVirtualDisplay(
+                isHostResumed = true,
+                hiddenForExternalApp = false,
+                isTrackedFullscreen = false,
+            ),
+        )
+        assertTrue(
+            shouldBringHostToFrontForVirtualDisplay(
+                isHostResumed = false,
+                hiddenForExternalApp = false,
+                isTrackedFullscreen = false,
+            ),
+        )
+        assertTrue(
+            shouldBringHostToFrontForVirtualDisplay(
+                isHostResumed = true,
+                hiddenForExternalApp = true,
+                isTrackedFullscreen = false,
+            ),
+        )
+        assertTrue(
+            shouldBringHostToFrontForVirtualDisplay(
+                isHostResumed = false,
+                hiddenForExternalApp = true,
+                isTrackedFullscreen = true,
+            ),
+        )
+        assertFalse(
+            shouldBringHostToFrontForVirtualDisplay(
+                isHostResumed = false,
+                hiddenForExternalApp = true,
+                isTrackedFullscreen = true,
+                isAvmBlankShowing = true,
+            ),
+        )
+    }
+
+    @Test
+    fun reduceLaunchHistoryUpdate_recordsExplicitSingleAppFromSplitForPreviousApp() {
+        val navi = LaunchedTarget.SingleApp("ru.yandex.yandexnavi")
+        val music = LaunchedTarget.SingleApp("ru.yandex.music")
+        val split = LaunchedTarget.SplitPreset(
+            leftPackage = navi.packageName,
+            rightPackage = music.packageName,
+        )
+        val third = LaunchedTarget.SingleApp("com.example.third")
+
+        val afterSplit = reduceLaunchHistoryUpdate(
+            history = emptyList(),
+            target = split,
+            isExplicit = true,
+            nowUptimeMs = 1_000L,
+            lastSplitLaunchMs = 0L,
+        )!!
+        assertEquals(listOf(split), afterSplit.updatedHistory)
+
+        // Implicit LastAppTracker callbacks right after launching split must be ignored.
+        assertNull(
+            reduceLaunchHistoryUpdate(
+                history = afterSplit.updatedHistory,
+                target = navi,
+                isExplicit = false,
+                nowUptimeMs = 1_100L,
+                lastSplitLaunchMs = 1_000L,
+            ),
+        )
+        assertNull(
+            reduceLaunchHistoryUpdate(
+                history = afterSplit.updatedHistory,
+                target = music,
+                isExplicit = false,
+                nowUptimeMs = 1_100L,
+                lastSplitLaunchMs = 1_000L,
+            ),
+        )
+
+        // Explicit launch of Navi after split MUST be recorded.
+        val afterExplicitNavi = reduceLaunchHistoryUpdate(
+            history = afterSplit.updatedHistory,
+            target = navi,
+            isExplicit = true,
+            nowUptimeMs = 1_200L,
+            lastSplitLaunchMs = 1_000L,
+        )!!
+        assertEquals(listOf(split, navi), afterExplicitNavi.updatedHistory)
+
+        val afterThird = reduceLaunchHistoryUpdate(
+            history = afterExplicitNavi.updatedHistory,
+            target = third,
+            isExplicit = true,
+            nowUptimeMs = 5_000L,
+            lastSplitLaunchMs = 1_000L,
+        )!!
+        assertEquals(listOf(split, navi, third), afterThird.updatedHistory)
+        assertEquals(
+            navi,
+            selectPreviousLaunchTarget(
+                history = afterThird.updatedHistory,
+                currentTarget = third,
+                isHomeActive = false,
+            ),
+        )
+    }
+
+    @Test
     fun dclwmProtocolAndWindowTask_supportVirtualDisplayIds() {
         assertEquals(16, Protocol.VERSION)
         assertEquals(8, Protocol.VD_TX_RELEASE_SLOT)
@@ -1073,4 +1317,104 @@ class LauncherVirtualDisplayPolicyTest {
         assertEquals(false, prefs["exp_home_move_task_to_back"])
         assertEquals(false, prefs["exp_home_windowing_mode"])
     }
+
+    @Test
+    fun taskMonitorPollInterval_isFastWhileVdVisible() {
+        assertEquals(800L, resolveTaskMonitorPollIntervalMs(hasVisibleDisplays = true))
+        assertEquals(3_000L, resolveTaskMonitorPollIntervalMs(hasVisibleDisplays = false))
+        assertEquals(listOf(250L, 350L, 500L), VD_POST_BACK_RECONCILE_DELAYS_MS)
+    }
+
+    @Test
+    fun classifySlotTasksOnDisplay_detectsEmptyVisibleVd() {
+        val pkg = "com.mengbo.acsettings"
+        val slotPackages = setOf(pkg)
+
+        assertEquals(
+            VisibleSlotTaskStatus.SKIP,
+            classifySlotTasksOnDisplay(displayId = 8, slotPackages = slotPackages, tasks = emptyList()),
+        )
+        assertEquals(
+            VisibleSlotTaskStatus.SKIP,
+            classifySlotTasksOnDisplay(
+                displayId = 0,
+                slotPackages = slotPackages,
+                tasks = listOf(vdTask(1, pkg, visible = true, displayId = 0)),
+            ),
+        )
+
+        val visible = listOf(
+            vdTask(1815, pkg, visible = false, displayId = 8),
+            vdTask(1821, pkg, visible = true, displayId = 8),
+        )
+        assertEquals(
+            VisibleSlotTaskStatus.HAS_VISIBLE_TASK,
+            classifySlotTasksOnDisplay(8, slotPackages, visible),
+        )
+
+        val backgroundOnly = listOf(
+            vdTask(1815, pkg, visible = false, displayId = 8),
+            vdTask(10, "ras.dashing.tbox.launcher", visible = true, displayId = 0, activity = ".LauncherHomeActivity"),
+        )
+        assertEquals(
+            VisibleSlotTaskStatus.BACKGROUND_TASK_ONLY,
+            classifySlotTasksOnDisplay(8, slotPackages, backgroundOnly),
+        )
+
+        val noTasks = listOf(
+            vdTask(10, "ras.dashing.tbox.launcher", visible = true, displayId = 0, activity = ".LauncherHomeActivity"),
+            vdTask(
+                11,
+                "ras.dashing.tbox.launcher",
+                visible = true,
+                displayId = 8,
+                activity = "vad.dashing.tbox.ui.launcher.LauncherVdPauseActivity",
+            ),
+        )
+        assertEquals(
+            VisibleSlotTaskStatus.NO_TASKS_ANYWHERE,
+            classifySlotTasksOnDisplay(8, slotPackages, noTasks),
+        )
+
+        // A foreign activity started by the hosted app on the same VD keeps the display alive.
+        val foreignOnDisplay = listOf(
+            vdTask(10, "ras.dashing.tbox.launcher", visible = true, displayId = 0, activity = ".LauncherHomeActivity"),
+            vdTask(20, "com.android.permissioncontroller", visible = true, displayId = 8),
+        )
+        assertEquals(
+            VisibleSlotTaskStatus.HAS_VISIBLE_TASK,
+            classifySlotTasksOnDisplay(8, slotPackages, foreignOnDisplay),
+        )
+
+        // The slot package moved to another display: the VD itself is empty.
+        val elsewhere = listOf(vdTask(30, pkg, visible = true, displayId = 0))
+        assertEquals(
+            VisibleSlotTaskStatus.BACKGROUND_TASK_ONLY,
+            classifySlotTasksOnDisplay(8, slotPackages, elsewhere),
+        )
+    }
+
+    private fun vdTask(
+        id: Int,
+        pkg: String,
+        visible: Boolean,
+        displayId: Int,
+        activity: String = ".MainActivity",
+    ): WindowTask = WindowTask(
+        id,
+        id,
+        pkg,
+        activity,
+        "fullscreen",
+        0,
+        0,
+        100,
+        100,
+        0,
+        0,
+        100,
+        100,
+        visible,
+        displayId,
+    )
 }

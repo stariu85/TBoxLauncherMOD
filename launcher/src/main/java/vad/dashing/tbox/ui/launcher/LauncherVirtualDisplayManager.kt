@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
@@ -14,9 +15,11 @@ import android.os.Looper
 import android.os.Parcel
 import android.os.SystemClock
 import android.util.Log
+import android.view.Display
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
+import android.view.View
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -29,11 +32,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import vad.dashing.dclwm.Client as DclwmClient
 import vad.dashing.dclwm.Protocol
 import vad.dashing.dclwm.VdAgentInputClient
+import vad.dashing.dclwm.WindowTask as DclwmWindowTask
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.LastAppTracker
+import vad.dashing.tbox.LauncherForegroundHandoff
+import vad.dashing.tbox.LauncherHomeActivity
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherWindowState
 import vad.dashing.tbox.R
@@ -175,6 +183,67 @@ internal fun shouldRequestDisplayFocusOnTouch(
     displayId: Int,
 ): Boolean = slotChanged || lastFocusedDisplayId != displayId
 
+/** Task-list polling interval while at least one VD is visible on screen. */
+internal const val VD_TASK_MONITOR_POLL_VISIBLE_MS = 800L
+
+/** Task-list polling interval while all VDs are hidden (background cleanup only). */
+internal const val VD_TASK_MONITOR_POLL_HIDDEN_MS = 3_000L
+
+/** Immediate reconciliation burst after Back is sent into a VD: 250 ms, +350 ms, +500 ms. */
+internal val VD_POST_BACK_RECONCILE_DELAYS_MS: List<Long> = listOf(250L, 350L, 500L)
+
+/** Consecutive empty observations required before a visible VD is hidden/collapsed. */
+internal const val VD_VISIBLE_EMPTY_CONFIRM_POLLS = 2
+
+/** If no visible task was ever observed after launch, wait this long before treating the VD as empty. */
+internal const val VD_VISIBLE_EMPTY_UNOBSERVED_GRACE_MS = 5_000L
+
+internal fun resolveTaskMonitorPollIntervalMs(hasVisibleDisplays: Boolean): Long =
+    if (hasVisibleDisplays) VD_TASK_MONITOR_POLL_VISIBLE_MS else VD_TASK_MONITOR_POLL_HIDDEN_MS
+
+internal enum class VisibleSlotTaskStatus {
+    /** Not enough data to decide (invalid display, no packages or empty task list). */
+    SKIP,
+
+    /** The display shows at least one visible app task. */
+    HAS_VISIBLE_TASK,
+
+    /** The display (or the slot packages elsewhere) only has invisible/background tasks. */
+    BACKGROUND_TASK_ONLY,
+
+    /** Neither the display nor the slot packages have any task anywhere. */
+    NO_TASKS_ANYWHERE,
+}
+
+private val VD_HOST_SERVICE_ACTIVITY_NAMES = setOf("LauncherHomeActivity", "LauncherVdPauseActivity")
+
+private fun isVdHostServiceActivity(activity: String?): Boolean {
+    if (activity.isNullOrBlank()) return false
+    val simpleName = activity.substringAfterLast('/').substringAfterLast('.')
+    return simpleName in VD_HOST_SERVICE_ACTIVITY_NAMES
+}
+
+/**
+ * Classifies what a visible VD with [displayId] currently shows, ignoring launcher service
+ * activities ([vad.dashing.tbox.LauncherHomeActivity], [LauncherVdPauseActivity]).
+ */
+internal fun classifySlotTasksOnDisplay(
+    displayId: Int,
+    slotPackages: Collection<String>,
+    tasks: List<DclwmWindowTask>,
+): VisibleSlotTaskStatus {
+    if (displayId <= 0 || slotPackages.isEmpty() || tasks.isEmpty()) return VisibleSlotTaskStatus.SKIP
+    val displayTasks = tasks.filter { it.displayId == displayId && !isVdHostServiceActivity(it.activity) }
+    if (displayTasks.any { it.visible }) return VisibleSlotTaskStatus.HAS_VISIBLE_TASK
+    if (displayTasks.isNotEmpty()) return VisibleSlotTaskStatus.BACKGROUND_TASK_ONLY
+    val packageTasksElsewhere = tasks.any { it.packageName in slotPackages && !isVdHostServiceActivity(it.activity) }
+    return if (packageTasksElsewhere) {
+        VisibleSlotTaskStatus.BACKGROUND_TASK_ONLY
+    } else {
+        VisibleSlotTaskStatus.NO_TASKS_ANYWHERE
+    }
+}
+
 /**
  * Experimental Virtual Display host controller backed by root {@code dclwm} + uid=1000 {@code VdAgent}.
  *
@@ -234,7 +303,9 @@ internal object LauncherVirtualDisplayManager {
         var launchOrder: Long,
         var launchFinishedAtMs: Long = 0L,
         var taskObserved: Boolean = false,
+        var visibleTaskObserved: Boolean = false,
         var missingTaskPolls: Int = 0,
+        var firstMissingAtMs: Long = 0L,
     )
 
     private data class PackageGroupHints(
@@ -259,6 +330,7 @@ internal object LauncherVirtualDisplayManager {
         var currentPackage: String? = null
         var pendingLaunch: PendingLaunch? = null
         var activeLaunchJob: Job? = null
+        var visibleEmptyPolls: Int = 0
 
         fun hasPackage(packageName: String): Boolean = packageName in packages
 
@@ -383,6 +455,12 @@ internal object LauncherVirtualDisplayManager {
 
     @Volatile
     private var taskMonitorJob: Job? = null
+
+    /** Serializes periodic and post-Back task reconciliation passes. */
+    private val reconcileMutex = Mutex()
+
+    @Volatile
+    private var postBackReconcileJob: Job? = null
 
     /** Packages known to have been launched into one of our virtual displays. */
     private val packagesOnVirtualDisplays = ConcurrentHashMap.newKeySet<String>()
@@ -686,7 +764,14 @@ internal object LauncherVirtualDisplayManager {
             isFullscreen = false,
             launchMode = LauncherAppLaunchMode.EMBEDDED,
         )
-        appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+        appContext?.let {
+            LauncherHistoryTracker.recordLaunch(
+                it,
+                LaunchedTarget.SingleApp(survivorPackage),
+                isExplicit = true,
+            )
+            DclUiStateNotifier.notifyUiStateChanged(it, immediate = true)
+        }
         DclLogRecorder.log(
             "VD",
             "splitCollapse survivorSlot=$survivorSlot hiddenSlot=$hiddenSlot pkg=$survivorPackage",
@@ -869,6 +954,8 @@ internal object LauncherVirtualDisplayManager {
         dirtyFocusCacheDisplays.clear()
         taskMonitorJob?.cancel()
         taskMonitorJob = null
+        postBackReconcileJob?.cancel()
+        postBackReconcileJob = null
         packagesOnVirtualDisplays.clear()
         vdInputClient.close()
 
@@ -1029,6 +1116,12 @@ internal object LauncherVirtualDisplayManager {
             )
         }
 
+        val needsHostToFront = shouldBringHostToFrontForVirtualDisplay(
+            isHostResumed = LauncherHomeActivityHolder.isResumed,
+            hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
+            isTrackedFullscreen = LauncherActiveAppTracker.isFullscreen(),
+            isAvmBlankShowing = LauncherAvmBlankActivity.isShowing(),
+        )
         packagesOnVirtualDisplays += packageName
         LauncherWindowState.hiddenForExternalApp = false
         LastAppTracker.recordLaunch(appCtx, packageName)
@@ -1052,11 +1145,14 @@ internal object LauncherVirtualDisplayManager {
             revision = token,
         )
         DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
+        if (needsHostToFront) {
+            bringHostToFrontForVirtualDisplay(appCtx, reason = "launch_single:$packageName")
+        }
         LauncherVirtualDisplayFocusController.syncHostWindowFocus(appCtx, reason = "launch_single:$packageName")
         if (oneAppPerDisplay) {
             hideInactiveSurfaces(setOf(targetSlot))
-            ensureTaskMonitor(appCtx)
         }
+        ensureTaskMonitor(appCtx)
 
         Log.w(
             TAG,
@@ -1224,6 +1320,12 @@ internal object LauncherVirtualDisplayManager {
             )
         }
 
+        val needsHostToFront = shouldBringHostToFrontForVirtualDisplay(
+            isHostResumed = LauncherHomeActivityHolder.isResumed,
+            hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
+            isTrackedFullscreen = LauncherActiveAppTracker.isFullscreen(),
+            isAvmBlankShowing = LauncherAvmBlankActivity.isShowing(),
+        )
         packagesOnVirtualDisplays += leftPackage
         packagesOnVirtualDisplays += rightPackage
         LauncherWindowState.hiddenForExternalApp = false
@@ -1247,11 +1349,14 @@ internal object LauncherVirtualDisplayManager {
             revision = rightToken,
         )
         DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
+        if (needsHostToFront) {
+            bringHostToFrontForVirtualDisplay(appCtx, reason = "launch_split:$leftPackage+$rightPackage")
+        }
         LauncherVirtualDisplayFocusController.syncHostWindowFocus(appCtx, reason = "launch_split:$leftPackage+$rightPackage")
         if (oneAppPerDisplay) {
             hideInactiveSurfaces(setOf(primarySlot, secondarySlot))
-            ensureTaskMonitor(appCtx)
         }
+        ensureTaskMonitor(appCtx)
 
         Log.w(
             TAG,
@@ -1275,7 +1380,13 @@ internal object LauncherVirtualDisplayManager {
      * Covers off-screen displays containing apps with [LauncherVdPauseActivity] so Android 9
      * reliably transitions those apps into `onStop()` before their surface is detached.
      */
-    fun hideAll(source: String = "home") {
+    fun hideAll(
+        source: String = "home",
+        pauseDisplays: Boolean = true,
+        deferPauseMs: Long = 0L,
+    ) {
+        postBackReconcileJob?.cancel()
+        postBackReconcileJob = null
         if (source != "new_settings_open") {
             stateBeforeSettings = null
         }
@@ -1323,16 +1434,34 @@ internal object LauncherVirtualDisplayManager {
         }
         val appCtx = appContext
         var launchedAnyPause = false
-        if (appCtx != null && displayIdsToPause.isNotEmpty()) {
-            displayIdsToPause.forEach { displayId ->
-                if (LauncherVdPauseController.pauseDisplay(
-                        context = appCtx,
-                        displayId = displayId,
-                        reason = VdPauseReason.HIDDEN,
-                        source = "hide_all:$source",
-                    )
-                ) {
-                    launchedAnyPause = true
+        if (appCtx != null && pauseDisplays && displayIdsToPause.isNotEmpty()) {
+            if (deferPauseMs > 0L) {
+                val deferredIds = displayIdsToPause.toList()
+                mainHandler.postDelayed(
+                    {
+                        val visibleIds = visibleDisplayIdsSnapshot()
+                        deferredIds.filter { it !in visibleIds }.forEach { displayId ->
+                            LauncherVdPauseController.pauseDisplay(
+                                context = appCtx,
+                                displayId = displayId,
+                                reason = VdPauseReason.HIDDEN,
+                                source = "hide_all_deferred:$source",
+                            )
+                        }
+                    },
+                    deferPauseMs,
+                )
+            } else {
+                displayIdsToPause.forEach { displayId ->
+                    if (LauncherVdPauseController.pauseDisplay(
+                            context = appCtx,
+                            displayId = displayId,
+                            reason = VdPauseReason.HIDDEN,
+                            source = "hide_all:$source",
+                        )
+                    ) {
+                        launchedAnyPause = true
+                    }
                 }
             }
         }
@@ -1366,10 +1495,24 @@ internal object LauncherVirtualDisplayManager {
                 },
             )
         }
-        Log.w(TAG, "hideAll source=$source hadVisible=$hadVisible paused=${displayIdsToPause.size}")
-        DclLogRecorder.log("VD", "hideAll source=$source hadVisible=$hadVisible paused=${displayIdsToPause.size}")
+        val pauseInfo = "paused=${if (pauseDisplays) displayIdsToPause.size else 0} pauseDisplays=$pauseDisplays deferPauseMs=$deferPauseMs"
+        Log.w(TAG, "hideAll source=$source hadVisible=$hadVisible $pauseInfo")
+        DclLogRecorder.log("VD", "hideAll source=$source hadVisible=$hadVisible $pauseInfo")
         if (hadVisible) {
             DclLogRecorder.log("VD_FOCUS", "hideAll source=$source cleared lastFocusedDisplayId")
+        }
+    }
+
+    private fun visibleDisplayIdsSnapshot(): Set<Int> {
+        val state = _uiState.value
+        if (!state.hasAnyVisible) return emptySet()
+        return synchronized(lock) {
+            buildSet {
+                slots.getValue(state.primarySlot).displayId.takeIf { it > 0 }?.let(::add)
+                if (state.isSecondaryVisible) {
+                    slots.getValue(state.secondarySlot).displayId.takeIf { it > 0 }?.let(::add)
+                }
+            }
         }
     }
 
@@ -1729,6 +1872,56 @@ internal object LauncherVirtualDisplayManager {
         }
     }
 
+    private fun bringHostToFrontForVirtualDisplay(appCtx: Context, reason: String) {
+        val bringAction = Runnable {
+            LauncherForegroundHandoff.restoreLauncherWindow()
+            val home = LauncherHomeActivityHolder.instance
+            if (home != null && !home.isFinishing && !home.isDestroyed) {
+                runCatching {
+                    home.window.decorView.visibility = View.VISIBLE
+                    val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                    if (home.taskId > 0) {
+                        am.moveTaskToFront(home.taskId, ActivityManager.MOVE_TASK_WITH_HOME)
+                    } else {
+                        startHostActivityWithoutHomeCategory(appCtx, reason)
+                    }
+                    Log.w(TAG, "bringHostToFrontForVirtualDisplay task=${home.taskId} reason=$reason")
+                    DclLogRecorder.log("VD", "bringHostToFront task=${home.taskId} reason=$reason")
+                }.onFailure { err ->
+                    Log.w(TAG, "bringHostToFrontForVirtualDisplay moveTaskToFront failed reason=$reason: ${err.message}")
+                    startHostActivityWithoutHomeCategory(appCtx, reason)
+                }
+            } else {
+                startHostActivityWithoutHomeCategory(appCtx, reason)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            bringAction.run()
+        } else {
+            mainHandler.post(bringAction)
+        }
+    }
+
+    private fun startHostActivityWithoutHomeCategory(appCtx: Context, reason: String) {
+        runCatching {
+            val intent = Intent(appCtx, LauncherHomeActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                )
+            }
+            val opts = ActivityOptions.makeBasic()
+                .setLaunchDisplayId(Display.DEFAULT_DISPLAY)
+                .toBundle()
+            appCtx.startActivity(intent, opts)
+            Log.w(TAG, "startHostActivityWithoutHomeCategory reason=$reason")
+            DclLogRecorder.log("VD", "startHostActivityWithoutHomeCategory reason=$reason")
+        }.onFailure { err ->
+            Log.w(TAG, "startHostActivityWithoutHomeCategory failed reason=$reason: ${err.message}")
+        }
+    }
+
     fun releaseSlot(
         slot: VirtualDisplaySlot,
         reason: String,
@@ -1971,6 +2164,8 @@ internal object LauncherVirtualDisplayManager {
         LauncherVdPauseController.clearAll(source = "release_all")
         taskMonitorJob?.cancel()
         taskMonitorJob = null
+        postBackReconcileJob?.cancel()
+        postBackReconcileJob = null
         packagesOnVirtualDisplays.clear()
         vdInputClient.close()
         _uiState.value = VirtualDisplayUiState(mode = VirtualDisplayLayoutMode.HIDDEN, revision = seqGen.incrementAndGet())
@@ -1982,6 +2177,37 @@ internal object LauncherVirtualDisplayManager {
         }
         Log.w(TAG, "releaseAll")
         DclLogRecorder.log("VD", "releaseAll")
+    }
+
+    /**
+     * After "close all apps" releases only the virtual displays that no longer host any foreign
+     * task. Displays still holding a live task are kept (hidden/paused): releasing a VirtualDisplay
+     * would make Android 9 move its tasks to display 0 and open them fullscreen.
+     */
+    fun releaseDisplaysWithoutForeignTasks(tasks: List<DclwmWindowTask>, ownPackages: Set<String>) {
+        val kept = mutableListOf<VirtualDisplaySlot>()
+        val toRelease = synchronized(lock) {
+            slots.values.mapNotNull { holder ->
+                val hasState = holder.displayId > 0 ||
+                    holder.packages.isNotEmpty() ||
+                    holder.currentPackage != null ||
+                    holder.currentSurface != null ||
+                    holder.agentHasSurface
+                if (!hasState) return@mapNotNull null
+                val hasForeignTask = holder.displayId > 0 && tasks.any {
+                    it.displayId == holder.displayId && it.packageName !in ownPackages
+                }
+                if (hasForeignTask) {
+                    kept += holder.slot
+                    null
+                } else {
+                    holder.slot
+                }
+            }
+        }
+        toRelease.forEach { slot -> releaseSlot(slot = slot, reason = "close_all_no_foreign_tasks") }
+        Log.w(TAG, "releaseDisplaysWithoutForeignTasks released=$toRelease kept=$kept")
+        DclLogRecorder.log("VD", "releaseDisplaysWithoutForeignTasks released=$toRelease kept=$kept")
     }
 
     /**
@@ -2362,39 +2588,115 @@ internal object LauncherVirtualDisplayManager {
             "sendBackToActiveDisplay slot=$targetSlot displayId=$displayId lastTouchedSlot=$lastTouchedSlot lastFocusedDisplayId=$lastFocusedDisplayId mode=${state.mode}",
         )
         vdInputClient.sendKeyClick(displayId, KeyEvent.KEYCODE_BACK)
+        appContext?.let { schedulePostBackReconcile(it) }
         return true
     }
 
+    /**
+     * Runs an immediate burst of task checks (250 ms, +350 ms, +500 ms) after Back so a VD whose
+     * app has just closed is hidden/collapsed quickly instead of waiting for the regular poll.
+     */
+    private fun schedulePostBackReconcile(appCtx: Context) {
+        if (!isVirtualDisplayModeEffective(appCtx)) return
+        postBackReconcileJob?.cancel()
+        postBackReconcileJob = scope.launch {
+            for (delayMs in VD_POST_BACK_RECONCILE_DELAYS_MS) {
+                delay(delayMs)
+                if (!_uiState.value.hasAnyVisible) break
+                reconcileClosedDisplays(appCtx, source = "post_back")
+            }
+        }
+        ensureTaskMonitor(appCtx)
+    }
+
     private fun ensureTaskMonitor(appCtx: Context) {
-        if (!isOneAppPerDisplayEnabled(appCtx) || taskMonitorJob?.isActive == true) return
+        if (!isVirtualDisplayModeEffective(appCtx) || taskMonitorJob?.isActive == true) return
         taskMonitorJob = scope.launch {
-            delay(3_000L)
-            while (isActive && isOneAppPerDisplayEnabled(appCtx) && packagesOnVirtualDisplays.isNotEmpty()) {
-                reconcileClosedDisplays(appCtx)
-                delay(3_000L)
+            delay(resolveTaskMonitorPollIntervalMs(_uiState.value.hasAnyVisible))
+            while (isActive && isVirtualDisplayModeEffective(appCtx) && packagesOnVirtualDisplays.isNotEmpty()) {
+                reconcileClosedDisplays(appCtx, source = "poll")
+                delay(resolveTaskMonitorPollIntervalMs(_uiState.value.hasAnyVisible))
             }
         }
     }
 
-    private fun reconcileClosedDisplays(appCtx: Context) {
+    private suspend fun reconcileClosedDisplays(appCtx: Context, source: String) {
+        reconcileMutex.withLock {
+            reconcileClosedDisplaysLocked(appCtx, source)
+        }
+    }
+
+    private fun reconcileClosedDisplaysLocked(appCtx: Context, source: String) {
         val tasks = runCatching {
-            DclwmClient().list()
+            RootSvcWmBridge.listTasks(appCtx)
         }.recoverCatching { firstErr ->
             Log.w(TAG, "VD task reconciliation list failed (${firstErr.message}), checking dclwm")
             ensureDclwmReady(appCtx)
-            DclwmClient().list()
+            RootSvcWmBridge.listTasks(appCtx)
         }.onFailure { err ->
             Log.w(TAG, "VD task reconciliation failed: ${err.message}")
         }.getOrNull() ?: return
+        // An empty list means the backend could not read stacks; never treat it as "all closed".
+        if (tasks.isEmpty()) return
 
         val now = SystemClock.elapsedRealtime()
+        val state = _uiState.value
+        val canCheckVisible = state.hasAnyVisible &&
+            !state.splitPickerVisible &&
+            !_visibleSplitResizeInProgress.value &&
+            !LauncherAvmRepository.isAvmActive.value
+        val visibleSlots = if (canCheckVisible) {
+            buildSet {
+                add(state.primarySlot)
+                if (state.isSecondaryVisible) add(state.secondarySlot)
+            }
+        } else {
+            emptySet()
+        }
+        val pausedDisplayIds = if (canCheckVisible) LauncherVdPauseController.pausedDisplayIds() else emptySet()
         val packagesToRemove = mutableListOf<Pair<VirtualDisplaySlot, String>>()
+        val emptyVisibleSlots = linkedMapOf<VirtualDisplaySlot, VisibleSlotTaskStatus>()
         synchronized(lock) {
             slots.values.forEach { holder ->
                 if (holder.displayId <= 0 || holder.packages.isEmpty()) {
+                    holder.visibleEmptyPolls = 0
                     return@forEach
                 }
                 val pendingPkg = holder.pendingLaunch?.packageName
+
+                if (holder.slot in visibleSlots &&
+                    holder.pendingLaunch == null &&
+                    holder.displayId !in pausedDisplayIds
+                ) {
+                    val status = classifySlotTasksOnDisplay(holder.displayId, holder.packages.keys, tasks)
+                    val currentState = holder.currentPackage?.let { holder.packages[it] }
+                    when (status) {
+                        VisibleSlotTaskStatus.HAS_VISIBLE_TASK -> {
+                            holder.visibleEmptyPolls = 0
+                            currentState?.visibleTaskObserved = true
+                        }
+                        VisibleSlotTaskStatus.BACKGROUND_TASK_ONLY,
+                        VisibleSlotTaskStatus.NO_TASKS_ANYWHERE,
+                        -> {
+                            val armed = currentState != null &&
+                                currentState.launchFinishedAtMs > 0L &&
+                                (currentState.visibleTaskObserved ||
+                                    now - currentState.launchFinishedAtMs >= VD_VISIBLE_EMPTY_UNOBSERVED_GRACE_MS)
+                            if (armed) {
+                                holder.visibleEmptyPolls++
+                                if (holder.visibleEmptyPolls >= VD_VISIBLE_EMPTY_CONFIRM_POLLS) {
+                                    emptyVisibleSlots[holder.slot] = status
+                                }
+                            } else {
+                                holder.visibleEmptyPolls = 0
+                            }
+                        }
+                        VisibleSlotTaskStatus.SKIP -> holder.visibleEmptyPolls = 0
+                    }
+                } else {
+                    holder.visibleEmptyPolls = 0
+                }
+
                 holder.packages.values.forEach pkgLoop@{ pkgState ->
                     if (pkgState.packageName == pendingPkg || pkgState.launchFinishedAtMs <= 0L) {
                         return@pkgLoop
@@ -2403,19 +2705,25 @@ internal object LauncherVirtualDisplayManager {
                     if (packageTasks.any { it.displayId == holder.displayId }) {
                         pkgState.taskObserved = true
                         pkgState.missingTaskPolls = 0
+                        pkgState.firstMissingAtMs = 0L
                         return@pkgLoop
                     }
                     if (packageTasks.isNotEmpty()) {
                         pkgState.missingTaskPolls = 0
+                        pkgState.firstMissingAtMs = 0L
                         return@pkgLoop
                     }
-                    val graceMs = if (pkgState.taskObserved) 3_000L else 10_000L
+                    val graceMs = if (pkgState.taskObserved) 3_000L else 15_000L
                     if (now - pkgState.launchFinishedAtMs < graceMs) {
                         pkgState.missingTaskPolls = 0
+                        pkgState.firstMissingAtMs = 0L
                         return@pkgLoop
                     }
+                    if (pkgState.firstMissingAtMs <= 0L) {
+                        pkgState.firstMissingAtMs = now
+                    }
                     pkgState.missingTaskPolls++
-                    if (pkgState.missingTaskPolls >= 2) {
+                    if (pkgState.missingTaskPolls >= 3 && now - pkgState.firstMissingAtMs >= 1_200L) {
                         packagesToRemove += holder.slot to pkgState.packageName
                     }
                 }
@@ -2424,6 +2732,39 @@ internal object LauncherVirtualDisplayManager {
         packagesToRemove.forEach { (slot, pkg) ->
             removePackageFromSlot(slot, pkg, reason = "no_tasks_for_package")
         }
+        if (emptyVisibleSlots.isNotEmpty()) {
+            val expectedRevision = state.revision
+            val emptySlots = emptyVisibleSlots.keys.toSet()
+            Log.w(TAG, "reconcile[$source] empty visible VD slots=$emptyVisibleSlots mode=${state.mode}")
+            DclLogRecorder.log(
+                "VD",
+                "reconcile[$source] empty visible VD slots=$emptyVisibleSlots mode=${state.mode} revision=$expectedRevision",
+            )
+            mainHandler.post { hideEmptyVisibleSlots(expectedRevision, emptySlots) }
+        }
+    }
+
+    private fun hideEmptyVisibleSlots(expectedRevision: Long, emptySlots: Set<VirtualDisplaySlot>) {
+        val current = _uiState.value
+        if (current.revision != expectedRevision || !current.hasAnyVisible || current.splitPickerVisible) {
+            return
+        }
+        if (current.mode == VirtualDisplayLayoutMode.SPLIT) {
+            val primaryEmpty = current.primarySlot in emptySlots
+            val secondaryEmpty = current.secondarySlot in emptySlots
+            when {
+                primaryEmpty && secondaryEmpty -> hideAfterVisibleSlotsEmptied()
+                primaryEmpty -> collapseVisibleSplit(current, keepPrimary = false)
+                secondaryEmpty -> collapseVisibleSplit(current, keepPrimary = true)
+            }
+        } else if (current.primarySlot in emptySlots) {
+            hideAfterVisibleSlotsEmptied()
+        }
+    }
+
+    private fun hideAfterVisibleSlotsEmptied() {
+        hideAll(source = "vd_empty_after_back", pauseDisplays = false)
+        LauncherActiveAppTracker.onHomePressed()
     }
 
     private fun resolvePackageGroup(context: Context, packageName: String): VirtualDisplayGroup {
@@ -2599,6 +2940,8 @@ internal object LauncherVirtualDisplayManager {
                     if (result != null) {
                         leftState?.launchFinishedAtMs = now
                         leftState?.missingTaskPolls = 0
+                        leftState?.firstMissingAtMs = 0L
+                        leftState?.visibleTaskObserved = false
                     }
                 }
                 if (rightCurrent) {
@@ -2607,6 +2950,8 @@ internal object LauncherVirtualDisplayManager {
                     if (result != null) {
                         rightState?.launchFinishedAtMs = now
                         rightState?.missingTaskPolls = 0
+                        rightState?.firstMissingAtMs = 0L
+                        rightState?.visibleTaskObserved = false
                     }
                 }
             }
@@ -2768,6 +3113,8 @@ internal object LauncherVirtualDisplayManager {
                     if (ok) {
                         pkgState?.launchFinishedAtMs = SystemClock.elapsedRealtime()
                         pkgState?.missingTaskPolls = 0
+                        pkgState?.firstMissingAtMs = 0L
+                        pkgState?.visibleTaskObserved = false
                     }
                 }
             }
@@ -2866,6 +3213,8 @@ internal object LauncherVirtualDisplayManager {
         lastFocusedDisplayId = -1
         taskMonitorJob?.cancel()
         taskMonitorJob = null
+        postBackReconcileJob?.cancel()
+        postBackReconcileJob = null
         packagesOnVirtualDisplays.clear()
         vdInputClient.close()
 
@@ -3508,6 +3857,16 @@ internal fun resolveEffectiveVirtualDisplayMode(
     settingEnabled: Boolean,
     freeformFallbackActive: Boolean,
 ): Boolean = settingEnabled && !freeformFallbackActive
+
+internal fun shouldBringHostToFrontForVirtualDisplay(
+    isHostResumed: Boolean,
+    hiddenForExternalApp: Boolean,
+    isTrackedFullscreen: Boolean,
+    isAvmBlankShowing: Boolean = false,
+): Boolean {
+    if (isAvmBlankShowing) return false
+    return !isHostResumed || hiddenForExternalApp || isTrackedFullscreen
+}
 
 internal fun shouldShowLimitedModeWarning(
     fromLaunch: Boolean,

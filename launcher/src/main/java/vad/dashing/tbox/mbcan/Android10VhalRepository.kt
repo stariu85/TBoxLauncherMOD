@@ -1056,6 +1056,7 @@ object Android10VhalRepository {
             MbCanSignal.AudioVolumeSpeed -> setOfNotNull(
                 FirmwareVehicleJsonMapper.resolveAudioReadPropertyId(MbCanKnownAudioPropertyId.VOLUME_SPEED)
             )
+            MbCanSignal.AudioSource,
             MbCanSignal.AudioKeyToneVolume,
             MbCanSignal.AudioRadarAlarmVolume,
             MbCanSignal.AudioEqMode,
@@ -1122,7 +1123,8 @@ object Android10VhalRepository {
             MbCanSignal.FrontRightSeatMode -> setOf(resolved(MbCanKnownVehiclePropertyId.FRONT_RIGHT_SEAT_HEAT_VENT_SWITCH))
             MbCanSignal.RearLeftSeatMode -> setOf(resolved(MbCanKnownVehiclePropertyId.REAR_LEFT_SEAT_HEAT_SWITCH))
             MbCanSignal.RearRightSeatMode -> setOf(resolved(MbCanKnownVehiclePropertyId.REAR_RIGHT_SEAT_HEAT_SWITCH))
-            MbCanSignal.WirelessChargingSwitch -> emptySet()
+            MbCanSignal.WirelessChargingSwitch,
+            MbCanSignal.WirelessChargingStatus -> emptySet()
             MbCanSignal.TjaIca -> setOf(resolved(MbCanKnownVehiclePropertyId.TJA_ICA))
             MbCanSignal.EngineRpm -> setOf(VHAL_ENGINE_RPM_PROPERTY_ID)
             MbCanSignal.EngineTemperature -> setOf(VHAL_ENGINE_TEMPERATURE_PROPERTY_ID)
@@ -1784,7 +1786,8 @@ object Android10VhalRepository {
                     _carSettingsDriveMode.value = null
                     _carSettingsDriveMode6dctWet.value = null
                 }
-                MbCanSignal.WirelessChargingSwitch -> Unit
+                MbCanSignal.WirelessChargingSwitch,
+                MbCanSignal.WirelessChargingStatus -> Unit
                 MbCanSignal.TjaIca -> stateEngine.applyTjaIcaCandidate(MbCanBinaryState.Unavailable(reason))
                 MbCanSignal.SteeringAngle -> Unit
                 MbCanSignal.AvhSwitch -> _avhState.value = MbCanBinaryState.Unavailable(reason)
@@ -1806,6 +1809,7 @@ object Android10VhalRepository {
                 MbCanSignal.AutoVentilation -> _autoVentilationState.value = MbCanBinaryState.Unavailable(reason)
                 MbCanSignal.HudSwitch -> _hudSwitchState.value = MbCanBinaryState.Unavailable(reason)
                 MbCanSignal.HudAutoBrightness -> _hudAutoBrightnessState.value = MbCanBinaryState.Unavailable(reason)
+                MbCanSignal.AudioSource,
                 MbCanSignal.AudioKeyToneVolume,
                 MbCanSignal.AudioRadarAlarmVolume,
                 MbCanSignal.AudioEqMode,
@@ -1999,6 +2003,7 @@ object Android10VhalRepository {
                     )
                 }
             }
+            MbCanSignal.AudioSource,
             MbCanSignal.AudioKeyToneVolume,
             MbCanSignal.AudioRadarAlarmVolume,
             MbCanSignal.AudioEqMode,
@@ -2323,7 +2328,8 @@ object Android10VhalRepository {
                 }
                 withContext(stateApplyDispatcher) { _carSpeedState.value = spd }
             }
-            MbCanSignal.WirelessChargingSwitch -> Unit
+            MbCanSignal.WirelessChargingSwitch,
+            MbCanSignal.WirelessChargingStatus -> Unit
             MbCanSignal.SteeringAngle -> Unit
         }
     }

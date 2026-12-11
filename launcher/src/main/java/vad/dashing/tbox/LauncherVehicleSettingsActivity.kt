@@ -36,7 +36,6 @@ class LauncherVehicleSettingsActivity : ComponentActivity() {
         )
         LauncherVehicleBodyRepository.ensurePolling()
         vad.dashing.tbox.ui.launcher.LauncherAmbientDriveModeController.start(applicationContext)
-        vad.dashing.tbox.ui.launcher.LauncherAmbientBsdBlinkController.start(applicationContext)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowInsetsControllerCompat(window, window.decorView).apply {

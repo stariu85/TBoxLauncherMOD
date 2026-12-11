@@ -1674,6 +1674,8 @@
     <string name="launcher_vs_exp_enable_api28_render_node_compat_desc">Unblock native android.view.RenderNode (GraphicsLayerV23) for Jetpack Compose on Android 9 (API 28) instead of GraphicsViewLayer — reduces CPU/GPU load and avoids phantom frames. Takes effect after restarting the launcher</string>
     <string name="launcher_vs_exp_live_wallpaper_surface_view_title">SurfaceView video wallpaper</string>
     <string name="launcher_vs_exp_live_wallpaper_surface_view_desc">Render video wallpapers directly via SurfaceView (SurfaceFlinger) instead of TextureView so video frames do not wake the launcher UI thread or RenderThread. When disabled, uses standard TextureView</string>
+    <string name="launcher_vs_exp_app_management_root_svc_title">Manage apps via root service</string>
+    <string name="launcher_vs_exp_app_management_root_svc_desc">Use the root service (rootsvc / dclwm) for closing, minimizing, Home navigation, and window task tracking. When disabled, standard Android and shell methods are used</string>
     <string name="launcher_vs_exp_never_hide_left_car_model_title">Never hide left car model</string>
     <string name="launcher_vs_exp_never_hide_left_car_model_desc">Keep the left-panel 3D car model visible and never freeze its render even when covered by apps, cameras, top shade, or settings (standard 30/15/1 FPS rules remain active)</string>
     <string name="launcher_vs_section_lights">Lights</string>
@@ -2027,8 +2029,6 @@
     <string name="car_settings_atmo_music_title">Music rhythm</string>
     <string name="car_settings_atmo_drive_mode_link_title">Link to drive mode</string>
     <string name="car_settings_atmo_drive_mode_link_desc">Available in Forced ambient mode. Changes colour by drive mode: ECO — green, NOR — blue, SPT — red, SNOW — cyan, MUD — orange, SAND — yellow</string>
-    <string name="car_settings_atmo_bsd_blink_title">Blink ambient light on BSD</string>
-    <string name="car_settings_atmo_bsd_blink_desc">Available when ambient light is enabled. On red blind-spot (BSD) alert, toggles ambient light between Off and Forced once per second and leaves it On</string>
     <string name="car_settings_atmo_welcome_lamp_title">Welcome / farewell effect</string>
     <string name="car_settings_auto_lock_title">Auto lock</string>
     <string name="car_settings_auto_lock_desc">Automatically lock doors while driving</string>
@@ -2263,4 +2263,25 @@
     <string name="seat_adjust_position">Seat position</string>
     <string name="seat_adjust_forward">◄ Forward</string>
     <string name="seat_adjust_backward">Backward ►</string>
+
+    <string name="new_settings_service_exp_radio_group">Radio</string>
+    <string name="new_settings_service_exp_radio_desc">mbCAN test commands for stock radio (canRadioSet and MBVehicleProperty properties)</string>
+    <string name="new_settings_service_exp_radio_cmd_value_title">Argument value for canRadioSet(cmd, value)</string>
+    <string name="new_settings_service_exp_radio_read_can">Read CAN (19 / 30 / 158 / 159)</string>
+    <string name="new_settings_service_exp_radio_source_radio">Source: Radio (Audio=2)</string>
+    <string name="new_settings_service_exp_radio_cmd_band">BAND (1) — FM/AM Band</string>
+    <string name="new_settings_service_exp_radio_cmd_seek_up">SEEK_UP (2) — Seek ▶</string>
+    <string name="new_settings_service_exp_radio_cmd_seek_down">SEEK_DOWN (3) — ◀ Seek</string>
+    <string name="new_settings_service_exp_radio_cmd_step_up">STEP_UP (7) — Step +</string>
+    <string name="new_settings_service_exp_radio_cmd_step_down">STEP_DOWN (8) — Step −</string>
+    <string name="new_settings_service_exp_radio_cmd_seek_cancel">SEEK_CANCEL (4) — Seek Cancel</string>
+    <string name="new_settings_service_exp_radio_cmd_seek_auto">SEEK_AUTO (5) — Auto Seek</string>
+    <string name="new_settings_service_exp_radio_cmd_freq_check">FREQUENCY_CHECK (9)</string>
+    <string name="new_settings_service_exp_radio_cmd_param">PARAM (10)</string>
+    <string name="new_settings_service_exp_radio_prop_fm_read">FM (158) — Read</string>
+    <string name="new_settings_service_exp_radio_prop_am_read">AM (159) — Read</string>
+    <string name="new_settings_service_exp_radio_prop_fm_set">FM (158) = %1$d</string>
+    <string name="new_settings_service_exp_radio_prop_am_set">AM (159) = %1$d</string>
+    <string name="new_settings_service_exp_radio_last_action_idle">Last action: —</string>
+    <string name="new_settings_service_exp_radio_telemetry_idle">Tap a read or command button to inspect mbCAN response</string>
 </resources>

@@ -26,6 +26,7 @@ public final class FallbackContract {
                 return true;
             case REJECTED:
                 return result.isErr(RootSvcProtocol.ERR_UNSUPPORTED)
+                        || result.isErr(RootSvcProtocol.ERR_UNKNOWN_CMD)
                         || result.isErr(RootSvcProtocol.ERR_PROTO);
             case UNKNOWN_OUTCOME:
                 return isIdempotent(cmd);

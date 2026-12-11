@@ -29,6 +29,10 @@ class RootSvcDclwmBridgeTest {
             RootSvcResult.rejected("1", RootSvcProtocol.ERR_UNSUPPORTED, null, null),
             RootSvcProtocol.CMD_VD_ENSURE_AGENT,
         ))
+        assertTrue(FallbackContract.shouldFallback(
+            RootSvcResult.rejected("1", RootSvcProtocol.ERR_UNKNOWN_CMD, null, null),
+            RootSvcProtocol.CMD_WM_LIST,
+        ))
     }
 
     @Test

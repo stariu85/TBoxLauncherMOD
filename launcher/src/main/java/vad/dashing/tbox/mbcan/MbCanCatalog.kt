@@ -412,10 +412,50 @@ object MbCanKnownVehiclePropertyId {
     const val ICM_BRIGHTNESS_MANUAL = 209
     /** Overspeed alarm threshold, raw 0..40 -> 30..230 km/h step 5. */
     const val OVERSPEED_ALARM_SET = 296
+
+    // --- Radio properties (experimental CAN tests / MBVehicleProperty) ---
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_RADIO_FREQUANCE_MODE] */
+    const val SET_RADIO_FREQUANCE_MODE = 154
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_RADIO_RESEARCH_STS] */
+    const val SET_RADIO_RESEARCH_STS = 155
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_RADIO_SOURCE_STATION_MODE] */
+    const val SET_RADIO_SOURCE_STATION_MODE = 156
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_FMRADIO_FREQUANCE_VALUE] */
+    const val FMRADIO_FREQUANCE_VALUE = 158
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_AMRADIO_FREQUANCE_VALUE] */
+    const val AMRADIO_FREQUANCE_VALUE = 159
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_FREQUENCY_STS] */
+    const val SET_FREQUENCY_STS = 161
+}
+
+/** [com.mengbo.mbCan.defines.MBRadioCmdType] integer ids for [com.mengbo.mbCan.MBCanEngine.canRadioSet]. */
+object MbCanKnownRadioCmdType {
+    /** [com.mengbo.mbCan.defines.MBRadioCmdType.eMBRADIO_CMDTYPE_BAND] */
+    const val BAND = 1
+    /** [com.mengbo.mbCan.defines.MBRadioCmdType.eMBRADIO_CMDTYPE_SEEK_UP] */
+    const val SEEK_UP = 2
+    /** [com.mengbo.mbCan.defines.MBRadioCmdType.eMBRADIO_CMDTYPE_SEEK_DOWN] */
+    const val SEEK_DOWN = 3
+    /** [com.mengbo.mbCan.defines.MBRadioCmdType.eMBRADIO_CMDTYPE_SEEK_CANCEL] */
+    const val SEEK_CANCEL = 4
+    /** [com.mengbo.mbCan.defines.MBRadioCmdType.eMBRADIO_CMDTYPE_SEEK_AUTO] */
+    const val SEEK_AUTO = 5
+    /** [com.mengbo.mbCan.defines.MBRadioCmdType.eMBRADIO_CMDTYPE_SEEK_AUTO_CANCEL] */
+    const val SEEK_AUTO_CANCEL = 6
+    /** [com.mengbo.mbCan.defines.MBRadioCmdType.eMBRADIO_CMDTYPE_STEP_UP] */
+    const val STEP_UP = 7
+    /** [com.mengbo.mbCan.defines.MBRadioCmdType.eMBRADIO_CMDTYPE_STEP_DOWN] */
+    const val STEP_DOWN = 8
+    /** [com.mengbo.mbCan.defines.MBRadioCmdType.eMBRADIO_CMDTYPE_FREQUENCY_CHECK] */
+    const val FREQUENCY_CHECK = 9
+    /** [com.mengbo.mbCan.defines.MBRadioCmdType.eMBRADIO_CMDTYPE_PARAM] */
+    const val PARAM = 10
 }
 
 /** [com.mengbo.mbCan.defines.MBAudioProperty] integer ids for [com.mengbo.mbCan.MBCanEngine.canGetAudioParam]. */
 object MbCanKnownAudioPropertyId {
+    /** [com.mengbo.mbCan.defines.MBAudioProperty.eAUDIO_PROPERTY_SOURCE] */
+    const val SOURCE = 1
     /** [com.mengbo.mbCan.defines.MBAudioProperty.eAUDIO_PROPERTY_VOLUME] */
     const val VOLUME = 2
     /** `eAUDIO_PROPERTY_BALANCE_BALANCE`: raw 0..14 maps to UI -7..+7. */

@@ -42,6 +42,7 @@ internal fun launchSplitPreset(
             rightPackage = preset.rightPackage,
             leftRatio = preset.leftRatio,
         ),
+        isExplicit = true,
     )
     launchSplitApps(context, left, right, preset.leftRatio, recordHistory = false)
 }
@@ -92,6 +93,7 @@ internal fun launchSplitApps(
                     rightPackage = right.packageName,
                     leftRatio = ratio,
                 ),
+                isExplicit = true,
             )
         }
         cancelPendingSplitRightLaunch()
@@ -164,6 +166,7 @@ internal fun launchSplitApps(
                 rightPackage = right.packageName,
                 leftRatio = ratio,
             ),
+            isExplicit = true,
         )
     }
 

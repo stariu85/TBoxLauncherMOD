@@ -1,0 +1,365 @@
+package vad.dashing.tbox.ui.launcher
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import vad.dashing.dclwm.Client as DclwmClient
+import vad.dashing.dclwm.Protocol as DclwmProtocol
+import vad.dashing.dclwm.WindowTask as DclwmWindowTask
+import vad.dashing.rootsvc.client.FallbackContract
+import vad.dashing.rootsvc.client.RootSvcClient
+import vad.dashing.rootsvc.client.RootSvcProtocol
+import vad.dashing.tbox.BuildConfig
+import vad.dashing.tbox.DclLogRecorder
+
+private const val TAG = "RootSvcWmBridge"
+private const val CAPS_UP_TTL_MS = 15_000L
+private const val CAPS_DOWN_TTL_MS = 5_000L
+private const val LONG_WM_TIMEOUT_MS = 12_000L
+
+internal data class RootSvcWmResult(
+    val ok: Boolean,
+    val backend: String,
+    val detail: String? = null,
+)
+
+internal object RootSvcWmBridge {
+    private val capsLock = Any()
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var cachedCaps: Set<String> = emptySet()
+
+    @Volatile
+    private var cachedCapsAtMs: Long = 0L
+
+    @Volatile
+    private var cachedCapsHealthy: Boolean = false
+
+    fun isEnabled(context: Context): Boolean =
+        LauncherAppConfigStore.experimentalAppManagementViaRootService(context)
+
+    fun invalidateCaps() {
+        synchronized(capsLock) {
+            cachedCaps = emptySet()
+            cachedCapsAtMs = 0L
+            cachedCapsHealthy = false
+        }
+    }
+
+    fun hasCapability(context: Context, cap: String): Boolean {
+        if (!isEnabled(context)) return false
+        val now = SystemClock.elapsedRealtime()
+        synchronized(capsLock) {
+            val ttl = if (cachedCapsHealthy) CAPS_UP_TTL_MS else CAPS_DOWN_TTL_MS
+            if (cachedCapsAtMs > 0L && now - cachedCapsAtMs < ttl) {
+                return cap in cachedCaps
+            }
+        }
+        val probe = RootSvcDclwmBridge.probe(context, waitForBoot = false)
+        synchronized(capsLock) {
+            cachedCaps = probe.caps
+            cachedCapsAtMs = SystemClock.elapsedRealtime()
+            cachedCapsHealthy = probe.caps.isNotEmpty()
+            return cap in cachedCaps
+        }
+    }
+
+    fun listTasks(context: Context): List<DclwmWindowTask> {
+        if (!isEnabled(context)) {
+            return DclwmClient().list()
+        }
+        val appCtx = context.applicationContext
+        val result = RootSvcClient.call(
+            RootSvcProtocol.CMD_WM_LIST,
+            null,
+            RootSvcProtocol.DEFAULT_RESULT_TIMEOUT_MS,
+            appCtx.packageName,
+            BuildConfig.VERSION_NAME,
+        )
+        if (result.isOk) {
+            val parsed = parseRootSvcWmListTasks(result.raw)
+            if (parsed.isNotEmpty()) {
+                return parsed
+            }
+            Log.w(TAG, "wm.list returned empty list, falling back to dclwm list")
+            return DclwmClient().list()
+        }
+        if (FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_LIST)) {
+            Log.w(TAG, "wm.list fallback to dclwm: kind=${result.kind} err=${result.err} msg=${result.msg}")
+            return DclwmClient().list()
+        }
+        throw IllegalStateException(
+            "rootsvc wm.list failed: kind=${result.kind} err=${result.err} msg=${result.msg}",
+        )
+    }
+
+    fun dismissTask(context: Context, taskId: Int): RootSvcWmResult {
+        if (!isEnabled(context)) {
+            return runCatching {
+                DclwmClient().dismiss(taskId)
+                RootSvcWmResult(ok = true, backend = "dclwm:dismiss")
+            }.getOrElse { err ->
+                RootSvcWmResult(ok = false, backend = "dclwm:dismiss", detail = err.message)
+            }
+        }
+        val appCtx = context.applicationContext
+        val args = JSONObject().put("taskId", taskId)
+        val result = RootSvcClient.call(
+            RootSvcProtocol.CMD_WM_DISMISS,
+            args,
+            LONG_WM_TIMEOUT_MS,
+            appCtx.packageName,
+            BuildConfig.VERSION_NAME,
+        )
+        if (result.isOk) {
+            return RootSvcWmResult(ok = true, backend = "rootsvc:wm.dismiss")
+        }
+        if (FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_DISMISS)) {
+            return runCatching {
+                DclwmClient().dismiss(taskId)
+                RootSvcWmResult(ok = true, backend = "dclwm:dismiss")
+            }.getOrElse { err ->
+                RootSvcWmResult(ok = false, backend = "dclwm:dismiss", detail = err.message)
+            }
+        }
+        return RootSvcWmResult(
+            ok = false,
+            backend = "rootsvc:wm.dismiss",
+            detail = result.err ?: result.reason ?: result.msg ?: result.kind.name,
+        )
+    }
+
+    fun moveTaskToBack(context: Context, taskId: Int): RootSvcWmResult {
+        if (!isEnabled(context)) {
+            return runCatching {
+                DclwmClient().moveTaskToBack(taskId)
+                RootSvcWmResult(ok = true, backend = "dclwm:move_to_back")
+            }.getOrElse { err ->
+                RootSvcWmResult(ok = false, backend = "dclwm:move_to_back", detail = err.message)
+            }
+        }
+        val appCtx = context.applicationContext
+        val args = JSONObject().put("taskId", taskId)
+        val result = RootSvcClient.call(
+            RootSvcProtocol.CMD_WM_MOVE_TO_BACK,
+            args,
+            RootSvcProtocol.DEFAULT_RESULT_TIMEOUT_MS,
+            appCtx.packageName,
+            BuildConfig.VERSION_NAME,
+        )
+        if (result.isOk) {
+            return RootSvcWmResult(ok = true, backend = "rootsvc:wm.move_to_back")
+        }
+        if (FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_MOVE_TO_BACK)) {
+            return runCatching {
+                DclwmClient().moveTaskToBack(taskId)
+                RootSvcWmResult(ok = true, backend = "dclwm:move_to_back")
+            }.getOrElse { err ->
+                RootSvcWmResult(ok = false, backend = "dclwm:move_to_back", detail = err.message)
+            }
+        }
+        return RootSvcWmResult(
+            ok = false,
+            backend = "rootsvc:wm.move_to_back",
+            detail = result.err ?: result.reason ?: result.msg ?: result.kind.name,
+        )
+    }
+
+    fun forceStopPackage(context: Context, packageName: String): RootSvcWmResult {
+        val appCtx = context.applicationContext
+        if (!isSafeRootSvcPackageName(packageName, appCtx.packageName)) {
+            return RootSvcWmResult(
+                ok = false,
+                backend = "protected",
+                detail = "skipped protected package: $packageName",
+            )
+        }
+        if (!isEnabled(appCtx)) {
+            return runCatching {
+                DclwmClient().forceStop(packageName)
+                RootSvcWmResult(ok = true, backend = "dclwm:force_stop")
+            }.getOrElse { err ->
+                RootSvcWmResult(ok = false, backend = "dclwm:force_stop", detail = err.message)
+            }
+        }
+        if (hasCapability(appCtx, RootSvcProtocol.CMD_WM_FORCE_STOP)) {
+            val args = JSONObject().put("packageName", packageName)
+            val result = RootSvcClient.call(
+                RootSvcProtocol.CMD_WM_FORCE_STOP,
+                args,
+                LONG_WM_TIMEOUT_MS,
+                appCtx.packageName,
+                BuildConfig.VERSION_NAME,
+            )
+            if (result.isOk) {
+                return RootSvcWmResult(ok = true, backend = "rootsvc:wm.force_stop")
+            }
+            if (!FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_FORCE_STOP)) {
+                return RootSvcWmResult(
+                    ok = false,
+                    backend = "rootsvc:wm.force_stop",
+                    detail = result.err ?: result.reason ?: result.msg ?: result.kind.name,
+                )
+            }
+        }
+        return runCatching {
+            DclwmClient().forceStop(packageName)
+            RootSvcWmResult(ok = true, backend = "dclwm:force_stop")
+        }.getOrElse { err ->
+            RootSvcWmResult(ok = false, backend = "dclwm:force_stop", detail = err.message)
+        }
+    }
+
+    fun moveDefaultDisplayForeignTasksToBackAsync(context: Context, source: String) {
+        val appCtx = context.applicationContext
+        if (!isEnabled(appCtx)) return
+        bgScope.launch {
+            runCatching {
+                val tasks = listTasks(appCtx)
+                val ownPackages = setOf(
+                    appCtx.packageName,
+                    DclwmProtocol.LAUNCHER_PACKAGE,
+                    RootSvcProtocol.PACKAGE,
+                )
+                val launcherStackIds = collectLauncherStackIds(tasks, ownPackages)
+                val targets = selectDefaultDisplayForeignTasksToHide(
+                    tasks = tasks,
+                    ownPackages = ownPackages,
+                    launcherStackIds = launcherStackIds,
+                )
+                if (targets.isEmpty()) return@launch
+                var moved = 0
+                for (task in targets) {
+                    if (isPackageCurrentlyLaunching(task.packageName)) continue
+                    val res = moveTaskToBack(appCtx, task.id)
+                    if (res.ok) {
+                        moved++
+                        LauncherActiveAppTracker.recordKnownTaskId(task.packageName, task.id)
+                    }
+                }
+                if (moved > 0) {
+                    DclLogRecorder.log(
+                        "WM_ROOTSVC",
+                        "moveDefaultDisplayForeignTasksToBack source=$source moved=$moved/${targets.size}",
+                    )
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "moveDefaultDisplayForeignTasksToBackAsync failed source=$source: ${err.message}")
+            }
+        }
+    }
+}
+
+internal fun parseRootSvcWmListTasks(raw: String?): List<DclwmWindowTask> {
+    val json = runCatching { JSONObject(raw.orEmpty()) }.getOrNull() ?: return emptyList()
+    val array = json.optJSONArray("tasks") ?: return emptyList()
+    val out = ArrayList<DclwmWindowTask>(array.length())
+    for (i in 0 until array.length()) {
+        val item = array.optJSONObject(i) ?: continue
+        val id = item.optInt("id", -1)
+        val pkg = item.optString("pkg")
+            .takeIf { it.isNotBlank() }
+            ?: item.optString("packageName").takeIf { it.isNotBlank() }
+            ?: item.optString("package")
+        if (id < 0 || pkg.isBlank()) continue
+        val stackId = when {
+            item.has("stack") -> item.optInt("stack", -1)
+            item.has("stackId") -> item.optInt("stackId", -1)
+            else -> -1
+        }
+        val activity = item.optString("activity", "")
+        val mode = item.optString("mode", "")
+        val left = item.optInt("left", 0)
+        val top = item.optInt("top", 0)
+        val right = item.optInt("right", 0)
+        val bottom = item.optInt("bottom", 0)
+        val stackLeft = item.optInt("stackLeft", 0)
+        val stackTop = item.optInt("stackTop", 0)
+        val stackRight = item.optInt("stackRight", 0)
+        val stackBottom = item.optInt("stackBottom", 0)
+        val visible = when (val v = item.opt("visible")) {
+            is Boolean -> v
+            is Number -> v.toInt() != 0
+            is String -> v == "1" || v.equals("true", ignoreCase = true)
+            null -> false
+            else -> false
+        }
+        val displayId = when {
+            item.has("displayId") -> item.optInt("displayId", 0)
+            item.has("display") -> item.optInt("display", 0)
+            else -> 0
+        }.coerceAtLeast(0)
+        out += DclwmWindowTask(
+            id,
+            stackId,
+            pkg,
+            activity,
+            mode,
+            left,
+            top,
+            right,
+            bottom,
+            stackLeft,
+            stackTop,
+            stackRight,
+            stackBottom,
+            visible,
+            displayId,
+        )
+    }
+    return out
+}
+
+internal fun isSafeRootSvcPackageName(packageName: String, ownPackage: String): Boolean {
+    if (packageName.isBlank()) return false
+    if (packageName == ownPackage) return false
+    if (packageName == DclwmProtocol.LAUNCHER_PACKAGE) return false
+    if (packageName == RootSvcProtocol.PACKAGE) return false
+    if (packageName in SYSTEM_PROTECTED_PACKAGES) return false
+    if (packageName.startsWith("com.android.system")) return false
+    return true
+}
+
+internal fun collectLauncherStackIds(
+    tasks: List<DclwmWindowTask>,
+    ownPackages: Set<String>,
+): Set<Int> = tasks
+    .asSequence()
+    .filter { it.stackId > 0 && it.packageName in ownPackages }
+    .map { it.stackId }
+    .toSet()
+
+internal fun selectForeignTasksToDismiss(
+    tasks: List<DclwmWindowTask>,
+    ownPackages: Set<String>,
+    launcherStackIds: Set<Int>,
+): List<DclwmWindowTask> {
+    val ownPkg = ownPackages.firstOrNull().orEmpty()
+    return tasks.filter { task ->
+        task.packageName !in ownPackages &&
+            isSafeRootSvcPackageName(task.packageName, ownPkg) &&
+            (task.stackId <= 0 || task.stackId !in launcherStackIds)
+    }
+}
+
+internal fun selectDefaultDisplayForeignTasksToHide(
+    tasks: List<DclwmWindowTask>,
+    ownPackages: Set<String>,
+    launcherStackIds: Set<Int>,
+): List<DclwmWindowTask> {
+    val ownPkg = ownPackages.firstOrNull().orEmpty()
+    return tasks.filter { task ->
+        task.displayId == 0 &&
+            task.packageName !in ownPackages &&
+            isSafeRootSvcPackageName(task.packageName, ownPkg) &&
+            (task.stackId <= 0 || task.stackId !in launcherStackIds) &&
+            task.left < DclwmProtocol.OFF_LEFT &&
+            task.top < DclwmProtocol.OFF_TOP
+    }
+}

@@ -12,6 +12,7 @@ import org.json.JSONObject
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherStateStore
 import vad.dashing.tbox.LauncherVehicleSettingsActivity
+import vad.dashing.tbox.LauncherWindowState
 import vad.dashing.tbox.ui.LaunchableAppEntry
 
 private const val TAG = "LauncherHistory"
@@ -95,29 +96,25 @@ object LauncherHistoryTracker {
             }
 
             val list = getHistoryMutable(appCtx)
-            val last = list.lastOrNull()
-
-            if (!isExplicit && target is LaunchedTarget.SingleApp) {
-                val now = SystemClock.uptimeMillis()
-                val isSplitProtected = (now - lastSplitLaunchMs) < SPLIT_PROTECTION_TIMEOUT_MS
-
-                if (last is LaunchedTarget.SplitPreset) {
-                    if (target.packageName == last.leftPackage || target.packageName == last.rightPackage) {
-                        Log.d(
-                            TAG,
-                            "Ignored implicit single app launch ${target.packageName} because top is SplitPreset(${last.leftPackage}, ${last.rightPackage})",
-                        )
-                        return
-                    }
-                }
-
-                if (isSplitProtected && last is LaunchedTarget.SplitPreset) {
+            val now = SystemClock.uptimeMillis()
+            val updateResult = reduceLaunchHistoryUpdate(
+                history = list,
+                target = target,
+                isExplicit = isExplicit,
+                nowUptimeMs = now,
+                lastSplitLaunchMs = lastSplitLaunchMs,
+                splitProtectionTimeoutMs = SPLIT_PROTECTION_TIMEOUT_MS,
+                maxHistorySize = MAX_HISTORY_SIZE,
+            )
+            if (updateResult == null) {
+                if (!isExplicit && target is LaunchedTarget.SingleApp && list.lastOrNull() is LaunchedTarget.SplitPreset) {
+                    val lastSplit = list.last() as LaunchedTarget.SplitPreset
                     Log.d(
                         TAG,
-                        "Ignored implicit single app launch ${target.packageName} due to recent split launch protection",
+                        "Ignored implicit single app launch ${target.packageName} because top is SplitPreset(${lastSplit.leftPackage}, ${lastSplit.rightPackage})",
                     )
-                    return
                 }
+                return
             }
 
             lastLaunchFromHome = LauncherHomeActivityHolder.isResumed
@@ -127,37 +124,14 @@ object LauncherHistoryTracker {
             }
 
             if (target is LaunchedTarget.SplitPreset) {
-                lastSplitLaunchMs = SystemClock.uptimeMillis()
+                lastSplitLaunchMs = now
             }
 
-            if (last != null && isSameTarget(last, target)) {
-                if (target is LaunchedTarget.SingleApp && last is LaunchedTarget.SingleApp) {
-                    if (!target.activityName.isNullOrBlank() && last.activityName.isNullOrBlank()) {
-                        list[list.lastIndex] = target
-                        snapshotToSave = list.toList()
-                    }
-                }
-            } else {
-                val effectiveTarget = if (target is LaunchedTarget.SingleApp && target.activityName.isNullOrBlank()) {
-                    val existingActivity = (list.firstOrNull { isSameTarget(it, target) } as? LaunchedTarget.SingleApp)?.activityName
-                    if (!existingActivity.isNullOrBlank()) {
-                        target.copy(activityName = existingActivity)
-                    } else {
-                        target
-                    }
-                } else {
-                    target
-                }
-
-                list.removeAll { isSameTarget(it, target) }
-                list.add(effectiveTarget)
-
-                while (list.size > MAX_HISTORY_SIZE) {
-                    list.removeAt(0)
-                }
-
-                snapshotToSave = list.toList()
-                recordedTarget = effectiveTarget
+            if (updateResult.modified) {
+                list.clear()
+                list.addAll(updateResult.updatedHistory)
+                snapshotToSave = updateResult.updatedHistory
+                recordedTarget = updateResult.recordedTarget
                 historySize = list.size
             }
         }
@@ -285,6 +259,80 @@ internal fun isCameraTarget(target: LaunchedTarget?): Boolean {
     }
 }
 
+internal data class LaunchHistoryUpdateResult(
+    val updatedHistory: List<LaunchedTarget>,
+    val recordedTarget: LaunchedTarget?,
+    val modified: Boolean,
+)
+
+internal fun reduceLaunchHistoryUpdate(
+    history: List<LaunchedTarget>,
+    target: LaunchedTarget,
+    isExplicit: Boolean,
+    nowUptimeMs: Long,
+    lastSplitLaunchMs: Long,
+    splitProtectionTimeoutMs: Long = 3_500L,
+    maxHistorySize: Int = 10,
+): LaunchHistoryUpdateResult? {
+    val last = history.lastOrNull()
+    if (!isExplicit && target is LaunchedTarget.SingleApp) {
+        val isSplitProtected = (nowUptimeMs - lastSplitLaunchMs) < splitProtectionTimeoutMs
+        if (last is LaunchedTarget.SplitPreset) {
+            if (target.packageName == last.leftPackage || target.packageName == last.rightPackage) {
+                return null
+            }
+            if (isSplitProtected) {
+                return null
+            }
+        }
+    }
+
+    if (last != null && LauncherHistoryTracker.isSameTarget(last, target)) {
+        if (target is LaunchedTarget.SingleApp && last is LaunchedTarget.SingleApp &&
+            !target.activityName.isNullOrBlank() && last.activityName.isNullOrBlank()
+        ) {
+            val updated = history.toMutableList()
+            updated[updated.lastIndex] = target
+            return LaunchHistoryUpdateResult(
+                updatedHistory = updated,
+                recordedTarget = null,
+                modified = true,
+            )
+        }
+        return LaunchHistoryUpdateResult(
+            updatedHistory = history,
+            recordedTarget = null,
+            modified = false,
+        )
+    }
+
+    val effectiveTarget = if (target is LaunchedTarget.SingleApp && target.activityName.isNullOrBlank()) {
+        val existingActivity = (
+            history.firstOrNull { LauncherHistoryTracker.isSameTarget(it, target) } as? LaunchedTarget.SingleApp
+            )?.activityName
+        if (!existingActivity.isNullOrBlank()) {
+            target.copy(activityName = existingActivity)
+        } else {
+            target
+        }
+    } else {
+        target
+    }
+
+    val updated = history
+        .filterNot { LauncherHistoryTracker.isSameTarget(it, target) }
+        .toMutableList()
+    updated.add(effectiveTarget)
+    while (updated.size > maxHistorySize) {
+        updated.removeAt(0)
+    }
+    return LaunchHistoryUpdateResult(
+        updatedHistory = updated,
+        recordedTarget = effectiveTarget,
+        modified = true,
+    )
+}
+
 internal fun selectPreviousLaunchTarget(
     history: List<LaunchedTarget>,
     currentTarget: LaunchedTarget?,
@@ -295,6 +343,60 @@ internal fun selectPreviousLaunchTarget(
     val current = currentTarget ?: history.last()
     return history.lastOrNull { !LauncherHistoryTracker.isSameTarget(it, current) }
         ?: if (history.size >= 2) history[history.size - 2] else history.last()
+}
+
+internal data class UndoLaunchResolutionState(
+    val isHomeActive: Boolean,
+    val currentTarget: LaunchedTarget?,
+)
+
+private fun isSamePackageOrClimate(a: String, b: String): Boolean =
+    a == b || (a in LAUNCHER_CLIMATE_PACKAGES && b in LAUNCHER_CLIMATE_PACKAGES)
+
+internal fun resolveAvailableUndoTarget(
+    target: LaunchedTarget,
+    oneAppPerDisplay: Boolean,
+    activeFullscreenPackage: String?,
+    isFullscreenPackage: (String) -> Boolean,
+    resolveVirtualDisplayTarget: (LaunchedTarget) -> LaunchedTarget?,
+): LaunchedTarget? {
+    if (!oneAppPerDisplay) return target
+    if (target is LaunchedTarget.SingleApp) {
+        val isActiveFullscreen = !activeFullscreenPackage.isNullOrBlank() &&
+            isSamePackageOrClimate(target.packageName, activeFullscreenPackage)
+        if (isActiveFullscreen || isFullscreenPackage(target.packageName)) {
+            return target
+        }
+    }
+    return resolveVirtualDisplayTarget(target)
+}
+
+internal fun resolveUndoLaunchState(
+    settingsWereOpen: Boolean,
+    oneAppPerDisplay: Boolean,
+    hasVisibleVirtualDisplays: Boolean,
+    visibleVirtualDisplayTarget: LaunchedTarget?,
+    activeFullscreenPackage: String?,
+    hasActiveTrackedApp: Boolean,
+    fallbackCurrentTarget: LaunchedTarget?,
+): UndoLaunchResolutionState {
+    val activeFullscreenTarget = activeFullscreenPackage
+        ?.takeIf { it.isNotBlank() }
+        ?.let { LaunchedTarget.SingleApp(it) }
+    val isHomeActive = settingsWereOpen || if (oneAppPerDisplay) {
+        !hasVisibleVirtualDisplays && activeFullscreenTarget == null
+    } else {
+        !hasActiveTrackedApp && !hasVisibleVirtualDisplays
+    }
+    val currentTarget = when {
+        activeFullscreenTarget != null -> activeFullscreenTarget
+        oneAppPerDisplay -> visibleVirtualDisplayTarget
+        else -> visibleVirtualDisplayTarget ?: fallbackCurrentTarget
+    }
+    return UndoLaunchResolutionState(
+        isHomeActive = isHomeActive,
+        currentTarget = currentTarget,
+    )
 }
 
 /**
@@ -322,15 +424,36 @@ internal fun performUndoLaunch(context: Context, source: String = "unknown") {
     }
 
     val oneAppPerDisplay = LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(context)
+    val hasVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays()
+    val activeFullscreenPackage = if (
+        LauncherActiveAppTracker.isFullscreen() ||
+        (LauncherWindowState.hiddenForExternalApp && !hasVisibleVirtualDisplays)
+    ) {
+        LauncherActiveAppTracker.activeAppPackage()?.takeIf { it.isNotBlank() }
+    } else {
+        null
+    }
     val history = LauncherHistoryTracker.getHistory(context)
     val availableHistory = if (oneAppPerDisplay) {
-        history.mapNotNull(LauncherVirtualDisplayManager::availableTarget)
+        history.mapNotNull { target ->
+            resolveAvailableUndoTarget(
+                target = target,
+                oneAppPerDisplay = true,
+                activeFullscreenPackage = activeFullscreenPackage,
+                isFullscreenPackage = { pkg -> LauncherAppConfigStore.isFullscreenLaunch(context, pkg) },
+                resolveVirtualDisplayTarget = LauncherVirtualDisplayManager::availableTarget,
+            )
+        }
     } else {
         history
     }
     if (availableHistory.isEmpty()) {
         val lastPkg = LauncherStateStore.lastLaunchedAppPackage(context)
-        if (!oneAppPerDisplay && history.isEmpty() && lastPkg.isNotBlank()) {
+        val allowLastPkgFallback = lastPkg.isNotBlank() && (
+            !oneAppPerDisplay ||
+                LauncherAppConfigStore.isFullscreenLaunch(context, lastPkg)
+            )
+        if (history.isEmpty() && allowLastPkgFallback) {
             LauncherNavLogger.logNavAction(
                 action = "PREVIOUS_APP",
                 source = source,
@@ -354,29 +477,33 @@ internal fun performUndoLaunch(context: Context, source: String = "unknown") {
         return
     }
 
-    val isHomeActive = settingsWereOpen || if (oneAppPerDisplay) {
-        !LauncherVirtualDisplayManager.hasVisibleDisplays()
-    } else {
-        !LauncherActiveAppTracker.hasActiveApp()
-    }
-
-    val currentTarget = if (oneAppPerDisplay) {
-        LauncherVirtualDisplayManager.visibleTarget()
-    } else {
-        availableHistory.lastOrNull()
-    }
+    val resolvedState = resolveUndoLaunchState(
+        settingsWereOpen = settingsWereOpen,
+        oneAppPerDisplay = oneAppPerDisplay,
+        hasVisibleVirtualDisplays = hasVisibleVirtualDisplays,
+        visibleVirtualDisplayTarget = if (oneAppPerDisplay || hasVisibleVirtualDisplays) {
+            LauncherVirtualDisplayManager.visibleTarget()
+        } else {
+            null
+        },
+        activeFullscreenPackage = activeFullscreenPackage,
+        hasActiveTrackedApp = LauncherActiveAppTracker.hasActiveApp(),
+        fallbackCurrentTarget = availableHistory.lastOrNull(),
+    )
+    val isHomeActive = resolvedState.isHomeActive
+    val currentTarget = resolvedState.currentTarget
     val targetToLaunch = selectPreviousLaunchTarget(
         history = availableHistory,
         currentTarget = currentTarget,
         isHomeActive = isHomeActive,
     ) ?: return
 
-    Log.d(TAG, "performUndoLaunch isHomeActive=$isHomeActive targetToLaunch=$targetToLaunch historySize=${availableHistory.size} source=$source")
+    Log.d(TAG, "performUndoLaunch isHomeActive=$isHomeActive currentTarget=$currentTarget targetToLaunch=$targetToLaunch historySize=${availableHistory.size} source=$source")
     LauncherNavLogger.logNavAction(
         action = "PREVIOUS_APP",
         source = source,
         stateBefore = stateBefore,
-        decision = "isHomeActive=$isHomeActive, closedOverlays=[${closedList.joinToString()}], selected targetToLaunch=$targetToLaunch from history(size=${availableHistory.size})",
+        decision = "isHomeActive=$isHomeActive, currentTarget=$currentTarget, closedOverlays=[${closedList.joinToString()}], selected targetToLaunch=$targetToLaunch from history(size=${availableHistory.size})",
         result = "Launching target",
     )
     runCatching {

@@ -93,16 +93,12 @@
 - Пункт «Связь с режимом вождения» в настройках атмосферной подсветки
   реализован силами лаунчера (`LauncherAppConfigStore.ambientDriveModeLinkEnabled` +
   `LauncherAmbientDriveModeController`): он активен только в принудительном
-  режиме подсветки (`ATMO_LIGHT_BRIGHT = 2`) и при смене применённого режима
-  вождения отправляет `ATMO_LIGHT_COLOR` (`ECO` → 3/зелёный, `NOR` → 1/синий,
+  режиме подсветки (`ATMO_LIGHT_BRIGHT = 2`), отслеживает как ручные переключения
+  (`VEHICLE_DRIVEMODE` / `VEHICLE_DRIVEMODE_6DCT_WET`), так и автоматические
+  переходы из CAN-шины (`0x300` `CanDataRepository.gearBoxDriveMode`, включая
+  режим `SMART` и автосмену на 6DCT/7DCT), и при смене активного режима
+  отправляет `ATMO_LIGHT_COLOR` (`ECO` → 3/зелёный, `NOR` → 1/синий,
   `SPT` → 6/красный, `SNOW` → 2/голубой, `MUD` → 5/оранжевый, `SAND` → 4/жёлтый).
-- Пункт «Мигать подсветкой при BSD» в настройках атмосферной подсветки
-  (`LauncherAppConfigStore.ambientBsdBlinkEnabled` +
-  `LauncherAmbientBsdBlinkController`) активен, когда подсветка включена
-  (`ATMO_LIGHT_BRIGHT != 1`). При красном предупреждении BSD
-  (`LauncherRearThreatLevel.Alert`) переключает `ATMO_LIGHT_BRIGHT` между
-  `MODE_OFF` (`1`) и `MODE_FORCE` (`2`) раз в секунду (500 мс / 500 мс) и при
-  завершении обязательно оставляет подсветку в `MODE_FORCE` (`2`).
 - Новое меню настроек (`LauncherNewSettingsScreen`) строится по единому
   дизайн-коду из [NEW_SETTINGS_DESIGN_SYSTEM_RU.md](NEW_SETTINGS_DESIGN_SYSTEM_RU.md)
   (`LauncherNewSettingsDesign.kt`), а в режиме виртуальных экранов открывается

@@ -1,7 +1,9 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -9,18 +11,28 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mengbo.mbCan.defines.MBAudioSource
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import vad.dashing.tbox.CanDataViewModel
+import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.LauncherSafeMode
 import vad.dashing.tbox.R
 import vad.dashing.tbox.TboxViewModel
 import vad.dashing.tbox.mbcan.MbCanBinaryState
+import vad.dashing.tbox.mbcan.MbCanEngineFacade
+import vad.dashing.tbox.mbcan.MbCanKnownAudioPropertyId
+import vad.dashing.tbox.mbcan.MbCanKnownRadioCmdType
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.ui.sendCycleDriverUnlockMode
@@ -28,8 +40,10 @@ import vad.dashing.tbox.ui.sendCycleStaticEffect
 import vad.dashing.tbox.ui.sendToggleMbCanProperty
 import vad.dashing.tbox.ui.sendToggleWiperMaintenance
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 
 // --- Experimental setting IDs ---
+internal const val NEW_SETTING_SERVICE_EXP_APP_MANAGEMENT_ROOT_SVC = "service_exp_app_management_root_svc"
 internal const val NEW_SETTING_SERVICE_EXP_LIVE_WALLPAPER_SV = "service_exp_live_wallpaper_sv"
 internal const val NEW_SETTING_SERVICE_EXP_VD_MODE = "service_exp_vd_mode"
 internal const val NEW_SETTING_SERVICE_EXP_VD_ONE_APP_PER_DISPLAY = "service_exp_vd_one_app_per_display"
@@ -108,6 +122,7 @@ internal const val NEW_SETTING_SERVICE_SIM_TIRE_RR = "service_sim_tire_rr"
 internal const val NEW_SETTING_SERVICE_SIM_RESET = "service_sim_reset"
 
 private val EXPERIMENTAL_NEW_SETTING_IDS = setOf(
+    NEW_SETTING_SERVICE_EXP_APP_MANAGEMENT_ROOT_SVC,
     NEW_SETTING_SERVICE_EXP_LIVE_WALLPAPER_SV,
     NEW_SETTING_SERVICE_EXP_VD_MODE,
     NEW_SETTING_SERVICE_EXP_VD_ONE_APP_PER_DISPLAY,
@@ -216,6 +231,10 @@ internal fun NewSettingsExperimentalSection(
             icon = Icons.Filled.Build,
         )
 
+        NewSettingsSectionCard {
+            RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_APP_MANAGEMENT_ROOT_SVC, showLocationContext = false)
+        }
+
         // 1. Display & Windows
         NewSettingsSectionCard(
             title = stringResource(R.string.new_settings_service_exp_display_group),
@@ -279,7 +298,10 @@ internal fun NewSettingsExperimentalSection(
             RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_ADAS_CAR_GAP, showLocationContext = false)
         }
 
-        // 6. OEM CAN Switches
+        // 7. Radio CAN Tests
+        NewSettingsExperimentalRadioCard()
+
+        // 8. OEM CAN Switches
         NewSettingsSectionCard(
             title = stringResource(R.string.new_settings_service_exp_oem_group),
             compact = true,
@@ -303,6 +325,312 @@ internal fun NewSettingsExperimentalSection(
             RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_VEH_WASH, showLocationContext = false)
             RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_WIPER_MAINT, showLocationContext = false)
         }
+    }
+}
+
+private fun formatRadioBytesHex(bytes: ByteArray?): String = when {
+    bytes == null -> "null"
+    bytes.isEmpty() -> "empty"
+    else -> bytes.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+}
+
+private fun readExperimentalRadioTelemetry(): String {
+    val audioSource = MbCanEngineFacade.canGetAudioParam(MbCanKnownAudioPropertyId.SOURCE)
+    val freqInfo = MbCanEngineFacade.readRadioFrequencyInfo()
+    val progState = MbCanEngineFacade.readRadioProgramState()
+    val fmParam = MbCanEngineFacade.canGetVehicleParam(MbCanKnownVehiclePropertyId.FMRADIO_FREQUANCE_VALUE)
+    val fmBytes = MbCanEngineFacade.canGetVehicleValue(MbCanKnownVehiclePropertyId.FMRADIO_FREQUANCE_VALUE)
+    val amParam = MbCanEngineFacade.canGetVehicleParam(MbCanKnownVehiclePropertyId.AMRADIO_FREQUANCE_VALUE)
+    val amBytes = MbCanEngineFacade.canGetVehicleValue(MbCanKnownVehiclePropertyId.AMRADIO_FREQUANCE_VALUE)
+    val mode154 = MbCanEngineFacade.canGetVehicleParam(MbCanKnownVehiclePropertyId.SET_RADIO_FREQUANCE_MODE)
+    val research155 = MbCanEngineFacade.canGetVehicleParam(MbCanKnownVehiclePropertyId.SET_RADIO_RESEARCH_STS)
+    val srcMode156 = MbCanEngineFacade.canGetVehicleParam(MbCanKnownVehiclePropertyId.SET_RADIO_SOURCE_STATION_MODE)
+    val freqSts161 = MbCanEngineFacade.canGetVehicleParam(MbCanKnownVehiclePropertyId.SET_FREQUENCY_STS)
+
+    val freqStr = if (freqInfo != null) {
+        "freq=${freqInfo.frequency}, st=${freqInfo.status}, valid=${freqInfo.valid}, lvl=${freqInfo.level}, rev=${freqInfo.rev}"
+    } else {
+        "null"
+    }
+    val progStr = if (progState != null) {
+        "lvl=${progState.level}, type=${progState.radioType}, noise=${progState.noise}, mp=${progState.multiPath}, dev=${progState.freDeviation}"
+    } else {
+        "null"
+    }
+    return buildString {
+        appendLine("AudioSource(1)=$audioSource | FreqInfo(19)=[$freqStr]")
+        appendLine("ProgState(30)=[$progStr]")
+        appendLine("FM(158): param=$fmParam bytes=[${formatRadioBytesHex(fmBytes)}]")
+        appendLine("AM(159): param=$amParam bytes=[${formatRadioBytesHex(amBytes)}]")
+        append("154=$mode154 | 155=$research155 | 156=$srcMode156 | 161=$freqSts161")
+    }
+}
+
+@Composable
+private fun NewSettingsExperimentalRadioCard() {
+    val scope = rememberCoroutineScope()
+    var selectedCmdValue by remember { mutableIntStateOf(1) }
+    var busy by remember { mutableStateOf(false) }
+    var lastActionText by remember { mutableStateOf<String?>(null) }
+    var telemetryText by remember { mutableStateOf<String?>(null) }
+
+    fun runRadioTest(action: () -> String) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val (resultLine, snapshot) = withContext(LauncherCpuAffinity.canBusDispatcher) {
+                val res = runCatching { action() }
+                    .getOrElse { "ERR: ${it.javaClass.simpleName}: ${it.message}" }
+                delay(120.milliseconds)
+                val telemetry = runCatching { readExperimentalRadioTelemetry() }
+                    .getOrElse { "telemetry ERR: ${it.javaClass.simpleName}: ${it.message}" }
+                res to telemetry
+            }
+            Log.i("TBoxRadioTest", "$resultLine | ${snapshot.replace('\n', ';')}")
+            DclLogRecorder.log("RADIO_TEST", "$resultLine | ${snapshot.replace('\n', ';')}")
+            lastActionText = resultLine
+            telemetryText = snapshot
+            busy = false
+        }
+    }
+
+    fun sendRadioCmd(cmdName: String, cmdType: Int) {
+        val argValue = selectedCmdValue
+        runRadioTest {
+            val res = MbCanEngineFacade.canRadioSet(cmdType, argValue)
+            "canRadioSet($cmdName=$cmdType, value=$argValue) -> $res"
+        }
+    }
+
+    fun readVehicleRadioProp(propName: String, propId: Int) {
+        runRadioTest {
+            val param = MbCanEngineFacade.canGetVehicleParam(propId)
+            val bytes = MbCanEngineFacade.canGetVehicleValue(propId)
+            "$propName($propId): param=$param bytes=[${formatRadioBytesHex(bytes)}]"
+        }
+    }
+
+    fun writeVehicleRadioProp(propName: String, propId: Int, value: Int) {
+        runRadioTest {
+            val res = MbCanEngineFacade.canSetVehicleParam(propId, value)
+            "canSetVehicleParam($propName=$propId, value=$value) -> $res"
+        }
+    }
+
+    NewSettingsSectionCard(
+        title = stringResource(R.string.new_settings_service_exp_radio_group),
+        description = stringResource(R.string.new_settings_service_exp_radio_desc),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+        ) {
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_read_can),
+                style = NewSettingsButtonStyle.Primary,
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    runRadioTest { "Read CAN snapshot" }
+                },
+            )
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_source_radio),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    runRadioTest {
+                        val src = MBAudioSource.eAUDIO_SOURCE_RADIO.value
+                        val res = MbCanEngineFacade.canSetAudioParam(MbCanKnownAudioPropertyId.SOURCE, src)
+                        "canSetAudioParam(SOURCE, $src) -> $res"
+                    }
+                },
+            )
+        }
+
+        NewSettingsOptionGroup(
+            title = stringResource(R.string.new_settings_service_exp_radio_cmd_value_title),
+            options = listOf(0, 1, 2).map { value ->
+                NewSettingsOption(value = value, label = value.toString())
+            },
+            selectedValue = selectedCmdValue,
+            onSelect = { selectedCmdValue = it },
+        )
+
+        NewSettingsActionButton(
+            label = stringResource(R.string.new_settings_service_exp_radio_cmd_band),
+            enabled = !busy,
+            onClick = { sendRadioCmd("BAND", MbCanKnownRadioCmdType.BAND) },
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+        ) {
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_cmd_seek_up),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = { sendRadioCmd("SEEK_UP", MbCanKnownRadioCmdType.SEEK_UP) },
+            )
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_cmd_seek_down),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = { sendRadioCmd("SEEK_DOWN", MbCanKnownRadioCmdType.SEEK_DOWN) },
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+        ) {
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_cmd_step_up),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = { sendRadioCmd("STEP_UP", MbCanKnownRadioCmdType.STEP_UP) },
+            )
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_cmd_step_down),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = { sendRadioCmd("STEP_DOWN", MbCanKnownRadioCmdType.STEP_DOWN) },
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+        ) {
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_cmd_seek_cancel),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = { sendRadioCmd("SEEK_CANCEL", MbCanKnownRadioCmdType.SEEK_CANCEL) },
+            )
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_cmd_seek_auto),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = { sendRadioCmd("SEEK_AUTO", MbCanKnownRadioCmdType.SEEK_AUTO) },
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+        ) {
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_cmd_freq_check),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = { sendRadioCmd("FREQUENCY_CHECK", MbCanKnownRadioCmdType.FREQUENCY_CHECK) },
+            )
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_cmd_param),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = { sendRadioCmd("PARAM", MbCanKnownRadioCmdType.PARAM) },
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+        ) {
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_prop_fm_read),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    readVehicleRadioProp(
+                        "eVEHICLE_FMRADIO_FREQUANCE_VALUE",
+                        MbCanKnownVehiclePropertyId.FMRADIO_FREQUANCE_VALUE,
+                    )
+                },
+            )
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_prop_am_read),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    readVehicleRadioProp(
+                        "eVEHICLE_AMRADIO_FREQUANCE_VALUE",
+                        MbCanKnownVehiclePropertyId.AMRADIO_FREQUANCE_VALUE,
+                    )
+                },
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+        ) {
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_prop_fm_set, 1012),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    writeVehicleRadioProp(
+                        "eVEHICLE_FMRADIO_FREQUANCE_VALUE",
+                        MbCanKnownVehiclePropertyId.FMRADIO_FREQUANCE_VALUE,
+                        1012,
+                    )
+                },
+            )
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_prop_fm_set, 10120),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    writeVehicleRadioProp(
+                        "eVEHICLE_FMRADIO_FREQUANCE_VALUE",
+                        MbCanKnownVehiclePropertyId.FMRADIO_FREQUANCE_VALUE,
+                        10120,
+                    )
+                },
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+        ) {
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_prop_am_set, 531),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    writeVehicleRadioProp(
+                        "eVEHICLE_AMRADIO_FREQUANCE_VALUE",
+                        MbCanKnownVehiclePropertyId.AMRADIO_FREQUANCE_VALUE,
+                        531,
+                    )
+                },
+            )
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_radio_prop_am_set, 1008),
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    writeVehicleRadioProp(
+                        "eVEHICLE_AMRADIO_FREQUANCE_VALUE",
+                        MbCanKnownVehiclePropertyId.AMRADIO_FREQUANCE_VALUE,
+                        1008,
+                    )
+                },
+            )
+        }
+
+        NewSettingsHelperText(
+            text = lastActionText ?: stringResource(R.string.new_settings_service_exp_radio_last_action_idle),
+            color = if (lastActionText != null) NewSettingsDesign.AccentColor else NewSettingsDesign.TextMutedColor,
+        )
+        NewSettingsHelperText(
+            text = telemetryText ?: stringResource(R.string.new_settings_service_exp_radio_telemetry_idle),
+            color = NewSettingsDesign.TextSecondaryColor,
+        )
     }
 }
 
@@ -453,6 +781,26 @@ internal fun RenderServiceNewSetting(
     }
 
     when (settingId) {
+        // --- Experimental: Root service app management ---
+        NEW_SETTING_SERVICE_EXP_APP_MANAGEMENT_ROOT_SVC -> {
+            val rev by LauncherAppConfigStore.experimentalAppManagementViaRootServiceRevisionFlow
+                .collectAsStateWithLifecycle()
+            val active = remember(context, rev) {
+                LauncherAppConfigStore.experimentalAppManagementViaRootService(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_vs_exp_app_management_root_svc_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_vs_exp_app_management_root_svc_desc),
+                ),
+                active = active,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setExperimentalAppManagementViaRootService(context, !active)
+                },
+            )
+        }
+
         // --- Experimental: Display & Windows ---
         NEW_SETTING_SERVICE_EXP_LIVE_WALLPAPER_SV -> {
             val rev by LauncherAppConfigStore.experimentalLiveWallpaperSurfaceViewRevisionFlow

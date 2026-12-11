@@ -28,6 +28,23 @@ sealed class MbCanAvailability {
     data class Unavailable(val reason: String) : MbCanAvailability()
 }
 
+data class MbCanRadioFrequencySnapshot(
+    val frequency: Int,
+    val status: Int,
+    val valid: Int,
+    val level: Int,
+    val rev: Int,
+)
+
+data class MbCanRadioProgramStateSnapshot(
+    val level: Int,
+    val radioType: Int,
+    val noise: Int,
+    val multiPath: Int,
+    val freDeviation: Int,
+    val rev: Int,
+)
+
 /**
  * Reflection-only bridge to vendor mbCAN classes.
  * Keeps app build/runtime safe when vendor library is absent.
@@ -43,7 +60,9 @@ object MbCanEngineFacade {
     private var getMbCanDataMethod: Method? = null
     private var canSetWindowStatusMethod: Method? = null
     private var canGetVehicleParamMethod: Method? = null
+    private var canGetVehicleValueMethod: Method? = null
     private var canSetVehicleParamMethod: Method? = null
+    private var canRadioSetMethod: Method? = null
     private var canSetAirConditionMethod: Method? = null
     private var canGetVehicleParamStringMethod: Method? = null
     private var canGetAudioParamMethod: Method? = null
@@ -102,6 +121,8 @@ object MbCanEngineFacade {
     private var lastBcmLightKey: Int? = null
     @Volatile
     private var lastBcmWiperStatus: Int? = null
+    @Volatile
+    private var lastWpcSnapshot: WirelessChargingCanSnapshot? = null
 
     private fun getCachedClass(className: String): Class<*>? {
         val cached = reflectionClassCache[className]
@@ -194,8 +215,18 @@ object MbCanEngineFacade {
                 engineClass.getMethod("canSetWindowStatus", windowCls)
             }.getOrNull()
             canGetVehicleParamMethod = engineClass.getMethod("canGetVehicleParam", Int::class.javaPrimitiveType)
+            canGetVehicleValueMethod = runCatching {
+                engineClass.getMethod("canGetVehicleValue", Int::class.javaPrimitiveType)
+            }.getOrNull()
             canSetVehicleParamMethod =
                 engineClass.getMethod("canSetVehicleParam", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            canRadioSetMethod = runCatching {
+                engineClass.getMethod(
+                    "canRadioSet",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                )
+            }.getOrNull()
             canSetAirConditionMethod = runCatching {
                 engineClass.getMethod("canSetAirCondition", Class.forName("com.mengbo.mbCan.entity.MBAirCondition"))
             }.getOrNull()
@@ -351,6 +382,65 @@ object MbCanEngineFacade {
     fun canGetVehicleParamString(@Suppress("UNUSED_PARAMETER") propertyId: Int): String? {
         // Disabled: libmbCan.so nativeCanVehicleGetString triggers fatal JNI error: use of deleted local reference (SIGABRT).
         return null
+    }
+
+    /** Thread-safe [com.mengbo.mbCan.MBCanEngine.canGetVehicleValue]. */
+    fun canGetVehicleValue(propertyId: Int): ByteArray? {
+        if (ensureInitialized() !is MbCanAvailability.Available) return null
+        val inst = engineInstance ?: return null
+        val method = canGetVehicleValueMethod ?: return null
+        DclLogRecorder.recordCanRx()
+        return runCatching {
+            withNativeLock {
+                method.invoke(inst, propertyId) as? ByteArray
+            }
+        }.getOrNull()
+    }
+
+    /** Thread-safe [com.mengbo.mbCan.MBCanEngine.canRadioSet]. */
+    fun canRadioSet(cmdType: Int, value: Int): Int? {
+        if (ensureInitialized() !is MbCanAvailability.Available) return null
+        val inst = engineInstance ?: return null
+        val method = canRadioSetMethod ?: return null
+        DclLogRecorder.recordCanTx()
+        DclLogRecorder.log("CAN_TX", "canRadioSet cmdType=$cmdType value=$value")
+        Log.i(LOG_TAG, "canRadioSet: cmdType=$cmdType value=$value")
+        return runCatching {
+            withNativeLock {
+                (method.invoke(inst, cmdType, value) as? Number)?.toInt()
+            }
+        }.getOrNull()
+    }
+
+    /** Reads [com.mengbo.mbCan.entity.MBCanRadioFrequencyInfo] (data type 19). */
+    fun readRadioFrequencyInfo(): MbCanRadioFrequencySnapshot? {
+        val cls = getCachedClass("com.mengbo.mbCan.entity.MBCanRadioFrequencyInfo") ?: return null
+        val obj = getMbCanData(19, cls) ?: return null
+        return runCatching {
+            MbCanRadioFrequencySnapshot(
+                frequency = (getCachedZeroArgMethod(cls, "getFrequency")?.invoke(obj) as? Number)?.toInt() ?: 0,
+                status = ((getCachedZeroArgMethod(cls, "getStatus")?.invoke(obj) as? Number)?.toInt() ?: 0) and 0xFF,
+                valid = ((getCachedZeroArgMethod(cls, "getValid")?.invoke(obj) as? Number)?.toInt() ?: 0) and 0xFF,
+                level = ((getCachedZeroArgMethod(cls, "getLevel")?.invoke(obj) as? Number)?.toInt() ?: 0) and 0xFF,
+                rev = ((getCachedZeroArgMethod(cls, "getRev")?.invoke(obj) as? Number)?.toInt() ?: 0) and 0xFF,
+            )
+        }.getOrNull()
+    }
+
+    /** Reads [com.mengbo.mbCan.entity.MBRadioProgramState] (data type 30). */
+    fun readRadioProgramState(): MbCanRadioProgramStateSnapshot? {
+        val cls = getCachedClass("com.mengbo.mbCan.entity.MBRadioProgramState") ?: return null
+        val obj = getMbCanData(30, cls) ?: return null
+        return runCatching {
+            MbCanRadioProgramStateSnapshot(
+                level = ((getCachedZeroArgMethod(cls, "getLevel")?.invoke(obj) as? Number)?.toInt() ?: 0) and 0xFF,
+                radioType = ((getCachedZeroArgMethod(cls, "getRadioType")?.invoke(obj) as? Number)?.toInt() ?: 0) and 0xFF,
+                noise = (getCachedZeroArgMethod(cls, "getNoise")?.invoke(obj) as? Number)?.toInt() ?: 0,
+                multiPath = ((getCachedZeroArgMethod(cls, "getMultiPath")?.invoke(obj) as? Number)?.toInt() ?: 0) and 0xFF,
+                freDeviation = ((getCachedZeroArgMethod(cls, "getFreDeviation")?.invoke(obj) as? Number)?.toInt() ?: 0) and 0xFF,
+                rev = (getCachedZeroArgMethod(cls, "getRev")?.invoke(obj) as? Number)?.toInt() ?: 0,
+            )
+        }.getOrNull()
     }
 
     /**
@@ -730,6 +820,21 @@ object MbCanEngineFacade {
                         }
                     }
                 }
+                "onWpcStatusChange" -> {
+                    val wpcObj = args?.getOrNull(0)
+                    val snapshot = if (wpcObj != null) parseWpcStatus(wpcObj) else null
+                    if (snapshot != lastWpcSnapshot) {
+                        lastWpcSnapshot = snapshot
+                        if (snapshot != null) {
+                            vad.dashing.tbox.DiagFileLog.i(
+                                "WpcRaw",
+                                "chargSts=${snapshot.chargStatus} phoneDet=${snapshot.phoneDetectionStatus} " +
+                                    "fast=${snapshot.superFastCharge} elec=${snapshot.electricity} fod=${snapshot.foreignBodyWarning}",
+                            )
+                        }
+                        MbCanRepository.updateWpcStatusFromCan(snapshot)
+                    }
+                }
                 "onVehicleConsumptionChange" -> {
                     // Штатный расход с CAN игнорируется: расчёт среднего расхода идет только по пройденному расстоянию и потраченному бензину
                 }
@@ -744,6 +849,21 @@ object MbCanEngineFacade {
             }
         } catch (_: Throwable) {
             settingsTelemetryProxy = null
+        }
+        if (settingsTelemetryProxy != null) {
+            callbackFallbackScope.launch {
+                readWpcStatus()?.let { snapshot ->
+                    if (lastWpcSnapshot == null) {
+                        lastWpcSnapshot = snapshot
+                        vad.dashing.tbox.DiagFileLog.i(
+                            "WpcRaw",
+                            "init chargSts=${snapshot.chargStatus} phoneDet=${snapshot.phoneDetectionStatus} " +
+                                "fast=${snapshot.superFastCharge} elec=${snapshot.electricity} fod=${snapshot.foreignBodyWarning}",
+                        )
+                        MbCanRepository.updateWpcStatusFromCan(snapshot)
+                    }
+                }
+            }
         }
         registerAirPurgeBridge()
     }
@@ -761,6 +881,8 @@ object MbCanEngineFacade {
             }
         }
         settingsTelemetryProxy = null
+        lastWpcSnapshot = null
+        MbCanRepository.updateWpcStatusFromCan(null)
         LauncherTireRepository.clear()
     }
 
@@ -1032,6 +1154,40 @@ object MbCanEngineFacade {
                     hood = getCachedZeroArgMethod(doorCls, "getHoodSts")?.invoke(doorObj) as Byte,
                 )
             }
+        }.getOrNull()
+    }
+
+    /**
+     * Reads wireless phone charging status from [com.mengbo.mbCan.defines.MBCanDataType.eMBCAN_WPC_STATUS] (14).
+     */
+    fun readWpcStatus(): WirelessChargingCanSnapshot? {
+        if (ensureInitialized() !is MbCanAvailability.Available) return null
+        val inst = engineInstance ?: return null
+        val getMbCanData = getMbCanDataMethod ?: return null
+        val wpcCls = getCachedClass("com.mengbo.mbCan.entity.MBCanWpcStatus") ?: return null
+        return runCatching {
+            withNativeLock {
+                val wpcObj = getMbCanData.invoke(inst, 14, wpcCls) ?: return null
+                parseWpcStatus(wpcObj)
+            }
+        }.getOrNull()
+    }
+
+    private fun parseWpcStatus(wpcObj: Any): WirelessChargingCanSnapshot? {
+        val cls = wpcObj.javaClass
+        return runCatching {
+            val chargSts = (getCachedZeroArgMethod(cls, "getChargStatus")?.invoke(wpcObj) as? Number)?.toInt()?.and(0xFF) ?: 0
+            val phoneDet = (getCachedZeroArgMethod(cls, "getWPC_PhoneDetection_Status")?.invoke(wpcObj) as? Number)?.toInt()?.and(0xFF) ?: 0
+            val superFast = (getCachedZeroArgMethod(cls, "getEnter_super_fast_charge")?.invoke(wpcObj) as? Number)?.toInt()?.and(0xFF) ?: 0
+            val electricity = (getCachedZeroArgMethod(cls, "getWPC_Electricity")?.invoke(wpcObj) as? Number)?.toFloat() ?: 0f
+            val foreignBody = (getCachedZeroArgMethod(cls, "getnWCM_ForeignBodyDetectedWaring")?.invoke(wpcObj) as? Number)?.toInt()?.and(0xFF) ?: 0
+            WirelessChargingCanSnapshot(
+                chargStatus = chargSts,
+                phoneDetectionStatus = phoneDet,
+                superFastCharge = superFast,
+                electricity = electricity,
+                foreignBodyWarning = foreignBody,
+            )
         }.getOrNull()
     }
 

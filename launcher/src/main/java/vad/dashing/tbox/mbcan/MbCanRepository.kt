@@ -55,13 +55,15 @@ enum class MbCanSignal(
     HvacDefrosterFront(setOf("eMBCAN_CFG_VEHICLE")),
     HvacPm25(setOf("eMBCAN_CFG_VEHICLE", "eMBCAN_PM25INFO")),
     WirelessChargingSwitch(setOf("eMBCAN_CFG_VEHICLE")),
+    WirelessChargingStatus(setOf("eMBCAN_WPC_STATUS")),
     TjaIca(setOf("eMBCAN_CFG_VEHICLE")),
     /** Vehicle cfg params shown on [vad.dashing.tbox.ui.CarSettingsTab] (poll + push). */
-    CarSettingsVehicleParams(setOf("eMBCAN_CFG_VEHICLE")),
+    CarSettingsVehicleParams(setOf("eMBCAN_CFG_VEHICLE"), MbCanSignalCategory.MEDIUM),
     FrontLeftSeatMode(setOf("eMBCAN_CFG_VEHICLE")),
     FrontRightSeatMode(setOf("eMBCAN_CFG_VEHICLE")),
     RearLeftSeatMode(setOf("eMBCAN_CFG_VEHICLE")),
     RearRightSeatMode(setOf("eMBCAN_CFG_VEHICLE")),
+    AudioSource(setOf("eMBCAN_CFG_AUDIO"), MbCanSignalCategory.MEDIUM),
     AudioVolume(setOf("eMBCAN_CFG_AUDIO")),
     AudioVolumeSpeed(setOf("eMBCAN_CFG_AUDIO")),
     AudioKeyToneVolume(setOf("eMBCAN_CFG_AUDIO")),
@@ -139,6 +141,21 @@ data class MbCanCommandResult(
     val success: Boolean,
     val message: String
 )
+
+data class WirelessChargingCanSnapshot(
+    val chargStatus: Int = 0,
+    val phoneDetectionStatus: Int = 0,
+    val superFastCharge: Int = 0,
+    val electricity: Float = 0f,
+    val foreignBodyWarning: Int = 0,
+)
+
+internal fun isWirelessChargingActive(snapshot: WirelessChargingCanSnapshot?): Boolean {
+    if (snapshot == null) return false
+    if (snapshot.foreignBodyWarning > 0) return false
+    if (snapshot.electricity > 0.01f || snapshot.superFastCharge > 0) return true
+    return snapshot.chargStatus == 1
+}
 
 sealed class MbCanCommand {
     data class ToggleProperty(val propertyId: Int) : MbCanCommand()
@@ -282,6 +299,14 @@ object MbCanRepository {
     val hvacDefrosterFrontState: StateFlow<MbCanBinaryState> = _hvacDefrosterFrontState.asStateFlow()
     private val _wirelessChargingState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
     val wirelessChargingState: StateFlow<MbCanBinaryState> = _wirelessChargingState.asStateFlow()
+    private val _wpcStatus = MutableStateFlow<WirelessChargingCanSnapshot?>(null)
+    val wpcStatus: StateFlow<WirelessChargingCanSnapshot?> = _wpcStatus.asStateFlow()
+
+    fun updateWpcStatusFromCan(snapshot: WirelessChargingCanSnapshot?) {
+        if (_wpcStatus.value != snapshot) {
+            _wpcStatus.value = snapshot
+        }
+    }
     private val _tjaIcaState = MutableStateFlow<MbCanBinaryState>(MbCanBinaryState.Unknown)
     val tjaIcaState: StateFlow<MbCanBinaryState> = _tjaIcaState.asStateFlow()
     private val _frontLeftSeatModeState = MutableStateFlow<MbCanSeatModeState>(MbCanSeatModeState.Unknown)
@@ -312,6 +337,8 @@ object MbCanRepository {
     val audioBalance: StateFlow<Int?> = _audioBalance.asStateFlow()
     private val _audioFader = MutableStateFlow<Int?>(null)
     val audioFader: StateFlow<Int?> = _audioFader.asStateFlow()
+    private val _audioSourceState = MutableStateFlow<Int?>(null)
+    val audioSourceState: StateFlow<Int?> = _audioSourceState.asStateFlow()
     private val _audioVolumeState = MutableStateFlow<Int?>(null)
     val audioVolumeState: StateFlow<Int?> = _audioVolumeState.asStateFlow()
     private val _audioVolumeLastNonZeroInSession = MutableStateFlow<Int?>(null)
@@ -902,6 +929,7 @@ object MbCanRepository {
      */
     fun scheduleAudioCfgPush(_modular: Int, item: Int, value: Int) {
         when (item) {
+            MbCanKnownAudioPropertyId.SOURCE,
             MbCanKnownAudioPropertyId.VOLUME,
             MbCanKnownAudioPropertyId.VOLUME_SPEED,
             MbCanKnownAudioPropertyId.VOLUME_KEY,
@@ -985,6 +1013,7 @@ object MbCanRepository {
         scope.launch(stateApplyDispatcher) {
             for ((item, raw) in snapshot) {
                 when (item) {
+                    MbCanKnownAudioPropertyId.SOURCE -> _audioSourceState.value = raw
                     MbCanKnownAudioPropertyId.VOLUME -> applyAudioVolumeRaw(raw)
                     MbCanKnownAudioPropertyId.VOLUME_SPEED -> {
                         val mode = CarSettingsAudioDomain.decodeVolumeSpeedMbCan(raw)
@@ -1373,8 +1402,10 @@ object MbCanRepository {
             MbCanSignal.HvacDefrosterFront -> refreshHvacDefrosterFront()
             MbCanSignal.HvacPm25 -> refreshHvacPm25()
             MbCanSignal.WirelessChargingSwitch -> refreshWirelessCharging()
+            MbCanSignal.WirelessChargingStatus -> refreshWpcStatus()
             MbCanSignal.TjaIca -> refreshTjaIca()
             MbCanSignal.CarSettingsVehicleParams -> refreshCarSettingsVehicleParams()
+            MbCanSignal.AudioSource -> refreshAudioSource()
             MbCanSignal.AudioVolume -> refreshAudioVolume()
             MbCanSignal.AudioVolumeSpeed -> refreshAudioVolumeSpeed()
             MbCanSignal.AudioKeyToneVolume,
@@ -1628,6 +1659,27 @@ object MbCanRepository {
         currentState = { _wirelessChargingState.value }
     )
 
+    private suspend fun refreshWpcStatus() {
+        val snapshot = withContext(LauncherCpuAffinity.canBusDispatcher) {
+            if (!MbCanEngineFacade.isInitialized() &&
+                MbCanEngineFacade.probeAvailability() !is MbCanAvailability.Available
+            ) {
+                return@withContext null
+            }
+            MbCanEngineFacade.readWpcStatus()
+        } ?: return
+        withContext(stateApplyDispatcher) {
+            if (_wpcStatus.value != snapshot) {
+                vad.dashing.tbox.DiagFileLog.i(
+                    "WpcRaw",
+                    "poll chargSts=${snapshot.chargStatus} phoneDet=${snapshot.phoneDetectionStatus} " +
+                        "fast=${snapshot.superFastCharge} elec=${snapshot.electricity} fod=${snapshot.foreignBodyWarning}",
+                )
+                _wpcStatus.value = snapshot
+            }
+        }
+    }
+
     private suspend fun refreshTjaIca() = refreshBinaryVehicleParam(
         propertyId = MbCanKnownVehiclePropertyId.TJA_ICA,
         logName = "refreshTjaIca",
@@ -1675,6 +1727,38 @@ object MbCanRepository {
                 "DEBUG",
                 "refreshAudioVolumeSpeed raw=$raw mode=${_audioVolumeSpeedModeState.value} " +
                     "state=${_audioVolumeSpeedState.value}"
+            )
+        }
+    }
+
+    fun notifyAudioSourceChanged(source: Int) {
+        _audioSourceState.value = source
+    }
+
+    private suspend fun refreshAudioSource() {
+        val (initialized, availability, raw) = withContext(LauncherCpuAffinity.canBusDispatcher) {
+            if (!MbCanEngineFacade.isInitialized()) {
+                Triple(false, MbCanEngineFacade.probeAvailability(), null)
+            } else {
+                val avail = MbCanEngineFacade.availability
+                val value = if (avail is MbCanAvailability.Available) {
+                    MbCanEngineFacade.canGetAudioParam(MbCanKnownAudioPropertyId.SOURCE)
+                } else {
+                    null
+                }
+                Triple(true, avail, value)
+            }
+        }
+        withContext(stateApplyDispatcher) {
+            _availability.value = availability
+            if (!initialized || availability !is MbCanAvailability.Available) {
+                _audioSourceState.value = null
+                return@withContext
+            }
+            _audioSourceState.value = raw
+            MbCanDiagnostics.log(
+                "DEBUG",
+                "refreshAudioSource raw=$raw state=${_audioSourceState.value}"
             )
         }
     }
@@ -1910,7 +1994,8 @@ object MbCanRepository {
         }
         val needsSettingsTelemetry = mergedSignals.contains(MbCanSignal.EngineRpm) ||
             mergedSignals.contains(MbCanSignal.EngineTemperature) ||
-            mergedSignals.contains(MbCanSignal.CarSpeed)
+            mergedSignals.contains(MbCanSignal.CarSpeed) ||
+            mergedSignals.contains(MbCanSignal.WirelessChargingStatus)
         MbCanEngineFacade.syncVehicleCfgCmdListener(needsCfgVehicleListener)
         MbCanEngineFacade.syncAudioCfgCmdListener(needsCfgAudioListener)
         if (needsSettingsTelemetry) {

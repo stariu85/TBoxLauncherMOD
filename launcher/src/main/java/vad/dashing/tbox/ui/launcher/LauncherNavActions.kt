@@ -134,25 +134,34 @@ internal fun goLauncherHome(
 
 
 
+    val useRootSvc = RootSvcWmBridge.isEnabled(context)
     val virtualDisplayMode = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context) ||
         LauncherVirtualDisplayManager.hasVisibleDisplays()
     val hadVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays()
-    if (hadVisibleVirtualDisplays || virtualDisplayMode) {
-        LauncherVirtualDisplayManager.hideAll(source = source)
-    }
-
     val hasForeignApp = hasActiveForeignApp(context)
     val hasActiveTrackedApp = LauncherActiveAppTracker.hasActiveApp()
     val hiddenForExternalAppBefore = LauncherWindowState.hiddenForExternalApp
     val homeAlive = home != null && !home.isFinishing && !home.isDestroyed
+    val needsDefaultDisplayHome = !homeAlive ||
+        !LauncherHomeActivityHolder.isResumed ||
+        hiddenForExternalAppBefore ||
+        LauncherActiveAppTracker.isFullscreen() ||
+        LauncherAvmBlankActivity.isShowing() ||
+        source.startsWith("AVM")
+
+    if (hadVisibleVirtualDisplays || virtualDisplayMode) {
+        val deferPauseMs = if (useRootSvc && virtualDisplayMode && needsDefaultDisplayHome) 220L else 0L
+        LauncherVirtualDisplayManager.hideAll(
+            source = source,
+            pauseDisplays = true,
+            deferPauseMs = deferPauseMs,
+        )
+    }
 
     if (virtualDisplayMode) {
-        val needsDefaultDisplayHome = !homeAlive ||
-            !LauncherHomeActivityHolder.isResumed ||
-            hiddenForExternalAppBefore ||
-            LauncherActiveAppTracker.isFullscreen() ||
-            LauncherAvmBlankActivity.isShowing() ||
-            source.startsWith("AVM")
+        if (useRootSvc) {
+            RootSvcWmBridge.moveDefaultDisplayForeignTasksToBackAsync(context, source)
+        }
         LauncherActiveAppTracker.onHomePressed()
         if (!needsDefaultDisplayHome) {
             runCatching { LauncherForegroundHandoff.restoreLauncherWindow() }

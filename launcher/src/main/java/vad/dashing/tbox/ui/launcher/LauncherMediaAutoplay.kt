@@ -28,6 +28,9 @@ import vad.dashing.tbox.TboxRepository
 import vad.dashing.tbox.canonicalMediaPlayerPackage
 import vad.dashing.tbox.mbcan.MbCanAvailability
 import vad.dashing.tbox.mbcan.MbCanEngineFacade
+import vad.dashing.tbox.mbcan.MbCanJobManager
+import vad.dashing.tbox.mbcan.MbCanRepository
+import vad.dashing.tbox.mbcan.MbCanSignal
 import vad.dashing.tbox.normalizeMediaPlayerPackages
 
 private const val TAG = "MediaAutoplay"
@@ -110,6 +113,8 @@ internal suspend fun switchMbCanAudioSourceToRadioSuspending(
             )
             DiagFileLog.i("MediaAutoplay", "switchRadio attempt=${attempt + 1} result=$result")
             if (result != null && result >= 0) {
+                MbCanRepository.notifyAudioSourceChanged(sourceId)
+                MbCanJobManager.requestBurst(MbCanSignal.AudioSource)
                 return@withContext true
             }
             if (MbCanEngineFacade.availability is MbCanAvailability.Unavailable) {

@@ -85,6 +85,7 @@ internal fun launchLauncherAppFullWidth(
         LauncherHistoryTracker.recordLaunch(
             context,
             LaunchedTarget.SingleApp(packageName, intent.component?.className),
+            isExplicit = true,
         )
         LauncherVirtualDisplayManager.launchSingleApp(
             context = context,
@@ -171,12 +172,19 @@ internal fun launchLauncherAppInAdas(
         closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
     }
     val bounds = LauncherEmbeddedBoundsState.adasSquareBounds(context)
-    tryLaunchIntentInBounds(
-        context = context,
-        packageName = packageName,
-        intent = intent,
-        bounds = bounds,
-    )
+    if (tryLaunchIntentInBounds(
+            context = context,
+            packageName = packageName,
+            intent = intent,
+            bounds = bounds,
+        )
+    ) {
+        LauncherHistoryTracker.recordLaunch(
+            context,
+            LaunchedTarget.SingleApp(packageName, intent.component?.className),
+            isExplicit = true,
+        )
+    }
 }
 
 /** Launch app in the right panel zone (left car strip stays visible). */
@@ -234,6 +242,11 @@ internal fun launchDestinationShortcut(context: Context, rawUrl: String) {
     val packages = listOf("ru.yandex.yandexnavi", "ru.yandex.yandexmaps")
 
     fun recordLaunch(packageName: String, intent: Intent, launchMode: LauncherAppLaunchMode) {
+        LauncherHistoryTracker.recordLaunch(
+            context,
+            LaunchedTarget.SingleApp(packageName, intent.component?.className),
+            isExplicit = true,
+        )
         LastAppTracker.recordLaunch(context, packageName)
         LauncherActiveAppTracker.recordAppLaunchedAndResolveTaskId(
             context = context,
@@ -259,6 +272,13 @@ internal fun launchDestinationShortcut(context: Context, rawUrl: String) {
                 fullWidth = false,
                 viewUri = normalizedUrl,
             )
+            if (launched) {
+                LauncherHistoryTracker.recordLaunch(
+                    context,
+                    LaunchedTarget.SingleApp(packageName),
+                    isExplicit = true,
+                )
+            }
             return launched || attemptLaunch(index + 1)
         }
         if (activity != null && isFreeformEnabled(context)) {
@@ -667,6 +687,7 @@ private fun startResolved(
         LauncherHistoryTracker.recordLaunch(
             context,
             LaunchedTarget.SingleApp(packageName, component?.className),
+            isExplicit = true,
         )
     }
 
