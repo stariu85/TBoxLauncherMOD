@@ -165,6 +165,8 @@ import kotlin.math.sin
 
 internal val HvacOnColor = Color(0xFF4FC3F7)
 internal val SeatHeatOnColor = Color(0xFFF97316)
+internal val HvacTempColdColor = Color(0xFF3B82F6)
+internal val HvacTempHotColor = Color(0xFFEF4444)
 internal val HvacOffColor: Color get() = LauncherColors.TextSecondary
 private const val LAUNCHER_BOTTOM_BAR_CAN_SOURCE = "launcher-bottom-bar"
 private val DOCK_CLIMATE_SIGNALS = setOf(
@@ -1487,7 +1489,7 @@ private fun LauncherBottomDockButtonContent(
                 Image(
                     painter = painterResource(drawableRes),
                     contentDescription = "Направление обдува",
-                    colorFilter = ColorFilter.tint(if (LauncherThemeState.darkTheme) Color(0xFF9CA3AF) else Color(0xFF374151)),
+                    colorFilter = ColorFilter.tint(LauncherColors.TextSecondary),
                     modifier = Modifier.size(dockDp(31.68f)),
                 )
             }
@@ -1514,7 +1516,7 @@ private fun LauncherBottomDockButtonContent(
             Image(
                 painter = painterResource(R.drawable.undo_24),
                 contentDescription = stringResource(R.string.launcher_back_cd),
-                colorFilter = ColorFilter.tint(if (LauncherThemeState.darkTheme) Color(0xFF9CA3AF) else Color(0xFF374151)),
+                colorFilter = ColorFilter.tint(LauncherColors.TextSecondary),
                 modifier = Modifier.size(dockDp(17.35f)),
             )
         }
@@ -1537,7 +1539,7 @@ private fun LauncherBottomDockButtonContent(
             Image(
                 painter = painterResource(R.drawable.ic_all_apps_dock),
                 contentDescription = "Все приложения",
-                colorFilter = ColorFilter.tint(if (LauncherThemeState.darkTheme) Color(0xFF9CA3AF) else Color(0xFF374151)),
+                colorFilter = ColorFilter.tint(LauncherColors.TextSecondary),
                 modifier = Modifier.size(dockDp(21.42f)),
             )
         }
@@ -1549,7 +1551,7 @@ private fun LauncherBottomDockButtonContent(
             Image(
                 painter = painterResource(R.drawable.ic_undo_app),
                 contentDescription = "Предыдущее приложение",
-                colorFilter = ColorFilter.tint(if (LauncherThemeState.darkTheme) Color(0xFF9CA3AF) else Color(0xFF374151)),
+                colorFilter = ColorFilter.tint(LauncherColors.TextSecondary),
                 modifier = Modifier.size(dockDp(36.29f)),
             )
         }
@@ -1561,7 +1563,7 @@ private fun LauncherBottomDockButtonContent(
             Image(
                 painter = painterResource(R.drawable.close_apps_24),
                 contentDescription = "Закрыть приложения",
-                colorFilter = ColorFilter.tint(if (LauncherThemeState.darkTheme) Color(0xFF9CA3AF) else Color(0xFF374151)),
+                colorFilter = ColorFilter.tint(LauncherColors.TextSecondary),
                 modifier = Modifier.size(dockDp(28.98f)),
             )
         }
@@ -1592,7 +1594,7 @@ private fun LauncherBottomDockButtonContent(
             }
 
             val isLoggingActive = vad.dashing.tbox.DclLogRecorder.isLoggingActive()
-            val tint = if (isLoggingActive) Color(0xFFEF4444) else (if (LauncherThemeState.darkTheme) Color(0xFF9CA3AF) else Color(0xFF374151))
+            val tint = if (isLoggingActive) Color(0xFFEF4444) else LauncherColors.TextSecondary
 
             LauncherDockIcon(
                 onClick = {
@@ -1625,7 +1627,7 @@ private fun LauncherBottomDockButtonContent(
             Image(
                 painter = painterResource(R.drawable.ic_widget_phone),
                 contentDescription = "Телефон",
-                colorFilter = ColorFilter.tint(if (LauncherThemeState.darkTheme) Color(0xFF9CA3AF) else Color(0xFF374151)),
+                colorFilter = ColorFilter.tint(LauncherColors.TextSecondary),
                 modifier = Modifier.size(dockDp(25.2f)),
             )
         }
@@ -1637,7 +1639,7 @@ private fun LauncherBottomDockButtonContent(
             Image(
                 painter = painterResource(R.drawable.radio_vtkb246z55e9),
                 contentDescription = "Радио",
-                colorFilter = ColorFilter.tint(if (LauncherThemeState.darkTheme) Color(0xFF9CA3AF) else Color(0xFF374151)),
+                colorFilter = ColorFilter.tint(LauncherColors.TextSecondary),
                 modifier = Modifier.size(dockDp(28f)),
             )
         }
@@ -1654,7 +1656,7 @@ private fun LauncherBottomDockButtonContent(
             Image(
                 painter = painterResource(R.drawable.ic_launcher_avm),
                 contentDescription = "Камеры 360",
-                colorFilter = ColorFilter.tint(if (LauncherThemeState.darkTheme) Color(0xFF9CA3AF) else Color(0xFF374151)),
+                colorFilter = ColorFilter.tint(LauncherColors.TextSecondary),
                 modifier = Modifier.size(dockDp(26f)),
             )
         }
@@ -1917,7 +1919,7 @@ private fun LauncherBottomDockButtonContent(
                             Text(
                                 text = "‖",
                                 modifier = Modifier.align(Alignment.Center),
-                                color = LauncherColors.AccentCyan.copy(alpha = 0.7f),
+                                color = LauncherColors.TextSecondary,
                                 fontSize = 11.sp,
                             )
                         }
@@ -1955,7 +1957,7 @@ private fun LauncherBottomDockButtonContent(
                         Icon(
                             imageVector = iconVector,
                             contentDescription = displayTitle.ifBlank { autoItem?.name ?: autoId },
-                            tint = if (LauncherThemeState.darkTheme) LauncherColors.AccentCyan else Color(0xFF374151),
+                            tint = LauncherColors.TextSecondary,
                             modifier = Modifier.size(dockDp(if (displayTitle.isNotBlank()) 22f else 28f)),
                         )
                         if (displayTitle.isNotBlank()) {
@@ -1977,7 +1979,7 @@ private fun LauncherBottomDockButtonContent(
                         Image(
                             painter = painterResource(R.drawable.radio_vtkb246z55e9),
                             contentDescription = "Радио",
-                            colorFilter = ColorFilter.tint(if (LauncherThemeState.darkTheme) Color(0xFF9CA3AF) else Color(0xFF374151)),
+                            colorFilter = ColorFilter.tint(LauncherColors.TextSecondary),
                             modifier = Modifier.size(dockDp(28f)),
                         )
                     }
@@ -2022,8 +2024,8 @@ private fun LauncherTempStepper(
     val latestOnUp by rememberUpdatedState(onUp)
     val latestOnDown by rememberUpdatedState(onDown)
 
-    val blueColor = Color(0xFF3B82F6)
-    val redColor = Color(0xFFEF4444)
+    val blueColor = HvacTempColdColor
+    val redColor = HvacTempHotColor
 
     val downTint = if (useTempColorIndication) blueColor else LauncherColors.TextSecondary
     val upTint = if (useTempColorIndication) redColor else LauncherColors.TextSecondary

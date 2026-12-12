@@ -69,7 +69,9 @@
 - Панель регулировки сидений в зоне ADAS (`LauncherVehicleBodyControlsBar` /
   `body_controls_seats` и `LauncherAdasQuickSettingsWindow`): 3 равные кнопки —
   регулировка водительского сиденья (`DriverSeatOverlayWindow`, properties `173`
-  `DRIVER_SEAT_BACK_FR` и `174` `DRIVER_SEAT_FR`), штатные настройки сидений и
+  `DRIVER_SEAT_BACK_FR`, `174` `DRIVER_SEAT_FR` и вертикальный ползунок высоты
+  через `176` `DRIVER_SEAT_REAR_END_UD`; команды `1=up`, `2=down`, `0=stop`),
+  штатные настройки сидений и
   зеркал (`launchMirrorAdjustSettingsEmbedded`), регулировка пассажирского
   сиденья (`PassengerSeatOverlayWindow`, properties `179` `PASSENGER_SEAT_BACK_FR`
   и `180` `PASSENGER_SEAT_FR`).
@@ -133,6 +135,35 @@
   TPMS-сноски ограничиваются панелью, разводятся при коллизии и рисуют линию к
   pivot; invalid/calibrating значения не выводятся.
 - Люк статичен: подтверждённого production CAN/VHAL сигнала нет.
+
+## Тема по GPS и запуск ГУ
+
+- На Android 9 режим читается из `Settings.Global`
+  `com.mb.provider.night_mode_auto` (`0=день`, `1=авто`, `2=ночь`), фактическая
+  тема — из `Settings.System.DAY_NIGHT_STATUS` (`1=день`, `2=ночь`). Ручной и
+  автоматический режимы записываются в `night_mode_auto`; для фактической темы
+  нужен `WRITE_SETTINGS`, для режима — `WRITE_SECURE_SETTINGS`.
+- На Android 10 режим и фактическая тема читаются из `Settings.Global.auto_skin`
+  и `adayo_skin`. Ручная смена выключает `auto_skin` и запускает service action
+  `com.adayo.launcher.SET_THEME` с extra `skin`; автоматический режим включает
+  `auto_skin` и отправляет broadcast `com.adayo.auto.theme`. Пока принят маппинг
+  `skin: 0=день, 1=ночь`, `auto_skin: 0=выкл, 1=вкл`: он вынесен в
+  `HeadUnitDayNightMapping` и требует проверки на A10 ГУ вместе с OEM-командами.
+- `ThemeObserver` и `HeadUnitDayNightRepository` наблюдают оба набора ключей, но
+  читают только контракт активной версии ГУ. `LauncherThemeState` публикует
+  фактическую тему в `TboxRepository.currentTheme` (`1=день`, `2=ночь`), сохраняет
+  её в DataStore и восстанавливает в ручном режиме. При включённом следовании за
+  системой источником остаются настройки ГУ, а не сохранённое ручное значение.
+- `LauncherThemeState.init` может обновить локальную тему до первой записи в
+  системные настройки, поэтому совпадение `darkTheme` с GPS-целью не подтверждает
+  синхронизацию CAN-темы.
+- `LauncherSolarThemeManager` отслеживает `UniversalCanRepository.availability`:
+  после `MbCanAvailability.Available` с паузой 500 мс вызывается
+  `syncThemeToSystem(forceSystemWrite = true)`. Принудительный вызов обновляет
+  тему через контракт активной версии ГУ и Android `UiModeManager`, устраняя
+  неудачную либо частичную запись ранней стадии запуска.
+- Обычные периодические GPS-проверки не перезаписывают системные настройки, если
+  прочитанная системная тема уже совпадает с рассчитанной.
 
 ## Проверка перед эксплуатацией
 

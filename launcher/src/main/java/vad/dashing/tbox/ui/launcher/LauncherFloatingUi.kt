@@ -37,7 +37,7 @@ internal val FLOATING_CARD_CORNER_RADIUS = 16.dp
 internal val FLOATING_CARD_SHADOW_SPREAD = 12.dp
 internal const val FLOATING_CARD_SHADOW_ALPHA_DARK = 0.15f
 internal const val FLOATING_CARD_SHADOW_ALPHA_LIGHT = 0.08f
-internal const val FLOATING_PANEL_TRANSPARENCY_DEFAULT = 20
+internal const val FLOATING_PANEL_TRANSPARENCY_DEFAULT = 50
 internal const val FLOATING_PANEL_TRANSPARENCY_MIN = 10
 internal const val FLOATING_PANEL_TRANSPARENCY_MAX = 90
 internal const val FLOATING_GLASS_SURFACE_ALPHA = 0.80f
@@ -82,6 +82,19 @@ internal fun resolveFloatingOverlayTransparencyTokens(
         iconBackdropAlpha = rawPanelAlpha,
         buttonAlpha = buttonAlpha,
     )
+}
+
+internal fun resolveFloatingOverlayButtonColor(
+    floatingUiEnabled: Boolean,
+    panelTransparencyPercent: Int,
+    baseColor: Color,
+): Color? {
+    if (!floatingUiEnabled) return null
+    val tokens = resolveFloatingOverlayTransparencyTokens(
+        floatingUiEnabled = true,
+        panelTransparencyPercent = panelTransparencyPercent,
+    )
+    return baseColor.copy(alpha = tokens.buttonAlpha)
 }
 
 internal val LocalFloatingOverlayButtonColor = staticCompositionLocalOf<Color?> { null }

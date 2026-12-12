@@ -49,6 +49,10 @@ internal enum class LauncherStartupPermission(
     @StringRes val titleRes: Int,
     @StringRes val descriptionRes: Int,
 ) {
+    WRITE_SETTINGS(
+        R.string.launcher_permission_write_settings_title,
+        R.string.launcher_permission_write_settings_desc,
+    ),
     SECURE_SETTINGS(
         R.string.launcher_permission_secure_settings_title,
         R.string.launcher_permission_secure_settings_desc,
@@ -91,6 +95,8 @@ internal object LauncherStartupPermissionChecker {
     fun missing(context: Context): List<LauncherStartupPermission> =
         LauncherStartupPermission.entries.filterNot { permission ->
             when (permission) {
+                LauncherStartupPermission.WRITE_SETTINGS ->
+                    HeadUnitDayNightMapping.usesAdayoKeys() || Settings.System.canWrite(context)
                 LauncherStartupPermission.SECURE_SETTINGS -> hasPermission(
                     context,
                     Manifest.permission.WRITE_SECURE_SETTINGS,

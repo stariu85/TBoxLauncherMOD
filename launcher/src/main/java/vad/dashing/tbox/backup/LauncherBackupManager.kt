@@ -21,6 +21,7 @@ import vad.dashing.tbox.SettingsManager
 import vad.dashing.tbox.settingsDataStore
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.LauncherFirstInstallDefaults
+import vad.dashing.tbox.ui.launcher.LauncherThemeState
 import vad.dashing.tbox.ui.launcher.LiveWallpaperPosterCache
 import java.io.File
 import java.text.SimpleDateFormat
@@ -240,6 +241,7 @@ object LauncherBackupManager {
                         "head_unit_can_mode" to "android9_mbcan",
                         "update_channel" to "release",
                         "tbm_api_port" to 8765,
+                        "current_theme" to 2,
                     )
                     for ((keyName, defaultVal) in defaultDataStoreValues) {
                         if (!dataStoreJson.has(keyName)) {
@@ -390,6 +392,7 @@ object LauncherBackupManager {
             restoreWallpapersIfNeeded(context, rootJson, backupFile)
 
             // 4. Invalidate all in-memory config revisions so UI reloads from restored SharedPreferences
+            LauncherThemeState.refreshContentSaturation(context)
             LauncherAppConfigStore.notifyAllRevisionsChanged()
         }
     }
@@ -683,7 +686,8 @@ object LauncherBackupManager {
                 "nav_bg_minimap_transparency", "nav_bg_minimap_height_dp",
                 "nav_bg_minimap_resolution_percent", "nav_bg_minimap_filter_quality",
                 "exp_virtual_display_dpi", "floating_ui_panel_transparency",
-                "floating_ui_panel_transparency_light", "floating_ui_panel_transparency_dark" -> PrefType.INT
+                "floating_ui_panel_transparency_light", "floating_ui_panel_transparency_dark",
+                "content_saturation_light", "content_saturation_dark" -> PrefType.INT
 
                 "cruise_increase_interval", "cruise_decrease_interval" -> PrefType.LONG
 
@@ -693,6 +697,7 @@ object LauncherBackupManager {
                 "tire_pressure_low_threshold", "fuel_price" -> PrefType.FLOAT
 
                 "top_bar_left_indicators_visible", "top_bar_indicators_border_enabled",
+                "top_bar_indicators_background_enabled",
                 "media_mini_player_visible", "media_autoplay_on_start", "show_player_name_in_widget", "enable_media_text_animation",
                 "disable_media_card_cover_color", "exp_pin_3d_render_cpu45", "exp_pin_can_bus_cpu45",
                 "exp_pin_render_thread_always_cpu05", "exp_pin_render_thread_smart_cpu05",

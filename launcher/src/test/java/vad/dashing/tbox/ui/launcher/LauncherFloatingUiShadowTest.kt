@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -93,6 +94,32 @@ class LauncherFloatingUiShadowTest {
         val rgb = sample and 0xFFFFFF
         assertTrue(alpha > 0)
         assertEquals(0x0F172A, rgb)
+    }
+
+    @Test
+    fun resolveFloatingOverlayButtonColor_matchesClassicAndModernAdasButtons() {
+        val baseColor = Color(0x80232D3B)
+
+        assertEquals(
+            null,
+            resolveFloatingOverlayButtonColor(
+                floatingUiEnabled = false,
+                panelTransparencyPercent = 20,
+                baseColor = baseColor,
+            ),
+        )
+
+        val modernColor = requireNotNull(
+            resolveFloatingOverlayButtonColor(
+                floatingUiEnabled = true,
+                panelTransparencyPercent = 20,
+                baseColor = baseColor,
+            ),
+        )
+        assertEquals(baseColor.red, modernColor.red, 1e-4f)
+        assertEquals(baseColor.green, modernColor.green, 1e-4f)
+        assertEquals(baseColor.blue, modernColor.blue, 1e-4f)
+        assertEquals(0.92f, modernColor.alpha, 0.002f)
     }
 
     @Test

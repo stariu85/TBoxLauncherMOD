@@ -70,6 +70,7 @@ class SettingsManager(context: Context) {
         private val KEY_UI_CLICK_SOUNDS = booleanPreferencesKey("ui_click_sounds_enabled")
         private val KEY_AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
         private val KEY_USB_MOUNT_ENABLED = booleanPreferencesKey("usb_mount_enabled")
+        private val KEY_CURRENT_THEME = intPreferencesKey("current_theme")
         private const val MAX_ICON_EDGE_PX = 512
     }
 
@@ -121,6 +122,14 @@ class SettingsManager(context: Context) {
         appContext.settingsDataStore.data
             .map { huRebootSnapshotFrom(it) }
             .distinctUntilChanged()
+
+    suspend fun readCurrentTheme(): Int? =
+        appContext.settingsDataStore.data.first()[KEY_CURRENT_THEME]?.takeIf { it == 1 || it == 2 }
+
+    suspend fun saveCurrentTheme(theme: Int) {
+        require(theme == 1 || theme == 2) { "Theme must be 1 (light) or 2 (dark)" }
+        appContext.settingsDataStore.edit { it[KEY_CURRENT_THEME] = theme }
+    }
 
     suspend fun saveHeadUnitCanMode(mode: HeadUnitCanMode) {
         appContext.settingsDataStore.edit { it[KEY_HEAD_UNIT_CAN] = mode.storageValue }

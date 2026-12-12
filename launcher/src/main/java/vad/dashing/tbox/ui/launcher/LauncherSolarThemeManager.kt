@@ -19,9 +19,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vad.dashing.tbox.TboxRepository
+import vad.dashing.tbox.mbcan.MbCanAvailability
+import vad.dashing.tbox.mbcan.UniversalCanRepository
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
@@ -31,6 +34,7 @@ private const val KEY_LAST_LON = "last_known_lon"
 private const val STARTUP_FAST_POLL_DURATION_MS = 60_000L // 1 minute
 private const val STARTUP_FAST_POLL_INTERVAL_MS = 5_000L  // 5 seconds
 private const val REGULAR_POLL_INTERVAL_MS = 60_000L       // 60 seconds
+private const val CAN_READY_THEME_SYNC_DELAY_MS = 500L
 
 /**
  * Process-wide singleton that polls GPS coordinates on [Dispatchers.IO] and computes solar
@@ -47,6 +51,17 @@ object LauncherSolarThemeManager {
     fun ensureStarted(context: Context) {
         if (!started.compareAndSet(false, true)) return
         val appContext = context.applicationContext
+        scope.launch {
+            UniversalCanRepository.availability.collectLatest { availability ->
+                if (availability !is MbCanAvailability.Available) return@collectLatest
+                delay(CAN_READY_THEME_SYNC_DELAY_MS)
+                withContext(Dispatchers.Main) {
+                    if (LauncherThemeState.autoThemeSolarEnabled) {
+                        LauncherThemeState.syncThemeToSystem(appContext, forceSystemWrite = true)
+                    }
+                }
+            }
+        }
         scope.launch {
             val initialCoords = resolveBestGpsCoordinates(appContext)
             if (initialCoords != null) {

@@ -326,6 +326,7 @@ object TboxRepository {
     }
 
     fun updateCurrentTheme(value: Int) {
+        require(value == 1 || value == 2) { "Theme must be 1 (light) or 2 (dark)" }
         _currentTheme.setIfChanged(value)
     }
 

@@ -392,8 +392,10 @@
     <string name="launcher_initial_vehicle_setup_continue">Continue</string>
     <string name="launcher_startup_permissions_title">Permissions required</string>
     <string name="launcher_startup_permissions_body">Some permissions are missing. The launcher needs the following permissions and access for correct operation:</string>
+    <string name="launcher_permission_write_settings_title">System settings</string>
+    <string name="launcher_permission_write_settings_desc">Writing the actual day/night theme and brightness on Android 9.</string>
     <string name="launcher_permission_secure_settings_title">Secure settings</string>
-    <string name="launcher_permission_secure_settings_desc">Freeform windows, immersive mode, and automatic activation of the Back button.</string>
+    <string name="launcher_permission_secure_settings_desc">Freeform windows, immersive mode, the Back button, and the head-unit theme mode.</string>
     <string name="launcher_permission_activity_stacks_title">Activity stack management</string>
     <string name="launcher_permission_activity_stacks_desc">Home/Back buttons and freeform app stack management.</string>
     <string name="launcher_permission_activity_embedding_title">Activity embedding</string>
@@ -1625,6 +1627,9 @@
     <string name="launcher_floating_ui_panel_transparency_light_title">Panel transparency (light theme)</string>
     <string name="launcher_floating_ui_panel_transparency_dark_title">Panel transparency (dark theme)</string>
     <string name="launcher_floating_ui_panel_transparency_desc">Transparency level of the top status bar, ADAS zone, bottom dock, right-zone widgets, and shortcut backgrounds in floating cards mode</string>
+    <string name="launcher_content_saturation_light_title">Text saturation adjustment for light theme</string>
+    <string name="launcher_content_saturation_dark_title">Text saturation adjustment for dark theme</string>
+    <string name="launcher_content_saturation_desc" formatted="false">Adjusts the brightness of text, icons, colored elements, and widget borders in the top status bar, ADAS panels, bottom bar, and right workspace from −50% (darker) to +50% (lighter). Does not affect the new settings. Default is 0%</string>
     <string name="launcher_floating_ui_corners_title">Rounded window corners (overlay)</string>
     <string name="launcher_floating_ui_corners_desc">Round the ADAS panel and virtual display cards in floating cards mode using a non-touchable corner mask window above SurfaceView</string>
     <string name="launcher_vs_exp_floating_corners_gles_title">Rounded corners: GLES2 shader (option 2)</string>
@@ -1961,7 +1966,7 @@
     <string name="car_settings_theme_light">Light</string>
     <string name="car_settings_theme_dark">Dark</string>
     <string name="car_settings_theme_auto">Auto</string>
-    <string name="car_settings_hu_permission_desc">Requires permission to modify system and secure settings</string>
+    <string name="car_settings_hu_permission_desc">Android 9 requires WRITE_SETTINGS and WRITE_SECURE_SETTINGS; Android 10 requires WRITE_SECURE_SETTINGS</string>
     <string name="car_settings_overspeed_alarm_title">Overspeed alarm, km/h</string>
     <string name="car_settings_avh_title">Auto Hold (AVH)</string>
     <string name="car_settings_avh_desc">Automatic vehicle hold</string>
@@ -2261,6 +2266,9 @@
     <string name="seat_adjust_passenger_title">Passenger seat adjustment</string>
     <string name="seat_adjust_backrest">Backrest incline</string>
     <string name="seat_adjust_position">Seat position</string>
+    <string name="seat_adjust_height">Height</string>
+    <string name="seat_adjust_up">▲ Up</string>
+    <string name="seat_adjust_down">Down ▼</string>
     <string name="seat_adjust_forward">◄ Forward</string>
     <string name="seat_adjust_backward">Backward ►</string>
 

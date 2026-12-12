@@ -16,8 +16,10 @@
 ```bash
 PKG=ras.dashing.tbox.launcher
 
-# Свободные окна (freeform): границы запуска, immersive-режим
+# Свободные окна (freeform): границы запуска, immersive-режим, режим темы ГУ
 adb shell pm grant $PKG android.permission.WRITE_SECURE_SETTINGS
+# Фактическая дневная/ночная тема и яркость ГУ на Android 9
+adb shell appops set $PKG WRITE_SETTINGS allow
 adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow          # оверлеи поверх freeform (настройки, быстрый запуск, «О лаунчере»)
 adb shell settings put global policy_control 'immersive.full=*'
 

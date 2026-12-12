@@ -60,6 +60,8 @@ internal const val NEW_SETTING_LAUNCHER_FLOATING_CORNERS = "launcher_floating_co
 internal const val NEW_SETTING_LAUNCHER_FLOATING_CORNERS_GLES = "launcher_floating_corners_gles"
 internal const val NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_LIGHT = "launcher_panel_transparency_light"
 internal const val NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_DARK = "launcher_panel_transparency_dark"
+internal const val NEW_SETTING_LAUNCHER_CONTENT_SATURATION_LIGHT = "launcher_content_saturation_light"
+internal const val NEW_SETTING_LAUNCHER_CONTENT_SATURATION_DARK = "launcher_content_saturation_dark"
 internal const val NEW_SETTING_LAUNCHER_WALLPAPER_ANIMATE_LIVE = "launcher_wallpaper_animate_live"
 internal const val NEW_SETTING_LAUNCHER_DARK_THEME = "launcher_dark_theme"
 internal const val NEW_SETTING_LAUNCHER_AUTO_THEME_SYSTEM = "launcher_auto_theme_system"
@@ -72,7 +74,9 @@ private val LAUNCHER_THEME_NEW_SETTING_IDS = setOf(
     NEW_SETTING_LAUNCHER_FLOATING_CORNERS,
     NEW_SETTING_LAUNCHER_FLOATING_CORNERS_GLES,
     NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_LIGHT,
+    NEW_SETTING_LAUNCHER_CONTENT_SATURATION_LIGHT,
     NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_DARK,
+    NEW_SETTING_LAUNCHER_CONTENT_SATURATION_DARK,
     NEW_SETTING_LAUNCHER_WALLPAPER_ANIMATE_LIVE,
     NEW_SETTING_LAUNCHER_DARK_THEME,
     NEW_SETTING_LAUNCHER_AUTO_THEME_SYSTEM,
@@ -195,7 +199,15 @@ internal fun NewSettingsLauncherThemeSection() {
                     showLocationContext = false,
                 )
                 RenderLauncherNewSetting(
+                    settingId = NEW_SETTING_LAUNCHER_CONTENT_SATURATION_LIGHT,
+                    showLocationContext = false,
+                )
+                RenderLauncherNewSetting(
                     settingId = NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_DARK,
+                    showLocationContext = false,
+                )
+                RenderLauncherNewSetting(
+                    settingId = NEW_SETTING_LAUNCHER_CONTENT_SATURATION_DARK,
                     showLocationContext = false,
                 )
             }
@@ -779,6 +791,62 @@ internal fun RenderLauncherNewSetting(
             )
         }
 
+        NEW_SETTING_LAUNCHER_CONTENT_SATURATION_LIGHT -> {
+            val saturationRevision by LauncherAppConfigStore.contentSaturationRevisionFlow
+                .collectAsStateWithLifecycle()
+            var lightSaturation by remember(context, saturationRevision) {
+                mutableFloatStateOf(LauncherAppConfigStore.contentSaturationLight(context).toFloat())
+            }
+            NewSettingsSliderRow(
+                label = stringResource(R.string.launcher_content_saturation_light_title),
+                value = lightSaturation,
+                valueText = "${lightSaturation.roundToInt()}%",
+                valueRange = CONTENT_SATURATION_MIN.toFloat()..CONTENT_SATURATION_MAX.toFloat(),
+                steps = CONTENT_SATURATION_MAX - CONTENT_SATURATION_MIN - 1,
+                description = descWithLocation(stringResource(R.string.launcher_content_saturation_desc)),
+                settingId = settingId,
+                onValueChange = { next ->
+                    val snapped = normalizeContentSaturation(next.roundToInt())
+                    lightSaturation = snapped.toFloat()
+                    LauncherAppConfigStore.setContentSaturationLight(context, snapped)
+                },
+                onValueChangeFinished = {
+                    LauncherAppConfigStore.setContentSaturationLight(
+                        context,
+                        normalizeContentSaturation(lightSaturation.roundToInt()),
+                    )
+                },
+            )
+        }
+
+        NEW_SETTING_LAUNCHER_CONTENT_SATURATION_DARK -> {
+            val saturationRevision by LauncherAppConfigStore.contentSaturationRevisionFlow
+                .collectAsStateWithLifecycle()
+            var darkSaturation by remember(context, saturationRevision) {
+                mutableFloatStateOf(LauncherAppConfigStore.contentSaturationDark(context).toFloat())
+            }
+            NewSettingsSliderRow(
+                label = stringResource(R.string.launcher_content_saturation_dark_title),
+                value = darkSaturation,
+                valueText = "${darkSaturation.roundToInt()}%",
+                valueRange = CONTENT_SATURATION_MIN.toFloat()..CONTENT_SATURATION_MAX.toFloat(),
+                steps = CONTENT_SATURATION_MAX - CONTENT_SATURATION_MIN - 1,
+                description = descWithLocation(stringResource(R.string.launcher_content_saturation_desc)),
+                settingId = settingId,
+                onValueChange = { next ->
+                    val snapped = normalizeContentSaturation(next.roundToInt())
+                    darkSaturation = snapped.toFloat()
+                    LauncherAppConfigStore.setContentSaturationDark(context, snapped)
+                },
+                onValueChangeFinished = {
+                    LauncherAppConfigStore.setContentSaturationDark(
+                        context,
+                        normalizeContentSaturation(darkSaturation.roundToInt()),
+                    )
+                },
+            )
+        }
+
         // Тема 10. Анимация прозрачности/подсветки при живых обоях + Качество анимации
         NEW_SETTING_LAUNCHER_WALLPAPER_ANIMATE_LIVE -> {
             val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
@@ -1031,7 +1099,7 @@ private fun NewSettingsEdgeGestureActionPickerRow(
             title = {
                 Text(
                     text = title,
-                    color = LauncherColors.TextPrimary,
+                    color = NewSettingsDesign.TextPrimaryColor,
                     fontSize = NewSettingsDesign.BannerTitleSize,
                     fontWeight = FontWeight.Bold,
                 )
@@ -1084,7 +1152,7 @@ private fun NewSettingsEdgeGestureActionPickerRow(
                 ) {
                     Text(
                         text = stringResource(R.string.action_close),
-                        color = LauncherColors.AccentCyan,
+                        color = NewSettingsDesign.AccentColor,
                     )
                 }
             },

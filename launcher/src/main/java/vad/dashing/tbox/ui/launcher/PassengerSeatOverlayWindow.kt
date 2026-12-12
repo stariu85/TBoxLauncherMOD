@@ -8,8 +8,11 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.annotation.StringRes
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,8 +20,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,13 +39,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +80,7 @@ internal data class SeatAdjustSpec(
     val logTag: String,
     val showFocusReason: String,
     val hideFocusReason: String,
+    val heightPropertyId: Int? = null,
 )
 
 internal val DriverSeatAdjustSpec = SeatAdjustSpec(
@@ -79,6 +91,7 @@ internal val DriverSeatAdjustSpec = SeatAdjustSpec(
     logTag = "DriverSeatOverlayWindow",
     showFocusReason = "driver_seat_overlay_shown",
     hideFocusReason = "driver_seat_overlay_hidden",
+    heightPropertyId = MbCanKnownVehiclePropertyId.DRIVER_SEAT_REAR_END_UD,
 )
 
 internal val PassengerSeatAdjustSpec = SeatAdjustSpec(
@@ -146,6 +159,7 @@ internal class SeatAdjustOverlayHost(
         val dismiss = {
             MbCanEngineFacade.canSetVehicleParam(spec.backrestPropertyId, 0)
             MbCanEngineFacade.canSetVehicleParam(spec.positionPropertyId, 0)
+            spec.heightPropertyId?.let { MbCanEngineFacade.canSetVehicleParam(it, 0) }
             onDismiss()
             hide()
         }
@@ -238,6 +252,7 @@ internal class SeatAdjustOverlayHost(
         runCatching {
             MbCanEngineFacade.canSetVehicleParam(spec.backrestPropertyId, 0)
             MbCanEngineFacade.canSetVehicleParam(spec.positionPropertyId, 0)
+            spec.heightPropertyId?.let { MbCanEngineFacade.canSetVehicleParam(it, 0) }
             windowManager?.removeViewImmediate(view)
         }.onFailure { Log.w(spec.logTag, "Unable to remove seat overlay", it) }
         windowManager = null
@@ -275,6 +290,7 @@ internal fun SeatAdjustContent(
 ) {
     var sliderBackrest by remember { mutableFloatStateOf(0f) }
     var sliderPosition by remember { mutableFloatStateOf(0f) }
+    var sliderHeight by remember { mutableFloatStateOf(0f) }
 
     val activeBackrestCommand = remember(sliderBackrest) {
         resolveSeatSliderCommand(sliderBackrest)
@@ -282,6 +298,10 @@ internal fun SeatAdjustContent(
 
     val activePositionCommand = remember(sliderPosition) {
         resolveSeatSliderCommand(sliderPosition)
+    }
+
+    val activeHeightCommand = remember(sliderHeight) {
+        resolveSeatSliderCommand(sliderHeight)
     }
 
     LaunchedEffect(activeBackrestCommand, spec.backrestPropertyId) {
@@ -318,10 +338,26 @@ internal fun SeatAdjustContent(
         }
     }
 
-    DisposableEffect(spec.backrestPropertyId, spec.positionPropertyId) {
+    LaunchedEffect(activeHeightCommand, spec.heightPropertyId) {
+        val propertyId = spec.heightPropertyId ?: return@LaunchedEffect
+        if (activeHeightCommand != 0) {
+            while (isActive) {
+                MbCanEngineFacade.canSetVehicleParam(
+                    propertyId,
+                    activeHeightCommand,
+                )
+                delay(120)
+            }
+        } else {
+            MbCanEngineFacade.canSetVehicleParam(propertyId, 0)
+        }
+    }
+
+    DisposableEffect(spec.backrestPropertyId, spec.positionPropertyId, spec.heightPropertyId) {
         onDispose {
             MbCanEngineFacade.canSetVehicleParam(spec.backrestPropertyId, 0)
             MbCanEngineFacade.canSetVehicleParam(spec.positionPropertyId, 0)
+            spec.heightPropertyId?.let { MbCanEngineFacade.canSetVehicleParam(it, 0) }
         }
     }
 
@@ -371,92 +407,220 @@ internal fun SeatAdjustContent(
             }
         }
 
-        // Slider 1: Backrest Incline
-        Column(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.seat_adjust_forward),
-                    color = if (sliderBackrest < -0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = stringResource(R.string.seat_adjust_backrest),
-                    color = LauncherColors.TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = stringResource(R.string.seat_adjust_backward),
-                    color = if (sliderBackrest > 0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                )
+            if (spec.heightPropertyId != null) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = stringResource(R.string.seat_adjust_height),
+                        color = LauncherColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.seat_adjust_up),
+                        color = if (sliderHeight < -0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    SeatHeightVerticalSlider(
+                        value = sliderHeight,
+                        onValueChange = { newVal -> sliderHeight = newVal },
+                        onValueChangeFinished = { sliderHeight = 0f },
+                        modifier = Modifier
+                            .width(52.dp)
+                            .height(200.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.seat_adjust_down),
+                        color = if (sliderHeight > 0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
 
-            Slider(
-                value = sliderBackrest,
-                onValueChange = { newVal -> sliderBackrest = newVal },
-                onValueChangeFinished = { sliderBackrest = 0f },
-                valueRange = -1f..1f,
-                modifier = Modifier.fillMaxWidth(),
-                colors = SliderDefaults.colors(
-                    thumbColor = LauncherColors.AccentCyan,
-                    activeTrackColor = LauncherColors.AccentCyan,
-                    inactiveTrackColor = LauncherColors.CardDarkElevated,
-                ),
-            )
-        }
-
-        // Slider 2: Seat Position
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.seat_adjust_forward),
-                    color = if (sliderPosition < -0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = stringResource(R.string.seat_adjust_position),
-                    color = LauncherColors.TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = stringResource(R.string.seat_adjust_backward),
-                    color = if (sliderPosition > 0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+                // Slider 1: Backrest Incline
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.seat_adjust_forward),
+                            color = if (sliderBackrest < -0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = stringResource(R.string.seat_adjust_backrest),
+                            color = LauncherColors.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(R.string.seat_adjust_backward),
+                            color = if (sliderBackrest > 0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
 
-            Slider(
-                value = sliderPosition,
-                onValueChange = { newVal -> sliderPosition = newVal },
-                onValueChangeFinished = { sliderPosition = 0f },
-                valueRange = -1f..1f,
-                modifier = Modifier.fillMaxWidth(),
-                colors = SliderDefaults.colors(
-                    thumbColor = LauncherColors.AccentCyan,
-                    activeTrackColor = LauncherColors.AccentCyan,
-                    inactiveTrackColor = LauncherColors.CardDarkElevated,
-                ),
-            )
+                    Slider(
+                        value = sliderBackrest,
+                        onValueChange = { newVal -> sliderBackrest = newVal },
+                        onValueChangeFinished = { sliderBackrest = 0f },
+                        valueRange = -1f..1f,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = LauncherColors.AccentCyan,
+                            activeTrackColor = LauncherColors.AccentCyan,
+                            inactiveTrackColor = LauncherColors.CardDarkElevated,
+                        ),
+                    )
+                }
+
+                // Slider 2: Seat Position
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.seat_adjust_forward),
+                            color = if (sliderPosition < -0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = stringResource(R.string.seat_adjust_position),
+                            color = LauncherColors.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(R.string.seat_adjust_backward),
+                            color = if (sliderPosition > 0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+
+                    Slider(
+                        value = sliderPosition,
+                        onValueChange = { newVal -> sliderPosition = newVal },
+                        onValueChangeFinished = { sliderPosition = 0f },
+                        valueRange = -1f..1f,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = LauncherColors.AccentCyan,
+                            activeTrackColor = LauncherColors.AccentCyan,
+                            inactiveTrackColor = LauncherColors.CardDarkElevated,
+                        ),
+                    )
+                }
+            }
         }
+    }
+}
+
+internal fun resolveSeatVerticalSliderValue(
+    positionY: Float,
+    heightPx: Float,
+    thumbRadiusPx: Float,
+): Float {
+    val travelPx = (heightPx - thumbRadiusPx * 2f).coerceAtLeast(1f)
+    val fractionFromTop = ((positionY - thumbRadiusPx) / travelPx).coerceIn(0f, 1f)
+    return fractionFromTop * 2f - 1f
+}
+
+@Composable
+private fun SeatHeightVerticalSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var heightPx by remember { mutableIntStateOf(0) }
+    val thumbRadiusPx = with(LocalDensity.current) { 10.dp.toPx() }
+    val trackWidthPx = with(LocalDensity.current) { 6.dp.toPx() }
+
+    Canvas(
+        modifier = modifier
+            .onSizeChanged { heightPx = it.height }
+            .pointerInput(heightPx, thumbRadiusPx) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    onValueChange(
+                        resolveSeatVerticalSliderValue(
+                            positionY = down.position.y,
+                            heightPx = heightPx.toFloat(),
+                            thumbRadiusPx = thumbRadiusPx,
+                        ),
+                    )
+                    down.consume()
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.pressed) {
+                            onValueChange(
+                                resolveSeatVerticalSliderValue(
+                                    positionY = change.position.y,
+                                    heightPx = heightPx.toFloat(),
+                                    thumbRadiusPx = thumbRadiusPx,
+                                ),
+                            )
+                            change.consume()
+                        } else {
+                            change.consume()
+                            break
+                        }
+                    }
+                    onValueChangeFinished()
+                }
+            },
+    ) {
+        val centerX = size.width / 2f
+        val thumbTravelPx = (size.height - thumbRadiusPx * 2f).coerceAtLeast(0f)
+        val fractionFromTop = ((value.coerceIn(-1f, 1f) + 1f) / 2f)
+        val thumbY = thumbRadiusPx + fractionFromTop * thumbTravelPx
+        val top = Offset(centerX, thumbRadiusPx)
+        val bottom = Offset(centerX, size.height - thumbRadiusPx)
+        val thumb = Offset(centerX, thumbY)
+
+        drawLine(
+            color = LauncherColors.CardDarkElevated,
+            start = top,
+            end = bottom,
+            strokeWidth = trackWidthPx,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = LauncherColors.AccentCyan,
+            start = thumb,
+            end = bottom,
+            strokeWidth = trackWidthPx,
+            cap = StrokeCap.Round,
+        )
+        drawCircle(
+            color = LauncherColors.AccentCyan,
+            radius = thumbRadiusPx,
+            center = thumb,
+        )
     }
 }

@@ -32,20 +32,21 @@ object ThemeObserver {
         appContext = app
         val resolver = app.contentResolver
 
-        runCatching {
-            // Observe Settings.System "DAY_NIGHT_STATUS"
-            val statusUri = Settings.System.getUriFor(HeadUnitDayNightMapping.DAY_NIGHT_STATUS_KEY)
-            resolver.registerContentObserver(statusUri, false, observer)
-
-            // Observe Settings.Global "com.mb.provider.night_mode_auto"
-            val mbUri = Settings.Global.getUriFor(HeadUnitDayNightMapping.MB_NIGHT_MODE_AUTO_KEY)
-            resolver.registerContentObserver(mbUri, false, observer)
-
-            // Observe Settings.Global "com.adayo.provider.night_mode_auto"
-            val adayoUri = Settings.Global.getUriFor(HeadUnitDayNightMapping.ADAYO_NIGHT_MODE_AUTO_KEY)
-            resolver.registerContentObserver(adayoUri, false, observer)
-
-            registered = true
+        val uris = listOf(
+            Settings.System.getUriFor(HeadUnitDayNightMapping.DAY_NIGHT_STATUS_KEY),
+            Settings.Global.getUriFor(HeadUnitDayNightMapping.MB_NIGHT_MODE_AUTO_KEY),
+            Settings.Global.getUriFor(HeadUnitDayNightMapping.ADAYO_AUTO_SKIN_KEY),
+            Settings.Global.getUriFor(HeadUnitDayNightMapping.ADAYO_SKIN_KEY),
+        )
+        var registeredCount = 0
+        uris.forEach { uri ->
+            runCatching {
+                resolver.registerContentObserver(uri, false, observer)
+            }.onSuccess { registeredCount++ }
+        }
+        registered = registeredCount > 0
+        if (!registered) {
+            appContext = null
         }
 
         if (LauncherThemeState.autoThemeSystemEnabled) {

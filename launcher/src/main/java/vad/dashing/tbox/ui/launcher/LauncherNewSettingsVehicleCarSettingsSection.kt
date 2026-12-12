@@ -1,7 +1,5 @@
 package vad.dashing.tbox.ui.launcher
 
-import android.Manifest
-import android.content.pm.PackageManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -1813,27 +1811,25 @@ internal fun RenderVehicleCarSettingsNewSetting(
         }
         NEW_SETTING_VEHICLE_SCREENS_HU_THEME -> {
             val huTheme by HeadUnitDayNightRepository.nightModeAutoState.collectAsStateWithLifecycle()
-            val canWriteSecure =
-                context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) ==
-                    PackageManager.PERMISSION_GRANTED
+            val canWrite = HeadUnitDayNightRepository.canWrite(context)
             NewSettingsOptionGroup(
                 title = stringResource(R.string.car_settings_hu_theme_title),
-                description = descWithLocation(if (!canWriteSecure) stringResource(R.string.car_settings_hu_permission_desc) else null),
+                description = descWithLocation(if (!canWrite) stringResource(R.string.car_settings_hu_permission_desc) else null),
                 options = listOf(
                     NewSettingsOption(
                         HeadUnitDayNightMapping.NIGHT_MODE_LIGHT_MANUAL,
                         stringResource(R.string.car_settings_theme_light),
-                        enabled = canWriteSecure,
+                        enabled = canWrite,
                     ),
                     NewSettingsOption(
                         HeadUnitDayNightMapping.NIGHT_MODE_DARK_MANUAL,
                         stringResource(R.string.car_settings_theme_dark),
-                        enabled = canWriteSecure,
+                        enabled = canWrite,
                     ),
                     NewSettingsOption(
                         HeadUnitDayNightMapping.NIGHT_MODE_AUTO,
                         stringResource(R.string.car_settings_theme_auto),
-                        enabled = canWriteSecure,
+                        enabled = canWrite,
                     ),
                 ),
                 selectedValue = huTheme,

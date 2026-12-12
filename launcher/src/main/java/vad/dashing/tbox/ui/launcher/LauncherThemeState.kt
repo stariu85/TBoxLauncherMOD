@@ -7,8 +7,16 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import vad.dashing.tbox.SettingsManager
+import vad.dashing.tbox.TboxRepository
 
 private val YANDEX_NAVIGATION_PACKAGES = setOf(
     "ru.yandex.yandexnavi",
@@ -48,6 +56,14 @@ internal fun refocusYandexAppIfActive(context: Context) {
     }, 400L)
 }
 
+internal fun shouldSynchronizeSolarSystemTheme(
+    systemDark: Boolean?,
+    targetDark: Boolean,
+    forceSystemWrite: Boolean,
+): Boolean {
+    return forceSystemWrite || systemDark != targetDark
+}
+
 /**
  * Runtime light/dark theme for the launcher UI. Persisted in prefs;
  * Compose recomposition is driven by the observable [darkTheme] flag read via
@@ -66,6 +82,15 @@ object LauncherThemeState {
 
     var darkTheme by mutableStateOf(true)
         private set
+
+    var contentSaturationLight by mutableIntStateOf(CONTENT_SATURATION_DEFAULT)
+        private set
+
+    var contentSaturationDark by mutableIntStateOf(CONTENT_SATURATION_DEFAULT)
+        private set
+
+    val contentSaturationPercent: Int
+        get() = if (darkTheme) contentSaturationDark else contentSaturationLight
 
     var autoThemeSystemEnabled by mutableStateOf(false)
         private set
@@ -89,12 +114,77 @@ object LauncherThemeState {
         private set
 
     private var initialized = false
+    private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var themeRevision = 0L
+
+    private fun themeValue(dark: Boolean): Int =
+        if (dark) HeadUnitDayNightMapping.THEME_DARK else HeadUnitDayNightMapping.THEME_LIGHT
+
+    private fun publishCurrentTheme(dark: Boolean) {
+        TboxRepository.updateCurrentTheme(themeValue(dark))
+    }
+
+    private fun cacheDarkTheme(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_DARK, enabled).apply()
+        publishCurrentTheme(enabled)
+    }
+
+    private fun persistDarkTheme(context: Context, enabled: Boolean) {
+        themeRevision++
+        val appContext = context.applicationContext
+        cacheDarkTheme(appContext, enabled)
+        persistenceScope.launch {
+            runCatching {
+                SettingsManager(appContext).saveCurrentTheme(themeValue(enabled))
+            }.onFailure {
+                Log.w("LauncherThemeState", "Failed to persist current theme", it)
+            }
+        }
+    }
+
+    private fun restorePersistedDarkTheme(context: Context, legacyDark: Boolean) {
+        val appContext = context.applicationContext
+        val requestRevision = themeRevision
+        persistenceScope.launch {
+            val storedTheme = runCatching {
+                SettingsManager(appContext).readCurrentTheme()
+            }.getOrElse {
+                Log.w("LauncherThemeState", "Failed to read persisted current theme", it)
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                if (requestRevision != themeRevision || autoThemeSystemEnabled || autoThemeSolarEnabled) {
+                    return@withContext
+                }
+                val restoredDark = when (storedTheme) {
+                    HeadUnitDayNightMapping.THEME_LIGHT -> false
+                    HeadUnitDayNightMapping.THEME_DARK -> true
+                    else -> legacyDark
+                }
+                val changed = darkTheme != restoredDark
+                darkTheme = restoredDark
+                if (storedTheme == null) {
+                    persistDarkTheme(appContext, restoredDark)
+                } else {
+                    cacheDarkTheme(appContext, restoredDark)
+                }
+                if (changed) {
+                    LauncherHomeSnapshotHolder.onThemeChanged(restoredDark)
+                }
+            }
+        }
+    }
 
     fun init(context: Context) {
         if (initialized) return
         initialized = true
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val appContext = context.applicationContext
+        val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         darkTheme = prefs.getBoolean(KEY_DARK, true)
+        publishCurrentTheme(darkTheme)
         autoThemeSystemEnabled = prefs.getBoolean(KEY_AUTO_SYSTEM, false)
         autoThemeSolarEnabled = prefs.getBoolean(KEY_AUTO_SOLAR, false)
         themeButtonVisible = prefs.getBoolean(KEY_THEME_BUTTON_VISIBLE, false)
@@ -102,6 +192,7 @@ object LauncherThemeState {
         winterThemeTempBelowZeroEnabled = prefs.getBoolean(KEY_WINTER_TEMP_ZERO, true)
         rainThemeEnabled = prefs.getBoolean(KEY_RAIN_THEME, false)
         autoWeatherEnabled = prefs.getBoolean(KEY_AUTO_WEATHER, true)
+        refreshContentSaturation(appContext)
 
         LauncherAutoWeatherManager.start()
 
@@ -109,38 +200,39 @@ object LauncherThemeState {
             autoThemeSolarEnabled = false
         }
 
-        ThemeObserver.start(context)
+        ThemeObserver.start(appContext)
 
         if (autoThemeSystemEnabled) {
-            val systemDark = HeadUnitDayNightRepository.isSystemDark(context)
+            val systemDark = HeadUnitDayNightRepository.isSystemDark(appContext)
             if (systemDark != null) {
                 darkTheme = systemDark
+                persistDarkTheme(appContext, systemDark)
                 HeadUnitDayNightRepository.setAndroidNightMode(
-                    context,
+                    appContext,
                     if (systemDark) UiModeManager.MODE_NIGHT_YES else UiModeManager.MODE_NIGHT_NO,
                 )
             }
         } else if (autoThemeSolarEnabled) {
-            val coords = resolveBestGpsCoordinates(context)
+            val coords = resolveBestGpsCoordinates(appContext)
             if (coords != null) {
                 val (lat, lon) = coords
                 val isDaytime = SolarTwilightCalculator.isDaytime(latitude = lat, longitude = lon)
                 val targetDark = !isDaytime
-                if (darkTheme != targetDark) {
-                    darkTheme = targetDark
-                    prefs.edit().putBoolean(KEY_DARK, targetDark).apply()
-                }
+                darkTheme = targetDark
+                persistDarkTheme(appContext, targetDark)
             }
+        } else {
+            restorePersistedDarkTheme(appContext, darkTheme)
         }
     }
 
     /**
      * Synchronizes current launcher theme state to the head unit system.
-     * Called during Stage 2 Warmup when the system is ready to receive broadcasts.
-     * Ensures that if manual or solar mode is active, the system UI matches
-     * the target theme without rewriting system settings when already in sync.
+     * Called during Stage 2 Warmup and after CAN becomes available.
+     * A forced solar synchronization rewrites every system theme setting even
+     * when a stale or partial startup write makes the state look synchronized.
      */
-    fun syncThemeToSystem(context: Context) {
+    fun syncThemeToSystem(context: Context, forceSystemWrite: Boolean = false) {
         if (autoThemeSystemEnabled) {
             ThemeObserver.syncFromSystem(context)
         } else if (autoThemeSolarEnabled) {
@@ -151,12 +243,11 @@ object LauncherThemeState {
                 val targetDark = !isDaytime
                 if (darkTheme != targetDark) {
                     darkTheme = targetDark
-                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .edit().putBoolean(KEY_DARK, targetDark).apply()
+                    persistDarkTheme(context, targetDark)
                     LauncherHomeSnapshotHolder.onThemeChanged(targetDark)
                 }
                 val systemDark = HeadUnitDayNightRepository.isSystemDark(context)
-                if (systemDark != targetDark) {
+                if (shouldSynchronizeSolarSystemTheme(systemDark, targetDark, forceSystemWrite)) {
                     HeadUnitDayNightRepository.setSystemDark(context, targetDark)
                 }
             }
@@ -172,12 +263,26 @@ object LauncherThemeState {
      * Updates darkTheme from launcher UI or manual user toggle.
      * Also updates head unit system theme.
      */
+    fun refreshContentSaturation(context: Context) {
+        contentSaturationLight = LauncherAppConfigStore.contentSaturationLight(context)
+        contentSaturationDark = LauncherAppConfigStore.contentSaturationDark(context)
+    }
+
+    internal fun setContentSaturationLight(percent: Int) {
+        contentSaturationLight = normalizeContentSaturation(percent)
+    }
+
+    internal fun setContentSaturationDark(percent: Int) {
+        contentSaturationDark = normalizeContentSaturation(percent)
+    }
+
     fun setDarkTheme(context: Context, enabled: Boolean) {
         if (darkTheme == enabled) return
         darkTheme = enabled
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_DARK, enabled).apply()
-        HeadUnitDayNightRepository.setSystemDark(context, enabled)
+        persistDarkTheme(context, enabled)
+        if (!HeadUnitDayNightRepository.setSystemDark(context, enabled)) {
+            Log.w("LauncherThemeState", "Failed to apply dark=$enabled to the head unit")
+        }
         LauncherHomeSnapshotHolder.onThemeChanged(enabled)
         refocusYandexAppIfActive(context)
     }
@@ -189,8 +294,7 @@ object LauncherThemeState {
     fun setDarkThemeFromSystem(context: Context, enabled: Boolean) {
         if (darkTheme == enabled) return
         darkTheme = enabled
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_DARK, enabled).apply()
+        persistDarkTheme(context, enabled)
         HeadUnitDayNightRepository.setAndroidNightMode(
             context,
             if (enabled) UiModeManager.MODE_NIGHT_YES else UiModeManager.MODE_NIGHT_NO,
@@ -213,7 +317,9 @@ object LauncherThemeState {
             autoThemeSolarEnabled = false
         }
         if (enabled) {
-            HeadUnitDayNightRepository.setSystemAuto(context)
+            if (!HeadUnitDayNightRepository.setSystemAuto(context)) {
+                Log.w("LauncherThemeState", "Failed to enable head unit auto theme")
+            }
             ThemeObserver.syncFromSystem(context)
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -332,6 +332,9 @@ internal fun LauncherTopBarPickerContent(
             var borderEnabled by remember {
                 mutableStateOf(LauncherAppConfigStore.topBarIndicatorsBorderEnabled(context))
             }
+            var backgroundEnabled by remember {
+                mutableStateOf(LauncherAppConfigStore.topBarIndicatorsBackgroundEnabled(context))
+            }
             var timeSignalBorderEnabled by remember {
                 mutableStateOf(LauncherAppConfigStore.topBarTimeSignalBorderEnabled(context))
             }
@@ -424,6 +427,36 @@ internal fun LauncherTopBarPickerContent(
                     onCheckedChange = { checked ->
                         borderEnabled = checked
                         LauncherAppConfigStore.setTopBarIndicatorsBorderEnabled(context, checked)
+                    },
+                    colors = launcherSwitchColors(),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(cardBg)
+                    .clickable {
+                        val next = !backgroundEnabled
+                        backgroundEnabled = next
+                        LauncherAppConfigStore.setTopBarIndicatorsBackgroundEnabled(context, next)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Подложка под виджетами",
+                    color = LauncherColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Switch(
+                    checked = backgroundEnabled,
+                    onCheckedChange = { checked ->
+                        backgroundEnabled = checked
+                        LauncherAppConfigStore.setTopBarIndicatorsBackgroundEnabled(context, checked)
                     },
                     colors = launcherSwitchColors(),
                 )

@@ -20,12 +20,15 @@ import java.io.PrintWriter
 import java.io.StringWriter
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import vad.dashing.tbox.mbcan.MbCanAvailability
@@ -172,6 +175,7 @@ internal fun evaluateStartupSafeMode(
  */
 object LauncherSafeMode {
     private const val TAG = "LauncherSafeMode"
+    private val recoveryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal const val PREFS_NAME = "tbox_launcher_safe_mode"
     internal const val FAILURE_THRESHOLD = 3
     internal const val CRASH_LOOP_WINDOW_MS = 60_000L
@@ -413,6 +417,11 @@ object LauncherSafeMode {
             .putBoolean("rain_theme_enabled", false)
             .putBoolean("auto_weather_rain_snow_enabled", false)
             .commit()
+        TboxRepository.updateCurrentTheme(2)
+        recoveryScope.launch {
+            runCatching { SettingsManager(appCtx).saveCurrentTheme(2) }
+                .onFailure { Log.w(TAG, "Failed to reset persisted current theme", it) }
+        }
         Log.w(TAG, "Recovery action: disabled autostart and auto-theme")
     }
 

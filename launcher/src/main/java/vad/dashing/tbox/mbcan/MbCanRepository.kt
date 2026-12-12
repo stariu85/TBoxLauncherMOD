@@ -151,10 +151,8 @@ data class WirelessChargingCanSnapshot(
 )
 
 internal fun isWirelessChargingActive(snapshot: WirelessChargingCanSnapshot?): Boolean {
-    if (snapshot == null) return false
-    if (snapshot.foreignBodyWarning > 0) return false
-    if (snapshot.electricity > 0.01f || snapshot.superFastCharge > 0) return true
-    return snapshot.chargStatus == 1
+    if (snapshot == null || snapshot.chargStatus == 0) return false
+    return snapshot.chargStatus != 1
 }
 
 sealed class MbCanCommand {

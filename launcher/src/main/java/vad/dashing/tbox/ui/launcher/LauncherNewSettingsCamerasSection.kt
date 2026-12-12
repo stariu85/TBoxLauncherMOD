@@ -1558,7 +1558,7 @@ private fun NewSettingsCamdPresetSelectorRow(
             title = {
                 Text(
                     text = label,
-                    color = LauncherColors.TextPrimary,
+                    color = NewSettingsDesign.TextPrimaryColor,
                     fontSize = NewSettingsDesign.BannerTitleSize,
                     fontWeight = FontWeight.Bold,
                 )
@@ -1611,7 +1611,7 @@ private fun NewSettingsCamdPresetSelectorRow(
                 ) {
                     Text(
                         text = stringResource(R.string.action_close),
-                        color = LauncherColors.AccentCyan,
+                        color = NewSettingsDesign.AccentColor,
                     )
                 }
             },

@@ -645,8 +645,10 @@
     <string name="launcher_initial_vehicle_setup_continue">Продолжить</string>
     <string name="launcher_startup_permissions_title">Требуются разрешения</string>
     <string name="launcher_startup_permissions_body">Не все разрешения выданы. Для корректной работы лаунчера нужны следующие права и доступы:</string>
+    <string name="launcher_permission_write_settings_title">Системные настройки</string>
+    <string name="launcher_permission_write_settings_desc">Запись фактической дневной/ночной темы и яркости на Android 9.</string>
     <string name="launcher_permission_secure_settings_title">Защищённые настройки</string>
-    <string name="launcher_permission_secure_settings_desc">Свободные окна, immersive-режим и автоматическое включение кнопки «Назад».</string>
+    <string name="launcher_permission_secure_settings_desc">Свободные окна, immersive-режим, кнопка «Назад» и режим темы ГУ.</string>
     <string name="launcher_permission_activity_stacks_title">Управление задачами</string>
     <string name="launcher_permission_activity_stacks_desc">Кнопки Home/Back и управление стеками freeform-приложений.</string>
     <string name="launcher_permission_activity_embedding_title">Встраивание Activity</string>
@@ -790,6 +792,9 @@
     <string name="launcher_floating_ui_panel_transparency_light_title">Прозрачность панелей (светлая тема)</string>
     <string name="launcher_floating_ui_panel_transparency_dark_title">Прозрачность панелей (тёмная тема)</string>
     <string name="launcher_floating_ui_panel_transparency_desc">Уровень прозрачности верхнего статус-бара, панели ADAS, нижнего дока, виджетов и подложек ярлыков в режиме парящих карточек</string>
+    <string name="launcher_content_saturation_light_title">Регулировка насыщенности текста для светлой темы</string>
+    <string name="launcher_content_saturation_dark_title">Регулировка насыщенности текста для темной темы</string>
+    <string name="launcher_content_saturation_desc" formatted="false">Изменяет яркость текста, значков, цветных элементов и обводок виджетов в верхнем статус-баре, панелях ADAS, нижней панели и правой рабочей зоне: от −50% (темнее) до +50% (светлее). Не влияет на новые настройки. По умолчанию — 0%</string>
     <string name="launcher_floating_ui_corners_title">Скругление углов окон (оверлей)</string>
     <string name="launcher_floating_ui_corners_desc">Скругление панели ADAS и окон виртуальных дисплеев в режиме парящих карточек с помощью некликабельной угловой маски поверх SurfaceView</string>
     <string name="launcher_vs_exp_floating_corners_gles_title">Скругление углов: GLES2-шейдер (вариант 2)</string>
@@ -1964,7 +1969,7 @@
     <string name="car_settings_theme_light">Светлая</string>
     <string name="car_settings_theme_dark">Тёмная</string>
     <string name="car_settings_theme_auto">Авто</string>
-    <string name="car_settings_hu_permission_desc">Требуются разрешения на изменение системных и защищённых настроек</string>
+    <string name="car_settings_hu_permission_desc">Для Android 9 нужны WRITE_SETTINGS и WRITE_SECURE_SETTINGS, для Android 10 — WRITE_SECURE_SETTINGS</string>
     <string name="car_settings_overspeed_alarm_title">Предупреждение о превышении скорости, км/ч</string>
     <string name="car_settings_avh_title">Auto Hold (AVH)</string>
     <string name="car_settings_avh_desc">Автоматическое удержание автомобиля</string>
@@ -2264,6 +2269,9 @@
     <string name="seat_adjust_passenger_title">Регулировка пассажирского сиденья</string>
     <string name="seat_adjust_backrest">Наклон спинки</string>
     <string name="seat_adjust_position">Положение кресла</string>
+    <string name="seat_adjust_height">Высота</string>
+    <string name="seat_adjust_up">▲ Вверх</string>
+    <string name="seat_adjust_down">Вниз ▼</string>
     <string name="seat_adjust_forward">◄ Вперед</string>
     <string name="seat_adjust_backward">Назад ►</string>
 

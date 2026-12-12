@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 
-/** Slim TBox façade — connection/theme/net are idle without the UDP proxy. */
+/** Connection/net are idle without the UDP proxy; theme mirrors LauncherThemeState. */
 class TboxViewModel : ViewModel() {
     val tboxConnected: StateFlow<Boolean> = TboxRepository.tboxConnected
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
@@ -19,7 +19,11 @@ class TboxViewModel : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LocValues())
 
     val currentTheme: StateFlow<Int> = TboxRepository.currentTheme
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 2)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            TboxRepository.currentTheme.value,
+        )
 }
 
 fun valueToString(

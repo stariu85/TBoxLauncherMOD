@@ -1,7 +1,10 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.Manifest
 import android.app.UiModeManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
@@ -25,20 +28,42 @@ object HeadUnitDayNightMapping {
     const val THEME_DARK = 2
 
     const val MB_NIGHT_MODE_AUTO_KEY = "com.mb.provider.night_mode_auto"
-    const val ADAYO_NIGHT_MODE_AUTO_KEY = "com.adayo.provider.night_mode_auto"
+    const val ADAYO_AUTO_SKIN_KEY = "auto_skin"
+    const val ADAYO_SKIN_KEY = "adayo_skin"
+    const val ADAYO_SET_THEME_ACTION = "com.adayo.launcher.SET_THEME"
+    const val ADAYO_AUTO_THEME_ACTION = "com.adayo.auto.theme"
+    const val ADAYO_SKIN_EXTRA = "skin"
+    const val ADAYO_SKIN_LIGHT = 0
+    const val ADAYO_SKIN_DARK = 1
+    const val ADAYO_AUTO_DISABLED = 0
+    const val ADAYO_AUTO_ENABLED = 1
 
     fun usesAdayoKeys(canMode: HeadUnitCanMode = UniversalCanRepository.mode.value): Boolean {
         return canMode == HeadUnitCanMode.Android10Vhal || Build.VERSION.SDK_INT >= 29
     }
 
-    fun getNightModeAutoKey(canMode: HeadUnitCanMode): String {
-        return if (usesAdayoKeys(canMode)) ADAYO_NIGHT_MODE_AUTO_KEY else MB_NIGHT_MODE_AUTO_KEY
+    fun adayoSkinToDark(skin: Int): Boolean? = when (skin) {
+        ADAYO_SKIN_LIGHT -> false
+        ADAYO_SKIN_DARK -> true
+        else -> null
+    }
+
+    fun darkToAdayoSkin(dark: Boolean): Int =
+        if (dark) ADAYO_SKIN_DARK else ADAYO_SKIN_LIGHT
+
+    fun adayoModeFromSettings(autoSkin: Int, skin: Int): Int? {
+        if (autoSkin == ADAYO_AUTO_ENABLED) return NIGHT_MODE_AUTO
+        return when (adayoSkinToDark(skin)) {
+            true -> NIGHT_MODE_DARK_MANUAL
+            false -> NIGHT_MODE_LIGHT_MANUAL
+            null -> null
+        }
     }
 }
 
 /**
  * Repository for reading and writing head unit system day/night theme settings.
- * Supports Android 9 (mbCAN / Mengbo) and Android 10 (Adayo / VHAL).
+ * Android 9 uses Mengbo Settings keys; Android 10 uses Adayo skin keys and intents.
  */
 object HeadUnitDayNightRepository {
     private const val TAG = "HeadUnitDayNightRepo"
@@ -60,17 +85,23 @@ object HeadUnitDayNightRepository {
         val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean, uri: Uri?) = publishMode(appContext)
         }
-        observer = contentObserver
         val uris = listOf(
             Settings.Global.getUriFor(HeadUnitDayNightMapping.MB_NIGHT_MODE_AUTO_KEY),
-            Settings.Global.getUriFor(HeadUnitDayNightMapping.ADAYO_NIGHT_MODE_AUTO_KEY),
+            Settings.Global.getUriFor(HeadUnitDayNightMapping.ADAYO_AUTO_SKIN_KEY),
+            Settings.Global.getUriFor(HeadUnitDayNightMapping.ADAYO_SKIN_KEY),
             Settings.System.getUriFor(HeadUnitDayNightMapping.DAY_NIGHT_STATUS_KEY),
         )
+        var registered = false
         uris.forEach { uri ->
             runCatching {
                 appContext.contentResolver.registerContentObserver(uri, false, contentObserver)
+            }.onSuccess {
+                registered = true
+            }.onFailure {
+                Log.w(TAG, "Failed to observe $uri", it)
             }
         }
+        observer = contentObserver.takeIf { registered }
         publishMode(appContext)
     }
 
@@ -101,28 +132,93 @@ object HeadUnitDayNightRepository {
 
     fun getSystemNightModeAuto(context: Context): Int? {
         val resolver = context.contentResolver
-        val canMode = getCurrentCanMode()
-        val key = HeadUnitDayNightMapping.getNightModeAutoKey(canMode)
+        if (HeadUnitDayNightMapping.usesAdayoKeys(getCurrentCanMode())) {
+            val autoSkin = runCatching {
+                Settings.Global.getInt(resolver, HeadUnitDayNightMapping.ADAYO_AUTO_SKIN_KEY)
+            }.getOrNull() ?: return null
+            val skin = getAdayoSkin(context) ?: return null
+            return HeadUnitDayNightMapping.adayoModeFromSettings(autoSkin, skin)
+        }
         return runCatching {
-            Settings.Global.getInt(resolver, key)
+            Settings.Global.getInt(resolver, HeadUnitDayNightMapping.MB_NIGHT_MODE_AUTO_KEY)
+        }.getOrNull()
+    }
+
+    fun getAdayoSkin(context: Context): Int? {
+        return runCatching {
+            Settings.Global.getInt(context.contentResolver, HeadUnitDayNightMapping.ADAYO_SKIN_KEY)
         }.getOrNull()
     }
 
     fun setSystemNightModeAuto(context: Context, modeValue: Int): Boolean {
-        val resolver = context.contentResolver
-        val canMode = getCurrentCanMode()
-        val key = HeadUnitDayNightMapping.getNightModeAutoKey(canMode)
+        if (HeadUnitDayNightMapping.usesAdayoKeys(getCurrentCanMode())) {
+            return when (modeValue) {
+                HeadUnitDayNightMapping.NIGHT_MODE_LIGHT_MANUAL -> setAdayoDark(context, false)
+                HeadUnitDayNightMapping.NIGHT_MODE_DARK_MANUAL -> setAdayoDark(context, true)
+                HeadUnitDayNightMapping.NIGHT_MODE_AUTO -> setAdayoAuto(context)
+                else -> false
+            }
+        }
         return runCatching {
-            Settings.Global.putInt(resolver, key, modeValue)
+            Settings.Global.putInt(
+                context.contentResolver,
+                HeadUnitDayNightMapping.MB_NIGHT_MODE_AUTO_KEY,
+                modeValue,
+            )
         }.onFailure {
-            Log.w(TAG, "Failed to write $key=$modeValue to Settings.Global", it)
+            Log.w(
+                TAG,
+                "Failed to write ${HeadUnitDayNightMapping.MB_NIGHT_MODE_AUTO_KEY}=$modeValue " +
+                    "to Settings.Global",
+                it,
+            )
         }.getOrDefault(false)
     }
 
-    /**
-     * Reads system theme status from Settings.System "DAY_NIGHT_STATUS".
-     * Returns 1 (THEME_LIGHT), 2 (THEME_DARK), or null if missing.
-     */
+    private fun setAdayoDark(context: Context, dark: Boolean): Boolean {
+        val autoDisabled = writeAdayoAutoSkin(context, HeadUnitDayNightMapping.ADAYO_AUTO_DISABLED)
+        val skin = HeadUnitDayNightMapping.darkToAdayoSkin(dark)
+        val serviceStarted = runCatching {
+            context.startService(
+                Intent(HeadUnitDayNightMapping.ADAYO_SET_THEME_ACTION)
+                    .putExtra(HeadUnitDayNightMapping.ADAYO_SKIN_EXTRA, skin),
+            ) != null
+        }.onFailure {
+            Log.w(TAG, "Failed to start Adayo theme service with skin=$skin", it)
+        }.getOrDefault(false)
+        if (!serviceStarted) {
+            Log.w(TAG, "Adayo theme service did not accept skin=$skin")
+        }
+        return autoDisabled && serviceStarted
+    }
+
+    private fun setAdayoAuto(context: Context): Boolean {
+        val autoEnabled = writeAdayoAutoSkin(context, HeadUnitDayNightMapping.ADAYO_AUTO_ENABLED)
+        val broadcastSent = runCatching {
+            context.sendBroadcast(
+                Intent(HeadUnitDayNightMapping.ADAYO_AUTO_THEME_ACTION).apply {
+                    addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                },
+            )
+            true
+        }.onFailure {
+            Log.w(TAG, "Failed to send Adayo auto theme broadcast", it)
+        }.getOrDefault(false)
+        return autoEnabled && broadcastSent
+    }
+
+    private fun writeAdayoAutoSkin(context: Context, value: Int): Boolean {
+        return runCatching {
+            Settings.Global.putInt(
+                context.contentResolver,
+                HeadUnitDayNightMapping.ADAYO_AUTO_SKIN_KEY,
+                value,
+            )
+        }.onFailure {
+            Log.w(TAG, "Failed to write ${HeadUnitDayNightMapping.ADAYO_AUTO_SKIN_KEY}=$value", it)
+        }.getOrDefault(false)
+    }
+
     fun getSystemDayNightStatus(context: Context): Int? {
         val resolver = context.contentResolver
         return runCatching {
@@ -130,10 +226,6 @@ object HeadUnitDayNightRepository {
         }.getOrNull()
     }
 
-    /**
-     * Writes system theme status to Settings.System "DAY_NIGHT_STATUS".
-     * 1 = Light, 2 = Dark.
-     */
     fun setSystemDayNightStatus(context: Context, status: Int): Boolean {
         val resolver = context.contentResolver
         return runCatching {
@@ -170,20 +262,20 @@ object HeadUnitDayNightRepository {
         return success
     }
 
-    /**
-     * Determines whether system theme is dark.
-     * Checks DAY_NIGHT_STATUS first (2 = dark, 1 = light).
-     * If missing or indeterminate, falls back to checking night_mode_auto (2 = dark, 0 = light).
-     * If still missing or auto, falls back to UiModeManager.
-     */
     fun isSystemDark(context: Context): Boolean? {
-        when (getSystemDayNightStatus(context)) {
-            HeadUnitDayNightMapping.THEME_DARK -> return true
-            HeadUnitDayNightMapping.THEME_LIGHT -> return false
-        }
-        when (getSystemNightModeAuto(context)) {
-            HeadUnitDayNightMapping.NIGHT_MODE_DARK_MANUAL -> return true
-            HeadUnitDayNightMapping.NIGHT_MODE_LIGHT_MANUAL -> return false
+        if (HeadUnitDayNightMapping.usesAdayoKeys(getCurrentCanMode())) {
+            getAdayoSkin(context)?.let { skin ->
+                HeadUnitDayNightMapping.adayoSkinToDark(skin)?.let { return it }
+            }
+        } else {
+            when (getSystemDayNightStatus(context)) {
+                HeadUnitDayNightMapping.THEME_DARK -> return true
+                HeadUnitDayNightMapping.THEME_LIGHT -> return false
+            }
+            when (getSystemNightModeAuto(context)) {
+                HeadUnitDayNightMapping.NIGHT_MODE_DARK_MANUAL -> return true
+                HeadUnitDayNightMapping.NIGHT_MODE_LIGHT_MANUAL -> return false
+            }
         }
         val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
         return when (uiModeManager?.nightMode) {
@@ -193,41 +285,41 @@ object HeadUnitDayNightRepository {
         }
     }
 
-    /**
-     * Sets system theme to dark or light manually.
-     * 1. Updates Settings.System "DAY_NIGHT_STATUS" (1 = light, 2 = dark).
-     * 2. Updates Settings.Global "night_mode_auto" (0 = manual light, 2 = manual dark).
-     * 3. Updates Android system-wide night mode (UiModeManager & Settings.Secure "ui_night_mode").
-     */
+    fun canWrite(context: Context): Boolean {
+        val canWriteSecure = context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!canWriteSecure) return false
+        return HeadUnitDayNightMapping.usesAdayoKeys(getCurrentCanMode()) ||
+            Settings.System.canWrite(context)
+    }
+
     fun setSystemDark(context: Context, dark: Boolean): Boolean {
+        val usesAdayo = HeadUnitDayNightMapping.usesAdayoKeys(getCurrentCanMode())
         val status = if (dark) {
             HeadUnitDayNightMapping.THEME_DARK
         } else {
             HeadUnitDayNightMapping.THEME_LIGHT
         }
-        val statusResult = setSystemDayNightStatus(context, status)
+        val statusResult = if (usesAdayo) true else setSystemDayNightStatus(context, status)
 
         val mode = if (dark) {
             HeadUnitDayNightMapping.NIGHT_MODE_DARK_MANUAL
         } else {
             HeadUnitDayNightMapping.NIGHT_MODE_LIGHT_MANUAL
         }
-        val autoResult = setSystemNightModeAuto(context, mode)
+        val modeResult = setSystemNightModeAuto(context, mode)
 
         val androidNightMode = if (dark) {
             UiModeManager.MODE_NIGHT_YES
         } else {
             UiModeManager.MODE_NIGHT_NO
         }
-        val uiModeResult = setAndroidNightMode(context, androidNightMode)
+        setAndroidNightMode(context, androidNightMode)
         publishMode(context)
 
-        return statusResult || autoResult || uiModeResult
+        return statusResult && modeResult
     }
 
-    /**
-     * Sets system theme to AUTO (NIGHT_MODE_AUTO = 1).
-     */
     fun setSystemAuto(context: Context): Boolean {
         val autoResult = setSystemNightModeAuto(context, HeadUnitDayNightMapping.NIGHT_MODE_AUTO)
         setAndroidNightMode(context, UiModeManager.MODE_NIGHT_AUTO)

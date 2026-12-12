@@ -162,15 +162,15 @@ internal object NewSettingsDesign {
     val CardColor: Color get() = LauncherColors.CardDark
     val CardElevatedColor: Color get() = LauncherColors.CardDarkElevated
     val BorderColor: Color get() = LauncherColors.SettingsBorder
-    val AccentColor: Color get() = LauncherColors.AccentCyan
+    val AccentColor: Color get() = LauncherColors.BaseAccentCyan
     val SelectedTintColor: Color get() = AccentColor.copy(alpha = 0.15f)
     val OnAccentColor: Color
         get() = if (LauncherThemeState.darkTheme) LauncherColors.CanvasDark else Color.White
-    val TextPrimaryColor: Color get() = LauncherColors.TextPrimary
-    val TextSecondaryColor: Color get() = LauncherColors.TextSecondary
-    val TextMutedColor: Color get() = LauncherColors.TextMuted
-    val DangerColor: Color get() = LauncherColors.WarningRed
-    val WarningColor: Color get() = LauncherColors.WarningAmber
+    val TextPrimaryColor: Color get() = LauncherColors.BaseTextPrimary
+    val TextSecondaryColor: Color get() = LauncherColors.BaseTextSecondary
+    val TextMutedColor: Color get() = LauncherColors.BaseTextMuted
+    val DangerColor: Color get() = LauncherColors.BaseWarningRed
+    val WarningColor: Color get() = LauncherColors.BaseWarningAmber
     val FavoriteStarActiveColor: Color
         get() = if (LauncherThemeState.darkTheme) Color(0xFFFACC15) else Color(0xFFEAB308)
     val FavoriteStarInactiveColor: Color

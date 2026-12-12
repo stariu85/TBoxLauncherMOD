@@ -3,7 +3,9 @@ package vad.dashing.tbox.ui.launcher
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import androidx.annotation.StringRes
 import kotlinx.coroutines.flow.MutableStateFlow
+import vad.dashing.tbox.R
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,6 +28,92 @@ data class TopShadeTileSpec(
     val col: Int = -1,
     val row: Int = -1,
 )
+
+@StringRes
+internal fun topShadeTileTitleResource(actionKey: String): Int? = when (actionKey) {
+    "brightness" -> R.string.top_shade_tile_brightness
+    "vol_media" -> R.string.top_shade_tile_vol_media
+    "vol_phone" -> R.string.top_shade_tile_vol_phone
+    "vol_navi" -> R.string.top_shade_tile_vol_navi
+    "vol_voice" -> R.string.top_shade_tile_vol_voice
+    "headrest_speaker" -> R.string.top_shade_tile_headrest_speaker
+    "dcl_log" -> R.string.top_shade_tile_dcl_log
+    "radio_app" -> R.string.top_shade_tile_radio_app
+    "car_dialer" -> R.string.top_shade_tile_car_dialer
+    "theme" -> R.string.top_shade_tile_theme
+    "wifi" -> R.string.top_shade_tile_wifi
+    "screen_off" -> R.string.top_shade_tile_screen_off
+    "reboot_hu" -> R.string.top_shade_tile_reboot_hu
+    "avm_camera" -> R.string.top_shade_tile_avm_camera
+    "mirror_fold" -> R.string.top_shade_tile_mirror_fold
+    "headlights" -> R.string.top_shade_tile_headlights
+    "trunk_door" -> R.string.top_shade_tile_trunk_door
+    "windows" -> R.string.top_shade_tile_windows
+    "seat_memory_1" -> R.string.top_shade_tile_seat_memory_1
+    "seat_memory_2" -> R.string.top_shade_tile_seat_memory_2
+    "seat_memory_3" -> R.string.top_shade_tile_seat_memory_3
+    "seat_adjust" -> R.string.top_shade_tile_seat_adjust
+    "passenger_seat_adjust" -> R.string.top_shade_tile_passenger_seat_adjust
+    "acc" -> R.string.top_shade_tile_acc
+    "ngp" -> R.string.top_shade_tile_ngp
+    "adas_dist" -> R.string.top_shade_tile_adas_dist
+    "smart_acc" -> R.string.top_shade_tile_smart_acc
+    "ldw" -> R.string.top_shade_tile_ldw
+    "lka" -> R.string.top_shade_tile_lka
+    "fcw" -> R.string.top_shade_tile_fcw
+    "bsd" -> R.string.top_shade_tile_bsd
+    "dow" -> R.string.top_shade_tile_dow
+    "parking_radar" -> R.string.top_shade_tile_parking_radar
+    "esc_off" -> R.string.top_shade_tile_esc_off
+    "hdc" -> R.string.top_shade_tile_hdc
+    "avh" -> R.string.top_shade_tile_avh
+    "hma" -> R.string.top_shade_tile_hma
+    "rear_fog" -> R.string.top_shade_tile_rear_fog
+    "wiper_maintenance" -> R.string.top_shade_tile_wiper_maintenance
+    "wiper_sensitivity" -> R.string.top_shade_tile_wiper_sensitivity
+    "drive_mode" -> R.string.top_shade_tile_drive_mode
+    "hvac_power" -> R.string.top_shade_tile_hvac_power
+    "hvac_ac" -> R.string.top_shade_tile_hvac_ac
+    "hvac_custom_mode" -> R.string.top_shade_tile_hvac_custom_mode
+    "hvac_auto" -> R.string.top_shade_tile_hvac_auto
+    "hvac_sync" -> R.string.top_shade_tile_hvac_sync
+    "temp_driver" -> R.string.top_shade_tile_temp_driver
+    "temp_pass" -> R.string.top_shade_tile_temp_pass
+    "hvac_heater_level" -> R.string.top_shade_tile_hvac_heater_level
+    "hvac_pm25" -> R.string.top_shade_tile_hvac_pm25
+    "hvac_fan_speed" -> R.string.top_shade_tile_hvac_fan_speed
+    "hvac_fan_direction" -> R.string.top_shade_tile_hvac_fan_direction
+    "seat_heat_left" -> R.string.top_shade_tile_seat_heat_left
+    "seat_vent_left" -> R.string.top_shade_tile_seat_vent_left
+    "seat_heat_right" -> R.string.top_shade_tile_seat_heat_right
+    "seat_vent_right" -> R.string.top_shade_tile_seat_vent_right
+    "seat_heat_rear_left" -> R.string.top_shade_tile_seat_heat_rear_left
+    "seat_heat_rear_right" -> R.string.top_shade_tile_seat_heat_rear_right
+    "hvac_recirc", "recirc" -> R.string.top_shade_tile_hvac_recirc
+    "steering_heat" -> R.string.top_shade_tile_steering_heat
+    "windscreen_heat" -> R.string.top_shade_tile_windscreen_heat
+    "front_defrost" -> R.string.top_shade_tile_front_defrost
+    "rear_defrost" -> R.string.top_shade_tile_rear_defrost
+    "acc_autobrake" -> R.string.top_shade_tile_acc_autobrake
+    "door_autolock" -> R.string.top_shade_tile_door_autolock
+    "door_ignoff_unlock" -> R.string.top_shade_tile_door_ignoff_unlock
+    "mirror_autofold" -> R.string.top_shade_tile_mirror_autofold
+    "mirror_reverse_turn" -> R.string.top_shade_tile_mirror_reverse_turn
+    "welcome_lamp" -> R.string.top_shade_tile_welcome_lamp
+    "wireless_charging" -> R.string.top_shade_tile_wireless_charging
+    "car_wash_mode" -> R.string.top_shade_tile_car_wash_mode
+    "welcome_seat" -> R.string.top_shade_tile_welcome_seat
+    "window_autoclose" -> R.string.top_shade_tile_window_autoclose
+    "las" -> R.string.top_shade_tile_las
+    "homelight_delay" -> R.string.top_shade_tile_homelight_delay
+    "driver_unlock_mode" -> R.string.top_shade_tile_driver_unlock_mode
+    "engine_battery" -> R.string.top_shade_engine_battery
+    "tpms_info" -> R.string.top_shade_tire_pressure
+    else -> null
+}
+
+internal fun TopShadeTileSpec.localizedTitle(context: Context): String =
+    topShadeTileTitleResource(actionKey)?.let(context::getString) ?: title
 
 internal data class TopShadeGridAxisMetrics(
     val cellSizePx: Float,
@@ -171,7 +259,9 @@ internal object LauncherTopShadeConfigStore {
                 DEFAULT_TILES
             }
         }
-        return ensureValidGridCoordinates(loaded, GRID_COLS, GRID_ROWS)
+        return ensureValidGridCoordinates(loaded, GRID_COLS, GRID_ROWS).map { tile ->
+            tile.copy(title = tile.localizedTitle(context))
+        }
     }
 
     fun setTiles(context: Context, tiles: List<TopShadeTileSpec>) {

@@ -22,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -73,7 +72,7 @@ internal fun CamdDockWidgetButton(
     val iconTint = if (hasActiveCameras || isExpanded) {
         LauncherColors.AccentCyan
     } else {
-        if (LauncherThemeState.darkTheme) Color(0xFF9CA3AF) else Color(0xFF374151)
+        LauncherColors.TextSecondary
     }
 
     val density = LocalDensity.current

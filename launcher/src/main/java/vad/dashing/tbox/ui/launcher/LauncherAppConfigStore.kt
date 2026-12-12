@@ -53,6 +53,8 @@ private const val KEY_EXPERIMENTAL_FLOATING_UI = "exp_floating_ui"
 private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY = "floating_ui_panel_transparency"
 private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY_LIGHT = "floating_ui_panel_transparency_light"
 private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY_DARK = "floating_ui_panel_transparency_dark"
+private const val KEY_CONTENT_SATURATION_LIGHT = "content_saturation_light"
+private const val KEY_CONTENT_SATURATION_DARK = "content_saturation_dark"
 private const val KEY_FLOATING_UI_CARD_BORDER = "floating_ui_card_border"
 private const val KEY_EXPERIMENTAL_FLOATING_CORNERS_OVERLAY = "exp_floating_corners_overlay"
 private const val KEY_EXPERIMENTAL_FLOATING_CORNERS_GLES = "exp_floating_corners_gles"
@@ -71,6 +73,13 @@ internal enum class InterfaceStyleMode {
     CLASSIC,
     MODERN,
 }
+
+internal const val CONTENT_SATURATION_MIN = -50
+internal const val CONTENT_SATURATION_MAX = 50
+internal const val CONTENT_SATURATION_DEFAULT = 0
+
+internal fun normalizeContentSaturation(percent: Int): Int =
+    percent.coerceIn(CONTENT_SATURATION_MIN, CONTENT_SATURATION_MAX)
 
 internal fun resolveInterfaceStyleMode(floatingUiEnabled: Boolean): InterfaceStyleMode =
     if (floatingUiEnabled) {
@@ -859,6 +868,8 @@ internal object LauncherAppConfigStore {
     private val floatingUiPanelTransparencyRevision = registeredRevisionFlow()
     internal val floatingUiPanelTransparencyRevisionFlow: StateFlow<Int> =
         floatingUiPanelTransparencyRevision
+    private val contentSaturationRevision = registeredRevisionFlow()
+    internal val contentSaturationRevisionFlow: StateFlow<Int> = contentSaturationRevision
     private val floatingUiCardBorderRevision = registeredRevisionFlow()
     internal val floatingUiCardBorderRevisionFlow: StateFlow<Int> =
         floatingUiCardBorderRevision
@@ -892,6 +903,8 @@ internal object LauncherAppConfigStore {
     internal val topBarItemsRevisionFlow: StateFlow<Int> = topBarItemsRevision
     private val topBarIndicatorsBorderRevision = registeredRevisionFlow()
     internal val topBarIndicatorsBorderRevisionFlow: StateFlow<Int> = topBarIndicatorsBorderRevision
+    private val topBarIndicatorsBackgroundRevision = registeredRevisionFlow()
+    internal val topBarIndicatorsBackgroundRevisionFlow: StateFlow<Int> = topBarIndicatorsBackgroundRevision
     private val topBarTimeSignalBorderRevision = registeredRevisionFlow()
     internal val topBarTimeSignalBorderRevisionFlow: StateFlow<Int> = topBarTimeSignalBorderRevision
     private val topBarCellularNetworkTypeVisibleRevision = registeredRevisionFlow()
@@ -1834,6 +1847,28 @@ internal object LauncherAppConfigStore {
             floatingUiPanelTransparencyLight(context)
         }
 
+    fun contentSaturationLight(context: Context): Int = normalizeContentSaturation(
+        prefs(context).getInt(KEY_CONTENT_SATURATION_LIGHT, CONTENT_SATURATION_DEFAULT),
+    )
+
+    fun setContentSaturationLight(context: Context, percent: Int) {
+        val clamped = normalizeContentSaturation(percent)
+        prefs(context).edit().putInt(KEY_CONTENT_SATURATION_LIGHT, clamped).apply()
+        LauncherThemeState.setContentSaturationLight(clamped)
+        contentSaturationRevision.update { it + 1 }
+    }
+
+    fun contentSaturationDark(context: Context): Int = normalizeContentSaturation(
+        prefs(context).getInt(KEY_CONTENT_SATURATION_DARK, CONTENT_SATURATION_DEFAULT),
+    )
+
+    fun setContentSaturationDark(context: Context, percent: Int) {
+        val clamped = normalizeContentSaturation(percent)
+        prefs(context).edit().putInt(KEY_CONTENT_SATURATION_DARK, clamped).apply()
+        LauncherThemeState.setContentSaturationDark(clamped)
+        contentSaturationRevision.update { it + 1 }
+    }
+
     fun floatingUiCardBorder(context: Context): Boolean =
         prefs(context).getBoolean(KEY_FLOATING_UI_CARD_BORDER, false)
 
@@ -1958,6 +1993,14 @@ internal object LauncherAppConfigStore {
     fun setTopBarIndicatorsBorderEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("top_bar_indicators_border_enabled", enabled).apply()
         topBarIndicatorsBorderRevision.value++
+    }
+
+    fun topBarIndicatorsBackgroundEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("top_bar_indicators_background_enabled", false)
+
+    fun setTopBarIndicatorsBackgroundEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("top_bar_indicators_background_enabled", enabled).apply()
+        topBarIndicatorsBackgroundRevision.value++
     }
 
     fun topBarTimeSignalBorderEnabled(context: Context): Boolean =

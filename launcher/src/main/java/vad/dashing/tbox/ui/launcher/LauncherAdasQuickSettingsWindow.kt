@@ -226,11 +226,11 @@ internal object LauncherAdasQuickSettingsWindow {
                                     panelTransparencyPercent = panelTransparencyPercent,
                                 )
                             }
-                            val buttonCardColor = if (overlayTokens.floatingUiEnabled) {
-                                LauncherColors.LeftPanelCard.copy(alpha = overlayTokens.buttonAlpha)
-                            } else {
-                                null
-                            }
+                            val buttonCardColor = resolveFloatingOverlayButtonColor(
+                                floatingUiEnabled = overlayTokens.floatingUiEnabled,
+                                panelTransparencyPercent = panelTransparencyPercent,
+                                baseColor = LauncherColors.LeftPanelCard,
+                            )
                             var cardBounds by remember {
                                 mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
                             }

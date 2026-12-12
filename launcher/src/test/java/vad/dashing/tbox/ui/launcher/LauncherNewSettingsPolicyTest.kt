@@ -109,10 +109,10 @@ class LauncherNewSettingsPolicyTest {
 
         val modernDefault = resolveNewSettingsBackdropTokens(
             floatingUiEnabled = true,
-            panelTransparencyPercent = 20,
+            panelTransparencyPercent = FLOATING_PANEL_TRANSPARENCY_DEFAULT,
         )
         assertTrue(modernDefault.floatingUiEnabled)
-        assertEquals(0.80f, modernDefault.panelSurfaceAlpha, 0.001f)
+        assertEquals(0.50f, modernDefault.panelSurfaceAlpha, 0.001f)
         assertTrue(modernDefault.surfaceAlpha in 0.34f..0.85f)
         assertTrue(modernDefault.cardAlpha in 0.46f..0.90f)
 
@@ -206,7 +206,9 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_FLOATING_CORNERS))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_FLOATING_CORNERS_GLES))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_LIGHT))
+        assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_CONTENT_SATURATION_LIGHT))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_DARK))
+        assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_CONTENT_SATURATION_DARK))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_WALLPAPER_ANIMATE_LIVE))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_DARK_THEME))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_AUTO_THEME_SYSTEM))

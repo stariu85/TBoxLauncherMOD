@@ -32,14 +32,15 @@
 Скопируйте и выполните в Shell:
 
 ```
-pm grant ras.dashing.tbox.launcher android.permission.WRITE_SECURE_SETTINGS; pm grant ras.dashing.tbox.launcher android.permission.MANAGE_ACTIVITY_STACKS; pm grant ras.dashing.tbox.launcher android.permission.ACTIVITY_EMBEDDING; pm grant ras.dashing.tbox.launcher android.permission.READ_LOGS; appops set ras.dashing.tbox.launcher SYSTEM_ALERT_WINDOW allow; appops set ras.dashing.tbox.launcher REQUEST_INSTALL_PACKAGES allow; settings put global enable_freeform_support 1; settings put global policy_control immersive.full=*; settings put secure enabled_accessibility_services ras.dashing.tbox.launcher/vad.dashing.tbox.ui.launcher.LauncherNavAccessibilityService; settings put secure accessibility_enabled 1
+pm grant ras.dashing.tbox.launcher android.permission.WRITE_SECURE_SETTINGS; appops set ras.dashing.tbox.launcher WRITE_SETTINGS allow; pm grant ras.dashing.tbox.launcher android.permission.MANAGE_ACTIVITY_STACKS; pm grant ras.dashing.tbox.launcher android.permission.ACTIVITY_EMBEDDING; pm grant ras.dashing.tbox.launcher android.permission.READ_LOGS; appops set ras.dashing.tbox.launcher SYSTEM_ALERT_WINDOW allow; appops set ras.dashing.tbox.launcher REQUEST_INSTALL_PACKAGES allow; settings put global enable_freeform_support 1; settings put global policy_control immersive.full=*; settings put secure enabled_accessibility_services ras.dashing.tbox.launcher/vad.dashing.tbox.ui.launcher.LauncherNavAccessibilityService; settings put secure accessibility_enabled 1
 ```
 
 ### Что это даёт
 
 | Часть команды | Зачем |
 |---------------|--------|
-| `WRITE_SECURE_SETTINGS` | Freeform, immersive, авто-включение сервиса «Назад» |
+| `WRITE_SECURE_SETTINGS` | Freeform, immersive, режим темы ГУ, авто-включение сервиса «Назад» |
+| `WRITE_SETTINGS allow` | `DAY_NIGHT_STATUS` и яркость ГУ на Android 9 |
 | `MANAGE_ACTIVITY_STACKS` | Home закрывает freeform, управление стеком задач |
 | `ACTIVITY_EMBEDDING` | Запуск приложений в freeform-окнах |
 | `READ_LOGS` | QR Wi‑Fi SoftAP в настройках авто |

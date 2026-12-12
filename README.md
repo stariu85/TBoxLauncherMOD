@@ -38,6 +38,7 @@ yandex.disk.launcher.releasePath=/dashing/launcher-release
 
 ```bash
 adb shell pm grant ras.dashing.tbox.launcher android.permission.WRITE_SECURE_SETTINGS
+adb shell appops set ras.dashing.tbox.launcher WRITE_SETTINGS allow
 adb shell pm grant ras.dashing.tbox.launcher android.permission.MANAGE_ACTIVITY_STACKS
 adb shell pm grant ras.dashing.tbox.launcher android.permission.ACTIVITY_EMBEDDING
 adb shell appops set ras.dashing.tbox.launcher SYSTEM_ALERT_WINDOW allow

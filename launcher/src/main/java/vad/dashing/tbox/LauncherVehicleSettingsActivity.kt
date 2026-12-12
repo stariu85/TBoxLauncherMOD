@@ -16,6 +16,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import vad.dashing.tbox.ui.ProvideUiClickSounds
+import vad.dashing.tbox.ui.launcher.LauncherThemeState
 import vad.dashing.tbox.ui.launcher.LauncherVehicleBodyRepository
 import vad.dashing.tbox.ui.launcher.LauncherVehicleSettingsScreen
 import vad.dashing.tbox.ui.theme.TboxAppTheme
@@ -35,6 +36,7 @@ class LauncherVehicleSettingsActivity : ComponentActivity() {
             reason = "vehicle_settings_activity_open",
         )
         LauncherVehicleBodyRepository.ensurePolling()
+        LauncherThemeState.init(applicationContext)
         vad.dashing.tbox.ui.launcher.LauncherAmbientDriveModeController.start(applicationContext)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

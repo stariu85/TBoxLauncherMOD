@@ -179,7 +179,7 @@ fun TeslaLauncherScreen(
         }
     }
 
-    // Standalone launcher is dark-first; TBox theme channel is idle without the proxy.
+    // The home UI is dark-first; currentTheme mirrors the launcher theme for its consumers.
     ProvideUiClickSounds {
         TboxAppTheme(theme = 2) {
         LauncherRenderThreadAffinityEffect()

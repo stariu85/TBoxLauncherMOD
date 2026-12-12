@@ -134,9 +134,13 @@ import java.util.Locale
 import androidx.compose.ui.platform.LocalLocale
 
 private val StatusIconTint: Color
-    get() = if (LauncherThemeState.darkTheme) Color.White else Color(0xFF111827)
+    get() = LauncherColors.contentColor(
+        if (LauncherThemeState.darkTheme) Color(0xFFB0B7C0) else Color(0xFF5C6675),
+    )
 private val IndicatorIconTint: Color
-    get() = if (LauncherThemeState.darkTheme) Color(0xFFB0B7C0) else Color(0xFF5C6675)
+    get() = LauncherColors.contentColor(
+        if (LauncherThemeState.darkTheme) Color(0xFFB0B7C0) else Color(0xFF5C6675),
+    )
 
 private fun isSpacer(itemId: String): Boolean = itemId == "spacer" || itemId.startsWith("spacer")
 private fun isSpacerSmall(itemId: String): Boolean = itemId == "spacer_small" || itemId.startsWith("spacer_small")
@@ -420,6 +424,12 @@ internal fun LauncherTopHeaderBar(
     val timeSignalBorderEnabled = remember(context, timeSignalBorderRevision) {
         LauncherAppConfigStore.topBarTimeSignalBorderEnabled(context)
     }
+    val backgroundRevision by LauncherAppConfigStore.topBarIndicatorsBackgroundRevisionFlow
+        .collectAsStateWithLifecycle()
+    val indicatorsBackgroundEnabled = remember(context, backgroundRevision) {
+        LauncherAppConfigStore.topBarIndicatorsBackgroundEnabled(context)
+    }
+    val indicatorsBackgroundColor = LauncherColors.LeftPanelCard
 
     val groupVerticalPaddingDp = when {
         topBarHeightDp <= 30 -> 2.dp
@@ -463,7 +473,9 @@ internal fun LauncherTopHeaderBar(
             if (topBarLeftIndicatorsVisible) {
                 val groups = remember(effectiveTopBarItems) { groupTopBarItems(effectiveTopBarItems) }
                 val isDark = LauncherThemeState.darkTheme
-                val borderColor = if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8)
+                val borderColor = LauncherColors.contentColor(
+                    if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8),
+                )
 
                 groups.forEach { group ->
                     when (group.type) {
@@ -479,10 +491,23 @@ internal fun LauncherTopHeaderBar(
                                     .fillMaxHeight()
                                     .padding(vertical = groupVerticalPaddingDp)
                                     .then(
-                                        if (isBorderOn) {
+                                        if (isBorderOn || indicatorsBackgroundEnabled) {
                                             Modifier
                                                 .clip(CircleShape)
-                                                .border(1.dp, borderColor, CircleShape)
+                                                .then(
+                                                    if (indicatorsBackgroundEnabled) {
+                                                        Modifier.background(indicatorsBackgroundColor)
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .then(
+                                                    if (isBorderOn) {
+                                                        Modifier.border(1.dp, borderColor, CircleShape)
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
                                                 .padding(horizontal = 12.dp)
                                         } else {
                                             Modifier.clipToBounds()
@@ -617,7 +642,9 @@ internal fun LauncherTopHeaderBar(
         ) {
             val rightGroups = remember(effectiveTopBarRightItems) { groupTopBarItems(effectiveTopBarRightItems) }
             val isDark = LauncherThemeState.darkTheme
-            val borderColor = if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8)
+            val borderColor = LauncherColors.contentColor(
+                if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8),
+            )
 
             rightGroups.forEach { group ->
                 when (group.type) {
@@ -633,10 +660,23 @@ internal fun LauncherTopHeaderBar(
                                 .fillMaxHeight()
                                 .padding(vertical = groupVerticalPaddingDp)
                                 .then(
-                                    if (isBorderOn) {
+                                    if (isBorderOn || indicatorsBackgroundEnabled) {
                                         Modifier
                                             .clip(CircleShape)
-                                            .border(1.dp, borderColor, CircleShape)
+                                            .then(
+                                                if (indicatorsBackgroundEnabled) {
+                                                    Modifier.background(indicatorsBackgroundColor)
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                            .then(
+                                                if (isBorderOn) {
+                                                    Modifier.border(1.dp, borderColor, CircleShape)
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
                                             .padding(horizontal = 12.dp)
                                     } else {
                                         Modifier.clipToBounds()
@@ -787,7 +827,9 @@ private fun RenderTopBarItemContent(
                 Color.Transparent
             }
             val borderColor = if (isSpacerHighlighted) {
-                if (isDark) Color(0x80D1D5DB) else Color(0x8038BDF8)
+                LauncherColors.contentColor(
+                    if (isDark) Color(0x80D1D5DB) else Color(0x8038BDF8),
+                )
             } else {
                 Color.Transparent
             }
@@ -1379,8 +1421,10 @@ private fun RenderTopBarItemContent(
             val status = rememberVehicleHealthStatus()
             val (labelText, statusTint) = when (status) {
                 LauncherVehicleHealthStatus.Ok -> "Good" to IndicatorIconTint
-                LauncherVehicleHealthStatus.Warning -> "Warning" to Color(0xFFF59E0B)
-                LauncherVehicleHealthStatus.Error -> "Error" to Color(0xFFEF4444)
+                LauncherVehicleHealthStatus.Warning ->
+                    "Warning" to LauncherColors.contentColor(Color(0xFFF59E0B))
+                LauncherVehicleHealthStatus.Error ->
+                    "Error" to LauncherColors.contentColor(Color(0xFFEF4444))
             }
             val pulseAlphaState = rememberSyncedPulseState(
                 active = status == LauncherVehicleHealthStatus.Error,
@@ -1418,7 +1462,9 @@ private fun RenderTopBarItemContent(
             val vehicleControls = rememberLauncherVehicleControlSnapshot(enabled = true)
             val headlightsRaw = vehicleControls.lightControlRaw ?: LIGHT_CONTROL_OFF
             val buttonCircleBg = if (isDark) Color(0xFF2D3B4E) else Color(0xFFCBD5E1)
-            val buttonCircleBorder = if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8)
+            val buttonCircleBorder = LauncherColors.contentColor(
+                if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8),
+            )
             Box(
                 modifier = Modifier
                     .size(buttonDiameterDp.dp)
@@ -1436,7 +1482,9 @@ private fun RenderTopBarItemContent(
         }
         itemId == "trunk" -> {
             val buttonCircleBg = if (isDark) Color(0xFF2D3B4E) else Color(0xFFCBD5E1)
-            val buttonCircleBorder = if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8)
+            val buttonCircleBorder = LauncherColors.contentColor(
+                if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8),
+            )
             Box(
                 modifier = Modifier
                     .size(buttonDiameterDp.dp)
@@ -1460,7 +1508,9 @@ private fun RenderTopBarItemContent(
         }
         itemId == "theme" -> {
             val buttonCircleBg = if (isDark) Color(0xFF2D3B4E) else Color(0xFFCBD5E1)
-            val buttonCircleBorder = if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8)
+            val buttonCircleBorder = LauncherColors.contentColor(
+                if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8),
+            )
             Box(
                 modifier = Modifier
                     .size(buttonDiameterDp.dp)
@@ -1490,7 +1540,9 @@ private fun RenderTopBarItemContent(
             } else {
                 if (isDark) Color(0xFF2D3B4E) else Color(0xFFCBD5E1)
             }
-            val buttonCircleBorder = if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8)
+            val buttonCircleBorder = LauncherColors.contentColor(
+                if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8),
+            )
             Box(
                 modifier = Modifier
                     .size(buttonDiameterDp.dp)
@@ -1516,7 +1568,9 @@ private fun RenderTopBarItemContent(
             val vehicleControls = rememberLauncherVehicleControlSnapshot(enabled = true)
             val avhActive = vehicleControls.avh == true
             val buttonCircleBg = if (isDark) Color(0xFF2D3B4E) else Color(0xFFCBD5E1)
-            val buttonCircleBorder = if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8)
+            val buttonCircleBorder = LauncherColors.contentColor(
+                if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8),
+            )
             val holdTextColor = if (avhActive) {
                 Color(0xFF22C55E)
             } else {
@@ -1555,7 +1609,9 @@ private fun RenderTopBarItemContent(
             } else {
                 if (isDark) Color(0xFF2D3B4E) else Color(0xFFCBD5E1)
             }
-            val buttonCircleBorder = if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8)
+            val buttonCircleBorder = LauncherColors.contentColor(
+                if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8),
+            )
             Box(
                 modifier = Modifier
                     .size(buttonDiameterDp.dp)
@@ -1585,7 +1641,9 @@ private fun RenderTopBarItemContent(
             } else {
                 if (isDark) Color(0xFF2D3B4E) else Color(0xFFCBD5E1)
             }
-            val buttonCircleBorder = if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8)
+            val buttonCircleBorder = LauncherColors.contentColor(
+                if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8),
+            )
             Box(
                 modifier = Modifier
                     .size(buttonDiameterDp.dp)
@@ -1615,7 +1673,9 @@ private fun RenderTopBarItemContent(
             } else {
                 if (isDark) Color(0xFF2D3B4E) else Color(0xFFCBD5E1)
             }
-            val buttonCircleBorder = if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8)
+            val buttonCircleBorder = LauncherColors.contentColor(
+                if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8),
+            )
             Box(
                 modifier = Modifier
                     .size(buttonDiameterDp.dp)
@@ -1639,7 +1699,9 @@ private fun RenderTopBarItemContent(
         }
         itemId == "avm" -> {
             val buttonCircleBg = if (isDark) Color(0xFF2D3B4E) else Color(0xFFCBD5E1)
-            val buttonCircleBorder = if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8)
+            val buttonCircleBorder = LauncherColors.contentColor(
+                if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8),
+            )
             Box(
                 modifier = Modifier
                     .size(buttonDiameterDp.dp)
@@ -2232,7 +2294,7 @@ internal fun LauncherTopBarModemCellularWidget(
                 )
                 Text(
                     text = cellularInfo.networkType,
-                    color = LauncherColors.TextPrimary,
+                    color = IndicatorIconTint,
                     style = textStyle,
                 )
             }
@@ -2434,9 +2496,12 @@ internal fun resolveBluetoothStatusIconTint(
     darkTheme: Boolean,
 ): Color? = when (state) {
     BluetoothStatusBarState.Disabled -> null
-    BluetoothStatusBarState.EnabledDisconnected ->
-        if (darkTheme) Color(0xFF6B7280) else Color(0xFF9CA3AF)
-    BluetoothStatusBarState.Connected -> LauncherColors.AccentBlue
+    BluetoothStatusBarState.EnabledDisconnected -> LauncherColors.contentColor(
+        if (darkTheme) Color(0xFF6B7280) else Color(0xFF9CA3AF),
+    )
+    BluetoothStatusBarState.Connected -> LauncherColors.contentColor(
+        if (darkTheme) Color(0xFF3B82F6) else Color(0xFF1D4ED8),
+    )
 }
 
 @Composable

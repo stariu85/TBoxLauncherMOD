@@ -63,7 +63,7 @@ class LauncherBluetoothStatusIconTest {
         )
 
         assertEquals(
-            LauncherColors.AccentBlue.toArgb(),
+            Color(0xFF1D4ED8).toArgb(),
             resolveBluetoothStatusIconTint(BluetoothStatusBarState.Connected, darkTheme = false)?.toArgb(),
         )
         assertEquals(
@@ -73,14 +73,14 @@ class LauncherBluetoothStatusIconTest {
     }
 
     @Test
-    fun isWirelessChargingActive_handlesIdleChargingCompleteAndForeignBody() {
+    fun isWirelessChargingActive_invertsPreviousStatusAndIgnoresAuxiliarySignals() {
         assertFalse(isWirelessChargingActive(null))
         assertFalse(isWirelessChargingActive(WirelessChargingCanSnapshot()))
-        assertFalse(isWirelessChargingActive(WirelessChargingCanSnapshot(chargStatus = 2, electricity = 0f)))
-        assertFalse(isWirelessChargingActive(WirelessChargingCanSnapshot(chargStatus = 1, foreignBodyWarning = 1)))
+        assertFalse(isWirelessChargingActive(WirelessChargingCanSnapshot(electricity = 1.2f)))
+        assertFalse(isWirelessChargingActive(WirelessChargingCanSnapshot(chargStatus = 1, electricity = 1.2f)))
+        assertFalse(isWirelessChargingActive(WirelessChargingCanSnapshot(chargStatus = 1, superFastCharge = 1)))
 
-        assertTrue(isWirelessChargingActive(WirelessChargingCanSnapshot(chargStatus = 1)))
-        assertTrue(isWirelessChargingActive(WirelessChargingCanSnapshot(chargStatus = 0, electricity = 1.2f)))
-        assertTrue(isWirelessChargingActive(WirelessChargingCanSnapshot(chargStatus = 2, superFastCharge = 1)))
+        assertTrue(isWirelessChargingActive(WirelessChargingCanSnapshot(chargStatus = 2)))
+        assertTrue(isWirelessChargingActive(WirelessChargingCanSnapshot(chargStatus = 3, foreignBodyWarning = 1)))
     }
 }

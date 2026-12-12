@@ -78,6 +78,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -165,7 +166,7 @@ private val activeSeatMemorySlotFlow = MutableStateFlow<Int?>(null)
 
 private fun recallSeatMemorySlot(context: Context, slot: Int, scope: CoroutineScope) {
     activeSeatMemorySlotFlow.value = slot
-    Toast.makeText(context, "Применение памяти: Слот $slot", Toast.LENGTH_SHORT).show()
+    Toast.makeText(context, context.getString(R.string.top_shade_seat_memory_toast, slot), Toast.LENGTH_SHORT).show()
     scope.launch(Dispatchers.IO) {
         UniversalCanRepository.execute(
             MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.MIRROR_SET_DRIVER_MIRROR_LOCATION, slot)
@@ -481,8 +482,9 @@ internal fun LauncherTopShadeContent(
 
     // Time ticker
     var currentTimeStr by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        val sdf = SimpleDateFormat("HH:mm · EEE, d MMM", Locale("ru"))
+    val dateLocale = Locale.forLanguageTag(stringResource(R.string.top_shade_date_locale))
+    LaunchedEffect(dateLocale) {
+        val sdf = SimpleDateFormat("HH:mm · EEE, d MMM", dateLocale)
         while (true) {
             currentTimeStr = sdf.format(Date())
             delay(1000L)
@@ -511,13 +513,17 @@ internal fun LauncherTopShadeContent(
             ) {
                 Column {
                     Text(
-                        text = "Панель управления",
+                        text = stringResource(R.string.top_shade_control_panel),
                         color = textPrimaryColor,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = if (isEditMode) "Перетаскивайте плитки по сетке ячеек (${numCols}x${numRows})" else currentTimeStr,
+                        text = if (isEditMode) {
+                            stringResource(R.string.top_shade_edit_grid_hint, numCols, numRows)
+                        } else {
+                            currentTimeStr
+                        },
                         color = if (isEditMode) LauncherColors.AccentBlue else textSecondaryColor,
                         fontSize = 13.sp,
                         fontWeight = if (isEditMode) FontWeight.SemiBold else FontWeight.Normal,
@@ -533,7 +539,7 @@ internal fun LauncherTopShadeContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TopShadeScaleSlider(
-                            label = "Размер шрифта",
+                            label = stringResource(R.string.top_shade_font_size),
                             value = fontScaleOffset,
                             isDark = isDark,
                             onValueChange = { newVal ->
@@ -552,7 +558,7 @@ internal fun LauncherTopShadeContent(
                         Spacer(modifier = Modifier.width(24.dp))
 
                         TopShadeScaleSlider(
-                            label = "Размер иконок",
+                            label = stringResource(R.string.top_shade_icon_size),
                             value = iconScaleOffset,
                             isDark = isDark,
                             onValueChange = { newVal ->
@@ -585,7 +591,7 @@ internal fun LauncherTopShadeContent(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Добавить элемент", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.top_shade_add_element), color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -621,7 +627,7 @@ internal fun LauncherTopShadeContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TopShadeGridSlider(
-                        label = "Количество столбцов",
+                        label = stringResource(R.string.top_shade_columns_count),
                         value = numCols,
                         isDark = isDark,
                         onValueChange = { numCols = it },
@@ -640,7 +646,7 @@ internal fun LauncherTopShadeContent(
                     )
                     Spacer(modifier = Modifier.width(32.dp))
                     TopShadeGridSlider(
-                        label = "Количество строк",
+                        label = stringResource(R.string.top_shade_rows_count),
                         value = numRows,
                         isDark = isDark,
                         onValueChange = { numRows = it },
@@ -1532,7 +1538,7 @@ private fun BrightnessTileContent(
                     modifier = Modifier.size((24f * iconScale).dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Яркость: $percent%", color = textColor, fontSize = (24f * fontScale).sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.top_shade_brightness_percent, percent), color = textColor, fontSize = (24f * fontScale).sp, fontWeight = FontWeight.Bold)
             }
             Spacer(modifier = Modifier.height(4.dp))
             Slider(
@@ -1573,7 +1579,7 @@ private fun BrightnessTileContent(
             )
             Spacer(modifier = Modifier.width(6.dp))
             if (spec.spanX >= 4) {
-                Text("Яркость: $percent%", color = textColor, fontSize = (22f * fontScale).sp, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.top_shade_brightness_percent, percent), color = textColor, fontSize = (22f * fontScale).sp, fontWeight = FontWeight.SemiBold)
                 Spacer(modifier = Modifier.width(8.dp))
             }
             Slider(
@@ -1639,12 +1645,12 @@ private fun ChannelVolumeTileContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = iconVector,
-                    contentDescription = channel.title,
+                    contentDescription = spec.title,
                     tint = iconColor,
                     modifier = Modifier.size((24f * iconScale).dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("${channel.title}: $currentVolume / ${channel.maxVal}", color = textColor, fontSize = (24f * fontScale).sp, fontWeight = FontWeight.Bold)
+                Text("${spec.title}: $currentVolume / ${channel.maxVal}", color = textColor, fontSize = (24f * fontScale).sp, fontWeight = FontWeight.Bold)
             }
             Spacer(modifier = Modifier.height(4.dp))
             Slider(
@@ -1678,7 +1684,7 @@ private fun ChannelVolumeTileContent(
             )
             Spacer(modifier = Modifier.width(6.dp))
             if (spec.spanX >= 4) {
-                Text("${channel.title}: $currentVolume / ${channel.maxVal}", color = textColor, fontSize = (22f * fontScale).sp, fontWeight = FontWeight.SemiBold)
+                Text("${spec.title}: $currentVolume / ${channel.maxVal}", color = textColor, fontSize = (22f * fontScale).sp, fontWeight = FontWeight.SemiBold)
                 Spacer(modifier = Modifier.width(8.dp))
             }
             Slider(
@@ -1993,9 +1999,9 @@ private fun HeadrestTileContent(
     iconScale: Float = 1.0f,
 ) {
     val modeTitle = when (headrestMode) {
-        1 -> "Подголовник: Вкл"
-        2 -> "Ассистент"
-        else -> "Подголовник: Выкл"
+        1 -> stringResource(R.string.top_shade_headrest_on)
+        2 -> stringResource(R.string.top_shade_headrest_assistant)
+        else -> stringResource(R.string.top_shade_headrest_off)
     }
     val isActive = headrestMode != 3
     val iconTint = if (isActive) LauncherColors.AccentBlue else if (isDark) Color.White else Color(0xFF374151)
@@ -2110,7 +2116,11 @@ private fun HvacFanSpeedTileContent(
     iconScale: Float = 1.0f,
 ) {
     val iconTint = if (isActive) activeColor else (if (isDark) Color.White else Color(0xFF374151))
-    val displayTitle = if (speedRaw > 0) "Скорость $speedRaw" else spec.title
+    val displayTitle = if (speedRaw > 0) {
+        stringResource(R.string.top_shade_fan_speed_value, speedRaw)
+    } else {
+        spec.title
+    }
 
     GeneralTileLayout(
         spec = spec,
@@ -2208,7 +2218,11 @@ private fun HvacTempStepperTileContent(
                     .clickable(onClick = onOpenApp),
             ) {
                 Text(
-                    text = if (zone == HvacTempZone.Driver) "Водитель" else "Пассажир",
+                    text = if (zone == HvacTempZone.Driver) {
+                        stringResource(R.string.top_shade_driver)
+                    } else {
+                        stringResource(R.string.top_shade_passenger)
+                    },
                     color = if (isDark) Color.White.copy(alpha = 0.7f) else Color(0xFF6B7280),
                     fontSize = (18f * fontScale).sp,
                     maxLines = 1,
@@ -2309,7 +2323,7 @@ private fun HvacHeaterLevelTileContent(
                     .clickable(onClick = onOpenApp),
             ) {
                 Text(
-                    text = "Печка",
+                    text = stringResource(R.string.top_shade_heater),
                     color = if (isDark) Color.White.copy(alpha = 0.7f) else Color(0xFF6B7280),
                     fontSize = (18f * fontScale).sp,
                     maxLines = 1,
@@ -2406,63 +2420,72 @@ private fun StandardTileContent(
 ) {
     val context = LocalContext.current
 
-    val displayTitle = remember(spec, vehicleControls, adas, tboxCruise, driveModeText, hvacCustomMode) {
-        when (spec.actionKey) {
-            "fcw" -> {
-                val isFcwActive = vehicleControls.fcw == true || adas.fcwActive
-                if (!isFcwActive) "FCW: Выкл"
-                else when (vehicleControls.fcwOption) {
-                    1 -> "FCW: Близко"
-                    2 -> "FCW: Средне"
-                    3 -> "FCW: Далеко"
-                    else -> "FCW: Вкл"
-                }
+    val displayTitle = when (spec.actionKey) {
+        "fcw" -> {
+            val isFcwActive = vehicleControls.fcw == true || adas.fcwActive
+            if (!isFcwActive) stringResource(R.string.top_shade_fcw_off)
+            else when (vehicleControls.fcwOption) {
+                1 -> stringResource(R.string.top_shade_fcw_near)
+                2 -> stringResource(R.string.top_shade_fcw_medium)
+                3 -> stringResource(R.string.top_shade_fcw_far)
+                else -> stringResource(R.string.top_shade_fcw_on)
             }
-            "ldw" -> {
-                val curMode = vehicleControls.lasMode ?: adas.lasMode
-                if (curMode == 1) {
-                    if (vehicleControls.lasSensitivity == 1) "LDW: Выс." else "LDW: Низ."
-                } else "LDW"
-            }
-            "lka" -> {
-                val curMode = vehicleControls.lasMode ?: adas.lasMode
-                if (curMode == 2) {
-                    if (vehicleControls.lasSensitivity == 1) "LKA: Выс." else "LKA: Низ."
-                } else "LKA"
-            }
-            "esc_off" -> if (vehicleControls.escOff == true) "ESP: Выкл" else "ESP: Вкл"
-            "acc" -> {
-                val speed = adas.accSetSpeedKmh ?: tboxCruise?.toInt()?.takeIf { it > 0 }
-                if (speed != null && speed > 0 && (adas.accActive || (tboxCruise ?: 0u) > 0u)) {
-                    "$speed км/ч"
-                } else "ACC"
-            }
-            "wiper_sensitivity" -> "Авто ${vehicleControls.wiperSensitivity ?: 1}"
-            "drive_mode" -> if (driveModeText.isNotBlank()) "Режим $driveModeText" else "Режим"
-            "hvac_custom_mode" -> when (hvacCustomMode) {
-                HvacCustomMode.Eco -> "Мощность: Эко"
-                HvacCustomMode.Comfort -> "Мощность: Комфорт"
-                HvacCustomMode.Strong -> "Мощность: Сильный"
-                null -> spec.title
-            }
-            "seat_memory_1" -> "DRV1"
-            "seat_memory_2" -> "DRV2"
-            "seat_memory_3" -> "DRV3"
-            "adas_dist" -> "Дистанция"
-            "smart_acc" -> "Умный ACC"
-            "homelight_delay" -> when (vehicleControls.homelightDelay) {
-                1 -> "Фары: 30с"
-                2 -> "Фары: 60с"
-                3 -> "Фары: 90с"
-                else -> "Фары: Выкл"
-            }
-            "driver_unlock_mode" -> when (vehicleControls.driverUnlockMode) {
-                1 -> "Двери: Все"
-                2 -> "Двери: Водитель"
-                else -> "Разблокировка"
-            }
-            else -> spec.title
         }
+        "ldw" -> {
+            val curMode = vehicleControls.lasMode ?: adas.lasMode
+            if (curMode == 1) {
+                stringResource(
+                    if (vehicleControls.lasSensitivity == 1) R.string.top_shade_ldw_high
+                    else R.string.top_shade_ldw_low
+                )
+            } else "LDW"
+        }
+        "lka" -> {
+            val curMode = vehicleControls.lasMode ?: adas.lasMode
+            if (curMode == 2) {
+                stringResource(
+                    if (vehicleControls.lasSensitivity == 1) R.string.top_shade_lka_high
+                    else R.string.top_shade_lka_low
+                )
+            } else "LKA"
+        }
+        "esc_off" -> stringResource(
+            if (vehicleControls.escOff == true) R.string.top_shade_esp_off else R.string.top_shade_esp_on
+        )
+        "acc" -> {
+            val speed = adas.accSetSpeedKmh ?: tboxCruise?.toInt()?.takeIf { it > 0 }
+            if (speed != null && speed > 0 && (adas.accActive || (tboxCruise ?: 0u) > 0u)) {
+                stringResource(R.string.top_shade_acc_speed, speed)
+            } else "ACC"
+        }
+        "wiper_sensitivity" -> stringResource(R.string.top_shade_wiper_auto, vehicleControls.wiperSensitivity ?: 1)
+        "drive_mode" -> if (driveModeText.isNotBlank()) {
+            stringResource(R.string.top_shade_drive_mode_value, driveModeText)
+        } else {
+            stringResource(R.string.top_shade_drive_mode)
+        }
+        "hvac_custom_mode" -> when (hvacCustomMode) {
+            HvacCustomMode.Eco -> stringResource(R.string.top_shade_hvac_power_eco)
+            HvacCustomMode.Comfort -> stringResource(R.string.top_shade_hvac_power_comfort)
+            HvacCustomMode.Strong -> stringResource(R.string.top_shade_hvac_power_strong)
+            null -> spec.title
+        }
+        "seat_memory_1" -> "DRV1"
+        "seat_memory_2" -> "DRV2"
+        "seat_memory_3" -> "DRV3"
+        "adas_dist", "smart_acc" -> spec.title
+        "homelight_delay" -> when (vehicleControls.homelightDelay) {
+            1 -> stringResource(R.string.top_shade_homelight_30)
+            2 -> stringResource(R.string.top_shade_homelight_60)
+            3 -> stringResource(R.string.top_shade_homelight_90)
+            else -> stringResource(R.string.top_shade_homelight_off)
+        }
+        "driver_unlock_mode" -> when (vehicleControls.driverUnlockMode) {
+            1 -> stringResource(R.string.top_shade_doors_all)
+            2 -> stringResource(R.string.top_shade_doors_driver)
+            else -> stringResource(R.string.top_shade_unlock)
+        }
+        else -> spec.title
     }
 
     val iconTint = if (isActive) {
@@ -2629,8 +2652,8 @@ private fun TelemetryTileContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text("ДВС & АКБ", color = labelColor, fontSize = labelFontSize, textAlign = TextAlign.Center)
-                Text("t° ДВС: $engineTempStr", color = textColor, fontSize = valueFontSize, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Text(stringResource(R.string.top_shade_engine_battery), color = labelColor, fontSize = labelFontSize, textAlign = TextAlign.Center)
+                Text(stringResource(R.string.top_shade_engine_temperature, engineTempStr), color = textColor, fontSize = valueFontSize, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 Text(voltageStr, color = LauncherColors.AccentBlue, fontSize = valueFontSize, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             }
         } else if (spec.actionKey == "tpms_info") {
@@ -2642,21 +2665,21 @@ private fun TelemetryTileContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text("Давление шин", color = labelColor, fontSize = labelFontSize, textAlign = TextAlign.Center)
+                Text(stringResource(R.string.top_shade_tire_pressure), color = labelColor, fontSize = labelFontSize, textAlign = TextAlign.Center)
                 Spacer(modifier = Modifier.height(2.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("ПЛ:$fl", color = textColor, fontSize = valueFontSize, fontWeight = FontWeight.Medium)
-                    Text("ПР:$fr", color = textColor, fontSize = valueFontSize, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.top_shade_tire_front_left, fl), color = textColor, fontSize = valueFontSize, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.top_shade_tire_front_right, fr), color = textColor, fontSize = valueFontSize, fontWeight = FontWeight.Medium)
                 }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("ЗЛ:$rl", color = textColor, fontSize = valueFontSize, fontWeight = FontWeight.Medium)
-                    Text("ЗР:$rr", color = textColor, fontSize = valueFontSize, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.top_shade_tire_rear_left, rl), color = textColor, fontSize = valueFontSize, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.top_shade_tire_rear_right, rr), color = textColor, fontSize = valueFontSize, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -2747,7 +2770,7 @@ private fun executeTileAction(
             if (activeGear == 'P') {
                 sendOpenCloseTrunk(context)
             } else {
-                Toast.makeText(context, "Переключите передачу в P", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.top_shade_shift_to_p), Toast.LENGTH_SHORT).show()
             }
         }
         "windows" -> triggerSequentialWindows(0, scope)
@@ -2756,7 +2779,7 @@ private fun executeTileAction(
         "seat_memory_3" -> recallSeatMemorySlot(context, 3, scope)
         "seat_adjust" -> {
             onClose()
-            launchMirrorAdjustSettingsEmbedded(context)
+            DriverSeatOverlayWindow.show(context)
         }
         "passenger_seat_adjust" -> {
             onClose()
@@ -2790,7 +2813,7 @@ private fun executeTileAction(
                 if (effectiveLimit != null) {
                     LauncherCruisePresetController.applySpeedLimitPreset(context, effectiveLimit + offset)
                 } else {
-                    Toast.makeText(context, "Ограничение скорости не определено", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.top_shade_speed_limit_unknown), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -2890,13 +2913,13 @@ private fun executeTileAction(
         "dcl_log" -> {
             if (DclLogRecorder.isLoggingActive()) {
                 DclLogRecorder.stopLogging("Stopped by user via top shade tile")
-                Toast.makeText(context, "Запись лога остановлена", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.top_shade_log_stopped), Toast.LENGTH_SHORT).show()
             } else {
                 if (!DclLogRecorder.hasStoragePermission(context)) {
                     DclLogRecorder.openStorageSettings(context)
                 } else {
                     DclLogRecorder.startSession(context, durationMs = 300_000L)
-                    Toast.makeText(context, "Запись лога запущена (5 мин)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.top_shade_log_started), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -2995,13 +3018,13 @@ private fun AddTopShadeTileModal(
     val isTbmConnected = tbmConnectionState is TbmConnectionState.Connected
     val hasTbmAutomations = isTbmConnected && tbmAutomations.isNotEmpty()
 
-    val categoryTabs = remember(hasTbmAutomations) {
-        if (hasTbmAutomations) {
-            listOf("Автомобиль", "Климат", "Система", "Приложения", "Автоматизации TBM")
-        } else {
-            listOf("Автомобиль", "Климат", "Система", "Приложения")
-        }
-    }
+    val categoryTabs = listOfNotNull(
+        stringResource(R.string.top_shade_category_vehicle),
+        stringResource(R.string.top_shade_category_climate),
+        stringResource(R.string.top_shade_category_system),
+        stringResource(R.string.top_shade_category_apps),
+        if (hasTbmAutomations) stringResource(R.string.top_shade_category_tbm) else null,
+    )
 
     val carOptions = remember {
         listOf(
@@ -3149,7 +3172,7 @@ private fun AddTopShadeTileModal(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Добавить элемент",
+                        text = stringResource(R.string.top_shade_add_element),
                         color = textColor,
                         fontSize = 36.sp,
                         fontWeight = FontWeight.Bold,
@@ -3319,7 +3342,11 @@ private fun AddTopShadeTileModal(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
-                                            text = if (isTempDriver) "t° В" else "t° П",
+                                            text = if (isTempDriver) {
+                                                stringResource(R.string.top_shade_temp_driver_short)
+                                            } else {
+                                                stringResource(R.string.top_shade_temp_passenger_short)
+                                            },
                                             color = if (isDark) Color.White else Color(0xFF374151),
                                             fontSize = 22.sp,
                                             fontWeight = FontWeight.Bold,
@@ -3331,7 +3358,7 @@ private fun AddTopShadeTileModal(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
-                                            text = "Печка",
+                                            text = stringResource(R.string.top_shade_heater),
                                             color = if (isDark) Color.White else Color(0xFF374151),
                                             fontSize = 18.sp,
                                             fontWeight = FontWeight.Bold,
@@ -3428,7 +3455,7 @@ private fun AddTopShadeTileModal(
                                 Spacer(modifier = Modifier.height(8.dp))
 
                                 Text(
-                                    text = option.title,
+                                    text = option.localizedTitle(context),
                                     color = textColor,
                                     fontSize = 18.sp,
                                     lineHeight = 22.sp,
