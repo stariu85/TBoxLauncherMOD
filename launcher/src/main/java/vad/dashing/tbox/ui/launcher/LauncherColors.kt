@@ -55,9 +55,9 @@ object LauncherColors {
     val GearInactive: Color get() = contentColor(if (LauncherThemeState.darkTheme) DarkGearInactive else LightGearInactive)
 
     val BaseWarningAmber = Color(0xFFD97706)
-    val WarningAmber: Color get() = contentColor(BaseWarningAmber)
+    val WarningAmber: Color get() = BaseWarningAmber
     val BaseWarningRed = Color(0xFFDC2626)
-    val WarningRed: Color get() = contentColor(BaseWarningRed)
+    val WarningRed: Color get() = BaseWarningRed
 
     // Right panel & popups
     private val LightSurfaceDark = Color(0xFFFFFFFF)

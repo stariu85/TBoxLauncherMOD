@@ -78,6 +78,7 @@ object LauncherThemeState {
     private const val KEY_WINTER_THEME = "winter_theme_enabled"
     private const val KEY_WINTER_TEMP_ZERO = "winter_theme_temp_zero_enabled"
     private const val KEY_RAIN_THEME = "rain_theme_enabled"
+    private const val KEY_WEATHER_PARTICLE_COLOR = "weather_particle_color_position"
     private const val KEY_AUTO_WEATHER = "auto_weather_rain_snow_enabled"
 
     var darkTheme by mutableStateOf(true)
@@ -108,6 +109,9 @@ object LauncherThemeState {
         private set
 
     var rainThemeEnabled by mutableStateOf(false)
+        private set
+
+    var weatherParticleColorPosition by mutableIntStateOf(WEATHER_PARTICLE_COLOR_DEFAULT)
         private set
 
     var autoWeatherEnabled by mutableStateOf(true)
@@ -191,6 +195,10 @@ object LauncherThemeState {
         winterThemeEnabled = prefs.getBoolean(KEY_WINTER_THEME, false)
         winterThemeTempBelowZeroEnabled = prefs.getBoolean(KEY_WINTER_TEMP_ZERO, true)
         rainThemeEnabled = prefs.getBoolean(KEY_RAIN_THEME, false)
+        weatherParticleColorPosition = prefs.getInt(
+            KEY_WEATHER_PARTICLE_COLOR,
+            WEATHER_PARTICLE_COLOR_DEFAULT,
+        ).coerceIn(WEATHER_PARTICLE_COLOR_MIN, WEATHER_PARTICLE_COLOR_MAX)
         autoWeatherEnabled = prefs.getBoolean(KEY_AUTO_WEATHER, true)
         refreshContentSaturation(appContext)
 
@@ -369,6 +377,14 @@ object LauncherThemeState {
         rainThemeEnabled = enabled
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_RAIN_THEME, enabled).apply()
+    }
+
+    fun setWeatherParticleColorPosition(context: Context, position: Int) {
+        val normalized = position.coerceIn(WEATHER_PARTICLE_COLOR_MIN, WEATHER_PARTICLE_COLOR_MAX)
+        if (weatherParticleColorPosition == normalized) return
+        weatherParticleColorPosition = normalized
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putInt(KEY_WEATHER_PARTICLE_COLOR, normalized).apply()
     }
 
     fun setAutoWeatherEnabled(context: Context, enabled: Boolean) {

@@ -291,11 +291,10 @@ private fun DriveModeChip(
     activeColor: Color,
     modifier: Modifier = Modifier,
     borderColor: Color? = null,
-    textColorOverride: Color? = null,
     onClick: () -> Unit,
 ) {
     val effectiveBorderColor = borderColor ?: activeColor.copy(alpha = 0.85f)
-    val textColor = if (selected) (textColorOverride ?: activeColor) else LauncherColors.LeftTextPrimary
+    val textColor = LauncherColors.LeftTextPrimary
 
     val backgroundModifier = if (selected) {
         Modifier.background(

@@ -370,7 +370,7 @@ fun LauncherAdasStrip(
             LauncherAdasIcon(
                 contentDescription = stringResource(R.string.launcher_adas_lka),
                 tint = when {
-                    adas.laneDepartureLeft || adas.laneDepartureRight -> LauncherColors.contentColor(Color(0xFFF59E0B))
+                    adas.laneDepartureLeft || adas.laneDepartureRight -> Color(0xFFF59E0B)
                     adas.lkaStatusCode == 2 -> LauncherColors.AccentBlue
                     adas.leftLane != LauncherAdasLaneVisualization.Hidden || adas.rightLane != LauncherAdasLaneVisualization.Hidden -> LauncherColors.contentColor(Color(0xFF22C55E))
                     else -> LauncherColors.TextMuted
@@ -426,8 +426,8 @@ private fun LauncherRearThreatChips(
     paddingVDp: Int = 4,
 ) {
     fun tint(level: LauncherRearThreatLevel): Color = when (level) {
-        LauncherRearThreatLevel.Alert -> LauncherColors.contentColor(Color(0xFFEF4444))
-        LauncherRearThreatLevel.Caution -> LauncherColors.contentColor(Color(0xFFF59E0B))
+        LauncherRearThreatLevel.Alert -> Color(0xFFEF4444)
+        LauncherRearThreatLevel.Caution -> Color(0xFFF59E0B)
         LauncherRearThreatLevel.Off -> LauncherColors.TextSecondary
     }
     if (threats.rctaLeft != LauncherRearThreatLevel.Off) {
@@ -442,7 +442,7 @@ private fun LauncherRearThreatChips(
 }
 
 private fun assistTint(icon: LauncherAdasAssistIcon): Color = when (icon) {
-    LauncherAdasAssistIcon.Warning -> LauncherColors.contentColor(Color(0xFFF59E0B))
+    LauncherAdasAssistIcon.Warning -> Color(0xFFF59E0B)
     LauncherAdasAssistIcon.Active -> LauncherColors.AccentCyan
     LauncherAdasAssistIcon.Dark -> LauncherColors.AccentBlue
     LauncherAdasAssistIcon.Hidden -> LauncherColors.TextSecondary

@@ -1,6 +1,7 @@
 package vad.dashing.tbox.ui.launcher
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -62,6 +63,41 @@ class LauncherContentSaturationTest {
         } finally {
             LauncherThemeState.setContentSaturationDark(0)
         }
+    }
+
+    @Test
+    fun warningColors_ignoreContentSaturation() {
+        LauncherThemeState.setContentSaturationDark(50)
+        try {
+            assertEquals(LauncherColors.BaseWarningAmber, LauncherColors.WarningAmber)
+            assertEquals(LauncherColors.BaseWarningRed, LauncherColors.WarningRed)
+        } finally {
+            LauncherThemeState.setContentSaturationDark(0)
+        }
+    }
+
+    @Test
+    fun weatherParticleColor_preservesDefaultsAndStops() {
+        assertEquals(Color(0xFF2563EB), resolveWeatherParticleColor(0))
+        assertEquals(Color(0xFF38BDF8), resolveWeatherParticleColor(25))
+        assertEquals(Color.White, resolveWeatherParticleColor(25, Color.White))
+        assertEquals(Color.White, resolveWeatherParticleColor(50))
+        assertEquals(Color(0xFF9CA3AF), resolveWeatherParticleColor(75))
+        assertEquals(Color(0xFF4B5563), resolveWeatherParticleColor(100))
+    }
+
+    @Test
+    fun weatherParticleColor_interpolatesAndClamps() {
+        assertEquals(
+            lerp(Color(0xFF2563EB), Color(0xFF38BDF8), 12 / 25f),
+            resolveWeatherParticleColor(12),
+        )
+        assertEquals(
+            lerp(Color.White, Color(0xFF9CA3AF), 13 / 25f),
+            resolveWeatherParticleColor(63),
+        )
+        assertEquals(Color(0xFF2563EB), resolveWeatherParticleColor(-1))
+        assertEquals(Color(0xFF4B5563), resolveWeatherParticleColor(101))
     }
 
     @Test

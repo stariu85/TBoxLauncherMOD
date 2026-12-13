@@ -415,6 +415,7 @@ object LauncherSafeMode {
             .putBoolean("dark_theme", true)
             .putBoolean("winter_theme_enabled", false)
             .putBoolean("rain_theme_enabled", false)
+            .putInt("weather_particle_color_position", 25)
             .putBoolean("auto_weather_rain_snow_enabled", false)
             .commit()
         TboxRepository.updateCurrentTheme(2)

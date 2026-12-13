@@ -581,6 +581,8 @@
     <string name="launcher_vs_theme_button_visible_desc">Отображать круглую кнопку быстрой смены темы в левом нижнем углу</string>
     <string name="launcher_vs_winter_theme">Анимация снега</string>
     <string name="launcher_vs_winter_theme_desc">Включить падающие снежинки во всех режимах вождения</string>
+    <string name="launcher_weather_particle_color_title">Цвет снега и дождя</string>
+    <string name="launcher_weather_particle_color_desc">0% — синий, 25% — голубой (по умолчанию), 50% — белый, 75% — серый, 100% — тёмно-серый. Цвета меняются плавно</string>
     <string name="launcher_vs_winter_theme_temp">Снег по температуре ниже 0°C</string>
     <string name="launcher_vs_winter_theme_temp_desc">Включать снежинки автоматически при температуре ниже 0 °C</string>
     <string name="launcher_vs_rain_theme">Анимация дождя</string>

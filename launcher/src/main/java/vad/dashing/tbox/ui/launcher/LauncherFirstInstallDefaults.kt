@@ -489,11 +489,15 @@ object LauncherFirstInstallDefaults {
         fun putThemeIfMissing(key: String, value: Float) {
             if (!themePrefs.contains(key)) { themeEditor.putFloat(key, value); themeChanged = true }
         }
+        fun putThemeIfMissing(key: String, value: Int) {
+            if (!themePrefs.contains(key)) { themeEditor.putInt(key, value); themeChanged = true }
+        }
         putThemeIfMissing("auto_theme_solar_enabled", true)
         putThemeIfMissing("last_known_lon", 37.629051f)
         putThemeIfMissing("auto_theme_system_enabled", false)
         putThemeIfMissing("winter_theme_temp_zero_enabled", true)
         putThemeIfMissing("rain_theme_enabled", false)
+        putThemeIfMissing("weather_particle_color_position", WEATHER_PARTICLE_COLOR_DEFAULT)
         putThemeIfMissing("auto_weather_rain_snow_enabled", true)
         putThemeIfMissing("theme_button_visible", false)
         putThemeIfMissing("last_known_lat", 55.629299f)

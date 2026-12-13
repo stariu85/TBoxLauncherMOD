@@ -328,6 +328,8 @@
     <string name="launcher_vs_theme_button_visible_desc">Show the round quick theme toggle button in the bottom-left corner</string>
     <string name="launcher_vs_winter_theme">Snow Animation</string>
     <string name="launcher_vs_winter_theme_desc">Enable falling snowflakes across all driving modes</string>
+    <string name="launcher_weather_particle_color_title">Snow and rain color</string>
+    <string name="launcher_weather_particle_color_desc">0% — blue, 25% — light blue (default), 50% — white, 75% — gray, 100% — dark gray. Colors change smoothly</string>
     <string name="launcher_vs_winter_theme_temp">Snow when temperature below 0°C</string>
     <string name="launcher_vs_winter_theme_temp_desc">Enable snowflakes automatically when outside temperature is below 0 °C</string>
     <string name="launcher_vs_rain_theme">Rain Animation</string>

@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import vad.dashing.tbox.CanDataRepository
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -78,6 +79,33 @@ import vad.dashing.tbox.R
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
+
+internal const val WEATHER_PARTICLE_COLOR_MIN = 0
+internal const val WEATHER_PARTICLE_COLOR_MAX = 100
+internal const val WEATHER_PARTICLE_COLOR_DEFAULT = 25
+
+internal fun resolveWeatherParticleColor(
+    position: Int,
+    defaultColor: Color = Color(0xFF38BDF8),
+): Color {
+    val normalized = position.coerceIn(WEATHER_PARTICLE_COLOR_MIN, WEATHER_PARTICLE_COLOR_MAX)
+    val segment = normalized / 25
+    val start = when (segment) {
+        0 -> Color(0xFF2563EB)
+        1 -> defaultColor
+        2 -> Color.White
+        3 -> Color(0xFF9CA3AF)
+        else -> Color(0xFF4B5563)
+    }
+    if (normalized % 25 == 0) return start
+    val end = when (segment + 1) {
+        1 -> defaultColor
+        2 -> Color.White
+        3 -> Color(0xFF9CA3AF)
+        else -> Color(0xFF4B5563)
+    }
+    return lerp(start, end, (normalized % 25) / 25f)
+}
 
 private data class Snowflake(
     var x: Float,
@@ -1085,7 +1113,11 @@ private fun DrawScope.drawRaindrops(
     val w = size.width
     val h = size.height
     val dark = LauncherThemeState.darkTheme
-    val rainColor = if (dark) Color(0xFFC0E0FF) else Color(0xFF38BDF8)
+    val defaultRainColor = if (dark) Color(0xFFC0E0FF) else Color(0xFF38BDF8)
+    val rainColor = resolveWeatherParticleColor(
+        LauncherThemeState.weatherParticleColorPosition,
+        defaultRainColor,
+    )
 
     val speedMult = when {
         speedKmh <= 0f -> 1.0f
@@ -1122,7 +1154,11 @@ private fun DrawScope.drawSnowflakes(
     val w = size.width
     val h = size.height
     val dark = LauncherThemeState.darkTheme
-    val snowflakeColor = if (dark) Color.White else Color(0xFF38BDF8)
+    val defaultSnowflakeColor = if (dark) Color.White else Color(0xFF38BDF8)
+    val snowflakeColor = resolveWeatherParticleColor(
+        LauncherThemeState.weatherParticleColorPosition,
+        defaultSnowflakeColor,
+    )
 
     snowflakes.forEach { flake ->
         val cx = flake.x * w

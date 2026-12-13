@@ -71,6 +71,7 @@ internal const val NEW_SETTING_ADAS_ZONE_CRUISE_PRESET_2 = "adas_zone_cruise_pre
 internal const val NEW_SETTING_ADAS_ZONE_CRUISE_PRESET_3 = "adas_zone_cruise_preset_3"
 
 internal const val NEW_SETTING_ADAS_ZONE_WEATHER_SNOW = "adas_zone_weather_snow"
+internal const val NEW_SETTING_ADAS_ZONE_WEATHER_PARTICLE_COLOR = "adas_zone_weather_particle_color"
 internal const val NEW_SETTING_ADAS_ZONE_WEATHER_SNOW_BELOW_ZERO = "adas_zone_weather_snow_below_zero"
 internal const val NEW_SETTING_ADAS_ZONE_WEATHER_RAIN = "adas_zone_weather_rain"
 internal const val NEW_SETTING_ADAS_ZONE_WEATHER_AUTO = "adas_zone_weather_auto"
@@ -201,6 +202,7 @@ private val ADAS_ZONE_NEW_SETTING_IDS = setOf(
     NEW_SETTING_ADAS_ZONE_DRIVE_MODE_GLOW,
     NEW_SETTING_ADAS_ZONE_HEADLIGHT_BEAMS,
     NEW_SETTING_ADAS_ZONE_WEATHER_SNOW,
+    NEW_SETTING_ADAS_ZONE_WEATHER_PARTICLE_COLOR,
     NEW_SETTING_ADAS_ZONE_WEATHER_SNOW_BELOW_ZERO,
     NEW_SETTING_ADAS_ZONE_WEATHER_RAIN,
     NEW_SETTING_ADAS_ZONE_WEATHER_AUTO,
@@ -286,6 +288,10 @@ internal fun NewSettingsAdasZoneGeneralSection() {
     ) {
         RenderAdasZoneNewSetting(
             settingId = NEW_SETTING_ADAS_ZONE_WEATHER_SNOW,
+            showLocationContext = false,
+        )
+        RenderAdasZoneNewSetting(
+            settingId = NEW_SETTING_ADAS_ZONE_WEATHER_PARTICLE_COLOR,
             showLocationContext = false,
         )
         RenderAdasZoneNewSetting(
@@ -1058,6 +1064,24 @@ internal fun RenderAdasZoneNewSetting(
                 settingId = settingId,
                 onClick = {
                     LauncherThemeState.setWinterThemeEnabled(context, !LauncherThemeState.winterThemeEnabled)
+                },
+            )
+        }
+
+        NEW_SETTING_ADAS_ZONE_WEATHER_PARTICLE_COLOR -> {
+            val position = LauncherThemeState.weatherParticleColorPosition
+            NewSettingsSliderRow(
+                label = stringResource(R.string.launcher_weather_particle_color_title),
+                value = position.toFloat(),
+                valueText = "$position%",
+                valueRange = WEATHER_PARTICLE_COLOR_MIN.toFloat()..WEATHER_PARTICLE_COLOR_MAX.toFloat(),
+                steps = WEATHER_PARTICLE_COLOR_MAX - WEATHER_PARTICLE_COLOR_MIN - 1,
+                description = descWithLocation(
+                    stringResource(R.string.launcher_weather_particle_color_desc),
+                ),
+                settingId = settingId,
+                onValueChange = { next ->
+                    LauncherThemeState.setWeatherParticleColorPosition(context, next.roundToInt())
                 },
             )
         }

@@ -1421,10 +1421,8 @@ private fun RenderTopBarItemContent(
             val status = rememberVehicleHealthStatus()
             val (labelText, statusTint) = when (status) {
                 LauncherVehicleHealthStatus.Ok -> "Good" to IndicatorIconTint
-                LauncherVehicleHealthStatus.Warning ->
-                    "Warning" to LauncherColors.contentColor(Color(0xFFF59E0B))
-                LauncherVehicleHealthStatus.Error ->
-                    "Error" to LauncherColors.contentColor(Color(0xFFEF4444))
+                LauncherVehicleHealthStatus.Warning -> "Warning" to Color(0xFFF59E0B)
+                LauncherVehicleHealthStatus.Error -> "Error" to Color(0xFFEF4444)
             }
             val pulseAlphaState = rememberSyncedPulseState(
                 active = status == LauncherVehicleHealthStatus.Error,
@@ -1926,7 +1924,7 @@ internal fun LauncherHeaderStatusIcons(
             Image(
                 painter = painterResource(R.drawable.ic_launcher_wireless_charging),
                 contentDescription = stringResource(R.string.launcher_vs_exp_wireless),
-                modifier = Modifier.size(indicatorIconSizeDp),
+                modifier = Modifier.size((indicatorIconSizeDp.value * 1.15f).dp),
                 colorFilter = ColorFilter.tint(StatusIconTint),
             )
         }
