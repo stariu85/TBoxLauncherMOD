@@ -348,7 +348,6 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_AUTO_DISABLE_STOCK_AVM))
         assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_AUTO_AVM_SPEEDS))
         assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_RECORDER))
-        assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_RECORDER_AUTO_OFF))
         assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_STOCK_AVM_MIN_SPEED))
         assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_TURN_SIGNAL_CAMERAS))
         assertTrue(isCamerasNewSettingId(NEW_SETTING_CAMERAS_WINDOW_SHAPE))

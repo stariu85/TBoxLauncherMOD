@@ -43,7 +43,6 @@ import vad.dashing.tbox.R
 import vad.dashing.tbox.camd.CamdCameraRepository
 import vad.dashing.tbox.camd.CamdConnectionStatus
 import vad.dashing.tbox.camd.CamdPreset
-import vad.dashing.tbox.camd.CamdRecIndicatorState
 import vad.dashing.tbox.camd.CamdSocketClient
 import vad.dashing.tbox.ui.rememberWrappedOnClick
 
@@ -56,7 +55,6 @@ internal const val NEW_SETTING_CAMERAS_PDC_CAMERAS = "cameras_pdc_cameras"
 internal const val NEW_SETTING_CAMERAS_AUTO_DISABLE_STOCK_AVM = "cameras_auto_disable_stock_avm"
 internal const val NEW_SETTING_CAMERAS_AUTO_AVM_SPEEDS = "cameras_auto_avm_speeds"
 internal const val NEW_SETTING_CAMERAS_RECORDER = "cameras_recorder"
-internal const val NEW_SETTING_CAMERAS_RECORDER_AUTO_OFF = "cameras_recorder_auto_off"
 
 // --- Tab 2: Side cameras ---
 internal const val NEW_SETTING_CAMERAS_STOCK_AVM_MIN_SPEED = "cameras_stock_avm_min_speed"
@@ -89,7 +87,6 @@ private val CAMERAS_GENERAL_NEW_SETTING_IDS = setOf(
     NEW_SETTING_CAMERAS_AUTO_DISABLE_STOCK_AVM,
     NEW_SETTING_CAMERAS_AUTO_AVM_SPEEDS,
     NEW_SETTING_CAMERAS_RECORDER,
-    NEW_SETTING_CAMERAS_RECORDER_AUTO_OFF,
 )
 
 private val CAMERAS_SIDE_NEW_SETTING_IDS = setOf(
@@ -144,12 +141,6 @@ internal fun NewSettingsCamerasGeneralSection() {
     val autoDisableStockAvm = remember(context, camdConfigRevision) {
         LauncherAppConfigStore.camdAutoDisableStockAvm(context)
     }
-    val recorderEnabled = remember(context, camdConfigRevision) {
-        LauncherAppConfigStore.camdRecorderEnabled(context)
-    }
-    val recorderAutoOffBySpeed = remember(context, camdConfigRevision) {
-        LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context)
-    }
     val status by CamdCameraRepository.status.collectAsStateWithLifecycle()
     val isInstalled = status !is CamdConnectionStatus.NotInstalled
 
@@ -161,7 +152,7 @@ internal fun NewSettingsCamerasGeneralSection() {
         showLocationContext = false,
     )
 
-    // 4 (renamed + inverted), 6, 7, 8, 9 (if 8 or auto-DVR enabled)
+    // 4 (renamed + inverted), 6, 7, 8, 9 (if 8 enabled)
     NewSettingsSectionCard(compact = true) {
         RenderStockAvmOnParkingSetting(showLocationContext = false)
         AnimatedVisibility(visible = isInstalled && disableStockAvm) {
@@ -187,7 +178,7 @@ internal fun NewSettingsCamerasGeneralSection() {
             settingId = NEW_SETTING_CAMERAS_AUTO_DISABLE_STOCK_AVM,
             showLocationContext = false,
         )
-        AnimatedVisibility(visible = autoDisableStockAvm || (recorderEnabled && recorderAutoOffBySpeed)) {
+        AnimatedVisibility(visible = autoDisableStockAvm) {
             RenderCamerasNewSetting(
                 settingId = NEW_SETTING_CAMERAS_AUTO_AVM_SPEEDS,
                 showLocationContext = false,
@@ -195,18 +186,12 @@ internal fun NewSettingsCamerasGeneralSection() {
         }
     }
 
-    // 2, 3. Dashcam (DVR) & auto-off
+    // 2. Dashcam (DVR)
     NewSettingsSectionCard(compact = true) {
         RenderCamerasNewSetting(
             settingId = NEW_SETTING_CAMERAS_RECORDER,
             showLocationContext = false,
         )
-        AnimatedVisibility(visible = recorderEnabled && !autoDisableStockAvm) {
-            RenderCamerasNewSetting(
-                settingId = NEW_SETTING_CAMERAS_RECORDER_AUTO_OFF,
-                showLocationContext = false,
-            )
-        }
     }
 }
 
@@ -596,12 +581,6 @@ internal fun RenderCamerasNewSetting(
             val autoDisableStockAvm = remember(context, camdConfigRevision) {
                 LauncherAppConfigStore.camdAutoDisableStockAvm(context)
             }
-            val disableStockAvm = remember(context, camdConfigRevision) {
-                LauncherAppConfigStore.camdDisableStockAvm(context)
-            }
-            val recorderEnabled = remember(context, camdConfigRevision) {
-                LauncherAppConfigStore.camdRecorderEnabled(context)
-            }
             NewSettingsToggleRow(
                 label = stringResource(R.string.camd_auto_disable_stock_avm_title),
                 description = descWithLocation(stringResource(R.string.camd_auto_disable_stock_avm_desc)),
@@ -610,13 +589,7 @@ internal fun RenderCamerasNewSetting(
                 settingId = settingId,
                 onClick = if (isInstalled) {
                     {
-                        val nextAutoDisable = !autoDisableStockAvm
-                        LauncherAppConfigStore.setCamdAutoDisableStockAvm(context, nextAutoDisable)
-                        if (!nextAutoDisable && !disableStockAvm && recorderEnabled) {
-                            scope.launch {
-                                CamdCameraRepository.setRecorderEnabled(context, false)
-                            }
-                        }
+                        LauncherAppConfigStore.setCamdAutoDisableStockAvm(context, !autoDisableStockAvm)
                     }
                 } else null,
             )
@@ -630,20 +603,13 @@ internal fun RenderCamerasNewSetting(
             val autoDisableStockAvm = remember(context, camdConfigRevision) {
                 LauncherAppConfigStore.camdAutoDisableStockAvm(context)
             }
-            val recorderEnabled = remember(context, camdConfigRevision) {
-                LauncherAppConfigStore.camdRecorderEnabled(context)
-            }
-            val recorderAutoOffBySpeed = remember(context, camdConfigRevision) {
-                LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context)
-            }
             val autoAvmOnSpeed = remember(context, camdConfigRevision, gearboxTypeRevision) {
                 LauncherAppConfigStore.camdAutoAvmOnSpeed(context)
             }
             val autoAvmOffSpeed = remember(context, camdConfigRevision, gearboxTypeRevision) {
                 LauncherAppConfigStore.camdAutoAvmOffSpeed(context)
             }
-            val isAutoAvmActive = isInstalled &&
-                (autoDisableStockAvm || (recorderEnabled && recorderAutoOffBySpeed))
+            val isAutoAvmActive = isInstalled && autoDisableStockAvm
             val minAutoAvmOnSpeed = if (isManualGearbox) 1 else 0
             var autoAvmSpeedRange by remember(autoAvmOnSpeed, autoAvmOffSpeed, minAutoAvmOnSpeed) {
                 mutableStateOf(
@@ -771,37 +737,32 @@ internal fun RenderCamerasNewSetting(
             val recorderEnabled = remember(context, camdConfigRevision) {
                 LauncherAppConfigStore.camdRecorderEnabled(context)
             }
-            val recorderAutoOffBySpeed = remember(context, camdConfigRevision) {
-                LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context)
-            }
-            val blockedByStockAvm = !disableStockAvm && !autoDisableStockAvm
-            val recorderToggleEnabled = isInstalled && !blockedByStockAvm
-            val recState = status.resolveRecIndicatorState()
-            val recorderStatusDesc = when {
-                blockedByStockAvm ->
+            val setupRequired = recorderEnabled && !disableStockAvm && !autoDisableStockAvm
+            val waitingForAutoAvm = recorderEnabled && autoDisableStockAvm
+            val recordingNow = connectedStatus?.recActive == true
+            val recorderStatusText = when {
+                connectedStatus?.recSos == true ->
+                    stringResource(R.string.camd_recorder_status_sos_desc)
+                !recorderEnabled ->
+                    stringResource(R.string.camd_recorder_desc)
+                connectedStatus == null ->
+                    stringResource(R.string.camd_recorder_no_connection_desc)
+                setupRequired ->
                     stringResource(R.string.camd_recorder_blocked_by_stock_avm_desc)
-                else -> {
-                    val liveStatusText = when {
-                        connectedStatus?.recSos == true ->
-                            stringResource(R.string.camd_recorder_status_sos_desc)
-                        recState == CamdRecIndicatorState.ACTIVE ->
-                            stringResource(
-                                R.string.camd_recorder_status_active_desc,
-                                connectedStatus?.recSegSeconds ?: 180,
-                            )
-                        recState == CamdRecIndicatorState.STANDBY ->
-                            stringResource(R.string.camd_recorder_status_standby_desc)
-                        recorderEnabled && (recorderAutoOffBySpeed || autoDisableStockAvm) ->
-                            stringResource(R.string.camd_recorder_status_waiting_speed_desc)
-                        else -> null
-                    }
-                    if (autoDisableStockAvm) {
-                        val hintText = stringResource(R.string.camd_recorder_auto_avm_hint_desc)
-                        if (liveStatusText != null) "$liveStatusText\n$hintText" else hintText
-                    } else {
-                        liveStatusText ?: stringResource(R.string.camd_recorder_desc)
-                    }
-                }
+                recordingNow ->
+                    stringResource(R.string.camd_recorder_recording_now_desc)
+                waitingForAutoAvm ->
+                    stringResource(R.string.camd_recorder_waiting_auto_avm_desc)
+                else ->
+                    stringResource(R.string.camd_recorder_not_recording_desc)
+            }
+            val recorderStatusColor = when {
+                connectedStatus?.recSos == true -> LauncherColors.BaseWarningRed
+                !recorderEnabled -> NewSettingsDesign.TextMutedColor
+                connectedStatus == null -> LauncherColors.BaseWarningRed
+                setupRequired -> LauncherColors.BaseWarningRed
+                recordingNow || waitingForAutoAvm -> Color(0xFF22C55E)
+                else -> NewSettingsDesign.WarningColor
             }
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -809,11 +770,12 @@ internal fun RenderCamerasNewSetting(
             ) {
                 NewSettingsToggleRow(
                     label = stringResource(R.string.camd_recorder_title),
-                    description = descWithLocation(recorderStatusDesc),
-                    active = recorderEnabled && !blockedByStockAvm,
-                    enabled = recorderToggleEnabled,
+                    description = descWithLocation(recorderStatusText),
+                    descriptionColor = recorderStatusColor,
+                    active = recorderEnabled,
+                    enabled = isInstalled,
                     settingId = settingId,
-                    onClick = if (recorderToggleEnabled) {
+                    onClick = if (isInstalled) {
                         {
                             val next = !recorderEnabled
                             scope.launch {
@@ -839,52 +801,6 @@ internal fun RenderCamerasNewSetting(
                     )
                 }
             }
-        }
-
-        // 3. Automatic dashcam recording
-        NEW_SETTING_CAMERAS_RECORDER_AUTO_OFF -> {
-            val disableStockAvm = remember(context, camdConfigRevision) {
-                LauncherAppConfigStore.camdDisableStockAvm(context)
-            }
-            val autoDisableStockAvm = remember(context, camdConfigRevision) {
-                LauncherAppConfigStore.camdAutoDisableStockAvm(context)
-            }
-            val recorderAutoOffBySpeed = remember(context, camdConfigRevision) {
-                LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context)
-            }
-            val isManualGearbox = remember(context, gearboxTypeRevision) {
-                LauncherAppConfigStore.isManualGearbox(context)
-            }
-            val autoAvmOnSpeed = remember(context, camdConfigRevision, gearboxTypeRevision) {
-                LauncherAppConfigStore.camdAutoAvmOnSpeed(context)
-            }
-            val blockedByStockAvm = !disableStockAvm && !autoDisableStockAvm
-            val canToggleAutoOff = isInstalled && !autoDisableStockAvm && !blockedByStockAvm
-            val autoOffDesc = when {
-                blockedByStockAvm ->
-                    stringResource(R.string.camd_recorder_blocked_by_stock_avm_desc)
-                autoDisableStockAvm ->
-                    stringResource(R.string.camd_recorder_auto_avm_hint_desc)
-                !isManualGearbox && autoAvmOnSpeed == 0 ->
-                    stringResource(R.string.camd_recorder_auto_off_reverse_desc)
-                else ->
-                    stringResource(R.string.camd_recorder_auto_off_speed_desc, autoAvmOnSpeed)
-            }
-            NewSettingsToggleRow(
-                label = stringResource(R.string.camd_recorder_auto_off_title),
-                description = descWithLocation(autoOffDesc),
-                active = (recorderAutoOffBySpeed || autoDisableStockAvm) && !blockedByStockAvm,
-                enabled = canToggleAutoOff,
-                settingId = settingId,
-                onClick = if (canToggleAutoOff) {
-                    {
-                        LauncherAppConfigStore.setCamdRecorderAutoOffBySpeed(
-                            context,
-                            !recorderAutoOffBySpeed,
-                        )
-                    }
-                } else null,
-            )
         }
 
         // 5. Speed below which side cameras do not activate
@@ -1467,24 +1383,13 @@ private fun RenderStockAvmOnParkingSetting(
     val autoDisableStockAvm = remember(context, camdConfigRevision) {
         LauncherAppConfigStore.camdAutoDisableStockAvm(context)
     }
-    val recorderEnabled = remember(context, camdConfigRevision) {
-        LauncherAppConfigStore.camdRecorderEnabled(context)
-    }
-    val recorderAutoOffBySpeed = remember(context, camdConfigRevision) {
-        LauncherAppConfigStore.camdRecorderAutoOffBySpeed(context)
-    }
-    val dvrForcesAvmOff = recorderEnabled && !recorderAutoOffBySpeed && !autoDisableStockAvm
     val status by CamdCameraRepository.status.collectAsStateWithLifecycle()
     val isInstalled = status !is CamdConnectionStatus.NotInstalled
-    val canToggleManualAvm = isInstalled && !autoDisableStockAvm && !dvrForcesAvmOff
+    val canToggleManualAvm = isInstalled && !autoDisableStockAvm
 
     val locationPrefix =
         "${stringResource(R.string.new_settings_category_cameras)} • ${stringResource(R.string.new_settings_sub_cameras_general)}"
-    val baseDesc = if (dvrForcesAvmOff) {
-        "${stringResource(R.string.new_settings_cameras_stock_avm_desc)}\n${stringResource(R.string.new_settings_cameras_stock_avm_blocked_by_dvr_desc)}"
-    } else {
-        stringResource(R.string.new_settings_cameras_stock_avm_desc)
-    }
+    val baseDesc = stringResource(R.string.new_settings_cameras_stock_avm_desc)
     val description = if (showLocationContext) "$locationPrefix\n$baseDesc" else baseDesc
 
     NewSettingsToggleRow(
@@ -1498,9 +1403,6 @@ private fun RenderStockAvmOnParkingSetting(
                 val nextDisableStock = !disableStockAvm
                 LauncherAppConfigStore.setCamdDisableStockAvm(context, nextDisableStock)
                 scope.launch {
-                    if (!nextDisableStock && recorderEnabled) {
-                        CamdCameraRepository.setRecorderEnabled(context, false)
-                    }
                     CamdCameraRepository.setHoldStockAvm(context, nextDisableStock)
                 }
             }

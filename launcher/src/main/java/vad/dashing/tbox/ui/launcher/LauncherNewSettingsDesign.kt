@@ -531,6 +531,7 @@ internal fun NewSettingsToggleRow(
     onClick: (() -> Unit)? = null,
     enabled: Boolean = onClick != null,
     description: String? = null,
+    descriptionColor: Color = NewSettingsDesign.TextMutedColor,
     settingId: String? = null,
     isFavorite: Boolean? = null,
     onToggleFavorite: (() -> Unit)? = null,
@@ -575,7 +576,7 @@ internal fun NewSettingsToggleRow(
             if (!description.isNullOrBlank()) {
                 Text(
                     text = description,
-                    color = NewSettingsDesign.TextMutedColor,
+                    color = descriptionColor,
                     fontSize = NewSettingsDesign.HelperTextSize,
                 )
             }

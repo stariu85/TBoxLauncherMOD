@@ -276,10 +276,8 @@ const val DEFAULT_CAMD_WIDGET_UD_TOP_PRESET = "dcl_front"
 const val DEFAULT_CAMD_WIDGET_UD_BOTTOM_PRESET = "dcl_rear"
 
 private const val KEY_CAMD_RECORDER_ENABLED = "camd_recorder_enabled"
-private const val KEY_CAMD_RECORDER_AUTO_OFF_BY_SPEED = "camd_recorder_auto_off_by_speed"
 
 internal const val DEFAULT_CAMD_RECORDER_ENABLED = false
-private const val DEFAULT_CAMD_RECORDER_AUTO_OFF_BY_SPEED = false
 
 private const val DEFAULT_CAMD_WIDGET_X_RATIO = 0.82f
 private const val DEFAULT_CAMD_WIDGET_Y_RATIO = 0.50f
@@ -3462,16 +3460,6 @@ internal object LauncherAppConfigStore {
     fun setCamdRecorderEnabled(context: Context, enabled: Boolean) {
         if (camdRecorderEnabled(context) != enabled) {
             prefs(context).edit().putBoolean(KEY_CAMD_RECORDER_ENABLED, enabled).apply()
-            camdConfigRevision.value++
-        }
-    }
-
-    fun camdRecorderAutoOffBySpeed(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_CAMD_RECORDER_AUTO_OFF_BY_SPEED, DEFAULT_CAMD_RECORDER_AUTO_OFF_BY_SPEED)
-
-    fun setCamdRecorderAutoOffBySpeed(context: Context, enabled: Boolean) {
-        if (camdRecorderAutoOffBySpeed(context) != enabled) {
-            prefs(context).edit().putBoolean(KEY_CAMD_RECORDER_AUTO_OFF_BY_SPEED, enabled).apply()
             camdConfigRevision.value++
         }
     }
