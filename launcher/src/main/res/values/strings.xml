@@ -1856,6 +1856,9 @@
     <string name="new_settings_category_vehicle">Автомобиль</string>
     <string name="new_settings_sub_vehicle_general">Основные</string>
     <string name="new_settings_sub_vehicle_general_desc">Тип коробки передач, круиз-контроля и параметры топлива</string>
+    <string name="new_settings_sub_vehicle_seats">Сиденья</string>
+    <string name="new_settings_sub_vehicle_seats_desc">Перетаскивайте спинку и основание для регулировки; M1–M3 — профили памяти сиденья</string>
+    <string name="new_settings_vehicle_seats_mirror_button">Отрегулировать зеркала и сохранить настройку сиденья</string>
     <string name="new_settings_sub_vehicle_tires">Шины</string>
     <string name="new_settings_vehicle_tires_title">Давление в шинах</string>
     <string name="new_settings_vehicle_tires_desc">Температура и давление в шинах</string>
@@ -2276,6 +2279,8 @@
     <string name="seat_adjust_down">Вниз ▼</string>
     <string name="seat_adjust_forward">◄ Вперед</string>
     <string name="seat_adjust_backward">Назад ►</string>
+    <string name="seat_adjust_hint">Тяните спинку вперёд/назад · сиденье — вверх/вниз и вперёд/назад</string>
+    <string name="seat_adjust_hint_passenger">Тяните спинку вперёд/назад · сиденье — вперёд/назад</string>
 
     <string name="new_settings_service_exp_radio_group">Радио</string>
     <string name="new_settings_service_exp_radio_desc">Тестовые команды mbCAN для штатного радио (canRadioSet и свойства MBVehicleProperty)</string>

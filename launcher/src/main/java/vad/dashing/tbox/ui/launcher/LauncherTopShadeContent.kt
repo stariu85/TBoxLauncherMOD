@@ -149,7 +149,6 @@ import vad.dashing.tbox.ui.sendToggleRearWindowMirrorsDefrost
 import vad.dashing.tbox.ui.sendToggleSteeringWheelHeat
 import vad.dashing.tbox.ui.sendToggleWiperMaintenance
 import vad.dashing.tbox.ui.sendToggleRearFogLight
-import vad.dashing.tbox.mbcan.MbCanCommand
 import vad.dashing.tbox.MirrorFoldLastCommandStore
 import vad.dashing.tbox.MIRROR_FOLD_SWITCH_VALUE_FOLD
 import vad.dashing.tbox.resolveDriveModeDisplayLabel
@@ -168,19 +167,7 @@ private fun recallSeatMemorySlot(context: Context, slot: Int, scope: CoroutineSc
     activeSeatMemorySlotFlow.value = slot
     Toast.makeText(context, context.getString(R.string.top_shade_seat_memory_toast, slot), Toast.LENGTH_SHORT).show()
     scope.launch(Dispatchers.IO) {
-        UniversalCanRepository.execute(
-            MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.MIRROR_SET_DRIVER_MIRROR_LOCATION, slot)
-        )
-        UniversalCanRepository.execute(
-            MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.SEAT_POSITION_CALLOUTREQ, slot)
-        )
-        delay(1000L)
-        UniversalCanRepository.execute(
-            MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.MIRROR_SET_DRIVER_MIRROR_LOCATION, 0)
-        )
-        UniversalCanRepository.execute(
-            MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.SEAT_POSITION_CALLOUTREQ, 0)
-        )
+        applySeatMemoryProfile(slot)
         delay(1500L)
         activeSeatMemorySlotFlow.value = null
     }
@@ -2605,7 +2592,7 @@ private fun StandardTileContent(
                     modifier = Modifier
                         .size(iconSize)
                         .then(
-                            if (spec.actionKey == "passenger_seat_adjust") {
+                            if (spec.actionKey == "seat_adjust") {
                                 Modifier.graphicsLayer { scaleX = -1f }
                             } else Modifier
                         ),
@@ -3423,7 +3410,7 @@ private fun AddTopShadeTileModal(
                                         modifier = Modifier
                                             .size(46.dp)
                                             .then(
-                                                if (option.actionKey == "passenger_seat_adjust") {
+                                                if (option.actionKey == "seat_adjust") {
                                                     Modifier.graphicsLayer { scaleX = -1f }
                                                 } else Modifier
                                             ),

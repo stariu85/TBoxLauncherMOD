@@ -748,4 +748,19 @@ class LauncherNewSettingsPolicyTest {
             resolveMiniPlayerClickAction(activePackage = BLUETOOTH_MEDIA_PACKAGE, radioPlaying = false),
         )
     }
+
+    @Test
+    fun vehicleSubcategoriesPlaceSeatsRightAfterGeneral() {
+        val ids = newSettingsVehicleSubcategoryIds()
+        assertEquals(NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID, ids.getOrNull(0))
+        assertEquals(NEW_SETTINGS_SUBCATEGORY_VEHICLE_SEATS_ID, ids.getOrNull(1))
+        assertEquals(NEW_SETTINGS_SUBCATEGORY_VEHICLE_TIRES_ID, ids.getOrNull(2))
+    }
+
+    @Test
+    fun seatsTabUsesDoubleOverlayWidthWhenSpaceAllows() {
+        assertEquals(480.dp, resolveNewSettingsSeatWidth(maxWidth = 1600.dp, maxHeight = 900.dp))
+        assertEquals(322.dp, resolveNewSettingsSeatWidth(maxWidth = 900.dp, maxHeight = 900.dp))
+        assertTrue(resolveNewSettingsSeatWidth(maxWidth = 1600.dp, maxHeight = 400.dp) < 480.dp)
+    }
 }

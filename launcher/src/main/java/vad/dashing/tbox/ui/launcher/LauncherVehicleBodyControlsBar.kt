@@ -1,6 +1,5 @@
 package vad.dashing.tbox.ui.launcher
 
-import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,18 +37,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.MIRROR_FOLD_SWITCH_VALUE_FOLD
 import vad.dashing.tbox.MirrorFoldLastCommandStore
 import vad.dashing.tbox.R
-import vad.dashing.tbox.mbcan.MbCanCommand
-import vad.dashing.tbox.mbcan.MbCanEngineFacade
-import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
-import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.ui.sendOpenCloseTrunk
 import vad.dashing.tbox.ui.sendToggleMirrorFold
 
@@ -150,7 +143,9 @@ internal fun LauncherSeatAdjustmentButtonsRow(
             Image(
                 painter = painterResource(R.drawable.ic_seat_memory_btn),
                 contentDescription = "Регулировка водительского сиденья",
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier
+                    .size(32.dp)
+                    .graphicsLayer { scaleX = -1f },
                 colorFilter = ColorFilter.tint(LauncherColors.LeftTextPrimary),
             )
         }
@@ -186,9 +181,7 @@ internal fun LauncherSeatAdjustmentButtonsRow(
             Image(
                 painter = painterResource(R.drawable.ic_seat_memory_btn),
                 contentDescription = "Регулировка пассажирского сиденья",
-                modifier = Modifier
-                    .size(32.dp)
-                    .graphicsLayer { scaleX = -1f },
+                modifier = Modifier.size(32.dp),
                 colorFilter = ColorFilter.tint(LauncherColors.LeftTextPrimary),
             )
         }
@@ -199,33 +192,7 @@ internal fun LauncherSeatAdjustmentButtonsRow(
 fun LauncherSeatMemoryPresetsBar(
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var activeSlot by remember { mutableStateOf<Int?>(null) }
-    var resetJob by remember { mutableStateOf<Job?>(null) }
-
-    fun recallSlot(slot: Int) {
-        activeSlot = slot
-        resetJob?.cancel()
-        Toast.makeText(context, "Применение памяти: Слот $slot", Toast.LENGTH_SHORT).show()
-        resetJob = scope.launch(Dispatchers.IO) {
-            UniversalCanRepository.execute(
-                MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.MIRROR_SET_DRIVER_MIRROR_LOCATION, slot)
-            )
-            UniversalCanRepository.execute(
-                MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.SEAT_POSITION_CALLOUTREQ, slot)
-            )
-            delay(1000L)
-            UniversalCanRepository.execute(
-                MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.MIRROR_SET_DRIVER_MIRROR_LOCATION, 0)
-            )
-            UniversalCanRepository.execute(
-                MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.SEAT_POSITION_CALLOUTREQ, 0)
-            )
-            delay(1500L)
-            activeSlot = null
-        }
-    }
+    val memoryController = rememberSeatMemoryProfileController()
 
     Row(
         modifier = modifier
@@ -237,7 +204,7 @@ fun LauncherSeatMemoryPresetsBar(
         val cardColor = rememberLeftPanelCardColor()
         val activeGreen = Color(0xFF10B981)
         for (slot in 1..3) {
-            val isActive = activeSlot == slot
+            val isActive = memoryController.activeSlot == slot
             val bg = if (isActive) activeGreen.copy(alpha = 0.25f) else cardColor
             val border = if (isActive) activeGreen else Color.Transparent
 
@@ -255,7 +222,7 @@ fun LauncherSeatMemoryPresetsBar(
                         }
                     )
                     .clickable {
-                        recallSlot(slot)
+                        memoryController.apply(slot)
                     },
                 contentAlignment = Alignment.Center,
             ) {

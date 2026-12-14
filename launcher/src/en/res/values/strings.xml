@@ -1853,6 +1853,9 @@
     <string name="new_settings_category_vehicle">Vehicle</string>
     <string name="new_settings_sub_vehicle_general">General</string>
     <string name="new_settings_sub_vehicle_general_desc">Transmission, cruise control type, and fuel parameters</string>
+    <string name="new_settings_sub_vehicle_seats">Seats</string>
+    <string name="new_settings_sub_vehicle_seats_desc">Drag the backrest and base to adjust; M1–M3 are seat memory profiles</string>
+    <string name="new_settings_vehicle_seats_mirror_button">Adjust mirrors and save seat setting</string>
     <string name="new_settings_sub_vehicle_tires">Tires</string>
     <string name="new_settings_vehicle_tires_title">Tire pressure</string>
     <string name="new_settings_vehicle_tires_desc">Tire temperature and pressure</string>
@@ -2273,6 +2276,8 @@
     <string name="seat_adjust_down">Down ▼</string>
     <string name="seat_adjust_forward">◄ Forward</string>
     <string name="seat_adjust_backward">Backward ►</string>
+    <string name="seat_adjust_hint">Drag the backrest forward/back · drag the seat up/down and forward/back</string>
+    <string name="seat_adjust_hint_passenger">Drag the backrest forward/back · drag the seat forward/back</string>
 
     <string name="new_settings_service_exp_radio_group">Radio</string>
     <string name="new_settings_service_exp_radio_desc">mbCAN test commands for stock radio (canRadioSet and MBVehicleProperty properties)</string>

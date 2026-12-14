@@ -68,13 +68,30 @@
   читать устаревшее состояние перед каждым быстрым нажатием.
 - Панель регулировки сидений в зоне ADAS (`LauncherVehicleBodyControlsBar` /
   `body_controls_seats` и `LauncherAdasQuickSettingsWindow`): 3 равные кнопки —
-  регулировка водительского сиденья (`DriverSeatOverlayWindow`, properties `173`
-  `DRIVER_SEAT_BACK_FR`, `174` `DRIVER_SEAT_FR` и вертикальный ползунок высоты
-  через `176` `DRIVER_SEAT_REAR_END_UD`; команды `1=up`, `2=down`, `0=stop`),
+  регулировка водительского сиденья (`DriverSeatOverlayWindow`): интерактивное
+  изображение из двух векторных слоёв (`ic_seat_base` / `ic_seat_backrest`);
+  перетаскивание спинки управляет `173` `DRIVER_SEAT_BACK_FR`, основания по
+  горизонтали — `174` `DRIVER_SEAT_FR`, по вертикали — `176`
+  `DRIVER_SEAT_REAR_END_UD`; команды `1=вперёд/вверх`, `2=назад/вниз`, `0=стоп`;
+  пока палец удерживается, спинка визуально наклоняется, а сиденье слегка
+  смещается по направлению движения и возвращается после отпускания),
   штатные настройки сидений и
   зеркал (`launchMirrorAdjustSettingsEmbedded`), регулировка пассажирского
   сиденья (`PassengerSeatOverlayWindow`, properties `179` `PASSENGER_SEAT_BACK_FR`
-  и `180` `PASSENGER_SEAT_FR`).
+  и `180` `PASSENGER_SEAT_FR`, высота отсутствует; `SeatAdjustSpec.mirrorSeat`
+  отражает изображение и жесты по горизонтали: подушка смотрит вправо,
+  «вперёд» — движение вправо). Значки кнопок регулировки в панели ADAS и
+  шторке, а также заголовки оверлеев ориентированы одинаково с креслами:
+  водительское зеркалится влево, пассажирское показывается вправо.
+- В новых настройках (раздел «Автомобиль», вкладка «Сиденья» сразу после
+  «Основных») — `NewSettingsVehicleSeatsSection`: два интерактивных сиденья
+  `SeatAdjustmentControl` (до 2× размера оверлея, по центру по вертикали),
+  слева от сидений — вертикальные M1–M3, применяющие те же профили памяти, что
+  DRV1–DRV3 в панели ADAS (`SeatMemoryProfileController` /
+  `applySeatMemoryProfile`: `MIRROR_SET_DRIVER_MIRROR_LOCATION` +
+  `SEAT_POSITION_CALLOUTREQ`), сверху по центру — широкая кнопка
+  «Отрегулировать зеркала и сохранить настройку сиденья», открывающая штатные
+  регулировки сидений и зеркал (`launchMirrorAdjustSettingsEmbedded`).
 - Физический цикл света — property `135` (`eVEHICLE_LIGHTCONTROL`):
   `4=Off → 2=Габариты → 3=Ближний → 1=Auto → 4`.
 - Property `19` — бинарный HMA/IHBC OEM-настройки, это не цикл фар.

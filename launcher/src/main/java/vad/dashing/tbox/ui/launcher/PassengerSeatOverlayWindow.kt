@@ -8,7 +8,6 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.annotation.StringRes
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -18,9 +17,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,8 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,17 +41,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -63,6 +60,7 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlin.math.abs
 import vad.dashing.tbox.LauncherHomeActivity
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.R
@@ -77,6 +75,7 @@ internal data class SeatAdjustSpec(
     val positionPropertyId: Int,
     @StringRes val titleResId: Int,
     val mirrorIcon: Boolean,
+    val mirrorSeat: Boolean,
     val logTag: String,
     val showFocusReason: String,
     val hideFocusReason: String,
@@ -87,7 +86,8 @@ internal val DriverSeatAdjustSpec = SeatAdjustSpec(
     backrestPropertyId = MbCanKnownVehiclePropertyId.DRIVER_SEAT_BACK_FR,
     positionPropertyId = MbCanKnownVehiclePropertyId.DRIVER_SEAT_FR,
     titleResId = R.string.seat_adjust_driver_title,
-    mirrorIcon = false,
+    mirrorIcon = true,
+    mirrorSeat = false,
     logTag = "DriverSeatOverlayWindow",
     showFocusReason = "driver_seat_overlay_shown",
     hideFocusReason = "driver_seat_overlay_hidden",
@@ -98,17 +98,12 @@ internal val PassengerSeatAdjustSpec = SeatAdjustSpec(
     backrestPropertyId = MbCanKnownVehiclePropertyId.PASSENGER_SEAT_BACK_FR,
     positionPropertyId = MbCanKnownVehiclePropertyId.PASSENGER_SEAT_FR,
     titleResId = R.string.seat_adjust_passenger_title,
-    mirrorIcon = true,
+    mirrorIcon = false,
+    mirrorSeat = true,
     logTag = "PassengerSeatOverlayWindow",
     showFocusReason = "passenger_seat_overlay_shown",
     hideFocusReason = "passenger_seat_overlay_hidden",
 )
-
-internal fun resolveSeatSliderCommand(sliderValue: Float): Int = when {
-    sliderValue < -0.15f -> 1
-    sliderValue > 0.15f -> 2
-    else -> 0
-}
 
 internal class SeatAdjustOverlayHost(
     private val spec: SeatAdjustSpec,
@@ -288,79 +283,6 @@ internal fun SeatAdjustContent(
     spec: SeatAdjustSpec,
     onDismiss: () -> Unit,
 ) {
-    var sliderBackrest by remember { mutableFloatStateOf(0f) }
-    var sliderPosition by remember { mutableFloatStateOf(0f) }
-    var sliderHeight by remember { mutableFloatStateOf(0f) }
-
-    val activeBackrestCommand = remember(sliderBackrest) {
-        resolveSeatSliderCommand(sliderBackrest)
-    }
-
-    val activePositionCommand = remember(sliderPosition) {
-        resolveSeatSliderCommand(sliderPosition)
-    }
-
-    val activeHeightCommand = remember(sliderHeight) {
-        resolveSeatSliderCommand(sliderHeight)
-    }
-
-    LaunchedEffect(activeBackrestCommand, spec.backrestPropertyId) {
-        if (activeBackrestCommand != 0) {
-            while (isActive) {
-                MbCanEngineFacade.canSetVehicleParam(
-                    spec.backrestPropertyId,
-                    activeBackrestCommand,
-                )
-                delay(120)
-            }
-        } else {
-            MbCanEngineFacade.canSetVehicleParam(
-                spec.backrestPropertyId,
-                0,
-            )
-        }
-    }
-
-    LaunchedEffect(activePositionCommand, spec.positionPropertyId) {
-        if (activePositionCommand != 0) {
-            while (isActive) {
-                MbCanEngineFacade.canSetVehicleParam(
-                    spec.positionPropertyId,
-                    activePositionCommand,
-                )
-                delay(120)
-            }
-        } else {
-            MbCanEngineFacade.canSetVehicleParam(
-                spec.positionPropertyId,
-                0,
-            )
-        }
-    }
-
-    LaunchedEffect(activeHeightCommand, spec.heightPropertyId) {
-        val propertyId = spec.heightPropertyId ?: return@LaunchedEffect
-        if (activeHeightCommand != 0) {
-            while (isActive) {
-                MbCanEngineFacade.canSetVehicleParam(
-                    propertyId,
-                    activeHeightCommand,
-                )
-                delay(120)
-            }
-        } else {
-            MbCanEngineFacade.canSetVehicleParam(propertyId, 0)
-        }
-    }
-
-    DisposableEffect(spec.backrestPropertyId, spec.positionPropertyId, spec.heightPropertyId) {
-        onDispose {
-            MbCanEngineFacade.canSetVehicleParam(spec.backrestPropertyId, 0)
-            MbCanEngineFacade.canSetVehicleParam(spec.positionPropertyId, 0)
-            spec.heightPropertyId?.let { MbCanEngineFacade.canSetVehicleParam(it, 0) }
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -406,221 +328,287 @@ internal fun SeatAdjustContent(
                 )
             }
         }
+        SeatAdjustmentControl(
+            spec = spec,
+            seatWidth = 240.dp,
+            showHint = true,
+        )
+    }
+}
 
-        Row(
+@Composable
+internal fun SeatAdjustmentControl(
+    spec: SeatAdjustSpec,
+    seatWidth: Dp,
+    modifier: Modifier = Modifier,
+    showHint: Boolean = false,
+) {
+    var backrestCommand by remember { mutableIntStateOf(0) }
+    var positionCommand by remember { mutableIntStateOf(0) }
+    var heightCommand by remember { mutableIntStateOf(0) }
+
+    var backrestTiltDeg by remember { mutableFloatStateOf(0f) }
+    var seatOffsetXPx by remember { mutableFloatStateOf(0f) }
+    var seatOffsetYPx by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(backrestCommand, spec.backrestPropertyId) {
+        if (backrestCommand != 0) {
+            while (isActive) {
+                MbCanEngineFacade.canSetVehicleParam(
+                    spec.backrestPropertyId,
+                    backrestCommand,
+                )
+                delay(120)
+            }
+        } else {
+            MbCanEngineFacade.canSetVehicleParam(
+                spec.backrestPropertyId,
+                0,
+            )
+        }
+    }
+
+    LaunchedEffect(positionCommand, spec.positionPropertyId) {
+        if (positionCommand != 0) {
+            while (isActive) {
+                MbCanEngineFacade.canSetVehicleParam(
+                    spec.positionPropertyId,
+                    positionCommand,
+                )
+                delay(120)
+            }
+        } else {
+            MbCanEngineFacade.canSetVehicleParam(
+                spec.positionPropertyId,
+                0,
+            )
+        }
+    }
+
+    LaunchedEffect(heightCommand, spec.heightPropertyId) {
+        val propertyId = spec.heightPropertyId ?: return@LaunchedEffect
+        if (heightCommand != 0) {
+            while (isActive) {
+                MbCanEngineFacade.canSetVehicleParam(
+                    propertyId,
+                    heightCommand,
+                )
+                delay(120)
+            }
+        } else {
+            MbCanEngineFacade.canSetVehicleParam(propertyId, 0)
+        }
+    }
+
+    DisposableEffect(spec.backrestPropertyId, spec.positionPropertyId, spec.heightPropertyId) {
+        onDispose {
+            MbCanEngineFacade.canSetVehicleParam(spec.backrestPropertyId, 0)
+            MbCanEngineFacade.canSetVehicleParam(spec.positionPropertyId, 0)
+            spec.heightPropertyId?.let { MbCanEngineFacade.canSetVehicleParam(it, 0) }
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            contentAlignment = Alignment.Center,
         ) {
-            if (spec.heightPropertyId != null) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = stringResource(R.string.seat_adjust_height),
-                        color = LauncherColors.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = stringResource(R.string.seat_adjust_up),
-                        color = if (sliderHeight < -0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    SeatHeightVerticalSlider(
-                        value = sliderHeight,
-                        onValueChange = { newVal -> sliderHeight = newVal },
-                        onValueChangeFinished = { sliderHeight = 0f },
-                        modifier = Modifier
-                            .width(52.dp)
-                            .height(200.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.seat_adjust_down),
-                        color = if (sliderHeight > 0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+            Box(
+                modifier = Modifier
+                    .width(seatWidth)
+                    .aspectRatio(SEAT_VIEW_WIDTH / SEAT_VIEW_HEIGHT)
+                    .pointerInput(spec.heightPropertyId, spec.mirrorSeat, seatWidth) {
+                        // Horizontal drag on the backrest = recline. On the base the dominant
+                        // axis picks height (vertical) or seat position (horizontal).
+                        // The passenger seat is mirrored, so right = forward there.
+                        val dragScale = (seatWidth.value / 240f).coerceAtLeast(1f)
+                        val maxDragPx = 90.dp.toPx() * dragScale
+                        val deadZonePx = 6.dp.toPx() * dragScale
+                        val maxOffsetPx = 12.dp.toPx() * dragScale
+                        val heightEnabled = spec.heightPropertyId != null
+                        val commandSign = if (spec.mirrorSeat) -1f else 1f
+                        val tiltSign = if (spec.mirrorSeat) -1f else 1f
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val zone = resolveSeatTouchZone(
+                                localX = down.position.x,
+                                localY = down.position.y,
+                                viewWidth = size.width.toFloat(),
+                                viewHeight = size.height.toFloat(),
+                                mirrored = spec.mirrorSeat,
+                            )
+                            if (zone == SeatTouchZone.None) {
+                                return@awaitEachGesture
+                            }
+                            down.consume()
+                            val start = down.position
+                            var baseMode: SeatBaseDragMode? = null
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    val dx = change.position.x - start.x
+                                    val dy = change.position.y - start.y
+                                    if (zone == SeatTouchZone.Backrest) {
+                                        backrestTiltDeg =
+                                            resolveSeatDragFraction(dx, maxDragPx) *
+                                                SEAT_BACKREST_MAX_TILT_DEG * tiltSign
+                                        backrestCommand =
+                                            resolveSeatDragCommand(dx * commandSign, deadZonePx)
+                                    } else {
+                                        if (baseMode == null) {
+                                            if (abs(dx) < deadZonePx && abs(dy) < deadZonePx) {
+                                                change.consume()
+                                                continue
+                                            }
+                                            baseMode = if (abs(dx) > abs(dy)) {
+                                                SeatBaseDragMode.Position
+                                            } else {
+                                                SeatBaseDragMode.Height
+                                            }
+                                        }
+                                        when (baseMode) {
+                                            SeatBaseDragMode.Position -> {
+                                                seatOffsetXPx =
+                                                    resolveSeatDragFraction(dx, maxDragPx) * maxOffsetPx
+                                                positionCommand =
+                                                    resolveSeatDragCommand(dx * commandSign, deadZonePx)
+                                            }
+                                            SeatBaseDragMode.Height -> if (heightEnabled) {
+                                                seatOffsetYPx =
+                                                    resolveSeatDragFraction(dy, maxDragPx) * maxOffsetPx
+                                                heightCommand = resolveSeatDragCommand(dy, deadZonePx)
+                                            }
+                                        }
+                                    }
+                                    change.consume()
+                                }
+                            } finally {
+                                backrestCommand = 0
+                                positionCommand = 0
+                                heightCommand = 0
+                                backrestTiltDeg = 0f
+                                seatOffsetXPx = 0f
+                                seatOffsetYPx = 0f
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
             ) {
-                // Slider 1: Backrest Incline
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = seatOffsetXPx
+                            translationY = seatOffsetYPx
+                        },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                if (spec.mirrorSeat) scaleX = -1f
+                            },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = stringResource(R.string.seat_adjust_forward),
-                            color = if (sliderBackrest < -0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
+                        Image(
+                            painter = painterResource(R.drawable.ic_seat_base),
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit,
                         )
-                        Text(
-                            text = stringResource(R.string.seat_adjust_backrest),
-                            color = LauncherColors.TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = stringResource(R.string.seat_adjust_backward),
-                            color = if (sliderBackrest > 0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
+                        Image(
+                            painter = painterResource(R.drawable.ic_seat_backrest),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    transformOrigin = SeatBackrestPivot
+                                    rotationZ = backrestTiltDeg
+                                },
+                            contentScale = ContentScale.Fit,
                         )
                     }
-
-                    Slider(
-                        value = sliderBackrest,
-                        onValueChange = { newVal -> sliderBackrest = newVal },
-                        onValueChangeFinished = { sliderBackrest = 0f },
-                        valueRange = -1f..1f,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = LauncherColors.AccentCyan,
-                            activeTrackColor = LauncherColors.AccentCyan,
-                            inactiveTrackColor = LauncherColors.CardDarkElevated,
-                        ),
-                    )
-                }
-
-                // Slider 2: Seat Position
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.seat_adjust_forward),
-                            color = if (sliderPosition < -0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = stringResource(R.string.seat_adjust_position),
-                            color = LauncherColors.TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = stringResource(R.string.seat_adjust_backward),
-                            color = if (sliderPosition > 0.15f) LauncherColors.AccentCyan else LauncherColors.TextMuted,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-
-                    Slider(
-                        value = sliderPosition,
-                        onValueChange = { newVal -> sliderPosition = newVal },
-                        onValueChangeFinished = { sliderPosition = 0f },
-                        valueRange = -1f..1f,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = LauncherColors.AccentCyan,
-                            activeTrackColor = LauncherColors.AccentCyan,
-                            inactiveTrackColor = LauncherColors.CardDarkElevated,
-                        ),
-                    )
                 }
             }
+        }
+
+        if (showHint) {
+            Text(
+                text = stringResource(
+                    if (spec.heightPropertyId != null) {
+                        R.string.seat_adjust_hint
+                    } else {
+                        R.string.seat_adjust_hint_passenger
+                    }
+                ),
+                color = LauncherColors.TextMuted,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
 
-internal fun resolveSeatVerticalSliderValue(
-    positionY: Float,
-    heightPx: Float,
-    thumbRadiusPx: Float,
-): Float {
-    val travelPx = (heightPx - thumbRadiusPx * 2f).coerceAtLeast(1f)
-    val fractionFromTop = ((positionY - thumbRadiusPx) / travelPx).coerceIn(0f, 1f)
-    return fractionFromTop * 2f - 1f
+/** Crop of the 1024×1024 seat artwork used by both seat vector layers. */
+internal const val SEAT_VIEW_LEFT = 120f
+internal const val SEAT_VIEW_TOP = 80f
+internal const val SEAT_VIEW_WIDTH = 760f
+internal const val SEAT_VIEW_HEIGHT = 850f
+
+/** Hinge position in the original SVG coordinates (610, 710). */
+private const val SEAT_PIVOT_X = 610f
+private const val SEAT_PIVOT_Y = 710f
+private const val SEAT_BACKREST_MAX_TILT_DEG = 7f
+
+private val SeatBackrestPivot = TransformOrigin(
+    (SEAT_PIVOT_X - SEAT_VIEW_LEFT) / SEAT_VIEW_WIDTH,
+    (SEAT_PIVOT_Y - SEAT_VIEW_TOP) / SEAT_VIEW_HEIGHT,
+)
+
+internal enum class SeatTouchZone { Backrest, Base, None }
+
+private enum class SeatBaseDragMode { Position, Height }
+
+/**
+ * Hit zones use the original artwork coordinates so the backrest and cushion can be
+ * grabbed independently. The backrest wins in the hinge area where it overlaps the base.
+ */
+internal fun resolveSeatTouchZone(
+    localX: Float,
+    localY: Float,
+    viewWidth: Float,
+    viewHeight: Float,
+    mirrored: Boolean = false,
+): SeatTouchZone {
+    if (viewWidth <= 0f || viewHeight <= 0f) return SeatTouchZone.None
+    if (localX !in 0f..viewWidth || localY !in 0f..viewHeight) return SeatTouchZone.None
+    val sampledX = if (mirrored) viewWidth - localX else localX
+    val x = SEAT_VIEW_LEFT + sampledX / viewWidth * SEAT_VIEW_WIDTH
+    val y = SEAT_VIEW_TOP + localY / viewHeight * SEAT_VIEW_HEIGHT
+    if (y <= 650f && x in 470f..830f) return SeatTouchZone.Backrest
+    if (y in 650f..760f && x in 690f..830f) return SeatTouchZone.Backrest
+    if (y in 630f..890f && x in 170f..690f) return SeatTouchZone.Base
+    return SeatTouchZone.None
 }
 
-@Composable
-private fun SeatHeightVerticalSlider(
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    onValueChangeFinished: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var heightPx by remember { mutableIntStateOf(0) }
-    val thumbRadiusPx = with(LocalDensity.current) { 10.dp.toPx() }
-    val trackWidthPx = with(LocalDensity.current) { 6.dp.toPx() }
-
-    Canvas(
-        modifier = modifier
-            .onSizeChanged { heightPx = it.height }
-            .pointerInput(heightPx, thumbRadiusPx) {
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    onValueChange(
-                        resolveSeatVerticalSliderValue(
-                            positionY = down.position.y,
-                            heightPx = heightPx.toFloat(),
-                            thumbRadiusPx = thumbRadiusPx,
-                        ),
-                    )
-                    down.consume()
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (change.pressed) {
-                            onValueChange(
-                                resolveSeatVerticalSliderValue(
-                                    positionY = change.position.y,
-                                    heightPx = heightPx.toFloat(),
-                                    thumbRadiusPx = thumbRadiusPx,
-                                ),
-                            )
-                            change.consume()
-                        } else {
-                            change.consume()
-                            break
-                        }
-                    }
-                    onValueChangeFinished()
-                }
-            },
-    ) {
-        val centerX = size.width / 2f
-        val thumbTravelPx = (size.height - thumbRadiusPx * 2f).coerceAtLeast(0f)
-        val fractionFromTop = ((value.coerceIn(-1f, 1f) + 1f) / 2f)
-        val thumbY = thumbRadiusPx + fractionFromTop * thumbTravelPx
-        val top = Offset(centerX, thumbRadiusPx)
-        val bottom = Offset(centerX, size.height - thumbRadiusPx)
-        val thumb = Offset(centerX, thumbY)
-
-        drawLine(
-            color = LauncherColors.CardDarkElevated,
-            start = top,
-            end = bottom,
-            strokeWidth = trackWidthPx,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = LauncherColors.AccentCyan,
-            start = thumb,
-            end = bottom,
-            strokeWidth = trackWidthPx,
-            cap = StrokeCap.Round,
-        )
-        drawCircle(
-            color = LauncherColors.AccentCyan,
-            radius = thumbRadiusPx,
-            center = thumb,
-        )
-    }
+/** 1 = forward/up, 2 = backward/down, 0 = inside the dead zone. */
+internal fun resolveSeatDragCommand(deltaPx: Float, deadZonePx: Float): Int = when {
+    deltaPx < -deadZonePx -> 1
+    deltaPx > deadZonePx -> 2
+    else -> 0
 }
+
+/** Drag distance as -1..1 for the visual tilt/offset feedback. */
+internal fun resolveSeatDragFraction(deltaPx: Float, maxDragPx: Float): Float =
+    if (maxDragPx <= 0f) 0f else (deltaPx / maxDragPx).coerceIn(-1f, 1f)

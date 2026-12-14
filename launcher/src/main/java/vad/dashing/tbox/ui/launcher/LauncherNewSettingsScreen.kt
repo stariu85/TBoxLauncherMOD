@@ -91,6 +91,7 @@ internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_GENERAL_ID = "general"
 internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_THEME_ID = "theme"
 internal const val NEW_SETTINGS_CATEGORY_VEHICLE_ID = "vehicle"
 internal const val NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID = "general"
+internal const val NEW_SETTINGS_SUBCATEGORY_VEHICLE_SEATS_ID = "seats"
 internal const val NEW_SETTINGS_SUBCATEGORY_VEHICLE_TIRES_ID = "tires"
 internal const val NEW_SETTINGS_CATEGORY_CAR_MODEL_ID = "car_model"
 internal const val NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID = "adas_zone"
@@ -222,6 +223,11 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
                 NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID,
                 R.string.new_settings_sub_vehicle_general,
                 R.string.new_settings_sub_vehicle_general_desc,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_VEHICLE_SEATS_ID,
+                titleRes = R.string.new_settings_sub_vehicle_seats,
+                descriptionRes = R.string.new_settings_sub_vehicle_seats_desc,
             ),
             NewSettingsSubcategory(
                 id = NEW_SETTINGS_SUBCATEGORY_VEHICLE_TIRES_ID,
@@ -371,6 +377,13 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
         ),
     ),
 )
+
+internal fun newSettingsVehicleSubcategoryIds(): List<String> =
+    NEW_SETTINGS_CATEGORIES
+        .firstOrNull { it.id == NEW_SETTINGS_CATEGORY_VEHICLE_ID }
+        ?.subcategories
+        ?.map { it.id }
+        .orEmpty()
 
 private enum class PrototypeControlKind {
     TOGGLE_1,
@@ -1070,10 +1083,19 @@ fun LauncherNewSettingsScreen(
                         )
                     } else {
                         val activeSub = currentSubcategories.getOrNull(tabIdx)
+                        val isVehicleSeatsTab =
+                            categoryId == NEW_SETTINGS_CATEGORY_VEHICLE_ID &&
+                                activeSub?.id == NEW_SETTINGS_SUBCATEGORY_VEHICLE_SEATS_ID
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .verticalScroll(rememberScrollState()),
+                                .then(
+                                    if (isVehicleSeatsTab) {
+                                        Modifier
+                                    } else {
+                                        Modifier.verticalScroll(rememberScrollState())
+                                    }
+                                ),
                             verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.ContentSectionSpacing),
                         ) {
                             // Header row (breadcrumbs for tabbed categories, direct title for Favorites)
@@ -1154,6 +1176,13 @@ fun LauncherNewSettingsScreen(
                                 }
                                 NEW_SETTINGS_CATEGORY_VEHICLE_ID -> {
                                     when (activeSub?.id) {
+                                        NEW_SETTINGS_SUBCATEGORY_VEHICLE_SEATS_ID -> {
+                                            NewSettingsVehicleSeatsSection(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxWidth(),
+                                            )
+                                        }
                                         NEW_SETTINGS_SUBCATEGORY_VEHICLE_TIRES_ID -> {
                                             NewSettingsVehicleTiresSection(canViewModel = canViewModel)
                                         }
