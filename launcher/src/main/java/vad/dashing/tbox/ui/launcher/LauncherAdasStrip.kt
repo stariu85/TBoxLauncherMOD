@@ -135,7 +135,7 @@ fun LauncherAdasStrip(
     val effectiveWiperStatus = rawWiperStatus ?: if (showAll) 1 else null
     val showWiper = effectiveWiperStatus != null && effectiveWiperStatus != 0
     val wiperTint = when (effectiveWiperStatus) {
-        1 -> LauncherColors.AccentCyan
+        1 -> LauncherColors.BaseAccentCyan
         else -> Color.Black
     }
 
@@ -190,7 +190,7 @@ fun LauncherAdasStrip(
         if (pasOn) {
             LauncherAdasIcon(
                 contentDescription = stringResource(R.string.launcher_adas_pas_on),
-                tint = LauncherColors.AccentBlue,
+                tint = LauncherColors.BaseAccentBlue,
                 iconRes = R.drawable.ic_widget_parking_radar,
                 iconBoxSizeDp = iconBoxSizeDp,
                 innerIconSizeDp = innerIconSizeDp,
@@ -221,7 +221,7 @@ fun LauncherAdasStrip(
             )
         }
         if (showHmaMode || showAll) {
-            val hmaTint = if (isHighBeamBurning) LauncherColors.AccentBlue else Color(0xFF22C55E)
+            val hmaTint = if (isHighBeamBurning) LauncherColors.BaseAccentBlue else Color(0xFF22C55E)
             LauncherAdasIcon(
                 contentDescription = stringResource(R.string.launcher_adas_hma),
                 tint = hmaTint,
@@ -235,7 +235,7 @@ fun LauncherAdasStrip(
         if (showManualHighBeam || showAll) {
             LauncherAdasIcon(
                 contentDescription = stringResource(R.string.launcher_vs_headlights),
-                tint = LauncherColors.AccentBlue,
+                tint = LauncherColors.BaseAccentBlue,
                 iconRes = R.drawable.ic_high_beam,
                 iconBoxSizeDp = iconBoxSizeDp,
                 innerIconSizeDp = innerIconSizeDp,
@@ -257,8 +257,8 @@ fun LauncherAdasStrip(
         if (showTja) {
             val tjaTint = when {
                 adas.tja == LauncherAdasAssistIcon.Warning -> Color(0xFFF59E0B)
-                adas.tja == LauncherAdasAssistIcon.Active -> LauncherColors.AccentBlue
-                else -> LauncherColors.AccentBlue
+                adas.tja == LauncherAdasAssistIcon.Active -> LauncherColors.BaseAccentBlue
+                else -> LauncherColors.BaseAccentBlue
             }
             LauncherAdasIcon(
                 contentDescription = stringResource(R.string.launcher_adas_tja),
@@ -286,8 +286,8 @@ fun LauncherAdasStrip(
                 adas.accMode == LauncherAdasAccMode.Fault -> Color(0xFFF59E0B)
                 adas.accOverride || adas.accTakeOver -> Color(0xFFF59E0B)
                 adas.accStandby -> Color(0xFFEAB308)
-                adas.accMode == LauncherAdasAccMode.ActiveBlue -> LauncherColors.AccentCyan
-                else -> LauncherColors.AccentBlue
+                adas.accMode == LauncherAdasAccMode.ActiveBlue -> LauncherColors.BaseAccentCyan
+                else -> LauncherColors.BaseAccentBlue
             }
             val accTime = activationTimes["acc"] ?: 0L
             adas.accSetSpeedKmh?.let { speed ->
@@ -371,9 +371,9 @@ fun LauncherAdasStrip(
                 contentDescription = stringResource(R.string.launcher_adas_lka),
                 tint = when {
                     adas.laneDepartureLeft || adas.laneDepartureRight -> Color(0xFFF59E0B)
-                    adas.lkaStatusCode == 2 -> LauncherColors.AccentBlue
-                    adas.leftLane != LauncherAdasLaneVisualization.Hidden || adas.rightLane != LauncherAdasLaneVisualization.Hidden -> LauncherColors.contentColor(Color(0xFF22C55E))
-                    else -> LauncherColors.TextMuted
+                    adas.lkaStatusCode == 2 -> LauncherColors.BaseAccentBlue
+                    adas.leftLane != LauncherAdasLaneVisualization.Hidden || adas.rightLane != LauncherAdasLaneVisualization.Hidden -> Color(0xFF22C55E)
+                    else -> LauncherColors.BaseTextMuted
                 },
                 iconRes = R.drawable.ic_adas_lka,
                 iconBoxSizeDp = iconBoxSizeDp,
@@ -428,7 +428,7 @@ private fun LauncherRearThreatChips(
     fun tint(level: LauncherRearThreatLevel): Color = when (level) {
         LauncherRearThreatLevel.Alert -> Color(0xFFEF4444)
         LauncherRearThreatLevel.Caution -> Color(0xFFF59E0B)
-        LauncherRearThreatLevel.Off -> LauncherColors.TextSecondary
+        LauncherRearThreatLevel.Off -> LauncherColors.BaseTextSecondary
     }
     if (threats.rctaLeft != LauncherRearThreatLevel.Off) {
         LauncherAdasAlertChip(stringResource(R.string.launcher_adas_rcta_left), fontSizeSp, alertIconSizeDp, paddingHDp, paddingVDp, "rcta_l", activationTimes["rcta_l"] ?: 0L)
@@ -443,9 +443,9 @@ private fun LauncherRearThreatChips(
 
 private fun assistTint(icon: LauncherAdasAssistIcon): Color = when (icon) {
     LauncherAdasAssistIcon.Warning -> Color(0xFFF59E0B)
-    LauncherAdasAssistIcon.Active -> LauncherColors.AccentCyan
-    LauncherAdasAssistIcon.Dark -> LauncherColors.AccentBlue
-    LauncherAdasAssistIcon.Hidden -> LauncherColors.TextSecondary
+    LauncherAdasAssistIcon.Active -> LauncherColors.BaseAccentCyan
+    LauncherAdasAssistIcon.Dark -> LauncherColors.BaseAccentBlue
+    LauncherAdasAssistIcon.Hidden -> LauncherColors.BaseTextSecondary
 }
 
 @Composable
@@ -485,7 +485,7 @@ private fun LauncherAdasIcon(
 @Composable
 private fun LauncherAdasSpeedBadge(
     speed: String,
-    tint: Color = LauncherColors.AccentCyan,
+    tint: Color = LauncherColors.BaseAccentCyan,
     fontSizeSp: Int = 11,
     paddingHDp: Int = 8,
     paddingVDp: Int = 4,

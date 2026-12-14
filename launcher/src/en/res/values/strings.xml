@@ -1631,7 +1631,7 @@
     <string name="launcher_floating_ui_panel_transparency_desc">Transparency level of the top status bar, ADAS zone, bottom dock, right-zone widgets, and shortcut backgrounds in floating cards mode</string>
     <string name="launcher_content_saturation_light_title">Text saturation adjustment for light theme</string>
     <string name="launcher_content_saturation_dark_title">Text saturation adjustment for dark theme</string>
-    <string name="launcher_content_saturation_desc" formatted="false">Adjusts the brightness of text, icons, colored elements, and widget borders in the top status bar, ADAS panels, bottom bar, and right workspace from −50% (darker) to +50% (lighter). Does not affect the new settings. Default is 0%</string>
+    <string name="launcher_content_saturation_desc" formatted="false">Adjusts the brightness of text, icons, colored elements, and widget borders in the top status bar, ADAS panels, bottom bar, and right workspace from −50% (darker) to +50% (lighter). Does not affect the new settings or the side indicators in the ADAS zone. Default is 0%</string>
     <string name="launcher_floating_ui_corners_title">Rounded window corners (overlay)</string>
     <string name="launcher_floating_ui_corners_desc">Round the ADAS panel and virtual display cards in floating cards mode using a non-touchable corner mask window above SurfaceView</string>
     <string name="launcher_vs_exp_floating_corners_gles_title">Rounded corners: GLES2 shader (option 2)</string>

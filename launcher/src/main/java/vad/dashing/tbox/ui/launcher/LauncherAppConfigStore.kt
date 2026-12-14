@@ -4030,6 +4030,7 @@ internal object LauncherAppConfigStore {
         val clamped = rounded.coerceIn(FUEL_TANK_CAPACITY_MIN, FUEL_TANK_CAPACITY_MAX)
         prefs(context).edit().putFloat(KEY_FUEL_TANK_CAPACITY, clamped).apply()
         cruisePresetsRevision.value++
+        vad.dashing.tbox.CanDataRepository.onFuelTankCapacityChanged()
     }
 
     fun isFullscreenLaunch(context: Context, packageName: String): Boolean =

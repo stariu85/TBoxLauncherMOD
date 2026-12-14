@@ -796,7 +796,7 @@
     <string name="launcher_floating_ui_panel_transparency_desc">Уровень прозрачности верхнего статус-бара, панели ADAS, нижнего дока, виджетов и подложек ярлыков в режиме парящих карточек</string>
     <string name="launcher_content_saturation_light_title">Регулировка насыщенности текста для светлой темы</string>
     <string name="launcher_content_saturation_dark_title">Регулировка насыщенности текста для темной темы</string>
-    <string name="launcher_content_saturation_desc" formatted="false">Изменяет яркость текста, значков, цветных элементов и обводок виджетов в верхнем статус-баре, панелях ADAS, нижней панели и правой рабочей зоне: от −50% (темнее) до +50% (светлее). Не влияет на новые настройки. По умолчанию — 0%</string>
+    <string name="launcher_content_saturation_desc" formatted="false">Изменяет яркость текста, значков, цветных элементов и обводок виджетов в верхнем статус-баре, панелях ADAS, нижней панели и правой рабочей зоне: от −50% (темнее) до +50% (светлее). Не влияет на новые настройки и боковые индикаторы зоны ADAS. По умолчанию — 0%</string>
     <string name="launcher_floating_ui_corners_title">Скругление углов окон (оверлей)</string>
     <string name="launcher_floating_ui_corners_desc">Скругление панели ADAS и окон виртуальных дисплеев в режиме парящих карточек с помощью некликабельной угловой маски поверх SurfaceView</string>
     <string name="launcher_vs_exp_floating_corners_gles_title">Скругление углов: GLES2-шейдер (вариант 2)</string>

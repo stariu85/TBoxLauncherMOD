@@ -27,7 +27,8 @@ object LauncherColors {
     val BaseAccentCyan: Color
         get() = if (LauncherThemeState.darkTheme) DarkAccentCyan else LightAccentBlue
     val AccentCyan: Color get() = contentColor(BaseAccentCyan)
-    val AccentBlue: Color get() = contentColor(Color(0xFF3B82F6))
+    val BaseAccentBlue = Color(0xFF3B82F6)
+    val AccentBlue: Color get() = contentColor(BaseAccentBlue)
 
     fun contentColor(color: Color): Color =
         adjustLauncherContentColor(color, LauncherThemeState.contentSaturationPercent)

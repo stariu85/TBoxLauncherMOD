@@ -410,19 +410,20 @@ internal fun sendToggleHvacPm25(context: Context) {
 
     CoroutineScope(Dispatchers.IO).launch {
         try {
-            val written = MbCanEngineFacade.canSetVehicleParam(
-                MbCanKnownVehiclePropertyId.HVAC_AQS,
-                targetValue
+            val result = UniversalCanRepository.execute(
+                MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.HVAC_AQS, targetValue)
             )
-            if (written == null) {
-                sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.HVAC_AQS, targetValue)
-            } else {
-                UniversalCanRepository.execute(
-                    MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.HVAC_AQS, targetValue)
-                )
+            if (!result.success) {
+                MbCanRepository.updateHvacPm25StateFromCan(currentState)
+                Android10VhalRepository.updateHvacPm25StateFromCan(currentState)
             }
-            Log.i("DashboardAppNav", "sendToggleHvacPm25 targetValue=$targetValue result=$written")
+            Log.i(
+                "DashboardAppNav",
+                "sendToggleHvacPm25 targetValue=$targetValue result=${result.success} message=${result.message}"
+            )
         } catch (e: Exception) {
+            MbCanRepository.updateHvacPm25StateFromCan(currentState)
+            Android10VhalRepository.updateHvacPm25StateFromCan(currentState)
             Log.e("DashboardAppNav", "sendToggleHvacPm25 failed", e)
         }
     }

@@ -1,40 +1,6 @@
 package vad.dashing.tbox.utils
 
 import android.os.SystemClock
-import kotlin.math.abs
-import kotlin.math.roundToInt
-
-class FuelLevelBuffer(
-    @Suppress("UNUSED_PARAMETER") private val bufferSize: Int = 15,
-    private val alpha: Float = 0.05f,
-) {
-    private var smoothedValue: Float? = null
-
-    /**
-     * Добавляет новое сырое значение процента топлива и возвращает отфильтрованное значение (EMA).
-     */
-    fun addValue(newValue: UInt): UInt {
-        val rawFloat = newValue.toFloat()
-        val currentSmoothed = smoothedValue
-        if (currentSmoothed == null) {
-            smoothedValue = rawFloat
-        } else {
-            // Если произошел резкий скачок (например, заправка >= 5%), сразу сбрасываем фильтр к новому значению
-            if (abs(rawFloat - currentSmoothed) >= 5.0f) {
-                smoothedValue = rawFloat
-            } else {
-                // Экспоненциальное скользящее среднее (EMA)
-                smoothedValue = currentSmoothed * (1f - alpha) + rawFloat * alpha
-            }
-        }
-
-        return smoothedValue!!.roundToInt().coerceIn(0, 100).toUInt()
-    }
-
-    fun reset(newValue: UInt? = null) {
-        smoothedValue = newValue?.toFloat()
-    }
-}
 
 class MotorHoursBuffer(private val maxDif: Float = 0.02f) {
     private var lastTime = SystemClock.elapsedRealtime()

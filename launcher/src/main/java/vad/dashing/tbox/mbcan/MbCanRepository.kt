@@ -222,6 +222,7 @@ object MbCanRepository {
         .associate { it.widgetKey to it.signal }
     private const val INTERESTS_DEBOUNCE_MS = 350L
     private const val POST_COMMAND_VERIFY_DELAY_MS = 500L
+    private const val FRONT_WINDSCREEN_HEAT_RETRY_DELAY_MS = 100L
     private const val POST_MFS_CRUISE_PULSE_DELAY_MS = 50L
     private val MFS_CRUISE_PULSE_PROPERTIES = setOf(
         MbCanKnownVehiclePropertyId.MFS_CRUISE_CONTROL,
@@ -1297,6 +1298,7 @@ object MbCanRepository {
             delay(POST_MFS_CRUISE_PULSE_DELAY_MS)
             return MbCanCommandResult(true, "MFS pulse set result: $setResult")
         }
+        var verified = setResult >= 0
         if (setResult >= 0) {
             when (propertyId) {
                 MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE -> _carSettingsDriveMode.value = targetValue
@@ -1316,10 +1318,34 @@ object MbCanRepository {
                 delay(POST_COMMAND_VERIFY_DELAY_MS)
                 val after = MbCanEngineFacade.canGetVehicleParam(propertyId)
                 MbCanDiagnostics.log("DEBUG", "set verify propertyId=$propertyId after=$after")
+                if (propertyId == MbCanKnownVehiclePropertyId.FRONT_WINDSCREEN_HEAT_SWITCH) {
+                    verified = confirmFrontWindscreenHeatSet(targetValue, after)
+                }
                 spec.refreshSignal?.let { refreshSignal(it) }
             }
         }
-        return MbCanCommandResult(setResult >= 0, "Set result: $setResult")
+        return MbCanCommandResult(verified, "Set result: $setResult")
+    }
+
+    private suspend fun confirmFrontWindscreenHeatSet(targetValue: Int, initialValue: Int?): Boolean {
+        if (initialValue == targetValue) return true
+        MbCanDiagnostics.log(
+            "WARN",
+            "front windscreen heat rejected target=$targetValue after=$initialValue; retrying"
+        )
+        delay(FRONT_WINDSCREEN_HEAT_RETRY_DELAY_MS)
+        val retryResult = MbCanEngineFacade.canSetVehicleParam(
+            MbCanKnownVehiclePropertyId.FRONT_WINDSCREEN_HEAT_SWITCH,
+            targetValue
+        )
+        MbCanDiagnostics.log("DEBUG", "front windscreen heat retry result=$retryResult target=$targetValue")
+        if (retryResult == null || retryResult < 0) return false
+        delay(POST_COMMAND_VERIFY_DELAY_MS)
+        val afterRetry = MbCanEngineFacade.canGetVehicleParam(
+            MbCanKnownVehiclePropertyId.FRONT_WINDSCREEN_HEAT_SWITCH
+        )
+        MbCanDiagnostics.log("DEBUG", "front windscreen heat retry verify after=$afterRetry")
+        return afterRetry == targetValue
     }
 
     private suspend fun executeToggleAudioViaRegistry(propertyId: Int): MbCanCommandResult {

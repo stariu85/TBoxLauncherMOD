@@ -19,7 +19,8 @@ object CanFramesProcess {
         .toSet()
 
     private const val MAX_CAN_ID_STRING_CACHE = 512
-    private val fuelLevelPercentageBuffer = FuelLevelBuffer(15)
+    private val fuelLevelDwellFilter = FuelLevelDwellFilter()
+    private var fuelTripWasActive = false
     private val canIdStringCache = ConcurrentHashMap<Int, String>()
     @Volatile private var wheel1PressureLastTimeNotNull: Long? = null
     @Volatile private var wheel2PressureLastTimeNotNull: Long? = null
@@ -228,10 +229,21 @@ object CanFramesProcess {
                     CanDataRepository.updateFuelLevelPercentage(fuelLevelPercentage)
                     // Стабильный filtered и калибровка — только в активной поездке, чтобы скачок
                     // после заправки на стоянке не «съелся» до старта учёта.
-                    if (TripRepository.activeTrip.value != null) {
-                        val filteredFuel = fuelLevelPercentageBuffer.addValue(fuelLevelPercentage)
-                        FuelCalibrationLive.applyFromStableFilteredPercent(filteredFuel)
-                        CanDataRepository.updateFuelLevelPercentageFiltered(filteredFuel)
+                    val tripActive = TripRepository.activeTrip.value != null
+                    if (!tripActive) {
+                        if (fuelTripWasActive) fuelLevelDwellFilter.reset()
+                        fuelTripWasActive = false
+                    } else {
+                        if (!fuelTripWasActive) fuelLevelDwellFilter.reset()
+                        fuelTripWasActive = true
+                        val filteredFuel = fuelLevelDwellFilter.addValue(
+                            newValue = fuelLevelPercentage,
+                            nowElapsedMs = SystemClock.elapsedRealtime(),
+                        )
+                        if (filteredFuel != null) {
+                            FuelCalibrationLive.applyFromStableFilteredPercent(filteredFuel)
+                            CanDataRepository.updateFuelLevelPercentageFiltered(filteredFuel)
+                        }
                     }
                 } else if (canId == CAN_ID_FUEL_CONSUMPTION) {
                     val currentFuelConsumption = if (b2 != 0xFF.toByte() || b3 != 0xFF.toByte()) {

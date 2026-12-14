@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import vad.dashing.tbox.trip.AverageFuelAccumulator
+import vad.dashing.tbox.trip.AverageFuelSnapshot
+import vad.dashing.tbox.trip.AverageFuelSource
 import vad.dashing.tbox.trip.TripRepository
 import vad.dashing.tbox.utils.InOutTemperatureNullDebounce
 
@@ -243,33 +246,25 @@ object CanDataRepository {
     val motorHoursTrip: StateFlow<Float?> = _motorHoursTrip.asStateFlow()
 
     private val tripFuelLock = Any()
-    private var lastOdometer: UInt? = null
+    private val averageFuelAccumulator = AverageFuelAccumulator()
     private var accumulatedTripDistanceKm: Float = 0f
     private var accumulatedManualTripDistanceKm: Float = 0f
-    private var initialFuelLiters: Float? = null
     private var previousAvgConsumption: Float? = null
     private var tripStartTimeMs: Long = System.currentTimeMillis()
-
-    private var overallAccumulatedDistanceKm: Float = 0f
-    private var overallAccumulatedFuelLiters: Float = 0f
-    private var overallAccumulatedIdleFuelLiters: Double = 0.0
-    private var currentSegmentDistKm: Float = 0f
-    private var currentSegmentIdleFuelLiters: Double = 0.0
-    private var lastKnownFuelLiters: Float? = null
     private var lastIdleCheckMs: Long = 0L
 
     private const val PREFS_PERSISTENCE = "tbox_can_data_persistence"
     private const val KEY_AVG_FUEL = "saved_avg_fuel_consumption"
     private const val KEY_TRIP_DIST = "saved_local_trip_distance"
     private const val KEY_MANUAL_TRIP_DIST = "saved_manual_trip_distance"
-    private const val KEY_INIT_FUEL = "saved_initial_fuel_liters"
     private const val KEY_LAST_ODO = "saved_last_odometer"
+    private const val KEY_LAST_FUEL = "saved_last_fuel_liters"
+    private const val KEY_FUEL_SOURCE = "saved_fuel_source"
+    private const val KEY_FUEL_TANK = "saved_fuel_tank_liters"
     private const val KEY_TRIP_START_TIME = "saved_trip_start_time"
     private const val KEY_OVERALL_DIST = "saved_overall_distance_km"
     private const val KEY_OVERALL_FUEL = "saved_overall_fuel_liters"
     private const val KEY_OVERALL_IDLE_FUEL = "saved_overall_idle_fuel_liters"
-    private const val KEY_SEGMENT_DIST = "saved_segment_distance_km"
-    private const val KEY_SEGMENT_IDLE_FUEL = "saved_segment_idle_fuel_liters"
 
     private const val MAX_CAN_FRAMES = 5
     private const val MAX_CAN_IDS = 500
@@ -303,9 +298,8 @@ object CanDataRepository {
 
                 if (prefs.contains(KEY_AVG_FUEL)) {
                     val savedAvg = prefs.getFloat(KEY_AVG_FUEL, -1f)
-                    if (savedAvg > 0f) {
+                    if (savedAvg.isFinite() && savedAvg > 0f && savedAvg < 50f) {
                         previousAvgConsumption = savedAvg
-                        _averageFuelConsumption.value = savedAvg
                     }
                 }
                 if (prefs.contains(KEY_TRIP_DIST)) {
@@ -324,18 +318,6 @@ object CanDataRepository {
                 } else {
                     _manualTripDistanceKm.value = accumulatedManualTripDistanceKm
                 }
-                if (prefs.contains(KEY_INIT_FUEL)) {
-                    val savedFuel = prefs.getFloat(KEY_INIT_FUEL, -1f)
-                    if (savedFuel >= 0f) {
-                        initialFuelLiters = savedFuel
-                    }
-                }
-                if (prefs.contains(KEY_LAST_ODO)) {
-                    val savedOdo = prefs.getLong(KEY_LAST_ODO, -1L)
-                    if (savedOdo >= 0) {
-                        lastOdometer = savedOdo.toUInt()
-                    }
-                }
                 if (prefs.contains(KEY_TRIP_START_TIME)) {
                     val savedStartTime = prefs.getLong(KEY_TRIP_START_TIME, -1L)
                     if (savedStartTime > 0L) {
@@ -344,47 +326,41 @@ object CanDataRepository {
                 } else {
                     tripStartTimeMs = System.currentTimeMillis()
                 }
-                if (prefs.contains(KEY_OVERALL_DIST)) {
-                    overallAccumulatedDistanceKm = prefs.getFloat(KEY_OVERALL_DIST, 0f)
+                val savedLastFuel = prefs.getFloat(KEY_LAST_FUEL, -1f)
+                    .takeIf { it.isFinite() && it >= 0f }
+                val savedTank = prefs.getFloat(KEY_FUEL_TANK, -1f)
+                    .takeIf { it.isFinite() && it > 0f }
+                val savedSource = prefs.getString(KEY_FUEL_SOURCE, null)?.let { name ->
+                    runCatching { AverageFuelSource.valueOf(name) }.getOrNull()
                 }
-                if (prefs.contains(KEY_OVERALL_FUEL)) {
-                    overallAccumulatedFuelLiters = prefs.getFloat(KEY_OVERALL_FUEL, 0f)
-                }
-                if (prefs.contains(KEY_OVERALL_IDLE_FUEL)) {
-                    overallAccumulatedIdleFuelLiters = prefs.getFloat(KEY_OVERALL_IDLE_FUEL, 0f).toDouble()
-                }
-                if (prefs.contains(KEY_SEGMENT_DIST)) {
-                    currentSegmentDistKm = prefs.getFloat(KEY_SEGMENT_DIST, 0f)
-                }
-                if (prefs.contains(KEY_SEGMENT_IDLE_FUEL)) {
-                    currentSegmentIdleFuelLiters = prefs.getFloat(KEY_SEGMENT_IDLE_FUEL, 0f).toDouble()
-                }
-                val totalDist = overallAccumulatedDistanceKm + currentSegmentDistKm
-                val isIgnoreIdle = AppContextHolder.appContextOrNull?.let {
-                    vad.dashing.tbox.ui.launcher.LauncherAppConfigStore.ignoreIdleFuel(it)
-                } ?: false
-                val totalFuel = overallAccumulatedFuelLiters
-                val totalIdle = (overallAccumulatedIdleFuelLiters + currentSegmentIdleFuelLiters).toFloat()
-                val effectiveFuel = if (isIgnoreIdle) {
-                    (totalFuel - totalIdle).coerceAtLeast(0f)
-                } else {
-                    totalFuel
-                }
-                if (totalDist > 0f && effectiveFuel > 0f) {
-                    val calculated = (effectiveFuel / totalDist) * 100f
-                    if (calculated > 0f && calculated < 50f) {
-                        _averageFuelConsumption.value = calculated
-                        previousAvgConsumption = calculated
-                    }
-                } else if (previousAvgConsumption != null && previousAvgConsumption!! > 0f && overallAccumulatedDistanceKm == 0f) {
-                    val baselineDist = 50f
-                    overallAccumulatedDistanceKm = baselineDist
-                    overallAccumulatedFuelLiters = (previousAvgConsumption!! / 100f) * baselineDist
-                }
+                val savedOdo = prefs.getLong(KEY_LAST_ODO, -1L)
+                averageFuelAccumulator.restore(
+                    AverageFuelSnapshot(
+                        distanceKm = prefs.getFloat(KEY_OVERALL_DIST, 0f),
+                        consumedLiters = prefs.getFloat(KEY_OVERALL_FUEL, 0f),
+                        idleFuelLiters = prefs.getFloat(KEY_OVERALL_IDLE_FUEL, 0f).toDouble(),
+                        lastFuelLiters = savedLastFuel,
+                        lastFuelSource = savedSource,
+                        lastTankLiters = savedTank,
+                        lastOdometerKm = savedOdo.takeIf { it >= 0L }?.toUInt(),
+                    )
+                )
+                publishAverageFuelConsumptionLocked()
                 updateTripDurationLocked()
                 isPersistedStateLoaded = true
             }
         }
+    }
+
+    private fun shouldIgnoreIdleFuel(): Boolean = AppContextHolder.appContextOrNull?.let {
+        vad.dashing.tbox.ui.launcher.LauncherAppConfigStore.ignoreIdleFuel(it)
+    } ?: false
+
+    private fun publishAverageFuelConsumptionLocked() {
+        averageFuelAccumulator.averageLitersPer100Km(shouldIgnoreIdleFuel())?.let { calculated ->
+            previousAvgConsumption = calculated
+        }
+        _averageFuelConsumption.setIfChanged(previousAvgConsumption)
     }
 
     private var lastSavePersistedStateMs: Long = 0L
@@ -399,18 +375,19 @@ object CanDataRepository {
         val context = AppContextHolder.appContextOrNull ?: return
         runCatching {
             val prefs = context.getSharedPreferences(PREFS_PERSISTENCE, Context.MODE_PRIVATE)
+            val snapshot = averageFuelAccumulator.snapshot()
             val editor = prefs.edit()
             previousAvgConsumption?.let { editor.putFloat(KEY_AVG_FUEL, it) } ?: editor.remove(KEY_AVG_FUEL)
             editor.putFloat(KEY_TRIP_DIST, accumulatedTripDistanceKm)
             editor.putFloat(KEY_MANUAL_TRIP_DIST, accumulatedManualTripDistanceKm)
-            initialFuelLiters?.let { editor.putFloat(KEY_INIT_FUEL, it) } ?: editor.remove(KEY_INIT_FUEL)
-            lastOdometer?.let { editor.putLong(KEY_LAST_ODO, it.toLong()) } ?: editor.remove(KEY_LAST_ODO)
+            snapshot.lastOdometerKm?.let { editor.putLong(KEY_LAST_ODO, it.toLong()) } ?: editor.remove(KEY_LAST_ODO)
+            snapshot.lastFuelLiters?.let { editor.putFloat(KEY_LAST_FUEL, it) } ?: editor.remove(KEY_LAST_FUEL)
+            snapshot.lastFuelSource?.let { editor.putString(KEY_FUEL_SOURCE, it.name) } ?: editor.remove(KEY_FUEL_SOURCE)
+            snapshot.lastTankLiters?.let { editor.putFloat(KEY_FUEL_TANK, it) } ?: editor.remove(KEY_FUEL_TANK)
             editor.putLong(KEY_TRIP_START_TIME, tripStartTimeMs)
-            editor.putFloat(KEY_OVERALL_DIST, overallAccumulatedDistanceKm)
-            editor.putFloat(KEY_OVERALL_FUEL, overallAccumulatedFuelLiters)
-            editor.putFloat(KEY_OVERALL_IDLE_FUEL, overallAccumulatedIdleFuelLiters.toFloat())
-            editor.putFloat(KEY_SEGMENT_DIST, currentSegmentDistKm)
-            editor.putFloat(KEY_SEGMENT_IDLE_FUEL, currentSegmentIdleFuelLiters.toFloat())
+            editor.putFloat(KEY_OVERALL_DIST, snapshot.distanceKm)
+            editor.putFloat(KEY_OVERALL_FUEL, snapshot.consumedLiters)
+            editor.putFloat(KEY_OVERALL_IDLE_FUEL, snapshot.idleFuelLiters.toFloat())
             editor.apply()
         }
     }
@@ -478,30 +455,15 @@ object CanDataRepository {
         _odometer.setIfChanged(newValue)
         synchronized(tripFuelLock) {
             updateTripDurationLocked()
-            val prevOdo = lastOdometer
-            if (prevOdo != null) {
-                if (newValue >= prevOdo) {
-                    val deltaKm = (newValue - prevOdo).toFloat()
-                    if (deltaKm > 0f && deltaKm < 1000f) {
-                        accumulatedTripDistanceKm += deltaKm
-                        accumulatedManualTripDistanceKm += deltaKm
-                        currentSegmentDistKm += deltaKm
-                        _localTripDistanceKm.value = accumulatedTripDistanceKm
-                        _manualTripDistanceKm.value = accumulatedManualTripDistanceKm
-                    }
-                } else {
-                    lastOdometer = newValue
-                }
-            } else {
-                _localTripDistanceKm.value = accumulatedTripDistanceKm
-                _manualTripDistanceKm.value = accumulatedManualTripDistanceKm
+            val deltaKm = averageFuelAccumulator.onOdometerSample(newValue, nowElapsedMs())
+            if (deltaKm > 0f) {
+                accumulatedTripDistanceKm += deltaKm
+                accumulatedManualTripDistanceKm += deltaKm
             }
-            lastOdometer = newValue
-            recalculateLocalAverageFuelConsumptionLocked()
+            _localTripDistanceKm.value = accumulatedTripDistanceKm
+            _manualTripDistanceKm.value = accumulatedManualTripDistanceKm
+            publishAverageFuelConsumptionLocked()
             savePersistedStateLocked()
-        }
-        if (TripRepository.activeTrip.value == null) {
-            TripRepository.setActiveTrip(true)
         }
     }
 
@@ -511,7 +473,7 @@ object CanDataRepository {
     }
 
     private fun getEffectiveFuelPercentage(): Float? {
-        return _fuelLevelPercentageFiltered.value?.toFloat()
+        return _fuelLevelPercentageFiltered.value?.toFloat()?.takeIf { it in 0f..100f }
     }
 
     fun resetLocalTripDistance() {
@@ -519,9 +481,6 @@ object CanDataRepository {
         synchronized(tripFuelLock) {
             accumulatedTripDistanceKm = 0f
             _localTripDistanceKm.value = 0f
-            lastOdometer = _odometer.value
-            val currentPercent = getEffectiveFuelPercentage()
-            initialFuelLiters = currentPercent?.let { it * (getTankCapacityLiters() / 100f) }
             tripStartTimeMs = System.currentTimeMillis()
             updateTripDurationLocked()
             savePersistedStateLocked(immediate = true)
@@ -531,17 +490,11 @@ object CanDataRepository {
     fun resetOverallAverageFuelConsumption() {
         loadPersistedStateIfNeeded()
         synchronized(tripFuelLock) {
-            overallAccumulatedDistanceKm = 0f
-            overallAccumulatedFuelLiters = 0f
-            overallAccumulatedIdleFuelLiters = 0.0
-            currentSegmentDistKm = 0f
-            currentSegmentIdleFuelLiters = 0.0
+            averageFuelAccumulator.reset()
             lastIdleCheckMs = 0L
-            val currentPercent = getEffectiveFuelPercentage()
-            initialFuelLiters = currentPercent?.let { it * (getTankCapacityLiters() / 100f) }
-            lastKnownFuelLiters = initialFuelLiters
             previousAvgConsumption = null
             _averageFuelConsumption.value = null
+            recalculateLocalAverageFuelConsumptionLocked()
             savePersistedStateLocked(immediate = true)
         }
     }
@@ -608,7 +561,7 @@ object CanDataRepository {
                         0.8f
                     }
                     val idleFuelDelta = (rateLitersPerHour / 3_600_000.0) * deltaMs
-                    currentSegmentIdleFuelLiters += idleFuelDelta
+                    averageFuelAccumulator.addIdleFuel(idleFuelDelta)
                 }
             }
             lastIdleCheckMs = now
@@ -626,62 +579,38 @@ object CanDataRepository {
 
     private fun recalculateLocalAverageFuelConsumptionLocked() {
         updateIdleFuelTrackingLocked()
+        val tankLiters = getTankCapacityLiters()
         val currentPercent = getEffectiveFuelPercentage()
-            ?: (_fuelLevelCalibratedLitersActual.value ?: _fuelLevelCalibratedLiters.value)?.let { (it / getTankCapacityLiters()) * 100f }
+        val calibratedActual = _fuelLevelCalibratedLitersActual.value
+            ?.takeIf { it.isFinite() && it >= 0f }
+        val calibratedStandard = _fuelLevelCalibratedLiters.value
+            ?.takeIf { it.isFinite() && it >= 0f }
+        val currentFuelLiters = calibratedActual
+            ?: calibratedStandard
+            ?: currentPercent?.let { it * (tankLiters / 100f) }
             ?: return
-        val currentFuelLiters = _fuelLevelCalibratedLitersActual.value
-            ?: _fuelLevelCalibratedLiters.value
-            ?: (currentPercent * (getTankCapacityLiters() / 100f))
-
-        var initFuel = initialFuelLiters
-        if (initFuel == null) {
-            initFuel = currentFuelLiters
-            initialFuelLiters = initFuel
-        } else {
-            val refuelBaseline = lastKnownFuelLiters ?: initFuel
-            if (currentFuelLiters > refuelBaseline + 5.0f) {
-                // Refuel detected (including partial refuels): commit segment fuel and distance to overall totals
-                val segUsed = (initFuel - refuelBaseline).coerceAtLeast(0f)
-                overallAccumulatedFuelLiters += segUsed
-                overallAccumulatedIdleFuelLiters += currentSegmentIdleFuelLiters
-                currentSegmentIdleFuelLiters = 0.0
-                overallAccumulatedDistanceKm += currentSegmentDistKm
-                currentSegmentDistKm = 0f
-                initFuel = currentFuelLiters
-                initialFuelLiters = initFuel
-            }
+        val source = when {
+            calibratedActual != null -> AverageFuelSource.CalibratedActual
+            calibratedStandard != null -> AverageFuelSource.CalibratedStandard
+            else -> AverageFuelSource.FilteredPercent
         }
-
-        lastKnownFuelLiters = currentFuelLiters
-        val segUsedLiters = (initFuel - currentFuelLiters).coerceAtLeast(0f)
-        val combinedTotalDist = overallAccumulatedDistanceKm + currentSegmentDistKm
-        val combinedTotalFuel = overallAccumulatedFuelLiters + segUsedLiters
-        val combinedTotalIdleFuel = (overallAccumulatedIdleFuelLiters + currentSegmentIdleFuelLiters).toFloat()
-
-        val isIgnoreIdle = AppContextHolder.appContextOrNull?.let {
-            vad.dashing.tbox.ui.launcher.LauncherAppConfigStore.ignoreIdleFuel(it)
-        } ?: false
-
-        val effectiveFuel = if (isIgnoreIdle) {
-            (combinedTotalFuel - combinedTotalIdleFuel).coerceAtLeast(0f)
-        } else {
-            combinedTotalFuel
-        }
-
-        val overallAvg = if (combinedTotalDist >= 0.1f && effectiveFuel > 0f) {
-            (effectiveFuel / combinedTotalDist) * 100f
-        } else {
-            previousAvgConsumption
-        }
-
-        if (overallAvg != null && overallAvg > 0f && overallAvg < 50f) {
-            previousAvgConsumption = overallAvg
-            _averageFuelConsumption.value = overallAvg
-            savePersistedStateLocked()
-        }
+        val baselinePercent = currentPercent
+            ?: (currentFuelLiters / tankLiters * 100f).coerceIn(0f, 100f)
+        averageFuelAccumulator.onFuelSample(
+            litersNow = currentFuelLiters,
+            baselinePercentNow = baselinePercent,
+            tankLiters = tankLiters,
+            source = source,
+        )
+        publishAverageFuelConsumptionLocked()
+        savePersistedStateLocked()
     }
 
     fun onIgnoreIdleFuelSettingChanged() {
+        recalculateLocalAverageFuelConsumption()
+    }
+
+    fun onFuelTankCapacityChanged() {
         recalculateLocalAverageFuelConsumption()
     }
 
@@ -761,6 +690,11 @@ object CanDataRepository {
 
     fun updateEngineRPM(newValue: Float) {
         val current = _engineRPM.value
+        val wasRunning = current?.let { it > 300f } ?: false
+        val isRunning = newValue > 300f
+        if (wasRunning != isRunning) {
+            TripRepository.setActiveTrip(isRunning)
+        }
         val now = nowElapsedMs()
         if (newValue == current) {
             if (now - lastIdleFuelTickMs >= 500L) {

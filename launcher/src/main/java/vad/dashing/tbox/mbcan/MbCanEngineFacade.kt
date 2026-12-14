@@ -902,16 +902,6 @@ object MbCanEngineFacade {
             if (method.name == "onPMChanged" && args != null && args.isNotEmpty()) {
                 val pm25Obj = args[0]
                 if (pm25Obj != null) {
-                    val sts = runCatching {
-                        (getCachedZeroArgMethod(pm25Obj.javaClass, "getPM25Sts")?.invoke(pm25Obj) as? Number)?.toInt()
-                    }.getOrNull()
-                    val state = when (sts) {
-                        2 -> MbCanBinaryState.On
-                        1 -> MbCanBinaryState.Off
-                        else -> MbCanBinaryState.Unknown
-                    }
-                    MbCanRepository.updateHvacPm25StateFromCan(state)
-
                     val inside = runCatching {
                         (getCachedZeroArgMethod(pm25Obj.javaClass, "getPM25Indensity")?.invoke(pm25Obj) as? Number)?.toInt()?.toUInt()
                     }.getOrNull()
