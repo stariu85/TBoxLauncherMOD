@@ -817,6 +817,8 @@ fun LauncherBottomBar(
     val bottomSlotsRevision by LauncherAppConfigStore.bottomSlotsRevisionFlow.collectAsStateWithLifecycle()
     val dockSecondRowRevision by LauncherAppConfigStore.dockSecondRowRevisionFlow.collectAsStateWithLifecycle()
     val dockColumnsRevision by LauncherAppConfigStore.dockColumnsRevisionFlow.collectAsStateWithLifecycle()
+    val homeStoreRevision by LauncherHomeStore.revisionFlow.collectAsStateWithLifecycle()
+    val splitPresetsRevision by LauncherSplitPresetStore.revisionFlow.collectAsStateWithLifecycle()
     val secondRowEnabled = remember(context, dockSecondRowRevision, bottomSlotsRevision) {
         LauncherAppConfigStore.dockSecondRowEnabled(context)
     }
@@ -829,12 +831,16 @@ fun LauncherBottomBar(
 
     // Hoist launchable app entries once for all dock slots and the slot picker
     val rawApps = rememberLaunchableAppEntries(null, 0)
-    val hiddenPackages = remember(context, configRevision) { LauncherAppConfigStore.hiddenPackages(context) }
+    val hiddenPackagesRevision by LauncherAppConfigStore.hiddenPackagesRevisionFlow
+        .collectAsStateWithLifecycle()
+    val hiddenPackages = remember(context, configRevision, hiddenPackagesRevision) {
+        LauncherAppConfigStore.hiddenPackages(context)
+    }
     val visibleApps = remember(rawApps, hiddenPackages) {
         LauncherAppConfigStore.filterVisible(rawApps, hiddenPackages)
     }
     val appsByPackage = remember(visibleApps) { visibleApps.associateBy { it.packageName } }
-    val allSplitPresets = remember(context, configRevision) {
+    val allSplitPresets = remember(context, configRevision, splitPresetsRevision) {
         LauncherSplitPresetStore.loadPresets(context)
     }
 
@@ -1160,7 +1166,9 @@ fun LauncherBottomBar(
             pickerSlotIndex?.let { slotIdx ->
                 val presentIds = remember(slotsUnified) { slotsUnified.filterNotNull().toSet() }
                 val missingButtons = remember(presentIds) { ALL_CLIMATE_DOCK_BUTTONS.filter { it.id !in presentIds } }
-                val homeItems = remember(context, configRevision) { LauncherHomeStore.loadItems(context) }
+                val homeItems = remember(context, configRevision, homeStoreRevision) {
+                    LauncherHomeStore.loadItems(context)
+                }
                 val desktopAppPackages = remember(homeItems) {
                     homeItems.filterIsInstance<LauncherHomeItem.App>()
                         .map { it.packageName }

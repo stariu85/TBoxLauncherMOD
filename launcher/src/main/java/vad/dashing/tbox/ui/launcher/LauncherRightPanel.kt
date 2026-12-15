@@ -147,10 +147,22 @@ fun LauncherRightPanel(
     val iconRevision by settingsViewModel.launcherAppIconRevision.collectAsStateWithLifecycle()
     val rawApps = rememberLaunchableAppEntries(settingsViewModel, iconRevision)
     val priority = remember(context) { LauncherOemAppSort.loadPriorityPackages(context) }
-    val hidden = remember(context, configRevision) { LauncherAppConfigStore.hiddenPackages(context) }
-    val homeItems = remember(context, configRevision) { LauncherHomeStore.loadItems(context) }
-    val autostartKey = remember(context, configRevision) { LauncherHomeStore.autostartKey(context) }
-    val splitPresets = remember(context, configRevision) { LauncherSplitPresetStore.loadPresets(context) }
+    val hiddenPackagesRevision by LauncherAppConfigStore.hiddenPackagesRevisionFlow
+        .collectAsStateWithLifecycle()
+    val hidden = remember(context, configRevision, hiddenPackagesRevision) {
+        LauncherAppConfigStore.hiddenPackages(context)
+    }
+    val homeStoreRevision by LauncherHomeStore.revisionFlow.collectAsStateWithLifecycle()
+    val splitPresetsRevision by LauncherSplitPresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val homeItems = remember(context, configRevision, homeStoreRevision) {
+        LauncherHomeStore.loadItems(context)
+    }
+    val autostartKey = remember(context, configRevision, homeStoreRevision) {
+        LauncherHomeStore.autostartKey(context)
+    }
+    val splitPresets = remember(context, configRevision, splitPresetsRevision) {
+        LauncherSplitPresetStore.loadPresets(context)
+    }
     val visibleApps = remember(rawApps, hidden) { LauncherAppConfigStore.filterVisible(rawApps, hidden) }
     val pickerApps = remember(visibleApps, priority) { LauncherOemAppSort.sortEntries(visibleApps, priority) }
     val appsByPackage = remember(visibleApps) { visibleApps.associateBy { it.packageName } }
@@ -2690,5 +2702,3 @@ private fun LauncherVehicleSettingsButtonsCard(
         }
     }
 }
-
-

@@ -67,7 +67,9 @@ fun LauncherVehicleBodyControlsBar(
     reportSubPanel: Boolean = true,
     initialPage: Int = 1,
 ) {
-    val pagerState = rememberPagerState(initialPage = initialPage) { 3 }
+    val profiles = rememberLauncherProfiles()
+    val memoryController = rememberSeatMemoryProfileController()
+    val pagerState = rememberPagerState(initialPage = initialPage) { 4 }
     LaunchedEffect(initialPage) {
         if (pagerState.currentPage != initialPage) {
             pagerState.scrollToPage(initialPage)
@@ -77,8 +79,8 @@ fun LauncherVehicleBodyControlsBar(
         if (reportSubPanel) {
             val visibleSub = when (pagerState.currentPage) {
                 0 -> "body_controls_trunk"
-                1 -> "body_controls_seat_memory"
-                2 -> "body_controls_seats"
+                1, 2 -> "body_controls_seat_memory"
+                3 -> "body_controls_seats"
                 else -> "body_controls_seat_memory"
             }
             LauncherAppConfigStore.setVisibleSubPanel("body_controls", visibleSub)
@@ -101,11 +103,25 @@ fun LauncherVehicleBodyControlsBar(
                 )
             }
             1 -> {
-                // Page 1 (Central): Driver seat memory presets
-                LauncherSeatMemoryPresetsBar(modifier = Modifier.fillMaxWidth())
+                // Page 1 (Central): Driver profiles DRV1..DRV3
+                LauncherSeatMemoryPresetsPage(
+                    pageIndex = 0,
+                    profiles = profiles,
+                    memoryController = memoryController,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            2 -> {
+                // Page 2 (Swipe Left from profiles): Driver profiles DRV4..DRV6
+                LauncherSeatMemoryPresetsPage(
+                    pageIndex = 1,
+                    profiles = profiles,
+                    memoryController = memoryController,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             else -> {
-                // Page 2 (Swipe Left from Central): Driver seat, stock settings, and passenger seat buttons
+                // Page 3 (Swipe Left again): Driver seat, stock settings, and passenger seat buttons
                 LauncherSeatAdjustmentButtonsRow(
                     cornerRadius = 16.dp,
                     modifier = Modifier.fillMaxWidth(),
@@ -188,11 +204,41 @@ internal fun LauncherSeatAdjustmentButtonsRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LauncherSeatMemoryPresetsBar(
     modifier: Modifier = Modifier,
 ) {
+    val profiles = rememberLauncherProfiles()
     val memoryController = rememberSeatMemoryProfileController()
+    val pagerState = rememberPagerState(initialPage = 0) { 2 }
+
+    HorizontalPager(
+        state = pagerState,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(ButtonHeight),
+    ) { page ->
+        LauncherSeatMemoryPresetsPage(
+            pageIndex = page,
+            profiles = profiles,
+            memoryController = memoryController,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+internal fun LauncherSeatMemoryPresetsPage(
+    pageIndex: Int,
+    profiles: List<LauncherProfile>,
+    memoryController: SeatMemoryProfileController,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val cardColor = rememberLeftPanelCardColor()
+    val activeGreen = Color(0xFF10B981)
+    val pageProfiles = profiles.drop(pageIndex * 3).take(3)
 
     Row(
         modifier = modifier
@@ -201,12 +247,12 @@ fun LauncherSeatMemoryPresetsBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val cardColor = rememberLeftPanelCardColor()
-        val activeGreen = Color(0xFF10B981)
-        for (slot in 1..3) {
-            val isActive = memoryController.activeSlot == slot
+        pageProfiles.forEach { profile ->
+            val isActive = memoryController.activeProfileIndex == profile.index
             val bg = if (isActive) activeGreen.copy(alpha = 0.25f) else cardColor
             val border = if (isActive) activeGreen else Color.Transparent
+            val shortName = resolveProfileShortName(profile.shortName, profile.index)
+            val fullName = resolveProfileFullName(context, profile.fullName, profile.index)
 
             Box(
                 modifier = Modifier
@@ -222,7 +268,7 @@ fun LauncherSeatMemoryPresetsBar(
                         }
                     )
                     .clickable {
-                        memoryController.apply(slot)
+                        memoryController.applyProfile(profile, fullName)
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -230,21 +276,18 @@ fun LauncherSeatMemoryPresetsBar(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val iconRes = when (slot) {
-                        1 -> R.drawable.ic_seat_memory_drv1
-                        2 -> R.drawable.ic_seat_memory_drv2
-                        else -> R.drawable.ic_seat_memory_drv3
-                    }
                     Image(
-                        painter = painterResource(iconRes),
-                        contentDescription = "DRV$slot",
+                        painter = painterResource(
+                            LauncherProfilesStore.iconResFor(profile.iconIndex)
+                        ),
+                        contentDescription = shortName,
                         modifier = Modifier.size(22.dp),
                         colorFilter = ColorFilter.tint(
                             if (isActive) activeGreen else LauncherColors.LeftTextPrimary
                         ),
                     )
                     Text(
-                        text = "DRV$slot",
+                        text = shortName,
                         color = if (isActive) activeGreen else LauncherColors.LeftTextPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,

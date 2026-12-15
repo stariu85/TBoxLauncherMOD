@@ -59,6 +59,7 @@ object LauncherColors {
     val WarningAmber: Color get() = BaseWarningAmber
     val BaseWarningRed = Color(0xFFDC2626)
     val WarningRed: Color get() = BaseWarningRed
+    val BaseSuccessGreen = Color(0xFF22C55E)
 
     // Right panel & popups
     private val LightSurfaceDark = Color(0xFFFFFFFF)

@@ -1377,7 +1377,7 @@
     <string name="launcher_adas_compass_text_scale_title">Compass letters &amp; digits scale</string>
     <string name="launcher_adas_compass_text_scale_desc">Size of cardinal direction labels and degree readout on the compass arc (-50%…+50%)</string>
     <string name="launcher_vs_seat_memory_adas_panel">Desktop seat memory button</string>
-    <string name="launcher_seat_memory_panel_visible_desc">Show panel with 3 seat &amp; mirror memory presets in the ADAS zone</string>
+    <string name="launcher_seat_memory_panel_visible_desc">Show panel with 6 seat &amp; mirror memory presets in the ADAS zone</string>
     <string name="launcher_vs_seat_memory_preset_name">Preset %1$d name</string>
     <string name="launcher_vs_seat_memory_preset_edit">Edit preset %1$d name</string>
     <string name="launcher_seat_memory_adjust_mode">Mirror adjustment</string>
@@ -1852,8 +1852,40 @@
     <string name="new_settings_sub_vehicle_general">General</string>
     <string name="new_settings_sub_vehicle_general_desc">Transmission, cruise control type, and fuel parameters</string>
     <string name="new_settings_sub_vehicle_seats">Seats</string>
-    <string name="new_settings_sub_vehicle_seats_desc">Drag the backrest and base to adjust; M1–M3 are seat memory profiles</string>
+    <string name="new_settings_sub_vehicle_seats_desc">Drag the backrest and base to adjust; M1–M6 are seat memory presets</string>
     <string name="new_settings_vehicle_seats_mirror_button">Adjust mirrors and save seat setting</string>
+    <string name="new_settings_category_profiles">Profiles</string>
+    <string name="new_settings_profiles_desc">Configure DRV1–DRV6 profiles and their driver seat memory presets M1–M6</string>
+    <string name="new_settings_sub_profile_1">DRV1</string>
+    <string name="new_settings_sub_profile_2">DRV2</string>
+    <string name="new_settings_sub_profile_3">DRV3</string>
+    <string name="new_settings_sub_profile_4">DRV4</string>
+    <string name="new_settings_sub_profile_5">DRV5</string>
+    <string name="new_settings_sub_profile_6">DRV6</string>
+    <string name="new_settings_profile_default_full_name">Profile %1$d</string>
+    <string name="new_settings_profile_full_name">Full name</string>
+    <string name="new_settings_profile_short_name">Short name</string>
+    <string name="new_settings_profile_short_name_hint">Up to %1$d characters</string>
+    <string name="new_settings_profile_icon">Profile icon</string>
+    <string name="new_settings_profile_icon_picker_title">Choose profile icon</string>
+    <string name="new_settings_profile_memory_preset">Driver seat memory preset</string>
+    <string name="new_settings_profile_memory_none">None</string>
+    <string name="new_settings_profile_memory_preset_hint">Tap “Apply” to apply the profile with the selected memory preset M1–M6. If “None” is selected, seat memory is not applied to this profile.</string>
+    <string name="new_settings_profile_apply">Apply</string>
+    <string name="new_settings_profile_applied_toast">Profile “%1$s” applied</string>
+    <string name="new_settings_profile_boot_picker">Show in the startup profile picker</string>
+    <string name="new_settings_profile_boot_picker_desc">Show this profile in the welcome window when the system starts.</string>
+    <string name="new_settings_profile_current_params_title">Current parameters will be saved to the profile</string>
+    <string name="new_settings_profile_save_to_profile">Save to profile</string>
+    <string name="new_settings_profile_group_saved">Saved to profile</string>
+    <string name="new_settings_profile_saved_group_toast">Saved to profile: %1$s</string>
+    <string name="new_settings_profile_save_group_failed">Failed to save parameters to the profile</string>
+    <string name="new_settings_profile_group_wallpapers">Wallpapers</string>
+    <string name="new_settings_profile_group_bottom_bar">Bottom bar configuration</string>
+    <string name="new_settings_profile_group_top_bar">Top bar configuration</string>
+    <string name="new_settings_profile_group_shade">Shade configuration</string>
+    <string name="new_settings_profile_group_adas_panel">Left panel (ADAS) configuration</string>
+    <string name="new_settings_profile_group_home">Desktop</string>
     <string name="new_settings_sub_vehicle_tires">Tires</string>
     <string name="new_settings_vehicle_tires_title">Tire pressure</string>
     <string name="new_settings_vehicle_tires_desc">Tire temperature and pressure</string>
@@ -2189,9 +2221,23 @@
 
     <!-- Safe Mode / Recovery Mode -->
     <string name="new_settings_service_exp_recovery_group">Recovery &amp; Debugging</string>
+    <string name="new_settings_service_exp_profiles_group">Profiles</string>
+    <string name="new_settings_service_exp_show_welcome_window">Show profiles welcome window</string>
+    <string name="new_settings_service_exp_show_welcome_window_desc">Opens the profile welcome window for testing even when no profiles are selected for the startup picker.</string>
     <string name="launcher_vs_exp_safe_mode_title">Recovery mode on next launch</string>
     <string name="launcher_vs_exp_safe_mode_desc">For debugging Safe Mode. Opens the recovery screen on the next startup and collects crash logs into Download/DCLCrush. Disabled by default.</string>
     <string name="launcher_vs_exp_safe_mode_restart_now">Restart into recovery mode</string>
+
+    <!-- Profiles Welcome Window -->
+    <string name="launcher_profiles_welcome_greeting">Welcome to Jetour Dashing!\nChoose a profile for the driver or your mood.\nHave a safe trip!</string>
+    <string name="launcher_profiles_welcome_empty">No profiles are selected for the startup picker. Enable “Show in the startup profile picker” in the Profiles section.</string>
+
+    <!-- Profiles Apply Warning -->
+    <string name="launcher_profiles_apply_warning_title">Profile partially applied</string>
+    <string name="launcher_profiles_apply_warning_subtitle">Profile “%1$s”. These parameters were not applied:</string>
+    <string name="launcher_profiles_apply_warning_column_parameter">Parameter</string>
+    <string name="launcher_profiles_apply_warning_column_reason">Reason</string>
+    <string name="launcher_profiles_apply_warning_common">Common profile settings</string>
 
     <string name="safe_mode_title">TBox Launcher Safe Mode</string>
     <string name="safe_mode_subtitle_crash_loop">Triggered automatically after %1$d consecutive startup failures</string>

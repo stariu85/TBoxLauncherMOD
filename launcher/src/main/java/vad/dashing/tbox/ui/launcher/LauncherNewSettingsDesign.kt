@@ -171,6 +171,7 @@ internal object NewSettingsDesign {
     val TextMutedColor: Color get() = LauncherColors.BaseTextMuted
     val DangerColor: Color get() = LauncherColors.BaseWarningRed
     val WarningColor: Color get() = LauncherColors.BaseWarningAmber
+    val SuccessColor: Color get() = LauncherColors.BaseSuccessGreen
     val FavoriteStarActiveColor: Color
         get() = if (LauncherThemeState.darkTheme) Color(0xFFFACC15) else Color(0xFFEAB308)
     val FavoriteStarInactiveColor: Color

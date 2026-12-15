@@ -1,6 +1,8 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -113,6 +115,13 @@ internal object LauncherHomeStore {
     private const val KEY_HOME = "home_items_json"
     private const val KEY_AUTOSTART = "autostart_item_key"
 
+    private val _revision = MutableStateFlow(0)
+    internal val revisionFlow: StateFlow<Int> = _revision
+
+    internal fun notifyChanged() {
+        _revision.value++
+    }
+
     /** Key ([LauncherHomeItem.key]) of the single shortcut launched at launcher start; null = off. */
     fun autostartKey(context: Context): String? =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -124,6 +133,7 @@ internal object LauncherHomeStore {
             .edit()
             .apply { if (key == null) remove(KEY_AUTOSTART) else putString(KEY_AUTOSTART, key) }
             .apply()
+        notifyChanged()
     }
 
     const val DEFAULT_HOME_ITEMS_RAW = "[{\"type\":\"app\",\"package\":\"ru.yandex.yandexnavi\",\"slot\":0}]"
@@ -174,6 +184,7 @@ internal object LauncherHomeStore {
             .edit()
             .putString(KEY_HOME, array.toString())
             .apply()
+        notifyChanged()
     }
 
     private fun occupiedSlots(items: List<LauncherHomeItem>): Set<Int> =

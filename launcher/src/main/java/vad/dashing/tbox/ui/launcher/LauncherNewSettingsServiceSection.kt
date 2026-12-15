@@ -291,6 +291,21 @@ internal fun NewSettingsExperimentalSection(
             RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_SAFE_MODE, showLocationContext = false)
         }
 
+        NewSettingsSectionCard(
+            title = stringResource(R.string.new_settings_service_exp_profiles_group),
+        ) {
+            NewSettingsActionButton(
+                label = stringResource(R.string.new_settings_service_exp_show_welcome_window),
+                style = NewSettingsButtonStyle.Secondary,
+                onClick = {
+                    LauncherProfilesWelcomeWindow.show(context, force = true)
+                },
+            )
+            NewSettingsHelperText(
+                text = stringResource(R.string.new_settings_service_exp_show_welcome_window_desc),
+            )
+        }
+
         // 6. Experimental ADAS
         NewSettingsSectionCard(
             title = stringResource(R.string.new_settings_service_exp_adas_group),

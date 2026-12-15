@@ -313,11 +313,11 @@ object MbCanKnownVehiclePropertyId {
     const val STATIC_EFFECT = 169
     /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_WELCOME_SEAT] — 1 off, 2 on. */
     const val WELCOME_SEAT = 190
-    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_MIRROR_SET_DRIVER_MIRROR_LOCATION] — driver mirror / seat location preset slot (1..3, 0 stop). */
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_MIRROR_SET_DRIVER_MIRROR_LOCATION] — driver mirror / seat location preset slot (1..6, 0 stop). */
     const val MIRROR_SET_DRIVER_MIRROR_LOCATION = 198
-    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SEAT_POSITION_STOREREQ] — store preset slot (1..3). */
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SEAT_POSITION_STOREREQ] — store preset slot (1..6). */
     const val SEAT_POSITION_STOREREQ = 270
-    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SEAT_POSITION_CALLOUTREQ] — callout preset slot (1..3). */
+    /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SEAT_POSITION_CALLOUTREQ] — callout preset slot (1..6). */
     const val SEAT_POSITION_CALLOUTREQ = 271
     /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_MIRROR_SET_LMIRROR_LR_LOCATON] — 1 left, 2 right, 0 stop. */
     const val MIRROR_SET_LMIRROR_LR_LOCATION = 200
@@ -1201,4 +1201,3 @@ object MbCanCommandRegistry {
 
     fun get(propertyId: Int): MbCanCommandSpec? = specsByPropertyId[propertyId]
 }
-

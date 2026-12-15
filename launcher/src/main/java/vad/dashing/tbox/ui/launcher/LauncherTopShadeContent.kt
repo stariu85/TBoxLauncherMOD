@@ -994,7 +994,8 @@ private fun rememberResolvedTileState(
             val isOperatingWindows by isOperatingWindowsFlow.collectAsStateWithLifecycle()
             ResolvedTopShadeTileState(isActive = isOperatingWindows, activeColor = Color(0xFF10B981))
         }
-        "seat_memory_1", "seat_memory_2", "seat_memory_3" -> {
+        "seat_memory_1", "seat_memory_2", "seat_memory_3",
+        "seat_memory_4", "seat_memory_5", "seat_memory_6" -> {
             val activeSlot by activeSeatMemorySlotFlow.collectAsStateWithLifecycle()
             val slotNum = spec.actionKey.removePrefix("seat_memory_").toIntOrNull()
             ResolvedTopShadeTileState(isActive = activeSlot == slotNum, activeColor = Color(0xFF10B981))
@@ -2457,9 +2458,12 @@ private fun StandardTileContent(
             HvacCustomMode.Strong -> stringResource(R.string.top_shade_hvac_power_strong)
             null -> spec.title
         }
-        "seat_memory_1" -> "DRV1"
-        "seat_memory_2" -> "DRV2"
-        "seat_memory_3" -> "DRV3"
+        "seat_memory_1" -> "M1"
+        "seat_memory_2" -> "M2"
+        "seat_memory_3" -> "M3"
+        "seat_memory_4" -> "M4"
+        "seat_memory_5" -> "M5"
+        "seat_memory_6" -> "M6"
         "adas_dist", "smart_acc" -> spec.title
         "homelight_delay" -> when (vehicleControls.homelightDelay) {
             1 -> stringResource(R.string.top_shade_homelight_30)
@@ -2503,6 +2507,7 @@ private fun StandardTileContent(
             "seat_memory_1" -> R.drawable.ic_seat_memory_drv1
             "seat_memory_2" -> R.drawable.ic_seat_memory_drv2
             "seat_memory_3" -> R.drawable.ic_seat_memory_drv3
+            "seat_memory_4", "seat_memory_5", "seat_memory_6" -> R.drawable.ic_seat_memory_profile
             "seat_adjust", "passenger_seat_adjust" -> R.drawable.ic_seat_memory_btn
             "acc" -> R.drawable.ic_launcher_cruise
             "ngp" -> R.drawable.ic_adas_steering_wheel
@@ -2764,6 +2769,9 @@ private fun executeTileAction(
         "seat_memory_1" -> recallSeatMemorySlot(context, 1, scope)
         "seat_memory_2" -> recallSeatMemorySlot(context, 2, scope)
         "seat_memory_3" -> recallSeatMemorySlot(context, 3, scope)
+        "seat_memory_4" -> recallSeatMemorySlot(context, 4, scope)
+        "seat_memory_5" -> recallSeatMemorySlot(context, 5, scope)
+        "seat_memory_6" -> recallSeatMemorySlot(context, 6, scope)
         "seat_adjust" -> {
             onClose()
             DriverSeatOverlayWindow.show(context)
@@ -3020,9 +3028,12 @@ private fun AddTopShadeTileModal(
             TopShadeTileSpec("opt_headlights", "Переключатель фар", TopShadeTileType.CAR_CONTROL, "headlights", "ic_headlights_auto", 1, 1),
             TopShadeTileSpec("opt_trunk", "Багажник", TopShadeTileType.CAR_CONTROL, "trunk_door", "ic_launcher_trunk", 1, 1),
             TopShadeTileSpec("opt_windows", "Окна", TopShadeTileType.CAR_CONTROL, "windows", "ic_widget_side_window", 1, 1),
-            TopShadeTileSpec("opt_seat_memory_1", "Память DRV1", TopShadeTileType.CAR_CONTROL, "seat_memory_1", "ic_seat_memory_drv1", 1, 1),
-            TopShadeTileSpec("opt_seat_memory_2", "Память DRV2", TopShadeTileType.CAR_CONTROL, "seat_memory_2", "ic_seat_memory_drv2", 1, 1),
-            TopShadeTileSpec("opt_seat_memory_3", "Память DRV3", TopShadeTileType.CAR_CONTROL, "seat_memory_3", "ic_seat_memory_drv3", 1, 1),
+            TopShadeTileSpec("opt_seat_memory_1", "Память M1", TopShadeTileType.CAR_CONTROL, "seat_memory_1", "ic_seat_memory_drv1", 1, 1),
+            TopShadeTileSpec("opt_seat_memory_2", "Память M2", TopShadeTileType.CAR_CONTROL, "seat_memory_2", "ic_seat_memory_drv2", 1, 1),
+            TopShadeTileSpec("opt_seat_memory_3", "Память M3", TopShadeTileType.CAR_CONTROL, "seat_memory_3", "ic_seat_memory_drv3", 1, 1),
+            TopShadeTileSpec("opt_seat_memory_4", "Память M4", TopShadeTileType.CAR_CONTROL, "seat_memory_4", "ic_seat_memory_profile", 1, 1),
+            TopShadeTileSpec("opt_seat_memory_5", "Память M5", TopShadeTileType.CAR_CONTROL, "seat_memory_5", "ic_seat_memory_profile", 1, 1),
+            TopShadeTileSpec("opt_seat_memory_6", "Память M6", TopShadeTileType.CAR_CONTROL, "seat_memory_6", "ic_seat_memory_profile", 1, 1),
             TopShadeTileSpec("opt_seat_adjust", "Настройка сиденья", TopShadeTileType.CAR_CONTROL, "seat_adjust", "ic_seat_memory_btn", 1, 1),
             TopShadeTileSpec("opt_pass_seat_adjust", "Пасс. сиденье", TopShadeTileType.CAR_CONTROL, "passenger_seat_adjust", "ic_seat_memory_btn", 1, 1),
             TopShadeTileSpec("opt_acc", "ACC Круиз", TopShadeTileType.CAR_CONTROL, "acc", "ic_launcher_cruise", 1, 1),

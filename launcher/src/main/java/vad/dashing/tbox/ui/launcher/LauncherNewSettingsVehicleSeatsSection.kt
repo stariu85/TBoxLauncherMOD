@@ -85,12 +85,22 @@ internal fun NewSettingsVehicleSeatsSection(
                     verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    for (slot in 1..3) {
-                        SeatMemoryProfileButton(
-                            slot = slot,
-                            active = memoryController.activeSlot == slot,
-                            onClick = { memoryController.apply(slot) },
-                        )
+                    for (row in 0 until LAUNCHER_MEMORY_PRESET_COUNT / 2) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            for (column in 0 until 2) {
+                                val slot = row * 2 + column + 1
+                                SeatMemoryProfileButton(
+                                    slot = slot,
+                                    active = memoryController.activeSlot == slot,
+                                    onClick = { memoryController.apply(slot) },
+                                    width = 40.dp,
+                                    height = 44.dp,
+                                )
+                            }
+                        }
                     }
                 }
                 Row(
@@ -146,6 +156,8 @@ private fun SeatMemoryProfileButton(
     active: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    width: Dp = 64.dp,
+    height: Dp = 58.dp,
 ) {
     val shape = RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius)
     val background = if (active) {
@@ -155,7 +167,7 @@ private fun SeatMemoryProfileButton(
     }
     Box(
         modifier = modifier
-            .size(width = 64.dp, height = 58.dp)
+            .size(width = width, height = height)
             .clip(shape)
             .background(background)
             .then(
@@ -171,7 +183,7 @@ private fun SeatMemoryProfileButton(
         Text(
             text = "M$slot",
             color = if (active) NewSettingsDesign.AccentColor else NewSettingsDesign.TextPrimaryColor,
-            fontSize = 20.sp,
+            fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
         )
     }

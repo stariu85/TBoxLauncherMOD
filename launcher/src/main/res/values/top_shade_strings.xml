@@ -12,7 +12,7 @@
     <string name="top_shade_category_system">Система</string>
     <string name="top_shade_category_apps">Приложения</string>
     <string name="top_shade_category_tbm">Автоматизации TBM</string>
-    <string name="top_shade_seat_memory_toast">Применение памяти: Слот %1$d</string>
+    <string name="top_shade_seat_memory_toast">Применение памяти: M%1$d</string>
     <string name="top_shade_shift_to_p">Переключите передачу в P</string>
     <string name="top_shade_speed_limit_unknown">Ограничение скорости не определено</string>
     <string name="top_shade_log_started">Запись лога запущена (5 мин)</string>
@@ -78,9 +78,12 @@
     <string name="top_shade_tile_headlights">Переключатель фар</string>
     <string name="top_shade_tile_trunk_door">Багажник</string>
     <string name="top_shade_tile_windows">Окна</string>
-    <string name="top_shade_tile_seat_memory_1">Память DRV1</string>
-    <string name="top_shade_tile_seat_memory_2">Память DRV2</string>
-    <string name="top_shade_tile_seat_memory_3">Память DRV3</string>
+    <string name="top_shade_tile_seat_memory_1">Память M1</string>
+    <string name="top_shade_tile_seat_memory_2">Память M2</string>
+    <string name="top_shade_tile_seat_memory_3">Память M3</string>
+    <string name="top_shade_tile_seat_memory_4">Память M4</string>
+    <string name="top_shade_tile_seat_memory_5">Память M5</string>
+    <string name="top_shade_tile_seat_memory_6">Память M6</string>
     <string name="top_shade_tile_seat_adjust">Настройка сиденья</string>
     <string name="top_shade_tile_passenger_seat_adjust">Пасс. сиденье</string>
     <string name="top_shade_tile_acc">ACC Круиз</string>

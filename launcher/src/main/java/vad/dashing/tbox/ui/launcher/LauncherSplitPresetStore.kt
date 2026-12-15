@@ -2,6 +2,8 @@ package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
 import android.graphics.Rect
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -18,6 +20,13 @@ data class LauncherSplitPreset(
 internal object LauncherSplitPresetStore {
     private const val PREFS = "tbox_launcher_split_presets"
     private const val KEY_PRESETS = "presets_json"
+
+    private val _revision = MutableStateFlow(0)
+    internal val revisionFlow: StateFlow<Int> = _revision
+
+    internal fun notifyChanged() {
+        _revision.value++
+    }
 
     const val DEFAULT_PRESETS_JSON =
         "[{\"id\":\"4488b291-962c-4093-ab23-9ef74b448078\",\"name\":\"Новый пресет\",\"leftPackage\":\"com.google.android.deskclock\",\"rightPackage\":\"com.android.calculator2\",\"leftRatio\":0.25876837968826294},{\"id\":\"b95d8931-4b83-4d54-85d0-3d84518a8b74\",\"name\":\"New Preset\",\"leftPackage\":\"com.android.contacts\",\"rightPackage\":\"com.google.android.youtube\",\"leftRatio\":0.5034602880477905},{\"id\":\"381dac2b-4967-4a75-b338-e33b39d80659\",\"name\":\"New Preset\",\"leftPackage\":\"com.google.android.apps.messaging\",\"rightPackage\":\"com.google.android.deskclock\",\"leftRatio\":0.696075975894928},{\"id\":\"7f9a7eab-df3d-4f85-9e8f-8d323598c3ca\",\"name\":\"New Preset\",\"leftPackage\":\"com.android.contacts\",\"rightPackage\":\"com.android.calculator2\",\"leftRatio\":0.5},{\"id\":\"996c2b28-8239-46fa-aa1c-0eaac7a865ea\",\"name\":\"New Preset\",\"leftPackage\":\"com.google.android.apps.maps\",\"rightPackage\":\"com.android.settings\",\"leftRatio\":0.5}]"
@@ -58,6 +67,7 @@ internal object LauncherSplitPresetStore {
             )
         }
         prefs(context).edit().putString(KEY_PRESETS, array.toString()).apply()
+        notifyChanged()
     }
 
     fun upsertPreset(context: Context, preset: LauncherSplitPreset) {

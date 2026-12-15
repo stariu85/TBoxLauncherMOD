@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="11.28dp"
+    android:height="24dp"
+    android:viewportWidth="240.64047"
+    android:viewportHeight="512.001">
+    <group
+        android:translateX="-135.68026"
+        android:translateY="0">
+
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="nonZero"
+        android:pathData="M371.329,26.816l-42.667-25.6c-2.842-1.698-6.374-1.613-9.131,0.222l-49.05,32.7H241.52l-49.05-32.7 c-2.765-1.835-6.298-1.92-9.131-0.222l-42.667,25.6c-2.859,1.715-4.454,4.932-4.087,8.252c0.367,3.311,2.62,6.11,5.786,7.159 l78.967,26.325l22.878,32.026l-27.469,20.599c-2.091,1.562-3.336,3.994-3.413,6.596l-1.084,41.097l87.1-15.147l-0.683-25.95 c-0.077-2.603-1.323-5.035-3.413-6.596l-27.469-20.599l22.878-32.026l78.967-26.325c3.166-1.05,5.419-3.849,5.786-7.159 C375.783,31.749,374.187,28.532,371.329,26.816z M256.001,87.719l-26.086-36.514h9.02h34.133h9.02L256.001,87.719z" />
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="nonZero"
+        android:pathData="M 208.168,324.131 L 303.366,306.502 L 302.444,271.25 L 209.098,288.539 Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="nonZero"
+        android:pathData="M 211.793,186.277 L 210.88,221.23 L 300.685,204.598 L 299.797,170.968 Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="nonZero"
+        android:pathData="M 205.459,427.036 L 306.05,408.407 L 305.137,373.515 L 206.415,390.436 Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="nonZero"
+        android:pathData="M205.001,444.477l-0.196,7.569c-0.051,2.074,0.649,4.096,1.971,5.683l42.667,51.2c1.621,1.946,4.028,3.072,6.562,3.072 c2.526,0,4.932-1.126,6.554-3.072l42.667-51.2c1.323-1.587,2.022-3.61,1.98-5.683l-0.691-26.368L205.001,444.477z" />
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="nonZero"
+        android:pathData="M 209.567,271.094 L 301.983,253.976 L 301.139,221.874 L 210.421,238.676 Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="nonZero"
+        android:pathData="M 206.884,373.035 L 304.685,356.267 L 303.823,323.781 L 207.712,341.573 Z" />
+    </group>
+</vector>

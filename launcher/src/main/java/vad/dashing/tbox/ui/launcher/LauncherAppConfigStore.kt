@@ -4074,8 +4074,12 @@ internal object LauncherAppConfigStore {
     fun hiddenPackages(context: Context): Set<String> =
         prefs(context).getStringSet(KEY_HIDDEN, emptySet()).orEmpty()
 
+    private val hiddenPackagesRevision = registeredRevisionFlow()
+    internal val hiddenPackagesRevisionFlow: StateFlow<Int> = hiddenPackagesRevision
+
     fun setHiddenPackages(context: Context, packages: Set<String>) {
         prefs(context).edit().putStringSet(KEY_HIDDEN, packages).apply()
+        hiddenPackagesRevision.value++
     }
 
     fun hidePackage(context: Context, packageName: String) {

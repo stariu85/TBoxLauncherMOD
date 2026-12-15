@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -33,6 +34,8 @@ import vad.dashing.tbox.ui.launcher.LauncherAppPickerOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherEdgeGestureOverlay
 import vad.dashing.tbox.ui.launcher.LauncherOverlayBar
 import vad.dashing.tbox.ui.launcher.LauncherOverlayElevator
+import vad.dashing.tbox.ui.launcher.LauncherProfilesStore
+import vad.dashing.tbox.ui.launcher.LauncherProfilesWelcomeWindow
 import vad.dashing.tbox.ui.launcher.LauncherRightPanelOverlayWindow
 import vad.dashing.tbox.ui.launcher.DriverSeatOverlayWindow
 import vad.dashing.tbox.ui.launcher.PassengerSeatOverlayWindow
@@ -50,6 +53,7 @@ import vad.dashing.tbox.ui.launcher.createSafeModeFallbackView
 import vad.dashing.tbox.ui.launcher.ensureFreeformImmersivePolicy
 import vad.dashing.tbox.ui.launcher.findForeignAppTask
 import vad.dashing.tbox.ui.launcher.goLauncherHome
+import vad.dashing.tbox.ui.launcher.bootWelcomeProfiles
 import vad.dashing.tbox.ui.launcher.launchAutostartShortcut
 import vad.dashing.tbox.ui.launcher.minimizeForeignFreeformTasks
 import vad.dashing.tbox.ui.launcher.startDclwmStorageWatcher
@@ -65,6 +69,7 @@ class LauncherHomeActivity : ComponentActivity() {
         private const val STARTUP_SNAPSHOT_SETTLE_DELAY_MS = 300L
         private val launcherStartElapsedMs = SystemClock.elapsedRealtime()
         private var autostartFired = false
+        private var bootProfilesHandled = false
     }
 
     private lateinit var settingsManager: SettingsManager
@@ -208,6 +213,7 @@ class LauncherHomeActivity : ComponentActivity() {
             // --- Stage 3: Autostart shortcut & foreign stack cleanup ---
             delay(1000L)
             vad.dashing.tbox.DclLogRecorder.log("WARMUP", "Stage 3 start: autostart shortcut & cleanup")
+            handleBootProfiles(appCtx)
             if (!autostartFired && LauncherHomeActivityHolder.isResumed && !isFinishing && !isDestroyed) {
                 autostartFired = true
                 Log.i(TAG, "Triggering autostart shortcut with Activity context after desktop is fully ready")
@@ -227,6 +233,29 @@ class LauncherHomeActivity : ComponentActivity() {
                 delay(15_000L)
                 vad.dashing.tbox.DclLogRecorder.log("WARMUP", "Deferred auto backup start")
                 vad.dashing.tbox.backup.LauncherBackupManager.performAutoBackupIfEnabled(appCtx)
+            }
+        }
+    }
+
+    /**
+     * Shows the startup welcome profile picker exactly once per launcher
+     * process at Stage 3 when at least one profile is marked for it.
+     */
+    private fun handleBootProfiles(appCtx: Context) {
+        if (bootProfilesHandled) return
+        bootProfilesHandled = true
+
+        lifecycleScope.launch(Dispatchers.Main) {
+            val profiles = withContext(Dispatchers.IO) {
+                LauncherProfilesStore.loadProfiles(appCtx)
+            }
+            val welcomeProfiles = bootWelcomeProfiles(profiles)
+            if (welcomeProfiles.isNotEmpty()) {
+                val shown = LauncherProfilesWelcomeWindow.show(appCtx)
+                vad.dashing.tbox.DclLogRecorder.log(
+                    "PROFILES",
+                    "Stage 3 welcome window profiles=${welcomeProfiles.joinToString(",") { it.index.toString() }} shown=$shown",
+                )
             }
         }
     }

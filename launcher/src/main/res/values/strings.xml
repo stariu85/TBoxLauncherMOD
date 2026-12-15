@@ -171,7 +171,7 @@
     <string name="launcher_adas_compass_text_scale_title">Масштаб букв и цифр компаса</string>
     <string name="launcher_adas_compass_text_scale_desc">Размер подписей сторон света и градусов на дуге компаса (-50%…+50%)</string>
     <string name="launcher_vs_seat_memory_adas_panel">Кнопка памяти сидений на рабочем столе</string>
-    <string name="launcher_seat_memory_panel_visible_desc">Отображение блока 3 пресетов сидений и зеркал в ADAS-зоне</string>
+    <string name="launcher_seat_memory_panel_visible_desc">Отображение блока 6 пресетов сидений и зеркал в ADAS-зоне</string>
     <string name="launcher_vs_seat_memory_preset_name">Имя пресета %1$d</string>
     <string name="launcher_vs_seat_memory_preset_edit">Изменить имя пресета %1$d</string>
     <string name="launcher_seat_memory_adjust_mode">Регулировка зеркал</string>
@@ -1855,8 +1855,40 @@
     <string name="new_settings_sub_vehicle_general">Основные</string>
     <string name="new_settings_sub_vehicle_general_desc">Тип коробки передач, круиз-контроля и параметры топлива</string>
     <string name="new_settings_sub_vehicle_seats">Сиденья</string>
-    <string name="new_settings_sub_vehicle_seats_desc">Перетаскивайте спинку и основание для регулировки; M1–M3 — профили памяти сиденья</string>
+    <string name="new_settings_sub_vehicle_seats_desc">Перетаскивайте спинку и основание для регулировки; M1–M6 — пресеты памяти сиденья</string>
     <string name="new_settings_vehicle_seats_mirror_button">Отрегулировать зеркала и сохранить настройку сиденья</string>
+    <string name="new_settings_category_profiles">Профили</string>
+    <string name="new_settings_profiles_desc">Настройка профилей DRV1–DRV6 и привязанных пресетов памяти водительского сиденья M1–M6</string>
+    <string name="new_settings_sub_profile_1">DRV1</string>
+    <string name="new_settings_sub_profile_2">DRV2</string>
+    <string name="new_settings_sub_profile_3">DRV3</string>
+    <string name="new_settings_sub_profile_4">DRV4</string>
+    <string name="new_settings_sub_profile_5">DRV5</string>
+    <string name="new_settings_sub_profile_6">DRV6</string>
+    <string name="new_settings_profile_default_full_name">Профиль %1$d</string>
+    <string name="new_settings_profile_full_name">Полное имя</string>
+    <string name="new_settings_profile_short_name">Короткое имя</string>
+    <string name="new_settings_profile_short_name_hint">До %1$d символов</string>
+    <string name="new_settings_profile_icon">Значок профиля</string>
+    <string name="new_settings_profile_icon_picker_title">Выбор значка профиля</string>
+    <string name="new_settings_profile_memory_preset">Пресет памяти водительского сиденья</string>
+    <string name="new_settings_profile_memory_none">Нет</string>
+    <string name="new_settings_profile_memory_preset_hint">Нажмите «Применить», чтобы применить профиль с выбранным пресетом памяти M1–M6. Если выбрано «Нет», память сиденья к профилю не применяется.</string>
+    <string name="new_settings_profile_apply">Применить</string>
+    <string name="new_settings_profile_applied_toast">Профиль «%1$s» применён</string>
+    <string name="new_settings_profile_boot_picker">Добавить в выбор профилей при старте</string>
+    <string name="new_settings_profile_boot_picker_desc">Показывать профиль в приветственном окне при запуске системы.</string>
+    <string name="new_settings_profile_current_params_title">Текущие параметры будут сохранены в профиль</string>
+    <string name="new_settings_profile_save_to_profile">Сохранить в профиль</string>
+    <string name="new_settings_profile_group_saved">Сохранено в профиль</string>
+    <string name="new_settings_profile_saved_group_toast">Сохранено в профиль: %1$s</string>
+    <string name="new_settings_profile_save_group_failed">Не удалось сохранить параметры в профиль</string>
+    <string name="new_settings_profile_group_wallpapers">Обои</string>
+    <string name="new_settings_profile_group_bottom_bar">Конфигурация нижней панели</string>
+    <string name="new_settings_profile_group_top_bar">Конфигурация верхней панели</string>
+    <string name="new_settings_profile_group_shade">Конфигурация шторки</string>
+    <string name="new_settings_profile_group_adas_panel">Конфигурация левой панели (ADAS)</string>
+    <string name="new_settings_profile_group_home">Рабочий стол</string>
     <string name="new_settings_sub_vehicle_tires">Шины</string>
     <string name="new_settings_vehicle_tires_title">Давление в шинах</string>
     <string name="new_settings_vehicle_tires_desc">Температура и давление в шинах</string>
@@ -2192,9 +2224,23 @@
 
     <!-- Safe Mode / Recovery Mode -->
     <string name="new_settings_service_exp_recovery_group">Восстановление и отладка</string>
+    <string name="new_settings_service_exp_profiles_group">Профили</string>
+    <string name="new_settings_service_exp_show_welcome_window">Показать приветственное окно профилей</string>
+    <string name="new_settings_service_exp_show_welcome_window_desc">Открывает приветственное окно выбора профиля для проверки, даже если профили не отмечены для показа при старте.</string>
     <string name="launcher_vs_exp_safe_mode_title">Режим восстановления при следующем запуске</string>
     <string name="launcher_vs_exp_safe_mode_desc">Для отладки безопасного режима. При следующем запуске откроется экран восстановления со сбором логов в Download/DCLCrush. По умолчанию выключено.</string>
     <string name="launcher_vs_exp_safe_mode_restart_now">Перезапустить в режиме восстановления</string>
+
+    <!-- Profiles Welcome Window -->
+    <string name="launcher_profiles_welcome_greeting">Добро пожаловать в Jetour Dashing!\nВыберите профиль под водителя или настроение.\nХорошей дороги!</string>
+    <string name="launcher_profiles_welcome_empty">Нет профилей, выбранных для показа при старте. Включите «Добавить в выбор профилей при старте» в разделе «Профили».</string>
+
+    <!-- Profiles Apply Warning -->
+    <string name="launcher_profiles_apply_warning_title">Профиль применён не полностью</string>
+    <string name="launcher_profiles_apply_warning_subtitle">Профиль «%1$s». Не применились параметры:</string>
+    <string name="launcher_profiles_apply_warning_column_parameter">Параметр</string>
+    <string name="launcher_profiles_apply_warning_column_reason">Причина</string>
+    <string name="launcher_profiles_apply_warning_common">Общие настройки профиля</string>
 
     <string name="safe_mode_title">Безопасный режим TBox Launcher</string>
     <string name="safe_mode_subtitle_crash_loop">Автоматический вход после %1$d неудачных запусков подряд</string>

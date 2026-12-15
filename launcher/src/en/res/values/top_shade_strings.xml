@@ -12,7 +12,7 @@
     <string name="top_shade_category_system">System</string>
     <string name="top_shade_category_apps">Apps</string>
     <string name="top_shade_category_tbm">TBM automations</string>
-    <string name="top_shade_seat_memory_toast">Applying memory: slot %1$d</string>
+    <string name="top_shade_seat_memory_toast">Applying memory: M%1$d</string>
     <string name="top_shade_shift_to_p">Shift into P</string>
     <string name="top_shade_speed_limit_unknown">Speed limit not detected</string>
     <string name="top_shade_log_started">Log recording started (5 min)</string>
@@ -78,9 +78,12 @@
     <string name="top_shade_tile_headlights">Headlight switch</string>
     <string name="top_shade_tile_trunk_door">Tailgate</string>
     <string name="top_shade_tile_windows">Windows</string>
-    <string name="top_shade_tile_seat_memory_1">Memory DRV1</string>
-    <string name="top_shade_tile_seat_memory_2">Memory DRV2</string>
-    <string name="top_shade_tile_seat_memory_3">Memory DRV3</string>
+    <string name="top_shade_tile_seat_memory_1">Memory M1</string>
+    <string name="top_shade_tile_seat_memory_2">Memory M2</string>
+    <string name="top_shade_tile_seat_memory_3">Memory M3</string>
+    <string name="top_shade_tile_seat_memory_4">Memory M4</string>
+    <string name="top_shade_tile_seat_memory_5">Memory M5</string>
+    <string name="top_shade_tile_seat_memory_6">Memory M6</string>
     <string name="top_shade_tile_seat_adjust">Seat adjustment</string>
     <string name="top_shade_tile_passenger_seat_adjust">Passenger seat</string>
     <string name="top_shade_tile_acc">ACC cruise</string>

@@ -105,11 +105,23 @@ internal const val NEW_SETTINGS_SUBCATEGORY_CAMERAS_SIDE_ID = "side"
 internal const val NEW_SETTINGS_CATEGORY_SYSTEM_ID = "system"
 internal const val NEW_SETTINGS_CATEGORY_CONNECTIVITY_ID = "connectivity"
 internal const val NEW_SETTINGS_CATEGORY_SERVICE_ID = "service"
+internal const val NEW_SETTINGS_CATEGORY_PROFILES_ID = "profiles"
 internal const val NEW_SETTINGS_SUBCATEGORY_SERVICE_EXPERIMENTAL_ID = "experimental"
 internal const val NEW_SETTINGS_SUBCATEGORY_SERVICE_SIMULATION_ID = "simulation"
 internal const val NEW_SETTINGS_SUBCATEGORY_SERVICE_LEGACY_ID = "legacy"
 internal const val NEW_SETTINGS_SERVICE_UNLOCK_TAPS = 5
 private const val NEW_SETTINGS_CATEGORY_DRAG_HOLD_MS = 1000L
+
+internal fun newSettingsProfileSubcategoryId(index: Int): String = "profile_$index"
+
+private fun newSettingsProfileTitleRes(index: Int): Int = when (index) {
+    1 -> R.string.new_settings_sub_profile_1
+    2 -> R.string.new_settings_sub_profile_2
+    3 -> R.string.new_settings_sub_profile_3
+    4 -> R.string.new_settings_sub_profile_4
+    5 -> R.string.new_settings_sub_profile_5
+    else -> R.string.new_settings_sub_profile_6
+}
 
 internal fun shouldUnlockNewSettingsService(tapCount: Int): Boolean =
     tapCount >= NEW_SETTINGS_SERVICE_UNLOCK_TAPS
@@ -294,6 +306,19 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
         subcategories = emptyList(),
     ),
     NewSettingsCategory(
+        id = NEW_SETTINGS_CATEGORY_PROFILES_ID,
+        titleRes = R.string.new_settings_category_profiles,
+        iconRes = R.drawable.ic_seat_memory_profile,
+        subcategories = (1..LAUNCHER_PROFILE_COUNT).map { index ->
+            NewSettingsSubcategory(
+                id = newSettingsProfileSubcategoryId(index),
+                titleRes = newSettingsProfileTitleRes(index),
+                descriptionRes = R.string.new_settings_profiles_desc,
+                headerTitleRes = newSettingsProfileTitleRes(index),
+            )
+        },
+    ),
+    NewSettingsCategory(
         id = NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID,
         titleRes = R.string.launcher_vs_section_cruise,
         iconRes = R.drawable.ic_settings_adas_zone,
@@ -411,6 +436,7 @@ private fun buildPrototypeRegistry(): Map<String, PrototypeSettingDescriptor> = 
         if (category.id == NEW_SETTINGS_CATEGORY_VEHICLE_ID) return@forEach
         if (category.id == NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID) return@forEach
         if (category.id == NEW_SETTINGS_CATEGORY_CAMERAS_ID) return@forEach
+        if (category.id == NEW_SETTINGS_CATEGORY_PROFILES_ID) return@forEach
         category.subcategories.forEach { subcategory ->
             PrototypeControlKind.entries.forEach { kind ->
                 val id = prototypeSettingId(category.id, subcategory.id, kind)
@@ -589,6 +615,7 @@ fun LauncherNewSettingsScreen(
         selectedCategoryId
     }
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(initialSelection.tabIndex) }
+    val profiles = rememberLauncherProfiles()
 
     val currentCategory = categoriesById[effectiveSelectedCategoryId]
         ?: categoriesById[resolvedCategoryIds.firstOrNull()]
@@ -792,6 +819,16 @@ fun LauncherNewSettingsScreen(
                             val wrappedTabClick = rememberWrappedOnClick {
                                 selectedTabIndex = tabIndex
                             }
+                            val tabTextColor = if (isTabSelected) {
+                                NewSettingsDesign.TextPrimaryColor
+                            } else {
+                                NewSettingsDesign.TextSecondaryColor
+                            }
+                            val tabFontWeight = if (isTabSelected) {
+                                FontWeight.SemiBold
+                            } else {
+                                FontWeight.Medium
+                            }
 
                             Box(
                                 modifier = Modifier
@@ -807,14 +844,45 @@ fun LauncherNewSettingsScreen(
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    text = stringResource(subcategory.titleRes),
-                                    color = if (isTabSelected) NewSettingsDesign.TextPrimaryColor else NewSettingsDesign.TextSecondaryColor,
-                                    fontSize = NewSettingsDesign.TabTitleSize,
-                                    fontWeight = if (isTabSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
+                                val profile = if (
+                                    currentCategory.id == NEW_SETTINGS_CATEGORY_PROFILES_ID
+                                ) {
+                                    profiles.getOrNull(tabIndex)
+                                } else {
+                                    null
+                                }
+                                if (profile != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Image(
+                                            painter = painterResource(
+                                                LauncherProfilesStore.iconResFor(profile.iconIndex)
+                                            ),
+                                            contentDescription = null,
+                                            colorFilter = ColorFilter.tint(tabTextColor),
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = resolveProfileShortName(profile.shortName, profile.index),
+                                            color = tabTextColor,
+                                            fontSize = NewSettingsDesign.TabTitleSize,
+                                            fontWeight = tabFontWeight,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = stringResource(subcategory.titleRes),
+                                        color = tabTextColor,
+                                        fontSize = NewSettingsDesign.TabTitleSize,
+                                        fontWeight = tabFontWeight,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1079,6 +1147,11 @@ fun LauncherNewSettingsScreen(
                         NewSettingsCarModelSection(
                             canViewModel = canViewModel,
                             tboxViewModel = tboxViewModel,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else if (categoryId == NEW_SETTINGS_CATEGORY_PROFILES_ID) {
+                        NewSettingsProfilesSection(
+                            profileIndex = tabIdx + 1,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {

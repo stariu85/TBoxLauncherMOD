@@ -99,6 +99,8 @@ internal object LauncherVirtualDisplayFocusController {
             LauncherDockSlotPickerOverlayWindow.isShowing() ||
             LauncherTopBarPickerOverlayWindow.isShowing() ||
             LauncherVehicleStatusOverlayWindow.isShowing() ||
+            LauncherProfilesWelcomeWindow.isShowing() ||
+            LauncherProfilesApplyWarningWindow.isShowing() ||
             LauncherTopShadeWindow.isShowing() ||
             LauncherAdasQuickSettingsWindow.isShowing() ||
             DriverSeatOverlayWindow.isShowing() ||
