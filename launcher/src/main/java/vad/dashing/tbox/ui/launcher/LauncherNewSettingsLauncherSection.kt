@@ -1054,7 +1054,7 @@ private fun NewSettingsEdgeGestureActionPickerRow(
             val desktopItems = LauncherHomeStore.loadItems(context)
             val presets = LauncherSplitPresetStore.loadPresets(context)
             val pm = context.packageManager
-            desktopItems.map { item ->
+            desktopItems.mapNotNull { item ->
                 val key = "shortcut:${item.key}"
                 val label = when (item) {
                     is LauncherHomeItem.App -> {
@@ -1072,6 +1072,7 @@ private fun NewSettingsEdgeGestureActionPickerRow(
                     is LauncherHomeItem.TbmAutomation -> {
                         item.automationName.ifBlank { "TBM: ${item.automationId}" }
                     }
+                    is LauncherHomeItem.CustomWidget -> return@mapNotNull null
                 }
                 key to String.format(shortcutFormat, label)
             }

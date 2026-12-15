@@ -714,38 +714,32 @@ private fun forceFreeformBoundsByTaskIdInternal(
     var dclwmResized = false
     if (isHomeWindowingMode) {
         val startMs = SystemClock.elapsedRealtime()
-        var restoreError: Throwable? = null
-        dclwmResized = runCatching {
-            DclwmClient().restoreFreeform(taskId, rect.left, rect.top, rect.right, rect.bottom)
-            true
-        }.onFailure { err ->
-            restoreError = err
-            Log.w("LauncherAppLaunch", "dclwm restoreFreeform failed task=$taskId label=$label", err)
-        }.getOrDefault(false)
+        val wmRes = RootSvcWmBridge.restoreFreeformTask(context, taskId, rect)
+        dclwmResized = wmRes.ok
         val elapsedMs = SystemClock.elapsedRealtime() - startMs
         if (dclwmResized) {
-            Log.w("LauncherAppLaunch", "dclwm restoreFreeform ok task=$taskId label=$label bounds=$rect (${elapsedMs}ms)")
+            Log.w("LauncherAppLaunch", "${wmRes.backend} ok task=$taskId label=$label bounds=$rect (${elapsedMs}ms)")
             LauncherNavLogger.logNavAction(
                 action = "RESTORE_FREEFORM_DCLWM",
                 source = label,
-                decision = "taskId=$taskId bounds=${rect.toShortString()} size=${rect.width()}x${rect.height()}",
+                decision = "backend=${wmRes.backend} taskId=$taskId bounds=${rect.toShortString()} size=${rect.width()}x${rect.height()}",
                 result = "OK (${elapsedMs}ms)",
             )
         } else {
+            val restoreError = wmRes.detail?.let { IllegalStateException(it) }
+            Log.w("LauncherAppLaunch", "${wmRes.backend} failed task=$taskId label=$label: ${wmRes.detail}")
             LauncherNavLogger.logNavError(
                 action = "RESTORE_FREEFORM_DCLWM",
                 source = label,
-                reason = "Failed taskId=$taskId bounds=${rect.toShortString()} size=${rect.width()}x${rect.height()} (${elapsedMs}ms)",
+                reason = "Failed (${wmRes.backend}) taskId=$taskId bounds=${rect.toShortString()} size=${rect.width()}x${rect.height()} (${elapsedMs}ms): ${wmRes.detail}",
                 error = restoreError,
             )
         }
-    } else if (LauncherAppConfigStore.experimentalHideAppsOnHome(context)) {
-        dclwmResized = runCatching {
-            DclwmClient().resize(taskId, rect.left, rect.top, rect.right, rect.bottom)
-            true
-        }.getOrDefault(false)
+    } else if (LauncherAppConfigStore.experimentalHideAppsOnHome(context) || RootSvcWmBridge.isEnabled(context)) {
+        val wmRes = RootSvcWmBridge.resizeTask(context, taskId, rect)
+        dclwmResized = wmRes.ok
         if (dclwmResized) {
-            Log.w("LauncherAppLaunch", "dclwm resize ok task=$taskId label=$label bounds=$rect")
+            Log.w("LauncherAppLaunch", "${wmRes.backend} ok task=$taskId label=$label bounds=$rect")
         }
     }
 
@@ -1886,12 +1880,84 @@ private val cachedSetLaunchWindowingModeMethod: Method? by lazy {
     }.getOrNull()
 }
 
-private fun applyFreeformLaunchWindowingMode(options: ActivityOptions) {
+internal fun applyFreeformLaunchWindowingMode(options: ActivityOptions) {
     runCatching {
         cachedSetLaunchWindowingModeMethod?.invoke(options, WINDOWING_MODE_FREEFORM)
     }.onFailure {
         Log.w(TAG, "setLaunchWindowingMode unavailable: ${it.message}")
     }
+}
+
+internal fun findVisibleTaskIdOnDefaultDisplayFast(packageName: String): Int? {
+    if (packageName.isBlank()) return null
+    for (info in activityManagerStackInfos()) {
+        if (!stackInfoVisible(info)) continue
+        if (stackInfoDisplayId(info) != Display.DEFAULT_DISPLAY) continue
+        val bounds = stackInfoBounds(info)
+        if (bounds != null && (bounds.left >= DclwmProtocol.OFF_LEFT || bounds.top >= DclwmProtocol.OFF_TOP)) {
+            continue
+        }
+        val topPkg = stackInfoTopPackage(info)
+        val taskIds = stackInfoTaskIds(info) ?: continue
+        if (topPkg == packageName && taskIds.isNotEmpty()) {
+            return taskIds[0]
+        }
+        val taskNames = stackInfoTaskNames(info) ?: continue
+        for (i in taskNames.indices) {
+            val name = taskNames[i]
+            if ((name.startsWith("$packageName/") || name == packageName) && i < taskIds.size) {
+                return taskIds[i]
+            }
+        }
+    }
+    return null
+}
+
+internal fun needsFreeformBoundsCorrectionOnDefaultDisplay(
+    packageName: String,
+    expectedBounds: Rect,
+): Boolean {
+    if (packageName.isBlank()) return false
+    for (info in activityManagerStackInfos()) {
+        if (!stackInfoVisible(info)) continue
+        if (stackInfoDisplayId(info) != Display.DEFAULT_DISPLAY) continue
+        val bounds = stackInfoBounds(info)
+        if (bounds != null && (bounds.left >= DclwmProtocol.OFF_LEFT || bounds.top >= DclwmProtocol.OFF_TOP)) {
+            continue
+        }
+        val matchesPkg = stackInfoTopPackage(info) == packageName ||
+            stackInfoTaskNames(info)?.any { it.startsWith("$packageName/") || it == packageName } == true
+        if (!matchesPkg) continue
+        val winMode = stackInfoWindowingMode(info)
+        if (winMode != WINDOWING_MODE_FREEFORM) return true
+        if (bounds == null || bounds != expectedBounds) return true
+        return false
+    }
+    return false
+}
+
+internal fun forceFreeformBoundsWithRestoreSync(
+    context: Context,
+    taskId: Int,
+    bounds: Rect,
+    bringToFront: Boolean = false,
+    label: String = "task=$taskId",
+): Boolean {
+    val wmRes = RootSvcWmBridge.restoreFreeformTask(context, taskId, bounds)
+    if (wmRes.ok) {
+        if (bringToFront) {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            bringTaskToFrontInternal(am, taskId, bounds)
+        }
+        return true
+    }
+    return forceFreeformBoundsByTaskIdInternal(
+        context = context,
+        taskId = taskId,
+        bounds = bounds,
+        bringToFront = bringToFront,
+        label = label,
+    )
 }
 
 private val cachedResizeTask3Method: Method? by lazy {

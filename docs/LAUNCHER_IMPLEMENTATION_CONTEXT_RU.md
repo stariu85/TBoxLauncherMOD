@@ -168,6 +168,18 @@
   дизайн-коду из [NEW_SETTINGS_DESIGN_SYSTEM_RU.md](NEW_SETTINGS_DESIGN_SYSTEM_RU.md)
   (`LauncherNewSettingsDesign.kt`), а в режиме виртуальных экранов открывается
   в оверлее `LauncherNewSettingsOverlayWindow`, оформленном как виртуальный экран.
+- Конструктор панелей ADAS (`AdasCustomPanelModels.kt`,
+  `LauncherCustomAdasPanelRenderer.kt`, `LauncherNewSettingsAdasBuilderSection.kt`,
+  вкладка «Конструктор панелей» в разделе «Зона ADAS»): позволяет собрать до
+  `MAX_CUSTOM_ADAS_PANELS = 5` пользовательских панелей из 1–4 существующих
+  кнопок панели (`AdasAtomicButtonId`), объединять их в составные панели до 5
+  свайп-страниц (`HorizontalPager`) и включать умное автопереключение страниц
+  по переходам КПП `P → D → P` (`resolveSmartAdasPanelPage`: стартовый `P`,
+  движение `D/M`, возврат `D/M → P`, игнорирование промежуточного `R`, опция
+  сохранения ручного свайпа внутри фазы). Конфигурация хранится в
+  `LauncherAppConfigStore` под ключом `adas_custom_panels_json`, автоматически
+  входит в группу профилей `ADAS_PANEL` (`adas_*`) и встраивается в
+  `LauncherLeftPanel`, `LauncherAdasQuickSettingsWindow` и селектор панелей.
 
 ## App drawer и медиаплеер
 
@@ -180,6 +192,46 @@
   к разным окнам. Скрытие, сортировка, edit mode и pin-to-first-slot сохранены.
 - Play мини-плеера использует `launchAppIfNeeded=true` и
   `keepPlayerForeground=true`; обложка и название открывают привязанный пакет.
+
+## Сторонние AppWidget-виджеты
+
+- Рендеринг сторонних `AppWidget` на рабочем столе и в верхней шторке
+  (`LauncherAppWidgetHostView` / `LauncherAppWidgetManager`) поддерживает ручное
+  масштабирование содержимого `appWidgetScale` (`0.70f..2.00f`) с центрированным
+  pivot в настройках конструктора и на рабочем столе.
+- Перехват кликов реализован через `AppWidgetInterceptContextWrapper` +
+  `LauncherAppWidgetClickInterceptor`, оборачивающий `Context` при создании
+  `AppWidgetHostView`:
+  - `IntentSender.getTarget()` + `IActivityManager.isIntentSenderAnActivity`
+    разделяет фоновые кнопки (`Broadcast`/`Service`, например Play/Pause/Next в
+    Яндекс.Музыке — пропускаются без вмешательства) и запуск `Activity`
+    (например, обложка альбома или виджет Яндекс.Навигатора);
+  - для `Activity` соблюдается режим пакета `LauncherAppConfigStore.appLaunchMode`
+    (`EMBEDDED` / `FULL_WIDTH` / `FULLSCREEN`);
+  - в режиме виртуальных экранов заранее подготавливается VD-слот
+    (`LauncherVirtualDisplayManager.prepareDisplayForExternalLaunch`) с инъекцией
+    `launchDisplayId`, а пост-клик watcher подхватывает задачи, открывшиеся на
+    дисплее 0 (первый запуск VD или `singleTask` на экране 0), через
+    `adoptPackageFromDefaultDisplay` → `RootSvcWmBridge.movePackageToDisplay`
+    (`rootsvc:vd.move_package` → fallback `dclwm:MOVE_PKG_TO_DISPLAY`);
+  - в режиме freeform инжектируются `launchBounds` + `WINDOWING_MODE_FREEFORM`
+    с восстановлением свернутых задач и пост-клик коррекцией границ через
+    `RootSvcWmBridge.restoreFreeformTask` / `resizeTask` → `dclwm`.
+
+## Кастомные виджеты и управление сиденьями
+
+- В конструкторе виджетов (`CustomWidgetModels.kt`, `LauncherCustomWidgetView.kt`)
+  блоки `ACTION` с ключами `seat_adjust` и `passenger_seat_adjust` рендерятся
+  непосредственно как интерактивные перетаскиваемые элементы
+  `SeatAdjustmentControl` вместо кнопок открытия оверлеев; в режиме
+  редактирования/перетаскивания и предпросмотра (`enabled = false`) жесты
+  сидений отключаются, а в шторке при активном перетаскивании сиденья
+  `isSeatAdjustDragActive` блокирует случайное срабатывание `shadeSwipeUpDismiss`.
+- Готовый шаблон `seat_control` (`CustomWidgetTemplates.all`) создаёт виджет с
+  сеткой `6×2`: в верхнем ряду две карточки сидений (`seat_adjust` слева и
+  `passenger_seat_adjust` справа, по `colSpan = 3`, с увеличенным весом строки
+  `3.2f` против `1.0f`), а под ними — ряд из 6 кнопок памяти `M1`–`M6`
+  (`seat_memory_1`..`seat_memory_6`, по `colSpan = 1`).
 
 ## Runtime rig и TPMS
 

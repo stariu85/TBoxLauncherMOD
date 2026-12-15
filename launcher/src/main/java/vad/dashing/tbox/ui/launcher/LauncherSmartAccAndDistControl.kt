@@ -387,7 +387,7 @@ internal fun SmartAccButton(
 }
 
 @Composable
-private fun SmartPanelButton(
+internal fun SmartPanelButton(
     label: String,
     icon: @Composable () -> Unit,
     onClick: () -> Unit,

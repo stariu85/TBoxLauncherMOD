@@ -1,0 +1,231 @@
+package vad.dashing.tbox.ui.launcher
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+internal object LauncherCustomWidgetStore {
+    internal const val PREFS_NAME = "tbox_launcher_custom_widgets"
+    private const val KEY_WIDGETS_JSON = "custom_widgets_json"
+
+    private val _revision = MutableStateFlow(0)
+    internal val revisionFlow: StateFlow<Int> = _revision
+
+    internal fun notifyChanged() {
+        _revision.value++
+    }
+
+    private fun prefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun newId(): String = "cw_${UUID.randomUUID().toString().take(8)}"
+
+    fun loadWidgets(context: Context): List<CustomWidgetSpec> {
+        val raw = prefs(context).getString(KEY_WIDGETS_JSON, null) ?: return emptyList()
+        if (raw.isBlank()) return emptyList()
+        return parseWidgetsJson(raw)
+    }
+
+    fun getWidget(context: Context, widgetId: String): CustomWidgetSpec? =
+        loadWidgets(context).firstOrNull { it.id == widgetId }
+
+    fun saveWidgets(context: Context, widgets: List<CustomWidgetSpec>) {
+        val normalized = widgets.map(::normalizeCustomWidgetSpec)
+        val array = JSONArray()
+        normalized.forEach { w -> array.put(encodeWidget(w)) }
+        prefs(context).edit().putString(KEY_WIDGETS_JSON, array.toString()).apply()
+        notifyChanged()
+    }
+
+    fun upsertWidget(context: Context, spec: CustomWidgetSpec): CustomWidgetSpec {
+        val now = System.currentTimeMillis()
+        val clean = normalizeCustomWidgetSpec(
+            spec.copy(
+                createdAtMs = if (spec.createdAtMs > 0L) spec.createdAtMs else now,
+                updatedAtMs = now,
+            ),
+        )
+        val current = loadWidgets(context).toMutableList()
+        val idx = current.indexOfFirst { it.id == clean.id }
+        if (idx >= 0) {
+            current[idx] = clean
+        } else {
+            current.add(clean)
+        }
+        saveWidgets(context, current)
+        return clean
+    }
+
+    fun updateAppWidgetScale(context: Context, widgetId: String, scale: Float): CustomWidgetSpec? {
+        val existing = getWidget(context, widgetId) ?: return null
+        if (existing.kind != CustomWidgetKind.APP_WIDGET) return existing
+        val clamped = clampAppWidgetScale(scale)
+        if (kotlin.math.abs(existing.appWidgetScale - clamped) < 0.001f) return existing
+        return upsertWidget(context, existing.copy(appWidgetScale = clamped))
+    }
+
+    fun duplicateWidget(context: Context, widgetId: String, copySuffix: String = " (copy)"): CustomWidgetSpec? {
+        val existing = getWidget(context, widgetId) ?: return null
+        if (existing.kind == CustomWidgetKind.APP_WIDGET) {
+            // AppWidget instances have unique system appWidgetIds, so duplication shouldn't share ID.
+            return null
+        }
+        val now = System.currentTimeMillis()
+        val copy = existing.copy(
+            id = newId(),
+            name = "${existing.name}$copySuffix",
+            blocks = existing.blocks.mapIndexed { idx, b -> b.copy(id = "blk_${idx}_${now % 10000}") },
+            createdAtMs = now,
+            updatedAtMs = now,
+        )
+        return upsertWidget(context, copy)
+    }
+
+    fun deleteWidget(context: Context, widgetId: String) {
+        val current = loadWidgets(context).toMutableList()
+        val target = current.firstOrNull { it.id == widgetId } ?: return
+        if (target.kind == CustomWidgetKind.APP_WIDGET && target.appWidgetId > 0) {
+            LauncherAppWidgetManager.deleteAppWidgetId(context, target.appWidgetId)
+        }
+        current.removeAll { it.id == widgetId }
+        saveWidgets(context, current)
+
+        // Clean up desktop placements referencing this widget
+        LauncherHomeStore.removeWidgetReferences(context, widgetId)
+
+        // Clean up Top Shade tiles referencing this widget
+        val shadeActionKey = topShadeActionKeyForWidget(widgetId)
+        val shadeTiles = LauncherTopShadeConfigStore.getTiles(context)
+        val filteredShade = shadeTiles.filterNot {
+            it.type == TopShadeTileType.CUSTOM_WIDGET && it.actionKey == shadeActionKey
+        }
+        if (filteredShade.size != shadeTiles.size) {
+            LauncherTopShadeConfigStore.setTiles(context, filteredShade)
+        }
+    }
+
+    internal fun topShadeActionKeyForWidget(widgetId: String): String = "widget:$widgetId"
+
+    internal fun widgetIdFromTopShadeActionKey(actionKey: String): String? =
+        if (actionKey.startsWith("widget:")) actionKey.removePrefix("widget:").takeIf { it.isNotBlank() } else null
+
+    internal fun parseWidgetsJson(raw: String): List<CustomWidgetSpec> =
+        runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val kind = runCatching {
+                        CustomWidgetKind.valueOf(obj.optString("kind", CustomWidgetKind.TELEMETRY.name))
+                    }.getOrDefault(CustomWidgetKind.TELEMETRY)
+                    val bgMode = runCatching {
+                        CustomWidgetBgMode.valueOf(obj.optString("bgMode", CustomWidgetBgMode.THEME_GLASS.name))
+                    }.getOrDefault(CustomWidgetBgMode.THEME_GLASS)
+                    val blocksArr = obj.optJSONArray("blocks") ?: JSONArray()
+                    val blocks = buildList {
+                        for (j in 0 until blocksArr.length()) {
+                            val bObj = blocksArr.optJSONObject(j) ?: continue
+                            val bType = runCatching {
+                                CustomWidgetBlockType.valueOf(bObj.optString("type", CustomWidgetBlockType.METRIC.name))
+                            }.getOrDefault(CustomWidgetBlockType.METRIC)
+                            val bStyle = runCatching {
+                                CustomWidgetBlockStyle.valueOf(bObj.optString("style", CustomWidgetBlockStyle.AUTO.name))
+                            }.getOrDefault(CustomWidgetBlockStyle.AUTO)
+                            val macroArr = bObj.optJSONArray("macroActions")
+                            val macroList = buildList {
+                                if (macroArr != null) {
+                                    for (k in 0 until macroArr.length()) {
+                                        val act = macroArr.optString(k)
+                                        if (act.isNotBlank()) add(act)
+                                    }
+                                }
+                            }
+                            add(
+                                CustomWidgetBlockSpec(
+                                    id = bObj.optString("id", "b_$j"),
+                                    type = bType,
+                                    key = bObj.optString("key"),
+                                    customLabel = bObj.optString("customLabel", ""),
+                                    colSpan = bObj.optInt("colSpan", 1),
+                                    style = bStyle,
+                                    macroActions = macroList,
+                                ),
+                            )
+                        }
+                    }
+                    add(
+                        normalizeCustomWidgetSpec(
+                            CustomWidgetSpec(
+                                id = id,
+                                name = obj.optString("name", "Widget"),
+                                kind = kind,
+                                defaultSpanX = obj.optInt("defaultSpanX", 2),
+                                defaultSpanY = obj.optInt("defaultSpanY", 2),
+                                internalCols = obj.optInt("internalCols", 2),
+                                internalRows = obj.optInt("internalRows", 2),
+                                showHeader = obj.optBoolean("showHeader", true),
+                                bgMode = bgMode,
+                                cornerRadiusDp = obj.optInt("cornerRadiusDp", 18),
+                                paddingDp = obj.optInt("paddingDp", 8),
+                                fontScale = obj.optDouble("fontScale", 1.0).toFloat(),
+                                iconScale = obj.optDouble("iconScale", 1.0).toFloat(),
+                                showBorder = obj.optBoolean("showBorder", true),
+                                blocks = blocks,
+                                appWidgetId = obj.optInt("appWidgetId", -1),
+                                appWidgetProviderPackage = obj.optString("appWidgetProviderPackage", ""),
+                                appWidgetProviderClass = obj.optString("appWidgetProviderClass", ""),
+                                appWidgetScale = obj.optDouble("appWidgetScale", 1.0).toFloat(),
+                                createdAtMs = obj.optLong("createdAtMs", 0L),
+                                updatedAtMs = obj.optLong("updatedAtMs", 0L),
+                            ),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+
+    private fun encodeWidget(w: CustomWidgetSpec): JSONObject {
+        val blocksArr = JSONArray()
+        w.blocks.forEach { b ->
+            val macroArr = JSONArray()
+            b.macroActions.forEach { macroArr.put(it) }
+            blocksArr.put(
+                JSONObject()
+                    .put("id", b.id)
+                    .put("type", b.type.name)
+                    .put("key", b.key)
+                    .put("customLabel", b.customLabel)
+                    .put("colSpan", b.colSpan)
+                    .put("style", b.style.name)
+                    .put("macroActions", macroArr),
+            )
+        }
+        return JSONObject()
+            .put("id", w.id)
+            .put("name", w.name)
+            .put("kind", w.kind.name)
+            .put("defaultSpanX", w.defaultSpanX)
+            .put("defaultSpanY", w.defaultSpanY)
+            .put("internalCols", w.internalCols)
+            .put("internalRows", w.internalRows)
+            .put("showHeader", w.showHeader)
+            .put("bgMode", w.bgMode.name)
+            .put("cornerRadiusDp", w.cornerRadiusDp)
+            .put("paddingDp", w.paddingDp)
+            .put("fontScale", w.fontScale.toDouble())
+            .put("iconScale", w.iconScale.toDouble())
+            .put("showBorder", w.showBorder)
+            .put("blocks", blocksArr)
+            .put("appWidgetId", w.appWidgetId)
+            .put("appWidgetProviderPackage", w.appWidgetProviderPackage)
+            .put("appWidgetProviderClass", w.appWidgetProviderClass)
+            .put("appWidgetScale", w.appWidgetScale.toDouble())
+            .put("createdAtMs", w.createdAtMs)
+            .put("updatedAtMs", w.updatedAtMs)
+    }
+}

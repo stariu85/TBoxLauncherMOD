@@ -396,6 +396,16 @@ private fun LauncherAdasQuickSettingsContent(
         LauncherAppConfigStore.camdControlsPanelVisible(context)
     }
 
+    val enabledPanelsRevision by LauncherAppConfigStore.enabledAdasPanelsRevisionFlow.collectAsStateWithLifecycle()
+    val enabledPanels = remember(context, enabledPanelsRevision) {
+        LauncherAppConfigStore.enabledAdasPanels(context)
+    }
+
+    val customAdasPanelsRevision by LauncherAppConfigStore.customAdasPanelsRevisionFlow.collectAsStateWithLifecycle()
+    val customAdasPanels = remember(context, customAdasPanelsRevision) {
+        LauncherAppConfigStore.customAdasPanels(context)
+    }
+
     val primarySlots = remember(
         adasPanelVisible,
         miniPlayerVisible,
@@ -409,6 +419,8 @@ private fun LauncherAdasQuickSettingsContent(
         camdControlsPanelVisible,
         adasTopPanels,
         adasBottomPanels,
+        enabledPanels,
+        customAdasPanels,
     ) {
         if (!adasPanelVisible) {
             emptySet<String>()
@@ -425,7 +437,11 @@ private fun LauncherAdasQuickSettingsContent(
                     "camd_controls", "cameras", "camd_cameras", "camd_dvr" -> {
                         camdControlsPanelVisible && CamdSocketClient.isInstalled(context)
                     }
-                    else -> true
+                    else -> if (isCustomAdasPanelId(panelId)) {
+                        panelId in enabledPanels && customAdasPanels.any { it.id == panelId && it.enabled }
+                    } else {
+                        true
+                    }
                 }
             }
             val top = adasTopPanels.filter { isPanelVisible(it) }
@@ -451,12 +467,7 @@ private fun LauncherAdasQuickSettingsContent(
         LauncherAppConfigStore.isConventionalCruise(context)
     }
 
-    val enabledPanelsRevision by LauncherAppConfigStore.enabledAdasPanelsRevisionFlow.collectAsStateWithLifecycle()
-    val enabledPanels = remember(context, enabledPanelsRevision) {
-        LauncherAppConfigStore.enabledAdasPanels(context)
-    }
-
-    val availableItems = remember(directlyVisiblePanels, miniPlayerVisible, carColorPanelVisible, accPresetsInQuickSettingsVisible, isConventional, enabledPanels) {
+    val availableItems = remember(directlyVisiblePanels, primarySlots, miniPlayerVisible, carColorPanelVisible, accPresetsInQuickSettingsVisible, isConventional, enabledPanels, customAdasPanels) {
         val allCandidates = listOf(
             "media_player",
             "drive_mode",
@@ -477,10 +488,13 @@ private fun LauncherAdasQuickSettingsContent(
             "ngp_lka_ldw",
             "camd_cameras",
             "camd_dvr",
-        )
+        ) + customAdasPanels.filter { it.enabled }.map { it.id }
         allCandidates.filter { candidate ->
             if (candidate == "media_player") {
                 return@filter miniPlayerVisible && candidate !in directlyVisiblePanels
+            }
+            if (isCustomAdasPanelId(candidate)) {
+                return@filter candidate in enabledPanels && candidate !in primarySlots
             }
             val family = when (candidate) {
                 "body_controls_trunk", "body_controls_seats", "body_controls_seat_memory" -> "body_controls"
@@ -607,6 +621,9 @@ private fun LauncherAdasQuickSettingsContent(
                 LauncherAppConfigStore.setCamdControlsPanelVisible(context, true)
                 LauncherAppConfigStore.setAdasPanelEnabled(context, "camd_controls", true)
             }
+            else -> if (isCustomAdasPanelId(basePanelId)) {
+                LauncherAppConfigStore.setAdasPanelEnabled(context, basePanelId, true)
+            }
         }
 
         LauncherAppConfigStore.setVisibleSubPanel(basePanelId, targetId)
@@ -698,6 +715,7 @@ private fun LauncherAdasQuickSettingsContent(
                                 key(id) {
                                     RenderQuickPanelCard(
                                         id = id,
+                                        customSpec = customAdasPanels.firstOrNull { it.id == id },
                                         activeGear = activeGear,
                                         adas = adas,
                                         canViewModel = canViewModel,
@@ -763,6 +781,7 @@ private fun LauncherAdasQuickSettingsContent(
                                 key(id) {
                                     RenderQuickPanelCard(
                                         id = id,
+                                        customSpec = customAdasPanels.firstOrNull { it.id == id },
                                         activeGear = activeGear,
                                         adas = adas,
                                         canViewModel = canViewModel,
@@ -819,6 +838,7 @@ private fun LauncherAdasQuickSettingsContent(
 @Composable
 private fun RenderQuickPanelCard(
     id: String,
+    customSpec: CustomAdasPanelSpec? = null,
     activeGear: Char,
     adas: LauncherAdasState,
     canViewModel: CanDataViewModel,
@@ -976,6 +996,19 @@ private fun RenderQuickPanelCard(
             "ngp_lka_ldw" -> LauncherNgpLkaLdwBar(adas = adas, modifier = Modifier.fillMaxWidth())
             "camd_controls", "camd_cameras" -> LauncherCamdCamerasPage(modifier = Modifier.fillMaxWidth())
             "camd_dvr" -> LauncherCamdDvrPage(modifier = Modifier.fillMaxWidth())
+            else -> {
+                if (customSpec != null) {
+                    LauncherCustomAdasPanelBar(
+                        spec = customSpec,
+                        activeGear = activeGear,
+                        canViewModel = canViewModel,
+                        adas = adas,
+                        onShowTrunkParkWarning = {},
+                        reportSubPanel = false,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
         }
 
         if (showPlus) {

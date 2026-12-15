@@ -11,6 +11,8 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -78,6 +80,91 @@ class LauncherHomeActivity : ComponentActivity() {
     private var firstDrawComplete = false
     private var stagedWarmupStarted = false
     private var wasWindowFocused = false
+
+    private var pendingWidgetConfigureId: Int = -1
+    private var pendingWidgetConfigureCallback: ((Int?) -> Unit)? = null
+    private var restoreSettingsOverlayAfterWidgetFlow: Boolean = false
+
+    private val appWidgetBindLauncher: ActivityResultLauncher<Intent> =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            vad.dashing.tbox.ui.launcher.LauncherAppWidgetManager.onBindActivityResult(
+                resultCode = result.resultCode,
+                data = result.data,
+            )
+            if (pendingWidgetConfigureCallback == null) {
+                restoreSettingsOverlayAfterWidgetFlowIfNeeded()
+            }
+        }
+
+    private val appWidgetConfigureLauncher: ActivityResultLauncher<Intent> =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val cb = pendingWidgetConfigureCallback
+            val widgetId = pendingWidgetConfigureId
+            pendingWidgetConfigureCallback = null
+            pendingWidgetConfigureId = -1
+            if (cb != null) {
+                if (result.resultCode == RESULT_OK && widgetId > 0) {
+                    cb(widgetId)
+                } else {
+                    vad.dashing.tbox.ui.launcher.LauncherAppWidgetManager.deleteAppWidgetId(this, widgetId)
+                    cb(null)
+                }
+            }
+            restoreSettingsOverlayAfterWidgetFlowIfNeeded()
+        }
+
+    private fun restoreSettingsOverlayAfterWidgetFlowIfNeeded() {
+        if (restoreSettingsOverlayAfterWidgetFlow) {
+            restoreSettingsOverlayAfterWidgetFlow = false
+            vad.dashing.tbox.ui.launcher.LauncherNewSettingsOverlayWindow.show(this)
+        }
+    }
+
+    internal fun requestBindAndConfigureAppWidget(
+        provider: android.content.ComponentName,
+        configureComponent: android.content.ComponentName?,
+        onResult: (Int?) -> Unit,
+    ) {
+        if (safeModeActive || isFinishing || isDestroyed) {
+            onResult(null)
+            return
+        }
+        val wasOverlayShowing = vad.dashing.tbox.ui.launcher.LauncherNewSettingsOverlayWindow.isShowing()
+        if (wasOverlayShowing) {
+            restoreSettingsOverlayAfterWidgetFlow = true
+            vad.dashing.tbox.ui.launcher.LauncherNewSettingsOverlayWindow.hide()
+        }
+        vad.dashing.tbox.ui.launcher.LauncherAppWidgetManager.requestAllocateAndBind(
+            activity = this,
+            provider = provider,
+            launchBindIntent = { intent -> appWidgetBindLauncher.launch(intent) },
+            launchConfigureIntent = { appWidgetId ->
+                if (configureComponent == null) {
+                    false
+                } else {
+                    val configIntent = Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
+                        component = configureComponent
+                        putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                    }
+                    runCatching {
+                        pendingWidgetConfigureId = appWidgetId
+                        pendingWidgetConfigureCallback = onResult
+                        appWidgetConfigureLauncher.launch(configIntent)
+                        true
+                    }.getOrElse { err ->
+                        Log.w(TAG, "Failed to launch AppWidget configure activity", err)
+                        pendingWidgetConfigureId = -1
+                        pendingWidgetConfigureCallback = null
+                        false
+                    }
+                }
+            },
+            onResult = { id ->
+                restoreSettingsOverlayAfterWidgetFlowIfNeeded()
+                onResult(id)
+            },
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -301,8 +388,11 @@ class LauncherHomeActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         LauncherHomeActivityHolder.isStarted = true
-        if (!safeModeActive && DclLogRecorder.isLoggingActive()) {
-            DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onStart topTasks=${getTopTasksInfo(this)}")
+        if (!safeModeActive) {
+            vad.dashing.tbox.ui.launcher.LauncherAppWidgetManager.startListening(this)
+            if (DclLogRecorder.isLoggingActive()) {
+                DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onStart topTasks=${getTopTasksInfo(this)}")
+            }
         }
     }
 
@@ -387,6 +477,9 @@ class LauncherHomeActivity : ComponentActivity() {
 
     override fun onStop() {
         LauncherHomeActivityHolder.isStarted = false
+        if (!safeModeActive) {
+            vad.dashing.tbox.ui.launcher.LauncherAppWidgetManager.stopListening(this)
+        }
         if (DclLogRecorder.isLoggingActive()) {
             val topTasks = getTopTasksInfo(this)
             DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onStop isFinishing=$isFinishing topTasks=$topTasks")

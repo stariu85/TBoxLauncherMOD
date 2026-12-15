@@ -673,7 +673,7 @@ fun LauncherLightsControlBar(
 }
 
 @Composable
-private fun AssistColoredChip(
+internal fun AssistColoredChip(
     label: String,
     activeColor: Color?,
     onClick: () -> Unit,
@@ -737,7 +737,7 @@ private fun AssistColoredChip(
 }
 
 @Composable
-private fun AssistButtonChip(
+internal fun AssistButtonChip(
     label: String,
     state: AssistChipState,
     onClick: () -> Unit,
@@ -1020,7 +1020,7 @@ fun LauncherAccPresetsBar(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RectangularPresetChip(
+internal fun RectangularPresetChip(
     label: String,
     isSelected: Boolean,
     onClick: () -> Unit,

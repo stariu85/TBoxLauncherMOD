@@ -139,4 +139,6 @@
     <string name="top_shade_tile_las">Чувствительность LAS</string>
     <string name="top_shade_tile_homelight_delay">Сопровождающий свет</string>
     <string name="top_shade_tile_driver_unlock_mode">Режим разблокировки дверей</string>
+    <string name="top_shade_category_my_widgets">Мои виджеты</string>
+    <string name="top_shade_my_widgets_empty">Нет пользовательских виджетов. Создайте их в Настройки → Лаунчер → Конструктор виджетов.</string>
 </resources>

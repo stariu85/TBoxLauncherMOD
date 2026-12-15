@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.content.Context
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
@@ -78,6 +79,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import vad.dashing.tbox.BuildConfig
 import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.R
@@ -89,6 +92,50 @@ internal const val NEW_SETTINGS_CATEGORY_FAVORITES_ID = "favorites"
 internal const val NEW_SETTINGS_CATEGORY_LAUNCHER_ID = "launcher"
 internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_GENERAL_ID = "general"
 internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_THEME_ID = "theme"
+internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_WIDGETS_ID = "widget_builder"
+
+internal object LauncherNewSettingsNavigationState {
+    private val _pendingNavVersion = MutableStateFlow(0)
+    val pendingNavVersionFlow: StateFlow<Int> = _pendingNavVersion
+
+    @Volatile
+    private var pendingCategoryId: String? = null
+
+    @Volatile
+    private var pendingSubcategoryId: String? = null
+
+    @Volatile
+    private var pendingEditWidgetId: String? = null
+
+    fun navigateToWidgetBuilder(editWidgetId: String? = null) {
+        pendingCategoryId = NEW_SETTINGS_CATEGORY_LAUNCHER_ID
+        pendingSubcategoryId = NEW_SETTINGS_SUBCATEGORY_LAUNCHER_WIDGETS_ID
+        pendingEditWidgetId = editWidgetId
+        _pendingNavVersion.value++
+    }
+
+    fun consumePendingNavigation(): Pair<String, String?>? {
+        val cat = pendingCategoryId ?: return null
+        val sub = pendingSubcategoryId
+        pendingCategoryId = null
+        pendingSubcategoryId = null
+        return cat to sub
+    }
+
+    fun consumePendingEditWidgetId(): String? {
+        val id = pendingEditWidgetId
+        pendingEditWidgetId = null
+        return id
+    }
+}
+
+internal fun openWidgetBuilderSettings(
+    context: Context,
+    editWidgetId: String? = null,
+) {
+    LauncherNewSettingsNavigationState.navigateToWidgetBuilder(editWidgetId)
+    launchVehicleSettingsWindow(context)
+}
 internal const val NEW_SETTINGS_CATEGORY_VEHICLE_ID = "vehicle"
 internal const val NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID = "general"
 internal const val NEW_SETTINGS_SUBCATEGORY_VEHICLE_SEATS_ID = "seats"
@@ -99,6 +146,7 @@ internal const val NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_GENERAL_ID = "general"
 internal const val NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_PANELS_ID = "panels"
 internal const val NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_WIDGETS_ID = "widgets"
 internal const val NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_TIRES_ID = "tires"
+internal const val NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_PANEL_BUILDER_ID = "panel_builder"
 internal const val NEW_SETTINGS_CATEGORY_CAMERAS_ID = "cameras"
 internal const val NEW_SETTINGS_SUBCATEGORY_CAMERAS_GENERAL_ID = "general"
 internal const val NEW_SETTINGS_SUBCATEGORY_CAMERAS_SIDE_ID = "side"
@@ -224,6 +272,12 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
                 descriptionRes = R.string.new_settings_launcher_theme_desc,
                 headerTitleRes = R.string.new_settings_launcher_theme_title,
             ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_LAUNCHER_WIDGETS_ID,
+                titleRes = R.string.new_settings_sub_launcher_widgets,
+                descriptionRes = R.string.new_settings_launcher_widgets_desc,
+                headerTitleRes = R.string.new_settings_launcher_widgets_title,
+            ),
         ),
     ),
     NewSettingsCategory(
@@ -343,6 +397,12 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
                 titleRes = R.string.new_settings_sub_adas_zone_tires,
                 descriptionRes = R.string.new_settings_adas_zone_tires_desc,
                 headerTitleRes = R.string.new_settings_adas_zone_tires_title,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_PANEL_BUILDER_ID,
+                titleRes = R.string.new_settings_sub_adas_zone_panel_builder,
+                descriptionRes = R.string.new_settings_sub_adas_zone_panel_builder_desc,
+                headerTitleRes = R.string.new_settings_sub_adas_zone_panel_builder,
             ),
         ),
     ),
@@ -615,6 +675,20 @@ fun LauncherNewSettingsScreen(
         selectedCategoryId
     }
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(initialSelection.tabIndex) }
+    val pendingNavVersion by LauncherNewSettingsNavigationState.pendingNavVersionFlow
+        .collectAsStateWithLifecycle()
+    LaunchedEffect(pendingNavVersion) {
+        val pending = LauncherNewSettingsNavigationState.consumePendingNavigation()
+        if (pending != null) {
+            val (targetCatId, targetSubId) = pending
+            if (targetCatId in categoriesById) {
+                selectedCategoryId = targetCatId
+                val subs = categoriesById[targetCatId]?.subcategories.orEmpty()
+                val idx = if (targetSubId != null) subs.indexOfFirst { it.id == targetSubId } else 0
+                selectedTabIndex = idx.coerceAtLeast(0)
+            }
+        }
+    }
     val profiles = rememberLauncherProfiles()
 
     val currentCategory = categoriesById[effectiveSelectedCategoryId]
@@ -1159,11 +1233,14 @@ fun LauncherNewSettingsScreen(
                         val isVehicleSeatsTab =
                             categoryId == NEW_SETTINGS_CATEGORY_VEHICLE_ID &&
                                 activeSub?.id == NEW_SETTINGS_SUBCATEGORY_VEHICLE_SEATS_ID
+                        val isWidgetBuilderTab =
+                            categoryId == NEW_SETTINGS_CATEGORY_LAUNCHER_ID &&
+                                activeSub?.id == NEW_SETTINGS_SUBCATEGORY_LAUNCHER_WIDGETS_ID
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(
-                                    if (isVehicleSeatsTab) {
+                                    if (isVehicleSeatsTab || isWidgetBuilderTab) {
                                         Modifier
                                     } else {
                                         Modifier.verticalScroll(rememberScrollState())
@@ -1241,10 +1318,21 @@ fun LauncherNewSettingsScreen(
                                     )
                                 }
                                 NEW_SETTINGS_CATEGORY_LAUNCHER_ID -> {
-                                    if (activeSub?.id == NEW_SETTINGS_SUBCATEGORY_LAUNCHER_THEME_ID) {
-                                        NewSettingsLauncherThemeSection()
-                                    } else {
-                                        NewSettingsLauncherGeneralSection()
+                                    when (activeSub?.id) {
+                                        NEW_SETTINGS_SUBCATEGORY_LAUNCHER_THEME_ID -> {
+                                            NewSettingsLauncherThemeSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_LAUNCHER_WIDGETS_ID -> {
+                                            NewSettingsLauncherWidgetBuilderSection(
+                                                canViewModel = canViewModel,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxWidth(),
+                                            )
+                                        }
+                                        else -> {
+                                            NewSettingsLauncherGeneralSection()
+                                        }
                                     }
                                 }
                                 NEW_SETTINGS_CATEGORY_VEHICLE_ID -> {
@@ -1304,6 +1392,11 @@ fun LauncherNewSettingsScreen(
                                         }
                                         NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_TIRES_ID -> {
                                             NewSettingsAdasZoneTiresSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_ADAS_ZONE_PANEL_BUILDER_ID -> {
+                                            NewSettingsAdasZonePanelBuilderSection(
+                                                canViewModel = canViewModel,
+                                            )
                                         }
                                         else -> {
                                             NewSettingsAdasZoneGeneralSection()

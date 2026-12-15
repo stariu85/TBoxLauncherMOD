@@ -1,0 +1,2259 @@
+package vad.dashing.tbox.ui.launcher
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.widget.Toast
+import androidx.annotation.StringRes
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.createBitmap
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import vad.dashing.tbox.CanDataViewModel
+import vad.dashing.tbox.R
+import vad.dashing.tbox.SettingsManager
+import vad.dashing.tbox.SettingsViewModel
+import vad.dashing.tbox.SettingsViewModelFactory
+import vad.dashing.tbox.tbm.TbmRepositoryProvider
+import vad.dashing.tbox.ui.rememberLaunchableAppEntries
+import vad.dashing.tbox.ui.rememberWrappedOnClick
+
+private enum class WidgetBuilderInspectorTab(@param:StringRes val titleRes: Int) {
+    GRID(R.string.widget_builder_tab_grid),
+    BLOCKS(R.string.widget_builder_tab_blocks),
+    STYLE(R.string.widget_builder_tab_style),
+}
+
+private enum class WidgetBlockPickerTab(@param:StringRes val titleRes: Int) {
+    METRICS(R.string.widget_builder_picker_metrics),
+    CONTROLS(R.string.widget_builder_picker_controls),
+    SPECIAL(R.string.widget_builder_picker_special),
+    MACRO(R.string.widget_builder_picker_macros),
+}
+
+@Composable
+internal fun NewSettingsLauncherWidgetBuilderSection(
+    canViewModel: CanDataViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val widgetStoreRevision by LauncherCustomWidgetStore.revisionFlow.collectAsStateWithLifecycle()
+    val homeRevision by LauncherHomeStore.revisionFlow.collectAsStateWithLifecycle()
+    val pendingNavVersion by LauncherNewSettingsNavigationState.pendingNavVersionFlow.collectAsStateWithLifecycle()
+
+    val savedWidgets = remember(context, widgetStoreRevision) {
+        LauncherCustomWidgetStore.loadWidgets(context)
+    }
+    val homeItems = remember(context, homeRevision) {
+        LauncherHomeStore.loadItems(context)
+    }
+    val topShadeTiles = remember(context, widgetStoreRevision) {
+        LauncherTopShadeConfigStore.getTiles(context)
+    }
+
+    var editingWidgetId by remember { mutableStateOf<String?>(null) }
+    var selectedBlockId by remember { mutableStateOf<String?>(null) }
+    var activeInspectorTab by remember { mutableStateOf(WidgetBuilderInspectorTab.GRID) }
+
+    var previewSpanX by remember { mutableIntStateOf(3) }
+    var previewSpanY by remember { mutableIntStateOf(2) }
+
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var showBlockPickerModal by remember { mutableStateOf(false) }
+    var showAppWidgetPicker by remember { mutableStateOf(false) }
+    var deleteConfirmWidget by remember { mutableStateOf<CustomWidgetSpec?>(null) }
+
+    // Open requested widget directly if launched from desktop context menu
+    LaunchedEffect(pendingNavVersion, savedWidgets) {
+        val requestedId = LauncherNewSettingsNavigationState.consumePendingEditWidgetId()
+        if (!requestedId.isNullOrBlank()) {
+            val found = savedWidgets.firstOrNull { it.id == requestedId }
+            if (found != null) {
+                editingWidgetId = found.id
+                previewSpanX = found.defaultSpanX.coerceIn(1, 6)
+                previewSpanY = found.defaultSpanY.coerceIn(1, 4)
+                selectedBlockId = found.blocks.firstOrNull()?.id
+                activeInspectorTab = if (found.blocks.isNotEmpty()) {
+                    WidgetBuilderInspectorTab.BLOCKS
+                } else {
+                    WidgetBuilderInspectorTab.GRID
+                }
+            }
+        }
+    }
+
+    val editingWidget = remember(savedWidgets, editingWidgetId) {
+        editingWidgetId?.let { id -> savedWidgets.firstOrNull { it.id == id } }
+    }
+    LaunchedEffect(editingWidgetId, savedWidgets) {
+        if (editingWidgetId != null && editingWidget == null) {
+            editingWidgetId = null
+        }
+    }
+
+    val appLang = LocalConfiguration.current.locales[0]?.language ?: "en"
+    val copySuffix = if (appLang == "ru") " (копия)" else " (copy)"
+    val desktopAddedFmt = stringResource(R.string.widget_builder_added_to_desktop_toast, "__NAME__")
+    val shadeAddedFmt = stringResource(R.string.widget_builder_added_to_shade_toast, "__NAME__")
+    val desktopFullToast = stringResource(R.string.widget_builder_desktop_full_toast)
+    val shadeFullToast = stringResource(R.string.widget_builder_shade_full_toast)
+
+    val addWidgetToDesktop: (CustomWidgetSpec) -> Unit = { spec ->
+        val added = LauncherHomeStore.addCustomWidget(
+            context = context,
+            widgetId = spec.id,
+            spanX = spec.defaultSpanX,
+            spanY = spec.defaultSpanY,
+        )
+        Toast.makeText(
+            context,
+            if (added) desktopAddedFmt.replace("__NAME__", spec.name) else desktopFullToast,
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    val addWidgetToShade: (CustomWidgetSpec) -> Unit = { spec ->
+        val added = LauncherTopShadeConfigStore.addCustomWidget(context, spec)
+        Toast.makeText(
+            context,
+            if (added) shadeAddedFmt.replace("__NAME__", spec.name) else shadeFullToast,
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    val updateEditingWidget: (CustomWidgetSpec) -> Unit = { updated ->
+        LauncherCustomWidgetStore.upsertWidget(context, updated)
+    }
+
+    val createBlankWidget: (CustomWidgetKind, String) -> Unit = { kind, defaultName ->
+        val now = System.currentTimeMillis()
+        val id = LauncherCustomWidgetStore.newId()
+        val spec = CustomWidgetSpec(
+            id = id,
+            name = defaultName,
+            kind = kind,
+            defaultSpanX = if (kind == CustomWidgetKind.TELEMETRY) 3 else 2,
+            defaultSpanY = 2,
+            internalCols = if (kind == CustomWidgetKind.TELEMETRY) 2 else 2,
+            internalRows = 2,
+            createdAtMs = now,
+            updatedAtMs = now,
+        )
+        val saved = LauncherCustomWidgetStore.upsertWidget(context, spec)
+        editingWidgetId = saved.id
+        previewSpanX = saved.defaultSpanX
+        previewSpanY = saved.defaultSpanY
+        selectedBlockId = null
+        activeInspectorTab = WidgetBuilderInspectorTab.GRID
+    }
+
+    LauncherAppWidgetPickerDialog(
+        visible = showAppWidgetPicker,
+        onDismiss = { showAppWidgetPicker = false },
+        onPicked = { spec ->
+            showAppWidgetPicker = false
+            editingWidgetId = spec.id
+            previewSpanX = spec.defaultSpanX.coerceIn(1, 6)
+            previewSpanY = spec.defaultSpanY.coerceIn(1, 4)
+            selectedBlockId = null
+        },
+    )
+
+    if (deleteConfirmWidget != null) {
+        val target = deleteConfirmWidget!!
+        LauncherDarkAlertDialog(
+            onDismissRequest = { deleteConfirmWidget = null },
+            title = { Text(stringResource(R.string.widget_builder_delete)) },
+            text = {
+                Text(
+                    text = target.name,
+                    color = NewSettingsDesign.TextSecondaryColor,
+                    fontSize = 15.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        LauncherCustomWidgetStore.deleteWidget(context, target.id)
+                        if (editingWidgetId == target.id) editingWidgetId = null
+                        deleteConfirmWidget = null
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.widget_builder_delete),
+                        color = NewSettingsDesign.DangerColor,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirmWidget = null }) {
+                    Text(stringResource(R.string.action_cancel), color = NewSettingsDesign.TextSecondaryColor)
+                }
+            },
+        )
+    }
+
+    if (showRenameDialog && editingWidget != null) {
+        var nameInput by remember(editingWidget.id, editingWidget.name) {
+            mutableStateOf(editingWidget.name)
+        }
+        LauncherDarkAlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text(stringResource(R.string.widget_builder_rename_title)) },
+            text = {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.widget_builder_rename_hint)) },
+                    colors = widgetBuilderTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = nameInput.trim()
+                        if (trimmed.isNotEmpty()) {
+                            updateEditingWidget(editingWidget.copy(name = trimmed))
+                        }
+                        showRenameDialog = false
+                    },
+                ) {
+                    Text(stringResource(R.string.action_save), color = NewSettingsDesign.AccentColor)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text(stringResource(R.string.action_cancel), color = NewSettingsDesign.TextSecondaryColor)
+                }
+            },
+        )
+    }
+
+    if (showBlockPickerModal && editingWidget != null) {
+        WidgetBlockPickerDialog(
+            onDismiss = { showBlockPickerModal = false },
+            onAddBlock = { newBlock ->
+                val clampedSpan = newBlock.colSpan.coerceIn(1, editingWidget.internalCols)
+                val nextBlock = newBlock.copy(colSpan = clampedSpan)
+                updateEditingWidget(editingWidget.copy(blocks = editingWidget.blocks + nextBlock))
+                selectedBlockId = nextBlock.id
+                activeInspectorTab = WidgetBuilderInspectorTab.BLOCKS
+                showBlockPickerModal = false
+            },
+        )
+    }
+
+    if (editingWidget == null) {
+        WidgetBuilderLibraryView(
+            savedWidgets = savedWidgets,
+            homeItems = homeItems,
+            topShadeTiles = topShadeTiles,
+            onCreateBlank = createBlankWidget,
+            onOpenAppWidgetPicker = { showAppWidgetPicker = true },
+            onUseTemplate = { tpl, localizedName ->
+                val now = System.currentTimeMillis()
+                val spec = tpl.build(LauncherCustomWidgetStore.newId(), localizedName, now)
+                val saved = LauncherCustomWidgetStore.upsertWidget(context, spec)
+                editingWidgetId = saved.id
+                previewSpanX = saved.defaultSpanX.coerceIn(1, 6)
+                previewSpanY = saved.defaultSpanY.coerceIn(1, 4)
+                selectedBlockId = saved.blocks.firstOrNull()?.id
+                activeInspectorTab = WidgetBuilderInspectorTab.BLOCKS
+            },
+            onEdit = { w ->
+                editingWidgetId = w.id
+                previewSpanX = w.defaultSpanX.coerceIn(1, 6)
+                previewSpanY = w.defaultSpanY.coerceIn(1, 4)
+                selectedBlockId = w.blocks.firstOrNull()?.id
+                activeInspectorTab = if (w.blocks.isNotEmpty()) {
+                    WidgetBuilderInspectorTab.BLOCKS
+                } else {
+                    WidgetBuilderInspectorTab.GRID
+                }
+            },
+            onDuplicate = { w ->
+                val copy = LauncherCustomWidgetStore.duplicateWidget(context, w.id, copySuffix)
+                if (copy != null) {
+                    editingWidgetId = copy.id
+                    previewSpanX = copy.defaultSpanX.coerceIn(1, 6)
+                    previewSpanY = copy.defaultSpanY.coerceIn(1, 4)
+                    selectedBlockId = copy.blocks.firstOrNull()?.id
+                }
+            },
+            onDelete = { w -> deleteConfirmWidget = w },
+            onAddToDesktop = addWidgetToDesktop,
+            onAddToShade = addWidgetToShade,
+            modifier = modifier,
+        )
+    } else {
+        WidgetBuilderEditorView(
+            widget = editingWidget,
+            canViewModel = canViewModel,
+            previewSpanX = previewSpanX,
+            previewSpanY = previewSpanY,
+            selectedBlockId = selectedBlockId,
+            activeTab = activeInspectorTab,
+            onBack = { editingWidgetId = null },
+            onRenameClick = { showRenameDialog = true },
+            onChangePreviewSpan = { sx, sy ->
+                previewSpanX = sx
+                previewSpanY = sy
+            },
+            onAddToDesktop = { addWidgetToDesktop(editingWidget) },
+            onAddToShade = { addWidgetToShade(editingWidget) },
+            onOpenBlockPicker = { showBlockPickerModal = true },
+            onSelectBlock = { blockId ->
+                selectedBlockId = blockId
+                activeInspectorTab = WidgetBuilderInspectorTab.BLOCKS
+            },
+            onSelectTab = { activeInspectorTab = it },
+            onUpdateWidget = updateEditingWidget,
+            modifier = modifier,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WidgetBuilderLibraryView(
+    savedWidgets: List<CustomWidgetSpec>,
+    homeItems: List<LauncherHomeItem>,
+    topShadeTiles: List<TopShadeTileSpec>,
+    onCreateBlank: (CustomWidgetKind, String) -> Unit,
+    onOpenAppWidgetPicker: () -> Unit,
+    onUseTemplate: (CustomWidgetTemplateSpec, String) -> Unit,
+    onEdit: (CustomWidgetSpec) -> Unit,
+    onDuplicate: (CustomWidgetSpec) -> Unit,
+    onDelete: (CustomWidgetSpec) -> Unit,
+    onAddToDesktop: (CustomWidgetSpec) -> Unit,
+    onAddToShade: (CustomWidgetSpec) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val desktopWidgetIds = remember(homeItems) {
+        homeItems.filterIsInstance<LauncherHomeItem.CustomWidget>().map { it.widgetId }.toSet()
+    }
+    val shadeWidgetIds = remember(topShadeTiles) {
+        topShadeTiles.mapNotNull {
+            if (it.type == TopShadeTileType.CUSTOM_WIDGET) {
+                LauncherCustomWidgetStore.widgetIdFromTopShadeActionKey(it.actionKey)
+            } else {
+                null
+            }
+        }.toSet()
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.ContentSectionSpacing),
+    ) {
+        // Quick create buttons
+        NewSettingsSectionCard(compact = false) {
+            val telemetryName = stringResource(R.string.widget_builder_kind_telemetry)
+            val controlsName = stringResource(R.string.widget_builder_kind_controls)
+            val hybridName = stringResource(R.string.widget_builder_kind_hybrid)
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                WidgetBuilderMiniActionPill(
+                    label = stringResource(R.string.widget_builder_create_telemetry),
+                    primary = true,
+                    onClick = { onCreateBlank(CustomWidgetKind.TELEMETRY, telemetryName) },
+                )
+                WidgetBuilderMiniActionPill(
+                    label = stringResource(R.string.widget_builder_create_controls),
+                    primary = true,
+                    onClick = { onCreateBlank(CustomWidgetKind.CONTROLS, controlsName) },
+                )
+                WidgetBuilderMiniActionPill(
+                    label = stringResource(R.string.widget_builder_create_hybrid),
+                    primary = true,
+                    onClick = { onCreateBlank(CustomWidgetKind.HYBRID, hybridName) },
+                )
+                WidgetBuilderMiniActionPill(
+                    label = stringResource(R.string.widget_builder_create_app_widget),
+                    primary = false,
+                    onClick = onOpenAppWidgetPicker,
+                )
+            }
+        }
+
+        // My saved widgets
+        NewSettingsSectionCard(
+            title = stringResource(R.string.widget_builder_saved_title),
+            compact = false,
+        ) {
+            if (savedWidgets.isEmpty()) {
+                NewSettingsHelperText(text = stringResource(R.string.widget_builder_saved_empty))
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    savedWidgets.forEach { w ->
+                        val kindLabelRes = when (w.kind) {
+                            CustomWidgetKind.TELEMETRY -> R.string.widget_builder_kind_telemetry
+                            CustomWidgetKind.CONTROLS -> R.string.widget_builder_kind_controls
+                            CustomWidgetKind.HYBRID -> R.string.widget_builder_kind_hybrid
+                            CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
+                        }
+                        val onDesktop = w.id in desktopWidgetIds
+                        val inShade = w.id in shadeWidgetIds
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+                                .background(NewSettingsDesign.resolvedSurfaceColor())
+                                .border(
+                                    1.dp,
+                                    NewSettingsDesign.BorderColor.copy(alpha = 0.25f),
+                                    RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius),
+                                )
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = w.name,
+                                        color = NewSettingsDesign.TextPrimaryColor,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val infoText = if (w.kind == CustomWidgetKind.APP_WIDGET) {
+                                        "${stringResource(kindLabelRes)} · ${w.defaultSpanX}×${w.defaultSpanY}"
+                                    } else {
+                                        "${stringResource(kindLabelRes)} · ${w.defaultSpanX}×${w.defaultSpanY} · ${w.blocks.size}"
+                                    }
+                                    Text(
+                                        text = infoText,
+                                        color = NewSettingsDesign.TextMutedColor,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (!w.supportsTopShade()) {
+                                        WidgetBuilderStatusChip(
+                                            text = stringResource(R.string.widget_builder_desktop_only_badge),
+                                            color = NewSettingsDesign.WarningColor,
+                                        )
+                                    }
+                                    if (onDesktop) {
+                                        WidgetBuilderStatusChip(
+                                            text = stringResource(R.string.widget_builder_badge_desktop),
+                                            color = NewSettingsDesign.AccentColor,
+                                        )
+                                    }
+                                    if (inShade) {
+                                        WidgetBuilderStatusChip(
+                                            text = stringResource(R.string.widget_builder_badge_shade),
+                                            color = NewSettingsDesign.SuccessColor,
+                                        )
+                                    }
+                                }
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                WidgetBuilderMiniActionPill(
+                                    label = stringResource(R.string.widget_builder_add_to_desktop),
+                                    primary = true,
+                                    onClick = { onAddToDesktop(w) },
+                                )
+                                if (w.supportsTopShade()) {
+                                    WidgetBuilderMiniActionPill(
+                                        label = stringResource(R.string.widget_builder_add_to_shade),
+                                        primary = false,
+                                        onClick = { onAddToShade(w) },
+                                    )
+                                }
+                                WidgetBuilderMiniActionPill(
+                                    label = stringResource(R.string.widget_builder_edit),
+                                    primary = false,
+                                    onClick = { onEdit(w) },
+                                )
+                                if (w.kind != CustomWidgetKind.APP_WIDGET) {
+                                    WidgetBuilderMiniActionPill(
+                                        label = stringResource(R.string.widget_builder_duplicate),
+                                        primary = false,
+                                        onClick = { onDuplicate(w) },
+                                    )
+                                }
+                                WidgetBuilderMiniActionPill(
+                                    label = stringResource(R.string.widget_builder_delete),
+                                    primary = false,
+                                    danger = true,
+                                    onClick = { onDelete(w) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Ready templates
+        NewSettingsSectionCard(
+            title = stringResource(R.string.widget_builder_templates_title),
+            compact = false,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CustomWidgetTemplates.all.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        pair.forEach { tpl ->
+                            val tplName = stringResource(tpl.nameRes)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+                                    .background(NewSettingsDesign.resolvedSurfaceColor())
+                                    .border(
+                                        1.dp,
+                                        NewSettingsDesign.AccentColor.copy(alpha = 0.25f),
+                                        RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius),
+                                    )
+                                    .clickable(onClick = rememberWrappedOnClick { onUseTemplate(tpl, tplName) })
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = tplName,
+                                    color = NewSettingsDesign.TextPrimaryColor,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = stringResource(tpl.descriptionRes),
+                                    color = NewSettingsDesign.TextSecondaryColor,
+                                    fontSize = 13.sp,
+                                    lineHeight = 16.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WidgetBuilderEditorView(
+    widget: CustomWidgetSpec,
+    canViewModel: CanDataViewModel,
+    previewSpanX: Int,
+    previewSpanY: Int,
+    selectedBlockId: String?,
+    activeTab: WidgetBuilderInspectorTab,
+    onBack: () -> Unit,
+    onRenameClick: () -> Unit,
+    onChangePreviewSpan: (Int, Int) -> Unit,
+    onAddToDesktop: () -> Unit,
+    onAddToShade: () -> Unit,
+    onOpenBlockPicker: () -> Unit,
+    onSelectBlock: (String) -> Unit,
+    onSelectTab: (WidgetBuilderInspectorTab) -> Unit,
+    onUpdateWidget: (CustomWidgetSpec) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isAppWidget = widget.kind == CustomWidgetKind.APP_WIDGET
+    val previewPresets = listOf(1 to 1, 2 to 1, 2 to 2, 3 to 2, 4 to 2, 4 to 3, 4 to 4)
+
+    Column(
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // Editor toolbar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(NewSettingsDesign.CardCornerRadius))
+                .background(NewSettingsDesign.resolvedCardColor())
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(NewSettingsDesign.resolvedSurfaceColor())
+                    .clickable(onClick = rememberWrappedOnClick(onBack))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = null,
+                    tint = NewSettingsDesign.TextPrimaryColor,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.widget_builder_back),
+                    color = NewSettingsDesign.TextPrimaryColor,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(NewSettingsDesign.resolvedSurfaceColor())
+                    .clickable(onClick = rememberWrappedOnClick(onRenameClick))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = widget.name,
+                    color = NewSettingsDesign.TextPrimaryColor,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = stringResource(R.string.widget_builder_rename),
+                    tint = NewSettingsDesign.AccentColor,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                previewPresets.forEach { (sx, sy) ->
+                    val selected = previewSpanX == sx && previewSpanY == sy
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (selected) NewSettingsDesign.AccentColor
+                                else NewSettingsDesign.resolvedSurfaceColor(),
+                            )
+                            .clickable(onClick = rememberWrappedOnClick { onChangePreviewSpan(sx, sy) })
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = "${sx}×${sy}",
+                            color = if (selected) NewSettingsDesign.OnAccentColor else NewSettingsDesign.TextSecondaryColor,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+
+            WidgetBuilderMiniActionPill(
+                label = stringResource(R.string.widget_builder_add_to_desktop),
+                primary = true,
+                onClick = onAddToDesktop,
+            )
+            if (widget.supportsTopShade()) {
+                WidgetBuilderMiniActionPill(
+                    label = stringResource(R.string.widget_builder_add_to_shade),
+                    primary = false,
+                    onClick = onAddToShade,
+                )
+            }
+        }
+
+        // Split workspace: Interactive Preview (Left) + Inspector (Right)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Left: Preview Stage
+            Column(
+                modifier = Modifier
+                    .weight(0.46f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(NewSettingsDesign.CardCornerRadius))
+                    .background(NewSettingsDesign.resolvedCardColor())
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${stringResource(R.string.widget_builder_preview_size)}: ${previewSpanX}×${previewSpanY}",
+                        color = NewSettingsDesign.TextSecondaryColor,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    if (!widget.supportsTopShade()) {
+                        WidgetBuilderStatusChip(
+                            text = stringResource(R.string.widget_builder_desktop_only_badge),
+                            color = NewSettingsDesign.WarningColor,
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (LauncherThemeState.darkTheme) Color(0xFF0A0D12) else Color(0xFFE5EAF2),
+                        )
+                        .border(
+                            1.dp,
+                            NewSettingsDesign.BorderColor.copy(alpha = 0.25f),
+                            RoundedCornerShape(14.dp),
+                        )
+                        .padding(12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val targetRatio = ((previewSpanX * 135f) / (previewSpanY * 80f)).coerceIn(0.45f, 3.2f)
+                    LauncherCustomWidgetView(
+                        spec = widget,
+                        surface = CustomWidgetRenderSurface.PREVIEW,
+                        canViewModel = canViewModel,
+                        selectedBlockId = selectedBlockId,
+                        onSelectBlock = onSelectBlock,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(targetRatio, matchHeightConstraintsFirst = targetRatio < 1.25f),
+                    )
+                }
+
+                if (!isAppWidget) {
+                    NewSettingsActionButton(
+                        label = stringResource(R.string.widget_builder_add_block),
+                        style = NewSettingsButtonStyle.Primary,
+                        onClick = onOpenBlockPicker,
+                    )
+                }
+            }
+
+            // Right: Inspector
+            Column(
+                modifier = Modifier
+                    .weight(0.54f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(NewSettingsDesign.CardCornerRadius))
+                    .background(NewSettingsDesign.resolvedCardColor())
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (isAppWidget) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        NewSettingsGroupTitle(title = stringResource(R.string.widget_builder_kind_app_widget))
+                        NewSettingsHelperText(
+                            text = "${widget.appWidgetProviderPackage} (${stringResource(R.string.widget_builder_desktop_only_badge)})",
+                        )
+                        NewSettingsSliderRow(
+                            label = stringResource(R.string.launcher_grid_columns_label),
+                            value = widget.defaultSpanX.toFloat(),
+                            valueText = "${widget.defaultSpanX}",
+                            valueRange = 1f..6f,
+                            steps = 4,
+                            onValueChange = { next ->
+                                onUpdateWidget(widget.copy(defaultSpanX = next.roundToInt().coerceIn(1, 6)))
+                            },
+                        )
+                        NewSettingsSliderRow(
+                            label = stringResource(R.string.launcher_grid_rows_label),
+                            value = widget.defaultSpanY.toFloat(),
+                            valueText = "${widget.defaultSpanY}",
+                            valueRange = 1f..6f,
+                            steps = 4,
+                            onValueChange = { next ->
+                                onUpdateWidget(widget.copy(defaultSpanY = next.roundToInt().coerceIn(1, 6)))
+                            },
+                        )
+                        NewSettingsSliderRow(
+                            label = stringResource(R.string.widget_builder_app_widget_scale),
+                            value = widget.appWidgetScale,
+                            valueText = "${(widget.appWidgetScale * 100).roundToInt()}%",
+                            valueRange = APP_WIDGET_SCALE_MIN..APP_WIDGET_SCALE_MAX,
+                            steps = 25,
+                            onValueChange = { next ->
+                                onUpdateWidget(widget.copy(appWidgetScale = clampAppWidgetScale(next)))
+                            },
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { preset ->
+                                val isCurrent = kotlin.math.abs(widget.appWidgetScale - preset) < 0.01f
+                                WidgetBuilderMiniActionPill(
+                                    label = "${(preset * 100).roundToInt()}%",
+                                    primary = isCurrent,
+                                    onClick = {
+                                        onUpdateWidget(widget.copy(appWidgetScale = clampAppWidgetScale(preset)))
+                                    },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // Inspector tabs
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        WidgetBuilderInspectorTab.entries.forEach { tab ->
+                            val selected = activeTab == tab
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (selected) NewSettingsDesign.AccentColor
+                                        else NewSettingsDesign.resolvedSurfaceColor(),
+                                    )
+                                    .clickable(onClick = rememberWrappedOnClick { onSelectTab(tab) })
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(tab.titleRes),
+                                    color = if (selected) NewSettingsDesign.OnAccentColor else NewSettingsDesign.TextSecondaryColor,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        when (activeTab) {
+                            WidgetBuilderInspectorTab.GRID -> {
+                                NewSettingsSliderRow(
+                                    label = stringResource(R.string.widget_builder_grid_cols),
+                                    value = widget.internalCols.toFloat(),
+                                    valueText = "${widget.internalCols}",
+                                    valueRange = 1f..6f,
+                                    steps = 4,
+                                    onValueChange = { next ->
+                                        onUpdateWidget(widget.copy(internalCols = next.roundToInt().coerceIn(1, 6)))
+                                    },
+                                )
+                                NewSettingsSliderRow(
+                                    label = stringResource(R.string.widget_builder_grid_rows),
+                                    value = widget.internalRows.toFloat(),
+                                    valueText = "${widget.internalRows}",
+                                    valueRange = 1f..6f,
+                                    steps = 4,
+                                    onValueChange = { next ->
+                                        onUpdateWidget(widget.copy(internalRows = next.roundToInt().coerceIn(1, 6)))
+                                    },
+                                )
+                                NewSettingsSliderRow(
+                                    label = "${stringResource(R.string.launcher_grid_columns_label)} (default)",
+                                    value = widget.defaultSpanX.toFloat(),
+                                    valueText = "${widget.defaultSpanX}",
+                                    valueRange = 1f..6f,
+                                    steps = 4,
+                                    onValueChange = { next ->
+                                        onUpdateWidget(widget.copy(defaultSpanX = next.roundToInt().coerceIn(1, 6)))
+                                    },
+                                )
+                                NewSettingsSliderRow(
+                                    label = "${stringResource(R.string.launcher_grid_rows_label)} (default)",
+                                    value = widget.defaultSpanY.toFloat(),
+                                    valueText = "${widget.defaultSpanY}",
+                                    valueRange = 1f..6f,
+                                    steps = 4,
+                                    onValueChange = { next ->
+                                        onUpdateWidget(widget.copy(defaultSpanY = next.roundToInt().coerceIn(1, 6)))
+                                    },
+                                )
+                                NewSettingsToggleRow(
+                                    label = stringResource(R.string.widget_builder_show_header),
+                                    active = widget.showHeader,
+                                    onClick = { onUpdateWidget(widget.copy(showHeader = !widget.showHeader)) },
+                                )
+                                NewSettingsSliderRow(
+                                    label = stringResource(R.string.widget_builder_widget_padding),
+                                    value = widget.paddingDp.toFloat(),
+                                    valueText = "${widget.paddingDp}dp",
+                                    valueRange = 2f..20f,
+                                    steps = 17,
+                                    onValueChange = { next ->
+                                        onUpdateWidget(widget.copy(paddingDp = next.roundToInt().coerceIn(2, 20)))
+                                    },
+                                )
+                            }
+
+                            WidgetBuilderInspectorTab.BLOCKS -> {
+                                WidgetBuilderBlocksInspector(
+                                    widget = widget,
+                                    selectedBlockId = selectedBlockId,
+                                    onSelectBlock = onSelectBlock,
+                                    onUpdateWidget = onUpdateWidget,
+                                )
+                            }
+
+                            WidgetBuilderInspectorTab.STYLE -> {
+                                NewSettingsOptionGroup(
+                                    title = stringResource(R.string.widget_builder_bg_mode),
+                                    options = listOf(
+                                        NewSettingsOption(
+                                            CustomWidgetBgMode.THEME_GLASS,
+                                            stringResource(R.string.widget_builder_bg_theme_glass),
+                                        ),
+                                        NewSettingsOption(
+                                            CustomWidgetBgMode.DARK_SOLID,
+                                            stringResource(R.string.widget_builder_bg_dark_solid),
+                                        ),
+                                        NewSettingsOption(
+                                            CustomWidgetBgMode.TRANSPARENT,
+                                            stringResource(R.string.widget_builder_bg_transparent),
+                                        ),
+                                        NewSettingsOption(
+                                            CustomWidgetBgMode.ACCENT_TINT,
+                                            stringResource(R.string.widget_builder_bg_accent_tint),
+                                        ),
+                                    ),
+                                    selectedValue = widget.bgMode,
+                                    singleRowSegmented = false,
+                                    onSelect = { nextBg -> onUpdateWidget(widget.copy(bgMode = nextBg)) },
+                                )
+                                NewSettingsSliderRow(
+                                    label = stringResource(R.string.widget_builder_corner_radius),
+                                    value = widget.cornerRadiusDp.toFloat(),
+                                    valueText = "${widget.cornerRadiusDp}dp",
+                                    valueRange = 0f..32f,
+                                    steps = 31,
+                                    onValueChange = { next ->
+                                        onUpdateWidget(widget.copy(cornerRadiusDp = next.roundToInt().coerceIn(0, 32)))
+                                    },
+                                )
+                                NewSettingsSliderRow(
+                                    label = stringResource(R.string.widget_builder_font_scale),
+                                    value = widget.fontScale,
+                                    valueText = "${(widget.fontScale * 100).roundToInt()}%",
+                                    valueRange = 0.7f..1.5f,
+                                    steps = 15,
+                                    onValueChange = { next ->
+                                        onUpdateWidget(widget.copy(fontScale = next))
+                                    },
+                                )
+                                NewSettingsSliderRow(
+                                    label = stringResource(R.string.widget_builder_icon_scale),
+                                    value = widget.iconScale,
+                                    valueText = "${(widget.iconScale * 100).roundToInt()}%",
+                                    valueRange = 0.7f..1.5f,
+                                    steps = 15,
+                                    onValueChange = { next ->
+                                        onUpdateWidget(widget.copy(iconScale = next))
+                                    },
+                                )
+                                NewSettingsToggleRow(
+                                    label = stringResource(R.string.widget_builder_show_border),
+                                    active = widget.showBorder,
+                                    onClick = { onUpdateWidget(widget.copy(showBorder = !widget.showBorder)) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WidgetBuilderBlocksInspector(
+    widget: CustomWidgetSpec,
+    selectedBlockId: String?,
+    onSelectBlock: (String) -> Unit,
+    onUpdateWidget: (CustomWidgetSpec) -> Unit,
+) {
+    val context = LocalContext.current
+    if (widget.blocks.isEmpty()) {
+        NewSettingsHelperText(text = stringResource(R.string.widget_builder_block_empty))
+        return
+    }
+
+    val activeBlock = widget.blocks.firstOrNull { it.id == selectedBlockId } ?: widget.blocks.first()
+    val activeIdx = widget.blocks.indexOfFirst { it.id == activeBlock.id }.coerceAtLeast(0)
+
+    // Quick block selector strip
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        widget.blocks.forEachIndexed { idx, block ->
+            val isSel = block.id == activeBlock.id
+            val label = resolveWidgetBlockDisplayLabel(context, block)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        if (isSel) NewSettingsDesign.AccentColor
+                        else NewSettingsDesign.resolvedSurfaceColor(),
+                    )
+                    .clickable(onClick = rememberWrappedOnClick { onSelectBlock(block.id) })
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = "${idx + 1}. $label",
+                    color = if (isSel) NewSettingsDesign.OnAccentColor else NewSettingsDesign.TextSecondaryColor,
+                    fontSize = 13.sp,
+                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+
+    val replaceBlock: (CustomWidgetBlockSpec) -> Unit = { updatedBlock ->
+        val updatedList = widget.blocks.map { if (it.id == updatedBlock.id) updatedBlock else it }
+        onUpdateWidget(widget.copy(blocks = updatedList))
+    }
+
+    // Reorder + Delete row
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(
+            onClick = {
+                if (activeIdx > 0) {
+                    val mutable = widget.blocks.toMutableList()
+                    val moved = mutable.removeAt(activeIdx)
+                    mutable.add(activeIdx - 1, moved)
+                    onUpdateWidget(widget.copy(blocks = mutable))
+                }
+            },
+            enabled = activeIdx > 0,
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(NewSettingsDesign.resolvedSurfaceColor()),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                contentDescription = null,
+                tint = if (activeIdx > 0) NewSettingsDesign.TextPrimaryColor else NewSettingsDesign.TextMutedColor,
+            )
+        }
+        IconButton(
+            onClick = {
+                if (activeIdx < widget.blocks.lastIndex) {
+                    val mutable = widget.blocks.toMutableList()
+                    val moved = mutable.removeAt(activeIdx)
+                    mutable.add(activeIdx + 1, moved)
+                    onUpdateWidget(widget.copy(blocks = mutable))
+                }
+            },
+            enabled = activeIdx < widget.blocks.lastIndex,
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(NewSettingsDesign.resolvedSurfaceColor()),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = if (activeIdx < widget.blocks.lastIndex) NewSettingsDesign.TextPrimaryColor else NewSettingsDesign.TextMutedColor,
+            )
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        WidgetBuilderMiniActionPill(
+            label = stringResource(R.string.widget_builder_delete),
+            primary = false,
+            danger = true,
+            onClick = {
+                val filtered = widget.blocks.filterNot { it.id == activeBlock.id }
+                onUpdateWidget(widget.copy(blocks = filtered))
+                filtered.firstOrNull()?.let { onSelectBlock(it.id) }
+            },
+        )
+    }
+
+    // colSpan
+    if (widget.internalCols > 1) {
+        NewSettingsOptionGroup(
+            title = stringResource(R.string.widget_builder_block_span),
+            options = (1..widget.internalCols).map { span ->
+                NewSettingsOption(span, "$span/${widget.internalCols}")
+            },
+            selectedValue = activeBlock.colSpan.coerceIn(1, widget.internalCols),
+            singleRowSegmented = true,
+            onSelect = { span -> replaceBlock(activeBlock.copy(colSpan = span)) },
+        )
+    }
+
+    // Block style
+    NewSettingsOptionGroup(
+        title = stringResource(R.string.widget_builder_block_style),
+        options = listOf(
+            NewSettingsOption(CustomWidgetBlockStyle.AUTO, stringResource(R.string.widget_style_auto)),
+            NewSettingsOption(CustomWidgetBlockStyle.COMPACT, stringResource(R.string.widget_style_compact)),
+            NewSettingsOption(CustomWidgetBlockStyle.VALUE_LARGE, stringResource(R.string.widget_style_large)),
+            NewSettingsOption(CustomWidgetBlockStyle.PROGRESS, stringResource(R.string.widget_style_progress)),
+            NewSettingsOption(CustomWidgetBlockStyle.PILL_BUTTON, stringResource(R.string.widget_style_pill)),
+            NewSettingsOption(CustomWidgetBlockStyle.SLIDER, stringResource(R.string.widget_style_slider)),
+        ),
+        selectedValue = activeBlock.style,
+        singleRowSegmented = false,
+        onSelect = { nextStyle -> replaceBlock(activeBlock.copy(style = nextStyle)) },
+    )
+
+    // Custom label
+    var customLabelInput by remember(activeBlock.id, activeBlock.customLabel) {
+        mutableStateOf(activeBlock.customLabel)
+    }
+    OutlinedTextField(
+        value = customLabelInput,
+        onValueChange = { next ->
+            customLabelInput = next
+            replaceBlock(activeBlock.copy(customLabel = next))
+        },
+        singleLine = true,
+        label = { Text(stringResource(R.string.widget_builder_block_label_custom)) },
+        placeholder = { Text(stringResource(R.string.widget_builder_block_label_hint)) },
+        colors = widgetBuilderTextFieldColors(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp),
+    )
+
+    // Macro steps editor if MACRO block
+    if (activeBlock.type == CustomWidgetBlockType.MACRO) {
+        var showAddMacroStep by remember { mutableStateOf(false) }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(NewSettingsDesign.resolvedSurfaceColor())
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.widget_builder_macro_actions, activeBlock.macroActions.size),
+                color = NewSettingsDesign.TextPrimaryColor,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            activeBlock.macroActions.forEachIndexed { idx, actionKey ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${idx + 1}. ${quickControlDisplayTitle(context, actionKey)}",
+                        color = NewSettingsDesign.TextSecondaryColor,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = {
+                            val nextSteps = activeBlock.macroActions.toMutableList().apply { removeAt(idx) }
+                            replaceBlock(activeBlock.copy(macroActions = nextSteps))
+                        },
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = stringResource(R.string.widget_builder_delete),
+                            tint = NewSettingsDesign.DangerColor,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+            WidgetBuilderMiniActionPill(
+                label = stringResource(R.string.widget_builder_macro_add_action),
+                primary = false,
+                onClick = { showAddMacroStep = true },
+            )
+        }
+
+        if (showAddMacroStep) {
+            MacroActionStepPickerDialog(
+                onDismiss = { showAddMacroStep = false },
+                onPickAction = { actionKey ->
+                    replaceBlock(activeBlock.copy(macroActions = activeBlock.macroActions + actionKey))
+                    showAddMacroStep = false
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun resolveWidgetBlockDisplayLabel(context: Context, block: CustomWidgetBlockSpec): String {
+    if (block.customLabel.isNotBlank()) return block.customLabel
+    return when (block.type) {
+        CustomWidgetBlockType.METRIC -> CustomWidgetMetricCatalog.find(block.key)?.let { context.getString(it.shortLabelRes) } ?: block.key
+        CustomWidgetBlockType.ACTION -> quickControlDisplayTitle(context, block.key)
+        CustomWidgetBlockType.TPMS_QUAD -> context.getString(R.string.widget_block_tpms_quad_title)
+        CustomWidgetBlockType.CLOCK_DATE -> context.getString(R.string.widget_block_clock_date_title)
+        CustomWidgetBlockType.MACRO -> context.getString(R.string.widget_block_macro_default_title)
+    }
+}
+
+@Composable
+private fun WidgetBlockPickerDialog(
+    onDismiss: () -> Unit,
+    onAddBlock: (CustomWidgetBlockSpec) -> Unit,
+) {
+    val context = LocalContext.current
+    var selectedTab by remember { mutableStateOf(WidgetBlockPickerTab.METRICS) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val settingsManager = remember(context) { SettingsManager(context) }
+    val settingsViewModel = remember(context) {
+        SettingsViewModelFactory(settingsManager).create(SettingsViewModel::class.java)
+    }
+    val iconRevision by settingsViewModel.launcherAppIconRevision.collectAsStateWithLifecycle()
+    val rawApps = rememberLaunchableAppEntries(settingsViewModel, iconRevision)
+    val hidden by remember(context) { mutableStateOf(LauncherAppConfigStore.hiddenPackages(context)) }
+    val visibleApps = remember(rawApps, hidden) { LauncherAppConfigStore.filterVisible(rawApps, hidden) }
+    val priority = remember(context) { LauncherOemAppSort.loadPriorityPackages(context) }
+    val sortedApps = remember(visibleApps, priority) { LauncherOemAppSort.sortEntries(visibleApps, priority) }
+    val splitPresets = remember(context) { LauncherSplitPresetStore.loadPresets(context) }
+    val tbmRepository = remember(context) { TbmRepositoryProvider.get(context) }
+    val tbmAutomations by tbmRepository.automations.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        tbmRepository.refreshAutomations()
+    }
+
+    var macroTitle by remember { mutableStateOf("") }
+    val macroSteps = remember { mutableStateListOf<String>() }
+    var showMacroStepPicker by remember { mutableStateOf(false) }
+
+    if (showMacroStepPicker) {
+        MacroActionStepPickerDialog(
+            onDismiss = { showMacroStepPicker = false },
+            onPickAction = { key ->
+                macroSteps.add(key)
+                showMacroStepPicker = false
+            },
+        )
+    }
+
+    val newBlockId: () -> String = { "blk_${System.currentTimeMillis() % 1000000}" }
+    val query = searchQuery.trim().lowercase()
+
+    LauncherDarkAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.widget_builder_picker_title)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 340.dp, max = 500.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    WidgetBlockPickerTab.entries.forEach { tab ->
+                        val isSel = selectedTab == tab
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isSel) LauncherColors.AccentCyan else LauncherColors.CardDark,
+                                )
+                                .clickable { selectedTab = tab }
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(tab.titleRes),
+                                color = if (isSel) LauncherColors.CanvasDark else LauncherColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                if (selectedTab == WidgetBlockPickerTab.METRICS || selectedTab == WidgetBlockPickerTab.CONTROLS) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(Icons.Filled.Search, contentDescription = null, tint = LauncherColors.TextMuted)
+                        },
+                        placeholder = { Text(stringResource(R.string.widget_builder_search_hint)) },
+                        colors = widgetBuilderTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                when (selectedTab) {
+                    WidgetBlockPickerTab.METRICS -> {
+                        val metricTitles = CustomWidgetMetricCatalog.metrics.associate { m ->
+                            m.key to (stringResource(m.titleRes) to stringResource(m.shortLabelRes))
+                        }
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 8.dp),
+                        ) {
+                            CustomWidgetMetricCategory.entries.forEach { cat ->
+                                val itemsInCat = CustomWidgetMetricCatalog.metrics.filter { m ->
+                                    if (m.category != cat) return@filter false
+                                    if (query.isEmpty()) return@filter true
+                                    val (title, shortTitle) = metricTitles[m.key] ?: ("" to "")
+                                    title.lowercase().contains(query) ||
+                                        shortTitle.lowercase().contains(query) ||
+                                        m.key.contains(query)
+                                }
+                                if (itemsInCat.isNotEmpty()) {
+                                    item(key = "cat_${cat.name}") {
+                                        Text(
+                                            text = stringResource(cat.titleRes),
+                                            color = LauncherColors.AccentCyan,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(top = 4.dp),
+                                        )
+                                    }
+                                    items(itemsInCat, key = { "m_${it.key}" }) { m ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(LauncherColors.CardDark)
+                                                .clickable {
+                                                    onAddBlock(
+                                                        CustomWidgetBlockSpec(
+                                                            id = newBlockId(),
+                                                            type = CustomWidgetBlockType.METRIC,
+                                                            key = m.key,
+                                                        ),
+                                                    )
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = stringResource(m.titleRes),
+                                                    color = LauncherColors.TextPrimary,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                                if (m.resetActionKey != null) {
+                                                    Text(
+                                                        text = stringResource(R.string.widget_builder_reset_hint),
+                                                        color = LauncherColors.TextMuted,
+                                                        fontSize = 11.sp,
+                                                    )
+                                                }
+                                            }
+                                            Icon(
+                                                imageVector = Icons.Filled.Add,
+                                                contentDescription = null,
+                                                tint = LauncherColors.AccentCyan,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    WidgetBlockPickerTab.CONTROLS -> {
+                        val controlTitles = QUICK_CONTROL_CATALOG.associate { item ->
+                            item.actionKey to stringResource(item.titleRes)
+                        }
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 8.dp),
+                        ) {
+                            QuickControlCategory.entries.forEach { cat ->
+                                val ctrls = QUICK_CONTROL_CATALOG.filter { item ->
+                                    if (item.category != cat) return@filter false
+                                    if (query.isEmpty()) return@filter true
+                                    val title = (controlTitles[item.actionKey] ?: "").lowercase()
+                                    title.contains(query) || item.actionKey.contains(query)
+                                }
+                                if (ctrls.isNotEmpty()) {
+                                    item(key = "ccat_${cat.name}") {
+                                        Text(
+                                            text = stringResource(cat.titleRes),
+                                            color = LauncherColors.AccentCyan,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(top = 4.dp),
+                                        )
+                                    }
+                                    items(ctrls, key = { "c_${it.actionKey}" }) { item ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(LauncherColors.CardDark)
+                                                .clickable {
+                                                    onAddBlock(
+                                                        CustomWidgetBlockSpec(
+                                                            id = newBlockId(),
+                                                            type = CustomWidgetBlockType.ACTION,
+                                                            key = item.actionKey,
+                                                            style = if (item.isSliderOrStepper) {
+                                                                CustomWidgetBlockStyle.SLIDER
+                                                            } else {
+                                                                CustomWidgetBlockStyle.AUTO
+                                                            },
+                                                        ),
+                                                    )
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = stringResource(item.titleRes),
+                                                color = LauncherColors.TextPrimary,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Filled.Add,
+                                                contentDescription = null,
+                                                tint = LauncherColors.AccentCyan,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            val matchingSplits = splitPresets.filter {
+                                query.isEmpty() || it.name.lowercase().contains(query)
+                            }
+                            if (matchingSplits.isNotEmpty()) {
+                                item(key = "ccat_splits") {
+                                    Text(
+                                        text = stringResource(R.string.launcher_home_add_split),
+                                        color = LauncherColors.AccentCyan,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                                items(matchingSplits, key = { "sp_${it.id}" }) { preset ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(LauncherColors.CardDark)
+                                            .clickable {
+                                                onAddBlock(
+                                                    CustomWidgetBlockSpec(
+                                                        id = newBlockId(),
+                                                        type = CustomWidgetBlockType.ACTION,
+                                                        key = "split:${preset.id}",
+                                                        customLabel = preset.name,
+                                                    ),
+                                                )
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = preset.name,
+                                            color = LauncherColors.TextPrimary,
+                                            fontSize = 14.sp,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+
+                            val matchingTbm = tbmAutomations.filter {
+                                query.isEmpty() || it.name.lowercase().contains(query)
+                            }
+                            if (matchingTbm.isNotEmpty()) {
+                                item(key = "ccat_tbm") {
+                                    Text(
+                                        text = stringResource(R.string.top_shade_category_tbm),
+                                        color = LauncherColors.AccentCyan,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                                items(matchingTbm, key = { "tbm_${it.id}" }) { auto ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(LauncherColors.CardDark)
+                                            .clickable {
+                                                onAddBlock(
+                                                    CustomWidgetBlockSpec(
+                                                        id = newBlockId(),
+                                                        type = CustomWidgetBlockType.ACTION,
+                                                        key = "tbm_auto:${auto.id}:${auto.name}",
+                                                        customLabel = auto.name,
+                                                    ),
+                                                )
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = auto.name,
+                                            color = LauncherColors.TextPrimary,
+                                            fontSize = 14.sp,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+
+                            val matchingApps = sortedApps.filter {
+                                query.isEmpty() ||
+                                    it.label.lowercase().contains(query) ||
+                                    it.packageName.lowercase().contains(query)
+                            }
+                            if (matchingApps.isNotEmpty()) {
+                                item(key = "ccat_apps") {
+                                    Text(
+                                        text = stringResource(R.string.top_shade_category_apps),
+                                        color = LauncherColors.AccentCyan,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                                items(matchingApps, key = { "app_${it.packageName}" }) { app ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(LauncherColors.CardDark)
+                                            .clickable {
+                                                onAddBlock(
+                                                    CustomWidgetBlockSpec(
+                                                        id = newBlockId(),
+                                                        type = CustomWidgetBlockType.ACTION,
+                                                        key = "app:${app.packageName}",
+                                                        customLabel = app.label,
+                                                    ),
+                                                )
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (app.icon != null) {
+                                            Image(
+                                                bitmap = app.icon,
+                                                contentDescription = app.label,
+                                                modifier = Modifier.size(24.dp),
+                                                contentScale = ContentScale.Fit,
+                                            )
+                                        }
+                                        Text(
+                                            text = app.label,
+                                            color = LauncherColors.TextPrimary,
+                                            fontSize = 14.sp,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    WidgetBlockPickerTab.SPECIAL -> {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(LauncherColors.CardDark)
+                                    .clickable {
+                                        onAddBlock(
+                                            CustomWidgetBlockSpec(
+                                                id = newBlockId(),
+                                                type = CustomWidgetBlockType.TPMS_QUAD,
+                                                key = "tpms_quad",
+                                                colSpan = 2,
+                                            ),
+                                        )
+                                    }
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.widget_block_tpms_quad_title),
+                                    color = LauncherColors.TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(LauncherColors.CardDark)
+                                    .clickable {
+                                        onAddBlock(
+                                            CustomWidgetBlockSpec(
+                                                id = newBlockId(),
+                                                type = CustomWidgetBlockType.CLOCK_DATE,
+                                                key = "clock_date",
+                                                colSpan = 2,
+                                            ),
+                                        )
+                                    }
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.widget_block_clock_date_title),
+                                    color = LauncherColors.TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan)
+                            }
+                        }
+                    }
+
+                    WidgetBlockPickerTab.MACRO -> {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = macroTitle,
+                                onValueChange = { macroTitle = it },
+                                singleLine = true,
+                                label = { Text(stringResource(R.string.widget_builder_macro_title)) },
+                                placeholder = { Text(stringResource(R.string.widget_block_macro_default_title)) },
+                                colors = widgetBuilderTextFieldColors(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = stringResource(R.string.widget_builder_macro_actions, macroSteps.size),
+                                color = LauncherColors.TextSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            macroSteps.forEachIndexed { idx, actionKey ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(LauncherColors.CardDark)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}. ${quickControlDisplayTitle(context, actionKey)}",
+                                        color = LauncherColors.TextPrimary,
+                                        fontSize = 14.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(
+                                        onClick = { macroSteps.removeAt(idx) },
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Delete,
+                                            contentDescription = null,
+                                            tint = LauncherColors.WarningRed,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            WidgetBuilderMiniActionPill(
+                                label = stringResource(R.string.widget_builder_macro_add_action),
+                                primary = false,
+                                onClick = { showMacroStepPicker = true },
+                            )
+                            if (macroSteps.isNotEmpty()) {
+                                WidgetBuilderMiniActionPill(
+                                    label = stringResource(R.string.widget_builder_macro_create_btn),
+                                    primary = true,
+                                    onClick = {
+                                        onAddBlock(
+                                            CustomWidgetBlockSpec(
+                                                id = newBlockId(),
+                                                type = CustomWidgetBlockType.MACRO,
+                                                key = "macro_${System.currentTimeMillis() % 10000}",
+                                                customLabel = macroTitle.trim(),
+                                                style = CustomWidgetBlockStyle.PILL_BUTTON,
+                                                macroActions = macroSteps.toList(),
+                                            ),
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun MacroActionStepPickerDialog(
+    onDismiss: () -> Unit,
+    onPickAction: (String) -> Unit,
+) {
+    var search by remember { mutableStateOf("") }
+    val q = search.trim().lowercase()
+    val titlesByKey = QUICK_CONTROL_CATALOG
+        .filter { !it.isSliderOrStepper }
+        .associate { it.actionKey to stringResource(it.titleRes) }
+
+    LauncherDarkAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.widget_builder_macro_add_action)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 260.dp, max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.widget_builder_search_hint)) },
+                    colors = widgetBuilderTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val items = QUICK_CONTROL_CATALOG.filter { item ->
+                        !item.isSliderOrStepper && (
+                            q.isEmpty() ||
+                                (titlesByKey[item.actionKey] ?: "").lowercase().contains(q) ||
+                                item.actionKey.contains(q)
+                            )
+                    }
+                    items(items, key = { it.actionKey }) { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(LauncherColors.CardDark)
+                                .clickable { onPickAction(item.actionKey) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(item.titleRes),
+                                color = LauncherColors.TextPrimary,
+                                fontSize = 14.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun LauncherAppWidgetPickerDialog(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onPicked: (CustomWidgetSpec) -> Unit,
+) {
+    if (!visible) return
+    val context = LocalContext.current
+    var search by remember { mutableStateOf("") }
+    var isBinding by remember { mutableStateOf(false) }
+
+    val providersState by produceState<List<InstalledAppWidgetEntry>?>(initialValue = null, visible) {
+        value = withContext(Dispatchers.IO) {
+            LauncherAppWidgetManager.getInstalledProviders(context)
+        }
+    }
+    val gridCols = remember(context) { LauncherAppConfigStore.gridColumns(context) }
+
+    LauncherDarkAlertDialog(
+        onDismissRequest = { if (!isBinding) onDismiss() },
+        title = { Text(stringResource(R.string.widget_builder_app_widget_picker_title)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 320.dp, max = 500.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(Icons.Filled.Search, contentDescription = null, tint = LauncherColors.TextMuted)
+                    },
+                    placeholder = { Text(stringResource(R.string.widget_builder_app_widget_search)) },
+                    colors = widgetBuilderTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                val list = providersState
+                when {
+                    list == null -> {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(color = LauncherColors.AccentCyan)
+                        }
+                    }
+                    list.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.widget_builder_app_widget_empty),
+                                color = LauncherColors.TextMuted,
+                                fontSize = 14.sp,
+                            )
+                        }
+                    }
+                    else -> {
+                        val q = search.trim().lowercase()
+                        val filtered = remember(list, q) {
+                            if (q.isEmpty()) list
+                            else list.filter {
+                                it.widgetLabel.lowercase().contains(q) ||
+                                    it.appLabel.lowercase().contains(q) ||
+                                    it.packageName.lowercase().contains(q)
+                            }
+                        }
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 8.dp),
+                        ) {
+                            items(
+                                items = filtered,
+                                key = { "${it.packageName}/${it.className}" },
+                            ) { entry ->
+                                val (sugX, sugY) = remember(entry, gridCols) {
+                                    LauncherAppWidgetManager.calculateSuggestedSpan(
+                                        minWidthDp = entry.minWidthDp,
+                                        minHeightDp = entry.minHeightDp,
+                                        maxCols = gridCols.coerceAtLeast(1),
+                                    )
+                                }
+                                val previewBitmap = rememberAppWidgetPreviewBitmap(context, entry)
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(LauncherColors.CardDark)
+                                        .clickable(enabled = !isBinding) {
+                                            isBinding = true
+                                            LauncherAppWidgetManager.bindFromSettingsOrDesktop(
+                                                context = context,
+                                                entry = entry,
+                                            ) { boundId ->
+                                                isBinding = false
+                                                if (boundId != null && boundId > 0) {
+                                                    val now = System.currentTimeMillis()
+                                                    val spec = CustomWidgetSpec(
+                                                        id = LauncherCustomWidgetStore.newId(),
+                                                        name = entry.widgetLabel.ifBlank { entry.appLabel },
+                                                        kind = CustomWidgetKind.APP_WIDGET,
+                                                        defaultSpanX = sugX,
+                                                        defaultSpanY = sugY,
+                                                        internalCols = 1,
+                                                        internalRows = 1,
+                                                        showHeader = false,
+                                                        appWidgetId = boundId,
+                                                        appWidgetProviderPackage = entry.packageName,
+                                                        appWidgetProviderClass = entry.className,
+                                                        createdAtMs = now,
+                                                        updatedAtMs = now,
+                                                    )
+                                                    val saved = LauncherCustomWidgetStore.upsertWidget(context, spec)
+                                                    onPicked(saved)
+                                                } else {
+                                                    Toast.makeText(
+                                                        context,
+                                                        R.string.widget_builder_app_widget_bind_failed,
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            }
+                                        }
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 84.dp, height = 56.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(LauncherColors.SurfaceDark),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (previewBitmap != null) {
+                                            Image(
+                                                bitmap = previewBitmap,
+                                                contentDescription = entry.widgetLabel,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(4.dp),
+                                                contentScale = ContentScale.Fit,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Filled.Build,
+                                                contentDescription = null,
+                                                tint = LauncherColors.AccentCyan,
+                                                modifier = Modifier.size(26.dp),
+                                            )
+                                        }
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = entry.widgetLabel,
+                                            color = LauncherColors.TextPrimary,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "${entry.appLabel} · ${sugX}×${sugY}",
+                                            color = LauncherColors.TextMuted,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+
+                                    Icon(
+                                        imageVector = Icons.Filled.Add,
+                                        contentDescription = null,
+                                        tint = LauncherColors.AccentCyan,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !isBinding,
+                onClick = onDismiss,
+            ) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun rememberAppWidgetPreviewBitmap(
+    context: Context,
+    entry: InstalledAppWidgetEntry,
+): ImageBitmap? {
+    val bmp by produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = "${entry.packageName}/${entry.className}",
+    ) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val drawable = LauncherAppWidgetManager.loadPreviewDrawable(context, entry.providerInfo)
+                    ?: context.packageManager.getApplicationIcon(entry.packageName)
+                drawableToBoundedImageBitmap(drawable)
+            }.getOrNull()
+        }
+    }
+    return bmp
+}
+
+private fun drawableToBoundedImageBitmap(
+    drawable: Drawable,
+): ImageBitmap? = runCatching {
+    val maxWidth = 220
+    val maxHeight = 140
+    if (drawable is BitmapDrawable && drawable.bitmap != null && !drawable.bitmap.isRecycled) {
+        val raw = drawable.bitmap
+        val scale = minOf(
+            maxWidth.toFloat() / raw.width.coerceAtLeast(1),
+            maxHeight.toFloat() / raw.height.coerceAtLeast(1),
+            1f,
+        )
+        val w = (raw.width * scale).roundToInt().coerceAtLeast(1)
+        val h = (raw.height * scale).roundToInt().coerceAtLeast(1)
+        val scaled = if (w != raw.width || h != raw.height) {
+            Bitmap.createScaledBitmap(raw, w, h, true)
+        } else {
+            raw
+        }
+        return scaled.asImageBitmap()
+    }
+    val iw = drawable.intrinsicWidth.takeIf { it > 0 } ?: 128
+    val ih = drawable.intrinsicHeight.takeIf { it > 0 } ?: 128
+    val scale = minOf(maxWidth.toFloat() / iw, maxHeight.toFloat() / ih, 1f)
+    val w = (iw * scale).roundToInt().coerceAtLeast(1)
+    val h = (ih * scale).roundToInt().coerceAtLeast(1)
+    val bitmap = createBitmap(w, h)
+    val canvas = Canvas(bitmap)
+    drawable.setBounds(0, 0, w, h)
+    drawable.draw(canvas)
+    bitmap.asImageBitmap()
+}.getOrNull()
+
+@Composable
+private fun WidgetBuilderMiniActionPill(
+    label: String,
+    primary: Boolean,
+    onClick: () -> Unit,
+    danger: Boolean = false,
+) {
+    val wrappedOnClick = rememberWrappedOnClick(onClick)
+    val bg = when {
+        danger -> NewSettingsDesign.DangerColor.copy(alpha = 0.16f)
+        primary -> NewSettingsDesign.AccentColor
+        else -> NewSettingsDesign.resolvedCardElevatedColor()
+    }
+    val fg = when {
+        danger -> NewSettingsDesign.DangerColor
+        primary -> NewSettingsDesign.OnAccentColor
+        else -> NewSettingsDesign.TextPrimaryColor
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(bg)
+            .clickable(onClick = wrappedOnClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun WidgetBuilderStatusChip(
+    text: String,
+    color: Color,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(color.copy(alpha = 0.16f))
+            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = text,
+            color = color,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun widgetBuilderTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = NewSettingsDesign.TextPrimaryColor,
+    unfocusedTextColor = NewSettingsDesign.TextPrimaryColor,
+    focusedBorderColor = NewSettingsDesign.AccentColor,
+    unfocusedBorderColor = NewSettingsDesign.BorderColor.copy(alpha = 0.6f),
+    focusedLabelColor = NewSettingsDesign.AccentColor,
+    unfocusedLabelColor = NewSettingsDesign.TextSecondaryColor,
+    cursorColor = NewSettingsDesign.AccentColor,
+    focusedPlaceholderColor = NewSettingsDesign.TextMutedColor,
+    unfocusedPlaceholderColor = NewSettingsDesign.TextMutedColor,
+)

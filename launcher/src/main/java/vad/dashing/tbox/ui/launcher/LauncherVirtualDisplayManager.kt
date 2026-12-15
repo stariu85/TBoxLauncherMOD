@@ -94,6 +94,12 @@ internal enum class VirtualDisplayLayoutMode {
     SPLIT,
 }
 
+internal data class ExternalLaunchDisplayPrep(
+    val slot: VirtualDisplaySlot,
+    val displayId: Int,
+    val surfaceAttached: Boolean,
+)
+
 internal data class VirtualDisplayUiState(
     val mode: VirtualDisplayLayoutMode = VirtualDisplayLayoutMode.HIDDEN,
     val splitLeftRatio: Float = 0.5f,
@@ -1170,6 +1176,344 @@ internal object LauncherVirtualDisplayManager {
     }
 
     /**
+     * Allocates and shows a Virtual Display slot for an external [android.content.IntentSender]
+     * launch (e.g. third-party AppWidget click) WITHOUT issuing a launcher `MainActivity` launch
+     * so the external Intent/deep-link is preserved.
+     */
+    fun prepareDisplayForExternalLaunch(
+        context: Context,
+        packageName: String,
+        fullWidth: Boolean,
+    ): ExternalLaunchDisplayPrep? {
+        if (packageName.isBlank()) return null
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        stateBeforeSettings = null
+        val oneAppPerDisplay = isOneAppPerDisplayEnabled(appCtx)
+        val packageGroup = if (oneAppPerDisplay) resolvePackageGroup(appCtx, packageName) else VirtualDisplayGroup.OTHER
+        val targetMode = if (fullWidth) {
+            VirtualDisplayLayoutMode.FULL_WIDTH
+        } else {
+            VirtualDisplayLayoutMode.EMBEDDED
+        }
+        val token = seqGen.incrementAndGet()
+
+        var targetSlot = VirtualDisplaySlot.PRIMARY
+        var allocationFailed = false
+        var targetExistingDisplayId = -1
+        var surfaceAttached = false
+        var secondaryDisplayIdToPause = -1
+        val secondarySlotsToDetach = mutableListOf<Pair<VirtualDisplaySlot, Long>>()
+        val nowMs = SystemClock.elapsedRealtime()
+        synchronized(lock) {
+            if (oneAppPerDisplay) {
+                val alloc = selectVirtualDisplaySlotForGroupSingleLaunch(
+                    slotPackages = slots.mapValues { it.value.packageNames() },
+                    lastAllocatedSlot = groupLastAllocatedSlot[packageGroup],
+                    packageName = packageName,
+                    group = packageGroup,
+                )
+                if (alloc == null) {
+                    allocationFailed = true
+                } else {
+                    targetSlot = alloc.slot
+                    if (alloc.newlyAllocated) {
+                        groupLastAllocatedSlot[packageGroup] = targetSlot
+                    }
+                }
+            } else {
+                val secondary = slots.getValue(VirtualDisplaySlot.SECONDARY)
+                val hadSecondaryApp = secondary.currentPackage != null || secondary.packages.isNotEmpty()
+                if (hadSecondaryApp && secondary.displayId > 0) {
+                    secondaryDisplayIdToPause = secondary.displayId
+                }
+                secondary.pendingLaunch = null
+                secondary.activeLaunchJob?.cancel()
+                secondary.activeLaunchJob = null
+                secondary.packages.clear()
+                secondary.currentPackage = null
+                scheduleHolderDetachLocked(secondary, secondarySlotsToDetach)
+            }
+
+            if (!allocationFailed) {
+                val holder = slots.getValue(targetSlot)
+                targetExistingDisplayId = holder.displayId
+                holder.pendingLaunch = null
+                holder.activeLaunchJob?.cancel()
+                holder.activeLaunchJob = null
+                if (!oneAppPerDisplay) {
+                    holder.packages.clear()
+                }
+                val existingState = holder.packages.remove(packageName)
+                holder.packages[packageName] = existingState?.apply {
+                    launchOrder = token
+                    launchFinishedAtMs = nowMs
+                    missingTaskPolls = 0
+                    firstMissingAtMs = 0L
+                    visibleTaskObserved = false
+                } ?: PackageTaskState(
+                    packageName = packageName,
+                    launchOrder = token,
+                    launchFinishedAtMs = nowMs,
+                )
+                holder.currentPackage = packageName
+                pendingFallbackLaunch = null
+                lastTouchedSlot = targetSlot
+                lastFocusedDisplayId = -1
+                surfaceAttached = holder.currentSurface != null && holder.attachedToAgent && holder.displayId > 0
+            }
+        }
+
+        if (allocationFailed) {
+            return null
+        }
+
+        if (targetExistingDisplayId > 0) {
+            LauncherVdPauseController.resumeDisplay(
+                displayId = targetExistingDisplayId,
+                reason = null,
+                source = "external_prepare:$packageName",
+            )
+        }
+
+        val secondaryPaused = if (secondaryDisplayIdToPause > 0) {
+            LauncherVdPauseController.pauseDisplay(
+                context = appCtx,
+                displayId = secondaryDisplayIdToPause,
+                reason = VdPauseReason.HIDDEN,
+                source = "external_prepare_hide_secondary:$packageName",
+            )
+        } else {
+            false
+        }
+
+        if (secondarySlotsToDetach.isNotEmpty()) {
+            scheduleSurfaceDetachAfterPause(
+                slotsToDetach = secondarySlotsToDetach,
+                delayForPause = secondaryPaused,
+            )
+        }
+
+        val needsHostToFront = shouldBringHostToFrontForVirtualDisplay(
+            isHostResumed = LauncherHomeActivityHolder.isResumed,
+            hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
+            isTrackedFullscreen = LauncherActiveAppTracker.isFullscreen(),
+            isAvmBlankShowing = LauncherAvmBlankActivity.isShowing(),
+        )
+        packagesOnVirtualDisplays += packageName
+        LauncherWindowState.hiddenForExternalApp = false
+        LastAppTracker.recordLaunch(appCtx, packageName)
+        LauncherActiveAppTracker.onAppLaunched(
+            packageName = packageName,
+            topActivityClass = null,
+            isFullscreen = false,
+            launchMode = if (fullWidth) LauncherAppLaunchMode.FULL_WIDTH else LauncherAppLaunchMode.EMBEDDED,
+        )
+
+        interactiveSplitOriginalState = null
+        val prev = _uiState.value
+        _uiState.value = prev.copy(
+            mode = targetMode,
+            splitPickerVisible = false,
+            splitPickerOnLeft = false,
+            primaryPackage = packageName,
+            secondaryPackage = null,
+            primarySlot = targetSlot,
+            secondarySlot = VirtualDisplaySlot.SECONDARY,
+            revision = token,
+        )
+        DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
+        if (needsHostToFront) {
+            bringHostToFrontForVirtualDisplay(appCtx, reason = "external_prepare:$packageName")
+        }
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(appCtx, reason = "external_prepare:$packageName")
+        if (oneAppPerDisplay) {
+            hideInactiveSurfaces(setOf(targetSlot))
+        }
+        ensureTaskMonitor(appCtx)
+
+        if (surfaceAttached && targetExistingDisplayId > 0) {
+            scope.launch {
+                runCatching { ensureSlotDensityDpiBeforeLaunch(appCtx, targetSlot, packageName) }
+            }
+        }
+
+        Log.w(
+            TAG,
+            "prepareDisplayForExternalLaunch pkg=$packageName group=$packageGroup slot=$targetSlot mode=$targetMode existingDisplayId=$targetExistingDisplayId surfaceAttached=$surfaceAttached",
+        )
+        DclLogRecorder.log(
+            "VD",
+            "prepareDisplayForExternalLaunch pkg=$packageName group=$packageGroup slot=$targetSlot mode=$targetMode existingDisplayId=$targetExistingDisplayId surfaceAttached=$surfaceAttached",
+        )
+        return ExternalLaunchDisplayPrep(
+            slot = targetSlot,
+            displayId = targetExistingDisplayId,
+            surfaceAttached = surfaceAttached,
+        )
+    }
+
+    /**
+     * Moves an already-launched task of [packageName] from Display 0 into a Virtual Display
+     * (via `rootsvc vd.move_package` -> `dclwm MOVE_PKG_TO_DISPLAY`) and brings the launcher host
+     * back to the foreground so the app appears inside the working zone.
+     */
+    suspend fun adoptPackageFromDefaultDisplay(
+        context: Context,
+        packageName: String,
+        fullWidth: Boolean,
+    ): Boolean {
+        if (packageName.isBlank()) return false
+        val appCtx = context.applicationContext
+        if (!isVirtualDisplayModeEffective(appCtx)) return false
+
+        var targetSlot: VirtualDisplaySlot? = null
+        val current = _uiState.value
+        if (current.hasAnyVisible &&
+            current.mode != VirtualDisplayLayoutMode.SPLIT &&
+            current.primaryPackage == packageName
+        ) {
+            targetSlot = current.primarySlot
+        }
+        if (targetSlot == null) {
+            val prep = kotlinx.coroutines.withContext(Dispatchers.Main) {
+                prepareDisplayForExternalLaunch(appCtx, packageName, fullWidth)
+            } ?: return false
+            targetSlot = prep.slot
+        }
+
+        val initialAttached = synchronized(lock) {
+            val h = slots.getValue(targetSlot)
+            h.displayId > 0 && h.attachedToAgent
+        }
+        if (!initialAttached && (!LauncherHomeActivityHolder.isResumed || LauncherWindowState.hiddenForExternalApp)) {
+            bringHostToFrontForVirtualDisplay(appCtx, reason = "adopt_prepare_surface:$packageName")
+        }
+
+        val deadlineMs = SystemClock.elapsedRealtime() + 1_800L
+        var displayId = -1
+        var broughtHostDuringWait = !initialAttached && !LauncherHomeActivityHolder.isResumed
+        while (SystemClock.elapsedRealtime() < deadlineMs) {
+            val stateNow = _uiState.value
+            if (!stateNow.hasAnyVisible || stateNow.primaryPackage != packageName) {
+                return false
+            }
+            val readyId = synchronized(lock) {
+                val h = slots.getValue(targetSlot)
+                if (h.displayId > 0 && h.attachedToAgent) h.displayId else -1
+            }
+            if (readyId > 0) {
+                displayId = readyId
+                break
+            }
+            if (!broughtHostDuringWait && !LauncherHomeActivityHolder.isResumed) {
+                broughtHostDuringWait = true
+                bringHostToFrontForVirtualDisplay(appCtx, reason = "adopt_wait_surface:$packageName")
+            }
+            delay(40L)
+        }
+        if (displayId <= 0) {
+            displayId = synchronized(lock) { slots.getValue(targetSlot).displayId }
+        }
+        if (displayId <= 0) {
+            Log.w(TAG, "adoptPackageFromDefaultDisplay timed out waiting for displayId pkg=$packageName slot=$targetSlot")
+            DclLogRecorder.log("VD", "adoptPackageFromDefaultDisplay timeout pkg=$packageName slot=$targetSlot")
+            return false
+        }
+
+        runCatching { ensureDclwmReady(appCtx) }
+        runCatching { ensureSlotDensityDpiBeforeLaunch(appCtx, targetSlot, packageName) }
+        LauncherVdPauseController.resumeDisplay(
+            displayId = displayId,
+            reason = null,
+            source = "adopt_default_display:$packageName",
+        )
+
+        var moveRes = RootSvcWmBridge.movePackageToDisplay(appCtx, packageName, displayId)
+        if (!moveRes.ok) {
+            delay(100L)
+            moveRes = RootSvcWmBridge.movePackageToDisplay(appCtx, packageName, displayId)
+        }
+
+        if (!LauncherHomeActivityHolder.isResumed || LauncherWindowState.hiddenForExternalApp) {
+            bringHostToFrontForVirtualDisplay(appCtx, reason = "adopt_default_display:$packageName")
+        }
+
+        synchronized(lock) {
+            val holder = slots.getValue(targetSlot)
+            holder.packages[packageName]?.let { pkgState ->
+                pkgState.launchFinishedAtMs = SystemClock.elapsedRealtime()
+                pkgState.missingTaskPolls = 0
+                pkgState.firstMissingAtMs = 0L
+                pkgState.visibleTaskObserved = false
+            }
+        }
+
+        if (moveRes.ok) {
+            dirtyFocusCacheDisplays.add(displayId)
+            lastFocusedDisplayId = -1
+            val stateNow = _uiState.value
+            if (stateNow.hasAnyVisible && stateNow.primarySlot == targetSlot) {
+                if (LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(appCtx)) {
+                    requestDisplayFocus(
+                        displayId = displayId,
+                        slot = targetSlot,
+                        reason = "adopt_default_display",
+                    )
+                }
+            }
+        }
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(appCtx, reason = "adopt_default_display:$packageName")
+
+        Log.w(
+            TAG,
+            "adoptPackageFromDefaultDisplay pkg=$packageName slot=$targetSlot displayId=$displayId backend=${moveRes.backend} ok=${moveRes.ok} detail=${moveRes.detail}",
+        )
+        DclLogRecorder.log(
+            "VD",
+            "adoptPackageFromDefaultDisplay pkg=$packageName slot=$targetSlot displayId=$displayId backend=${moveRes.backend} ok=${moveRes.ok} detail=${moveRes.detail}",
+        )
+        return moveRes.ok
+    }
+
+    fun confirmExternalLaunchOnVirtualDisplay(
+        context: Context,
+        packageName: String,
+        slot: VirtualDisplaySlot,
+    ) {
+        val appCtx = context.applicationContext
+        val displayId = synchronized(lock) {
+            val holder = slots.getValue(slot)
+            if (holder.currentPackage == packageName && holder.displayId > 0) {
+                holder.packages[packageName]?.let { pkgState ->
+                    pkgState.launchFinishedAtMs = SystemClock.elapsedRealtime()
+                    pkgState.missingTaskPolls = 0
+                    pkgState.firstMissingAtMs = 0L
+                }
+                holder.displayId
+            } else {
+                -1
+            }
+        }
+        if (displayId <= 0) return
+        dirtyFocusCacheDisplays.add(displayId)
+        val stateNow = _uiState.value
+        if (stateNow.hasAnyVisible &&
+            stateNow.mode != VirtualDisplayLayoutMode.SPLIT &&
+            stateNow.primarySlot == slot
+        ) {
+            lastFocusedDisplayId = -1
+            if (LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(appCtx)) {
+                requestDisplayFocus(
+                    displayId = displayId,
+                    slot = slot,
+                    reason = "widget_direct_launch_complete",
+                )
+            }
+        }
+    }
+
+    /**
      * Launch a split preset using two distinct virtual displays.
      */
     fun launchSplitApps(
@@ -1858,8 +2202,8 @@ internal object LauncherVirtualDisplayManager {
                 try {
                     runCatching {
                         ensureDclwmReady(appCtx)
-                        DclwmClient().movePackageToDisplay(packageName, 0)
-                        Log.w(TAG, "Moved $packageName back to default display 0 for fullscreen launch")
+                        val res = RootSvcWmBridge.movePackageToDisplay(appCtx, packageName, 0)
+                        Log.w(TAG, "Moved $packageName back to default display 0 (${res.backend} ok=${res.ok})")
                     }.onFailure { err ->
                         Log.w(TAG, "movePackageToDisplay($packageName, 0) best-effort failed: ${err.message}")
                     }

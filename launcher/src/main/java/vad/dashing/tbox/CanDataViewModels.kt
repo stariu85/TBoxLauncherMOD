@@ -59,6 +59,22 @@ class CanDataViewModel : ViewModel() {
     val isWindowsBlocked: StateFlow<Boolean?> = CanDataRepository.isWindowsBlocked
     val canFramesStructured: StateFlow<Map<String, List<CanFrame>>> = CanDataRepository.canFramesStructured
     val motorHoursTrip: StateFlow<Float?> = CanDataRepository.motorHoursTrip
+    val tripStartTimestampMs: StateFlow<Long> = CanDataRepository.tripStartTimestampMs
+    val tripMovingDurationSeconds: StateFlow<Long> = CanDataRepository.tripMovingDurationSeconds
+    val tripIdleDurationSeconds: StateFlow<Long> = CanDataRepository.tripIdleDurationSeconds
+    val tripMaxSpeedKmh: StateFlow<Float?> = CanDataRepository.tripMaxSpeedKmh
+    val tripAverageSpeedKmh: StateFlow<Float?> = CanDataRepository.tripAverageSpeedKmh
+    val tripMovingAverageSpeedKmh: StateFlow<Float?> = CanDataRepository.tripMovingAverageSpeedKmh
+    val tripMaxRpm: StateFlow<Float?> = CanDataRepository.tripMaxRpm
+    val tripMaxEngineTemp: StateFlow<Float?> = CanDataRepository.tripMaxEngineTemp
+    val tripMaxGearboxTemp: StateFlow<Int?> = CanDataRepository.tripMaxGearboxTemp
+    val tripFuelConsumedLiters: StateFlow<Float?> = CanDataRepository.tripFuelConsumedLiters
+    val tripIdleFuelConsumedLiters: StateFlow<Float> = CanDataRepository.tripIdleFuelConsumedLiters
+    val tripAverageFuelConsumption: StateFlow<Float?> = CanDataRepository.tripAverageFuelConsumption
+    val manualTripDurationSeconds: StateFlow<Long> = CanDataRepository.manualTripDurationSeconds
+    val manualTripAverageSpeedKmh: StateFlow<Float?> = CanDataRepository.manualTripAverageSpeedKmh
+    val manualTripMaxSpeedKmh: StateFlow<Float?> = CanDataRepository.manualTripMaxSpeedKmh
+    val manualTripFuelConsumedLiters: StateFlow<Float?> = CanDataRepository.manualTripFuelConsumedLiters
 }
 
 @StringRes

@@ -255,7 +255,7 @@ fun LauncherDriveModeBar(
 }
 
 @Composable
-private fun GearIndicatorChip(
+internal fun GearIndicatorChip(
     activeGear: Char?,
     currentGearNum: Int?,
     modifier: Modifier = Modifier,
@@ -285,7 +285,7 @@ private fun GearIndicatorChip(
 }
 
 @Composable
-private fun DriveModeChip(
+internal fun DriveModeChip(
     label: String,
     selected: Boolean,
     activeColor: Color,

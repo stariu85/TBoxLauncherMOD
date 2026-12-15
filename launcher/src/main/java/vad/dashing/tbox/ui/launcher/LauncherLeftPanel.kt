@@ -960,6 +960,10 @@ fun LauncherLeftPanel(
         val enabledPanels = remember(context, enabledPanelsRevision) {
             LauncherAppConfigStore.enabledAdasPanels(context)
         }
+        val customAdasPanelsRevision by LauncherAppConfigStore.customAdasPanelsRevisionFlow.collectAsStateWithLifecycle()
+        val customAdasPanels = remember(context, customAdasPanelsRevision) {
+            LauncherAppConfigStore.customAdasPanels(context)
+        }
 
         val isPanelVisible: (String) -> Boolean = { panelId ->
             when (panelId) {
@@ -975,6 +979,8 @@ fun LauncherLeftPanel(
                     }
                     if (family !in enabledPanels) {
                         false
+                    } else if (isCustomAdasPanelId(panelId)) {
+                        customAdasPanels.any { it.id == panelId && it.enabled }
                     } else {
                         when (panelId) {
                             "drive_mode" -> driveModeBarVisible
@@ -992,7 +998,7 @@ fun LauncherLeftPanel(
             }
         }
 
-        val activeTopPanels = remember(adasTopPanels, driveModeBarVisible, assistPanelVisible, bodyControlsPanelVisible, miniPlayerVisible, carColorPanelVisible, smartPanelEnabled, navSpeedVisible, navTrafficLightVisible, camdControlsPanelVisible, enabledPanels) {
+        val activeTopPanels = remember(adasTopPanels, driveModeBarVisible, assistPanelVisible, bodyControlsPanelVisible, miniPlayerVisible, carColorPanelVisible, smartPanelEnabled, navSpeedVisible, navTrafficLightVisible, camdControlsPanelVisible, enabledPanels, customAdasPanels) {
             val filtered = adasTopPanels.filter { isPanelVisible(it) }
             val deduplicated = mutableListOf<String>()
             var assistOrPresetsAdded = false
@@ -1008,7 +1014,7 @@ fun LauncherLeftPanel(
             }
             deduplicated
         }
-        val activeBottomPanels = remember(adasBottomPanels, activeTopPanels, driveModeBarVisible, assistPanelVisible, bodyControlsPanelVisible, miniPlayerVisible, carColorPanelVisible, smartPanelEnabled, navSpeedVisible, navTrafficLightVisible, camdControlsPanelVisible, enabledPanels) {
+        val activeBottomPanels = remember(adasBottomPanels, activeTopPanels, driveModeBarVisible, assistPanelVisible, bodyControlsPanelVisible, miniPlayerVisible, carColorPanelVisible, smartPanelEnabled, navSpeedVisible, navTrafficLightVisible, camdControlsPanelVisible, enabledPanels, customAdasPanels) {
             val filtered = adasBottomPanels.filter { isPanelVisible(it) && it !in activeTopPanels }.toMutableList()
             if (smartPanelEnabled && "smart_panel" !in activeTopPanels && "smart_panel" !in filtered) {
                 filtered.add(0, "smart_panel")
@@ -1131,6 +1137,25 @@ fun LauncherLeftPanel(
                             modifier = Modifier.fillMaxWidth(),
                             initialPage = 1,
                         )
+                    }
+                    else -> {
+                        val customSpec = if (isCustomAdasPanelId(actualPanelId)) {
+                            customAdasPanels.firstOrNull { it.id == actualPanelId }
+                        } else {
+                            null
+                        }
+                        if (customSpec != null) {
+                            LauncherCustomAdasPanelBar(
+                                spec = customSpec,
+                                activeGear = activeGear,
+                                canViewModel = canViewModel,
+                                adas = adas,
+                                onShowTrunkParkWarning = {
+                                    trunkParkWarningUntilMs = SystemClock.uptimeMillis() + 3000L
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
 
                 }

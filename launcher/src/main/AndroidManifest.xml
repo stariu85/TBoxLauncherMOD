@@ -59,6 +59,9 @@
     <uses-permission android:name="android.permission.REORDER_TASKS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="vad.dashing.camd.permission.START" />
+    <uses-permission
+        android:name="android.permission.BIND_APPWIDGET"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- Kept protectionLevel="normal" because TBox Monitor (vad.dashing.tbox) is signed with a separate key;
          DclLauncherApiProvider authenticates callers by UID of vad.dashing.tbox. -->

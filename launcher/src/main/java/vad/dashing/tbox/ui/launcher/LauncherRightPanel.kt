@@ -10,12 +10,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,16 +29,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
@@ -71,6 +68,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -100,14 +98,6 @@ import vad.dashing.tbox.ui.combinedClickableWithSound
 import vad.dashing.tbox.ui.rememberLaunchableAppEntries
 import vad.dashing.tbox.ui.theme.tboxCaption
 import vad.dashing.tbox.valueToString
-
-private sealed class HomeDockEntry(val key: String) {
-    data class App(val entry: LaunchableAppEntry, val index: Int) : HomeDockEntry("app_${entry.packageName}_$index")
-    data class Split(val preset: LauncherSplitPreset, val index: Int) : HomeDockEntry("split_${preset.id}_$index")
-    data class TbmAuto(val automationId: String, val name: String, val iconName: String, val index: Int) : HomeDockEntry("tbm_auto_${automationId}_$index")
-    data class Destination(val item: LauncherHomeItem.Destination) : HomeDockEntry("destination_${item.slotIndex}")
-    data class Empty(val index: Int) : HomeDockEntry("empty_$index")
-}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -191,16 +181,30 @@ fun LauncherRightPanel(
 
     val freeTankLiters = usedFuelLiters?.let { (tankCapacityLiters - it).coerceIn(0.0f, tankCapacityLiters) }
 
+    val customWidgetRevision by LauncherCustomWidgetStore.revisionFlow.collectAsStateWithLifecycle()
+    val customWidgets = remember(context, configRevision, customWidgetRevision, homeStoreRevision) {
+        LauncherCustomWidgetStore.loadWidgets(context)
+    }
+    val customWidgetsById = remember(customWidgets) {
+        customWidgets.associateBy { it.id }
+    }
+
     var addMenuVisible by remember { mutableStateOf(false) }
     var appPickerVisible by remember { mutableStateOf(false) }
+    var widgetPickerVisible by remember { mutableStateOf(false) }
+    var appWidgetPickerVisible by remember { mutableStateOf(false) }
     var splitCreateVisible by remember { mutableStateOf(false) }
     var splitEditPreset by remember { mutableStateOf<LauncherSplitPreset?>(null) }
     var destinationDialogVisible by remember { mutableStateOf(false) }
     var destinationEditSlot by remember { mutableIntStateOf(-1) }
-    var contextMenuIndex by remember { mutableIntStateOf(-1) }
+    var contextMenuItemKey by remember { mutableStateOf<String?>(null) }
+    var selectedItemKey by remember { mutableStateOf<String?>(null) }
     var replaceIndex by remember { mutableIntStateOf(-1) }
     var settingsIndex by remember { mutableIntStateOf(-1) }
     var isDragMode by remember { mutableStateOf(false) }
+    LaunchedEffect(isDragMode) {
+        if (!isDragMode) selectedItemKey = null
+    }
     var showHiddenDialogVisible by remember { mutableStateOf(false) }
     val vehicleStatusDialogVisible = LauncherVehicleStatusDialogState.isVisible
 
@@ -210,14 +214,6 @@ fun LauncherRightPanel(
     var selectedTbmAutomation by remember { mutableStateOf<TbmAutomationItem?>(null) }
     var tbmIconPickerVisible by remember { mutableStateOf(false) }
     var changeIconSlotIndex by remember { mutableIntStateOf(-1) }
-
-    var activeDraggingEntry by remember { mutableStateOf<HomeDockEntry?>(null) }
-    var activeDraggingX by remember { mutableFloatStateOf(0f) }
-    var activeDraggingY by remember { mutableFloatStateOf(0f) }
-    var dragStartX by remember { mutableFloatStateOf(0f) }
-    var dragStartY by remember { mutableFloatStateOf(0f) }
-    var rightPanelLeftPx by remember { mutableFloatStateOf(0f) }
-    var rightPanelTopPx by remember { mutableFloatStateOf(0f) }
 
     val gridColumnsRevision by LauncherAppConfigStore.gridColumnsRevisionFlow.collectAsStateWithLifecycle()
     val gridColumns = remember(context, gridColumnsRevision) { LauncherAppConfigStore.gridColumns(context) }
@@ -245,52 +241,16 @@ fun LauncherRightPanel(
         LauncherAppConfigStore.wallpaperScaleMode(context)
     }
 
-    val anyLocalDialog = addMenuVisible || appPickerVisible || splitCreateVisible || destinationDialogVisible ||
-        destinationEditSlot >= 0 || showHiddenDialogVisible || vehicleStatusDialogVisible || wallpaperDialogVisible ||
+    val anyLocalDialog = addMenuVisible || appPickerVisible || widgetPickerVisible || appWidgetPickerVisible ||
+        splitCreateVisible || destinationDialogVisible || destinationEditSlot >= 0 ||
+        showHiddenDialogVisible || vehicleStatusDialogVisible || wallpaperDialogVisible ||
         tbmAutomationPickerVisible || tbmIconPickerVisible ||
-        contextMenuIndex >= 0 || replaceIndex >= 0 || settingsIndex >= 0
+        contextMenuItemKey != null || replaceIndex >= 0 || settingsIndex >= 0
     LaunchedEffect(anyLocalDialog) {
         LauncherOverlayElevator.setHoldSource("right_panel_dialog", anyLocalDialog)
     }
 
     var pickerSlotIndex by remember { mutableIntStateOf(-1) }
-
-    val totalGridSlots = gridColumns * gridRows
-    val itemsBySlot = remember(homeItems) { homeItems.associateBy { it.slotIndex } }
-
-    val dockEntries = remember(itemsBySlot, splitPresets, appsByPackage, totalGridSlots, gridColumns) {
-        val entries = mutableListOf<HomeDockEntry>()
-        var slotIdx = 0
-        while (slotIdx < totalGridSlots) {
-            val item = itemsBySlot[slotIdx]
-            var advance = 1
-            when {
-                item is LauncherHomeItem.App -> {
-                    val app = appsByPackage[item.packageName]
-                    entries.add(if (app != null) HomeDockEntry.App(app, slotIdx) else HomeDockEntry.Empty(slotIdx))
-                }
-                item is LauncherHomeItem.Split -> {
-                    val preset = splitPresets.firstOrNull { it.id == item.presetId }
-                    entries.add(if (preset != null) HomeDockEntry.Split(preset, slotIdx) else HomeDockEntry.Empty(slotIdx))
-                }
-                item is LauncherHomeItem.TbmAutomation -> entries.add(
-                    HomeDockEntry.TbmAuto(
-                        automationId = item.automationId,
-                        name = item.automationName,
-                        iconName = item.iconName,
-                        index = slotIdx,
-                    ),
-                )
-                item is LauncherHomeItem.Destination -> {
-                    entries.add(HomeDockEntry.Destination(item))
-                    if (slotIdx % gridColumns < gridColumns - 1 && slotIdx + 1 < totalGridSlots) advance = 2
-                }
-                else -> entries.add(HomeDockEntry.Empty(slotIdx))
-            }
-            slotIdx += advance
-        }
-        entries
-    }
 
     LauncherAppPickerDialog(
         visible = appPickerVisible || replaceIndex >= 0,
@@ -488,12 +448,189 @@ fun LauncherRightPanel(
                             .padding(12.dp),
                         color = LauncherColors.TextPrimary,
                     )
+                    Text(
+                        text = stringResource(R.string.home_add_widget),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                addMenuVisible = false
+                                widgetPickerVisible = true
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.AccentCyan,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             },
             confirmButton = {
                 TextButton(onClick = { addMenuVisible = false }) {
                     Text(stringResource(R.string.action_cancel))
                 }
+            },
+        )
+    }
+
+    if (widgetPickerVisible) {
+        val desktopFullMsg = stringResource(R.string.widget_builder_desktop_full_toast)
+        val desktopAddedFmt = stringResource(R.string.widget_builder_added_to_desktop_toast, "__NAME__")
+        LauncherDarkAlertDialog(
+            onDismissRequest = {
+                widgetPickerVisible = false
+                pickerSlotIndex = -1
+            },
+            title = { Text(stringResource(R.string.home_add_widget_dialog_title)) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.home_add_widget_create_new),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LauncherColors.AccentCyan.copy(alpha = 0.16f))
+                            .clickable {
+                                widgetPickerVisible = false
+                                pickerSlotIndex = -1
+                                isDragMode = false
+                                openWidgetBuilderSettings(context)
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.AccentCyan,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.home_add_widget_android),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LauncherColors.CardDark)
+                            .clickable {
+                                widgetPickerVisible = false
+                                appWidgetPickerVisible = true
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.TextPrimary,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    if (customWidgets.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.widget_builder_saved_title),
+                            color = LauncherColors.TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                        customWidgets.forEach { w ->
+                            val kindLabelRes = when (w.kind) {
+                                CustomWidgetKind.TELEMETRY -> R.string.widget_builder_kind_telemetry
+                                CustomWidgetKind.CONTROLS -> R.string.widget_builder_kind_controls
+                                CustomWidgetKind.HYBRID -> R.string.widget_builder_kind_hybrid
+                                CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(LauncherColors.CardDark)
+                                    .clickable {
+                                        val ok = LauncherHomeStore.addCustomWidget(
+                                            context = context,
+                                            widgetId = w.id,
+                                            spanX = w.defaultSpanX,
+                                            spanY = w.defaultSpanY,
+                                            targetSlot = pickerSlotIndex,
+                                        )
+                                        if (ok) {
+                                            onConfigChanged()
+                                            Toast.makeText(
+                                                context,
+                                                desktopAddedFmt.replace("__NAME__", w.name),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        } else {
+                                            Toast.makeText(context, desktopFullMsg, Toast.LENGTH_SHORT).show()
+                                        }
+                                        widgetPickerVisible = false
+                                        pickerSlotIndex = -1
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = w.name,
+                                        color = LauncherColors.TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${stringResource(kindLabelRes)} · ${w.defaultSpanX}×${w.defaultSpanY}",
+                                        color = LauncherColors.TextMuted,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = null,
+                                    tint = LauncherColors.AccentCyan,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        widgetPickerVisible = false
+                        pickerSlotIndex = -1
+                    },
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    run {
+        val desktopFullMsg = stringResource(R.string.widget_builder_desktop_full_toast)
+        val desktopAddedFmt = stringResource(R.string.widget_builder_added_to_desktop_toast, "__NAME__")
+        LauncherAppWidgetPickerDialog(
+            visible = appWidgetPickerVisible,
+            onDismiss = {
+                appWidgetPickerVisible = false
+                pickerSlotIndex = -1
+            },
+            onPicked = { spec ->
+                val ok = LauncherHomeStore.addCustomWidget(
+                    context = context,
+                    widgetId = spec.id,
+                    spanX = spec.defaultSpanX,
+                    spanY = spec.defaultSpanY,
+                    targetSlot = pickerSlotIndex,
+                )
+                if (ok) {
+                    onConfigChanged()
+                    Toast.makeText(
+                        context,
+                        desktopAddedFmt.replace("__NAME__", spec.name),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    Toast.makeText(context, desktopFullMsg, Toast.LENGTH_SHORT).show()
+                }
+                appWidgetPickerVisible = false
+                pickerSlotIndex = -1
             },
         )
     }
@@ -814,8 +951,6 @@ fun LauncherRightPanel(
             .then(if (renderWallpaper) Modifier.background(LauncherColors.CanvasDark) else Modifier)
             .onGloballyPositioned { coordinates ->
                 val rect = coordinates.boundsInWindow()
-                rightPanelLeftPx = rect.left
-                rightPanelTopPx = rect.top
                 LauncherEmbeddedBoundsState.embeddedZoneBounds = Rect(
                     rect.left.toInt(),
                     rect.top.toInt(),
@@ -848,66 +983,6 @@ fun LauncherRightPanel(
             floatingUiEnabled = floatingUiEnabled,
             cardBorderEnabled = cardBorderEnabled,
         )
-
-        activeDraggingEntry?.let { entry ->
-            val density = LocalDensity.current
-            val localLeftPx = activeDraggingX - rightPanelLeftPx
-            val localTopPx = activeDraggingY - rightPanelTopPx
-            val leftDp = with(density) { localLeftPx.toDp() }
-            val topDp = with(density) { localTopPx.toDp() }
-            Box(
-                modifier = Modifier
-                    .zIndex(1000f)
-                    .offset(x = leftDp, y = topDp)
-                    .graphicsLayer {
-                        scaleX = 1.18f
-                        scaleY = 1.18f
-                        shadowElevation = 20f
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                when (entry) {
-                    is HomeDockEntry.App -> LauncherAppDockIcon(
-                        app = entry.entry,
-                        iconScale = homeIconScale,
-                        isDragMode = true,
-                        borderEnabled = desktopCardBorderEnabled,
-                        onClick = {},
-                        onLongClick = {},
-                    )
-                    is HomeDockEntry.Split -> LauncherSplitDockIcon(
-                        preset = entry.preset,
-                        leftApp = appsByPackage[entry.preset.leftPackage],
-                        rightApp = appsByPackage[entry.preset.rightPackage],
-                        iconScale = homeIconScale,
-                        isDragMode = true,
-                        borderEnabled = desktopCardBorderEnabled,
-                        onClick = {},
-                        onLongClick = {},
-                    )
-                    is HomeDockEntry.TbmAuto -> LauncherTbmAutoDockIcon(
-                        automationId = entry.automationId,
-                        name = entry.name,
-                        iconName = entry.iconName,
-                        iconScale = homeIconScale,
-                        isDragMode = true,
-                        borderEnabled = desktopCardBorderEnabled,
-                        onClick = {},
-                        onLongClick = {},
-                    )
-                    is HomeDockEntry.Destination -> LauncherDestinationDockIcon(
-                        item = entry.item,
-                        iconScale = homeIconScale,
-                        isDragMode = true,
-                        borderEnabled = desktopCardBorderEnabled,
-                        onClick = {},
-                        onLongClick = {},
-                        modifier = Modifier.width((124 * homeIconScale).dp),
-                    )
-                    else -> {}
-                }
-            }
-        }
 
         val vdUiState by LauncherVirtualDisplayManager.uiState.collectAsStateWithLifecycle()
         val hideDesktopContentForFloatingVd = floatingUiEnabled && vdUiState.hasAnyVisible
@@ -1195,113 +1270,188 @@ fun LauncherRightPanel(
 
             Spacer(modifier = Modifier.height(if (floatingUiEnabled) 2.dp else 10.dp))
 
-            val hasShortcuts = remember(dockEntries) {
-                dockEntries.any {
-                    it is HomeDockEntry.App || it is HomeDockEntry.Split ||
-                        it is HomeDockEntry.TbmAuto || it is HomeDockEntry.Destination
-                }
-            }
+            val hasShortcuts = homeItems.isNotEmpty()
+            val density = LocalDensity.current
+            val topPadDp = if (floatingUiEnabled) 12.dp else 4.dp
+            val bottomPadDp = if (floatingUiEnabled) 6.dp else 4.dp
+            val horizPadDp = 2.dp
+            val colGapDp = 4.dp
+            val rowGapDp = gridRowSpacingDp.dp
+            val cellHeightDp = (60f * homeIconScale).dp
 
-            Box(
+            val totalRows = remember(homeItems, gridColumns, gridRows) {
+                val maxOccupiedRow = homeItems.maxOfOrNull { homeItemRow(it, gridColumns) + homeItemSpanY(it) } ?: 0
+                maxOf(gridRows, maxOccupiedRow).coerceAtLeast(1)
+            }
+            val canvasHeightDp = topPadDp + cellHeightDp * totalRows +
+                rowGapDp * (totalRows - 1).coerceAtLeast(0) + bottomPadDp
+
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .combinedClickable(
-                        onClick = {},
-                        onLongClick = { isDragMode = true },
-                    ),
-                contentAlignment = Alignment.Center,
+                    .onGloballyPositioned { coordinates ->
+                        val rect = coordinates.boundsInWindow()
+                        LauncherEmbeddedBoundsState.dockGridTopPx = rect.top.toInt()
+                    },
             ) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(gridColumns),
+                val viewportMinHeightDp = maxHeight
+                val horizPadPx = with(density) { horizPadDp.toPx() }
+                val topPadPx = with(density) { topPadDp.toPx() }
+                val colGapPx = with(density) { colGapDp.toPx() }
+                val rowGapPx = with(density) { rowGapDp.toPx() }
+                val cellHeightPx = with(density) { cellHeightDp.toPx() }.coerceAtLeast(1f)
+                val maxWidthPx = with(density) { maxWidth.toPx() }
+                val cellWidthPx = ((maxWidthPx - horizPadPx * 2f - colGapPx * (gridColumns - 1)) / gridColumns)
+                    .coerceAtLeast(1f)
+
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .onGloballyPositioned { coordinates ->
-                            val rect = coordinates.boundsInWindow()
-                            LauncherEmbeddedBoundsState.dockGridTopPx = rect.top.toInt()
-                        },
-                    contentPadding = if (floatingUiEnabled) {
-                        PaddingValues(start = 2.dp, end = 2.dp, top = 12.dp, bottom = 6.dp)
-                    } else {
-                        PaddingValues(horizontal = 2.dp, vertical = 4.dp)
-                    },
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(gridRowSpacingDp.dp),
+                        .verticalScroll(rememberScrollState()),
                 ) {
-                    itemsIndexed(
-                        items = dockEntries,
-                        key = { _, entry -> entry.key },
-                        span = { _, entry ->
-                            val spansTwo = entry is HomeDockEntry.Destination &&
-                                entry.item.slotIndex % gridColumns < gridColumns - 1
-                            GridItemSpan(if (spansTwo) 2 else 1)
-                        },
-                    ) { _, entry ->
-                        val slotIdx = when (entry) {
-                            is HomeDockEntry.App -> entry.index
-                            is HomeDockEntry.Split -> entry.index
-                            is HomeDockEntry.TbmAuto -> entry.index
-                            is HomeDockEntry.Destination -> entry.item.slotIndex
-                            is HomeDockEntry.Empty -> entry.index
-                        }
-                        LauncherDraggableHomeDockEntry(
-                            entry = entry,
-                            slotIndex = slotIdx,
-                            autostartKey = autostartKey,
-                            appsByPackage = appsByPackage,
-                            homeItems = homeItems,
-                            visibleApps = visibleApps,
-                            isDragMode = isDragMode,
-                            gridColumns = gridColumns,
-                            gridRows = gridRows,
-                            iconScale = homeIconScale,
-                            borderEnabled = desktopCardBorderEnabled,
-                            context = context,
-                            onEnableDragMode = { isDragMode = true },
-                            onOpenAddMenu = { targetSlot ->
-                                LauncherOverlayElevator.bringLauncherToFront(context)
-                                pickerSlotIndex = targetSlot
-                                addMenuVisible = true
-                            },
-                            onOpenContextMenu = { targetSlot -> contextMenuIndex = targetSlot },
-                            onMoveItem = { fromSlot, toSlot ->
-                                LauncherHomeStore.moveItem(context, fromSlot, toSlot)
-                                onConfigChanged()
-                            },
-                            onRemoveItem = { targetSlot ->
-                                LauncherHomeStore.removeAtSlot(context, targetSlot)
-                                onConfigChanged()
-                            },
-                            onStartDrag = { dragEntry, startX, startY ->
-                                activeDraggingEntry = dragEntry
-                                dragStartX = startX
-                                dragStartY = startY
-                                activeDraggingX = startX
-                                activeDraggingY = startY
-                            },
-                            onDragUpdate = { totalDx, totalDy ->
-                                activeDraggingX = dragStartX + totalDx
-                                activeDraggingY = dragStartY + totalDy
-                            },
-                            onEndDrag = {
-                                activeDraggingEntry = null
-                            },
-                            activeDraggingKey = activeDraggingEntry?.key,
-                            onConfigChanged = onConfigChanged,
-                        )
-                    }
-                }
-
-                if (!hasShortcuts) {
-                    Text(
-                        text = stringResource(R.string.launcher_grid_empty_hint),
-                        color = Color.White.copy(alpha = 0.6f),
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        textAlign = TextAlign.Center,
+                    Box(
                         modifier = Modifier
-                            .padding(horizontal = 32.dp, vertical = 16.dp),
-                    )
+                            .fillMaxWidth()
+                            .height(maxOf(canvasHeightDp, viewportMinHeightDp))
+                            .combinedClickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { if (isDragMode) selectedItemKey = null },
+                                onLongClick = { isDragMode = true },
+                            ),
+                    ) {
+                        if (isDragMode) {
+                            val occupiedCells = remember(homeItems, gridColumns) {
+                                homeItems.flatMap { homeItemOccupiedCells2D(it, gridColumns) }.toSet()
+                            }
+                            for (r in 0 until totalRows) {
+                                for (c in 0 until gridColumns) {
+                                    val cellXPx = horizPadPx + c * (cellWidthPx + colGapPx)
+                                    val cellYPx = topPadPx + r * (cellHeightPx + rowGapPx)
+                                    val isOccupied = (c to r) in occupiedCells
+                                    Box(
+                                        modifier = Modifier
+                                            .offset { IntOffset(cellXPx.roundToInt(), cellYPx.roundToInt()) }
+                                            .size(
+                                                width = with(density) { cellWidthPx.toDp() },
+                                                height = cellHeightDp,
+                                            )
+                                            .border(
+                                                width = 0.8.dp,
+                                                color = if (isOccupied) Color.Transparent else Color.White.copy(alpha = 0.14f),
+                                                shape = RoundedCornerShape(12.dp),
+                                            )
+                                            .then(
+                                                if (!isOccupied) {
+                                                    Modifier.clickableWithSound {
+                                                        LauncherOverlayElevator.bringLauncherToFront(context)
+                                                        pickerSlotIndex = r * gridColumns + c
+                                                        addMenuVisible = true
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (!isOccupied) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Add,
+                                                contentDescription = "Добавить иконку",
+                                                tint = LauncherColors.AccentCyan.copy(alpha = 0.8f),
+                                                modifier = Modifier.size((22 * homeIconScale).dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        homeItems.forEach { item ->
+                            androidx.compose.runtime.key(item.key) {
+                                val col = homeItemCol(item, gridColumns)
+                                val row = homeItemRow(item, gridColumns)
+                                val sx = homeItemSpanX(item, gridColumns)
+                                val sy = homeItemSpanY(item)
+                                val baseXPx = horizPadPx + col * (cellWidthPx + colGapPx)
+                                val baseYPx = topPadPx + row * (cellHeightPx + rowGapPx)
+                                val baseWPx = sx * cellWidthPx + (sx - 1) * colGapPx
+                                val baseHPx = sy * cellHeightPx + (sy - 1) * rowGapPx
+
+                                val customSpec = if (item is LauncherHomeItem.CustomWidget) {
+                                    customWidgetsById[item.widgetId]
+                                } else {
+                                    null
+                                }
+
+                                LauncherDesktopGridItemView(
+                                    item = item,
+                                    col = col,
+                                    row = row,
+                                    spanX = sx,
+                                    spanY = sy,
+                                    baseXPx = baseXPx,
+                                    baseYPx = baseYPx,
+                                    baseWPx = baseWPx,
+                                    baseHPx = baseHPx,
+                                    horizPadPx = horizPadPx,
+                                    topPadPx = topPadPx,
+                                    cellWidthPx = cellWidthPx,
+                                    cellHeightPx = cellHeightPx,
+                                    colGapPx = colGapPx,
+                                    rowGapPx = rowGapPx,
+                                    gridColumns = gridColumns,
+                                    homeItems = homeItems,
+                                    autostartKey = autostartKey,
+                                    appsByPackage = appsByPackage,
+                                    splitPresets = splitPresets,
+                                    visibleApps = visibleApps,
+                                    customSpec = customSpec,
+                                    canViewModel = canViewModel,
+                                    isDragMode = isDragMode,
+                                    isSelected = selectedItemKey == item.key,
+                                    iconScale = homeIconScale,
+                                    borderEnabled = desktopCardBorderEnabled,
+                                    context = context,
+                                    onEnableDragMode = {
+                                        isDragMode = true
+                                        selectedItemKey = item.key
+                                    },
+                                    onSelect = { selectedItemKey = item.key },
+                                    onOpenContextMenu = {
+                                        selectedItemKey = item.key
+                                        contextMenuItemKey = item.key
+                                    },
+                                    onMoveItem2D = { targetCol, targetRow ->
+                                        LauncherHomeStore.moveItem2D(context, item, targetCol, targetRow)
+                                        onConfigChanged()
+                                    },
+                                    onResizeItem2D = { nextSpanX, nextSpanY ->
+                                        LauncherHomeStore.resizeItem2D(context, item, nextSpanX, nextSpanY)
+                                        onConfigChanged()
+                                    },
+                                    onRemoveItem = {
+                                        LauncherHomeStore.removeItem(context, item)
+                                        onConfigChanged()
+                                    },
+                                )
+                            }
+                        }
+
+                        if (!hasShortcuts) {
+                            Text(
+                                text = stringResource(R.string.launcher_grid_empty_hint),
+                                color = Color.White.copy(alpha = 0.6f),
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .padding(horizontal = 32.dp, vertical = 16.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1385,10 +1535,12 @@ fun LauncherRightPanel(
             }
         }
 
-        if (contextMenuIndex >= 0) {
-            val item = homeItems.firstOrNull { it.slotIndex == contextMenuIndex }
+        if (contextMenuItemKey != null) {
+            val item = homeItems.firstOrNull { it.key == contextMenuItemKey }
+            val appLang = LocalConfiguration.current.locales[0]?.language ?: "en"
+            val copySuffix = if (appLang == "ru") " (копия)" else " (copy)"
             LauncherDarkAlertDialog(
-                onDismissRequest = { contextMenuIndex = -1 },
+                onDismissRequest = { contextMenuItemKey = null },
                 title = { Text(stringResource(R.string.launcher_icon_menu_title), color = LauncherColors.TextPrimary) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1398,8 +1550,8 @@ fun LauncherRightPanel(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        settingsIndex = contextMenuIndex
-                                        contextMenuIndex = -1
+                                        settingsIndex = item.slotIndex
+                                        contextMenuItemKey = null
                                     }
                                     .padding(12.dp),
                                 color = LauncherColors.TextPrimary,
@@ -1411,7 +1563,7 @@ fun LauncherRightPanel(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        contextMenuIndex = -1
+                                        contextMenuItemKey = null
                                         splitEditPreset = splitPresets.firstOrNull { it.id == item.presetId }
                                         splitCreateVisible = true
                                     }
@@ -1425,8 +1577,8 @@ fun LauncherRightPanel(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        destinationEditSlot = contextMenuIndex
-                                        contextMenuIndex = -1
+                                        destinationEditSlot = item.slotIndex
+                                        contextMenuItemKey = null
                                     }
                                     .padding(12.dp),
                                 color = LauncherColors.TextPrimary,
@@ -1438,13 +1590,130 @@ fun LauncherRightPanel(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        changeIconSlotIndex = contextMenuIndex
-                                        contextMenuIndex = -1
+                                        changeIconSlotIndex = item.slotIndex
+                                        contextMenuItemKey = null
                                         tbmIconPickerVisible = true
                                     }
                                     .padding(12.dp),
                                 color = LauncherColors.TextPrimary,
                             )
+                        }
+                        if (item is LauncherHomeItem.CustomWidget) {
+                            val spec = customWidgetsById[item.widgetId]
+                            if (spec != null) {
+                                if (spec.kind == CustomWidgetKind.APP_WIDGET) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(LauncherColors.CardDarkElevated.copy(alpha = 0.7f))
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.widget_builder_app_widget_scale),
+                                                color = LauncherColors.TextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = "${(spec.appWidgetScale * 100).roundToInt()}%",
+                                                    color = LauncherColors.AccentCyan,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                                if (abs(spec.appWidgetScale - 1.0f) >= 0.01f) {
+                                                    Text(
+                                                        text = "100%",
+                                                        color = LauncherColors.AccentCyan,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(LauncherColors.AccentCyan.copy(alpha = 0.16f))
+                                                            .clickable {
+                                                                LauncherCustomWidgetStore.updateAppWidgetScale(
+                                                                    context = context,
+                                                                    widgetId = spec.id,
+                                                                    scale = 1.0f,
+                                                                )
+                                                            }
+                                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Slider(
+                                            value = spec.appWidgetScale,
+                                            onValueChange = { next ->
+                                                LauncherCustomWidgetStore.updateAppWidgetScale(
+                                                    context = context,
+                                                    widgetId = spec.id,
+                                                    scale = next,
+                                                )
+                                            },
+                                            valueRange = APP_WIDGET_SCALE_MIN..APP_WIDGET_SCALE_MAX,
+                                            steps = 25,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(26.dp),
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = LauncherColors.AccentCyan,
+                                                activeTrackColor = LauncherColors.AccentCyan,
+                                                inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
+                                            ),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = stringResource(R.string.home_widget_edit_builder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            contextMenuItemKey = null
+                                            isDragMode = false
+                                            openWidgetBuilderSettings(context, item.widgetId)
+                                        }
+                                        .padding(12.dp),
+                                    color = LauncherColors.AccentCyan,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (spec.kind != CustomWidgetKind.APP_WIDGET) {
+                                    Text(
+                                        text = stringResource(R.string.home_widget_duplicate),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                val copy = LauncherCustomWidgetStore.duplicateWidget(
+                                                    context,
+                                                    item.widgetId,
+                                                    copySuffix,
+                                                )
+                                                if (copy != null) {
+                                                    LauncherHomeStore.addCustomWidget(
+                                                        context = context,
+                                                        widgetId = copy.id,
+                                                        spanX = item.spanX,
+                                                        spanY = item.spanY,
+                                                    )
+                                                    onConfigChanged()
+                                                }
+                                                contextMenuItemKey = null
+                                            }
+                                            .padding(12.dp),
+                                        color = LauncherColors.TextPrimary,
+                                    )
+                                }
+                            }
                         }
                         if (item != null) {
                             Text(
@@ -1453,45 +1722,48 @@ fun LauncherRightPanel(
                                     .fillMaxWidth()
                                     .clickable {
                                         isDragMode = true
-                                        contextMenuIndex = -1
+                                        selectedItemKey = item.key
+                                        contextMenuItemKey = null
                                     }
                                     .padding(12.dp),
                                 color = LauncherColors.TextPrimary,
                             )
-                            val isAutostart = item.key == autostartKey
+                            if (item !is LauncherHomeItem.CustomWidget) {
+                                val isAutostart = item.key == autostartKey
+                                Text(
+                                    text = stringResource(R.string.launcher_icon_menu_autostart) +
+                                        if (isAutostart) " ✓" else "",
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            LauncherHomeStore.setAutostartKey(
+                                                context,
+                                                if (isAutostart) null else item.key,
+                                            )
+                                            onConfigChanged()
+                                            contextMenuItemKey = null
+                                        }
+                                        .padding(12.dp),
+                                    color = LauncherColors.TextPrimary,
+                                )
+                            }
                             Text(
-                                text = stringResource(R.string.launcher_icon_menu_autostart) +
-                                    if (isAutostart) " ✓" else "",
+                                text = stringResource(R.string.launcher_icon_menu_remove),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        LauncherHomeStore.setAutostartKey(
-                                            context,
-                                            if (isAutostart) null else item.key,
-                                        )
+                                        LauncherHomeStore.removeItem(context, item)
                                         onConfigChanged()
-                                        contextMenuIndex = -1
+                                        contextMenuItemKey = null
                                     }
                                     .padding(12.dp),
-                                color = LauncherColors.TextPrimary,
+                                color = LauncherColors.WarningRed,
                             )
                         }
-                        Text(
-                            text = stringResource(R.string.launcher_icon_menu_remove),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    LauncherHomeStore.removeAtSlot(context, contextMenuIndex)
-                                    onConfigChanged()
-                                    contextMenuIndex = -1
-                                }
-                                .padding(12.dp),
-                            color = LauncherColors.WarningRed,
-                        )
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { contextMenuIndex = -1 }) {
+                    TextButton(onClick = { contextMenuItemKey = null }) {
                         Text(stringResource(R.string.action_cancel), color = LauncherColors.TextSecondary)
                     }
                 },
@@ -1502,226 +1774,645 @@ fun LauncherRightPanel(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LauncherDraggableHomeDockEntry(
-    entry: HomeDockEntry,
-    slotIndex: Int,
+private fun LauncherDesktopGridItemView(
+    item: LauncherHomeItem,
+    col: Int,
+    row: Int,
+    spanX: Int,
+    spanY: Int,
+    baseXPx: Float,
+    baseYPx: Float,
+    baseWPx: Float,
+    baseHPx: Float,
+    horizPadPx: Float,
+    topPadPx: Float,
+    cellWidthPx: Float,
+    cellHeightPx: Float,
+    colGapPx: Float,
+    rowGapPx: Float,
+    gridColumns: Int,
+    homeItems: List<LauncherHomeItem>,
     autostartKey: String?,
     appsByPackage: Map<String, LaunchableAppEntry>,
-    homeItems: List<LauncherHomeItem>,
+    splitPresets: List<LauncherSplitPreset>,
     visibleApps: List<LaunchableAppEntry>,
+    customSpec: CustomWidgetSpec?,
+    canViewModel: CanDataViewModel,
     isDragMode: Boolean,
-    gridColumns: Int,
-    gridRows: Int,
-    iconScale: Float = 1f,
-    borderEnabled: Boolean = true,
+    isSelected: Boolean,
+    iconScale: Float,
+    borderEnabled: Boolean,
     context: Context,
     onEnableDragMode: () -> Unit,
-    onOpenAddMenu: (slotIdx: Int) -> Unit,
-    onOpenContextMenu: (slotIdx: Int) -> Unit,
-    onMoveItem: (fromSlot: Int, toSlot: Int) -> Unit,
-    onRemoveItem: (slotIdx: Int) -> Unit,
-    onStartDrag: (entry: HomeDockEntry, startX: Float, startY: Float) -> Unit,
-    onDragUpdate: (dx: Float, dy: Float) -> Unit,
-    onEndDrag: () -> Unit,
-    activeDraggingKey: String?,
-    onConfigChanged: () -> Unit = {},
+    onSelect: () -> Unit,
+    onOpenContextMenu: () -> Unit,
+    onMoveItem2D: (targetCol: Int, targetRow: Int) -> Unit,
+    onResizeItem2D: (nextSpanX: Int, nextSpanY: Int) -> Unit,
+    onRemoveItem: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
 
-    var cellWidthPx by remember { mutableFloatStateOf(1f) }
-    var cellHeightPx by remember { mutableFloatStateOf(1f) }
-    var itemTopPx by remember { mutableFloatStateOf(0f) }
-    var itemLeftX by remember { mutableFloatStateOf(0f) }
+    var isDraggingMove by remember { mutableStateOf(false) }
+    var moveOffsetX by remember { mutableFloatStateOf(0f) }
+    var moveOffsetY by remember { mutableFloatStateOf(0f) }
 
-    val isInteractive = entry is HomeDockEntry.App || entry is HomeDockEntry.Split ||
-        entry is HomeDockEntry.TbmAuto || entry is HomeDockEntry.Destination
-    val itemSpan = if (entry is HomeDockEntry.Destination && slotIndex % gridColumns < gridColumns - 1) 2 else 1
-    val isBeingDragged = activeDraggingKey == entry.key
+    var isResizing by remember { mutableStateOf(false) }
+    var resizeDragX by remember { mutableFloatStateOf(0f) }
+    var resizeDragY by remember { mutableFloatStateOf(0f) }
+
+    val latestOnSelect by rememberUpdatedState(onSelect)
+    val latestOnMoveItem2D by rememberUpdatedState(onMoveItem2D)
+    val latestOnRemoveItem by rememberUpdatedState(onRemoveItem)
+
+    fun resolveMoveTarget(offsetX: Float, offsetY: Float): Triple<Int, Int, Boolean> {
+        val colShift = (offsetX / (cellWidthPx + colGapPx)).roundToInt()
+        val rowShift = (offsetY / (cellHeightPx + rowGapPx)).roundToInt()
+        val rawTargetRow = row + rowShift
+        val draggedAboveGrid = rawTargetRow < 0 && offsetY < -cellHeightPx * (row + 0.6f)
+        val clampedCol = (col + colShift).coerceIn(0, (gridColumns - spanX).coerceAtLeast(0))
+        val clampedRow = rawTargetRow.coerceAtLeast(0)
+        return Triple(clampedCol, clampedRow, draggedAboveGrid)
+    }
+
+    val (targetCol, targetRow, rawDraggedAboveGrid) = resolveMoveTarget(moveOffsetX, moveOffsetY)
+    val isDraggedAboveGrid = isDraggingMove && rawDraggedAboveGrid
+    val canDropMove = !isDraggedAboveGrid && canMoveHomeItem2D(homeItems, item, targetCol, targetRow, gridColumns)
+
+    val maxSpanX = (gridColumns - col).coerceAtLeast(1)
+    val maxSpanY = 12
+    val snappedSpanX = (((baseWPx + resizeDragX + colGapPx) / (cellWidthPx + colGapPx)).roundToInt())
+        .coerceIn(1, maxSpanX)
+    val snappedSpanY = (((baseHPx + resizeDragY + rowGapPx) / (cellHeightPx + rowGapPx)).roundToInt())
+        .coerceIn(1, maxSpanY)
+    val canCommitResize = canPlaceHomeItem2D(
+        col = col,
+        row = row,
+        spanX = snappedSpanX,
+        spanY = snappedSpanY,
+        gridColumns = gridColumns,
+        items = homeItems,
+        excluded = setOf(item),
+    )
+
+    val baseWDp = with(density) { baseWPx.toDp() }
+    val baseHDp = with(density) { baseHPx.toDp() }
+    val isCustomWidget = item is LauncherHomeItem.CustomWidget
+
+    // 1) Snap-to-grid move target ghost
+    if (isDraggingMove) {
+        val ghostXPx = if (isDraggedAboveGrid) baseXPx else horizPadPx + targetCol * (cellWidthPx + colGapPx)
+        val ghostYPx = if (isDraggedAboveGrid) baseYPx else topPadPx + targetRow * (cellHeightPx + rowGapPx)
+        val ghostColor = if (canDropMove) LauncherColors.AccentCyan else LauncherColors.WarningRed
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(ghostXPx.roundToInt(), ghostYPx.roundToInt()) }
+                .size(baseWDp, baseHDp)
+                .zIndex(900f)
+                .border(2.dp, ghostColor, RoundedCornerShape(14.dp))
+                .background(ghostColor.copy(alpha = 0.22f), RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isDraggedAboveGrid) {
+                Text(
+                    text = stringResource(R.string.launcher_icon_menu_remove),
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .background(LauncherColors.WarningRed.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+    }
+
+    // 2) Live resize snap ghost preview
+    if (isResizing && isCustomWidget) {
+        val ghostWPx = snappedSpanX * cellWidthPx + (snappedSpanX - 1) * colGapPx
+        val ghostHPx = snappedSpanY * cellHeightPx + (snappedSpanY - 1) * rowGapPx
+        val ghostWDp = with(density) { ghostWPx.toDp() }
+        val ghostHDp = with(density) { ghostHPx.toDp() }
+        val ghostColor = if (canCommitResize) LauncherColors.AccentCyan else LauncherColors.WarningRed
+        val ghostShape = RoundedCornerShape((customSpec?.cornerRadiusDp ?: 16).dp)
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(baseXPx.roundToInt(), baseYPx.roundToInt()) }
+                .size(ghostWDp, ghostHDp)
+                .zIndex(950f)
+                .border(2.dp, ghostColor, ghostShape)
+                .background(ghostColor.copy(alpha = 0.22f), ghostShape)
+                .padding(6.dp),
+        ) {
+            Text(
+                text = "${snappedSpanX}×${snappedSpanY}",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .background(ghostColor.copy(alpha = 0.90f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+    }
+
+    val renderXPx = if (isDraggingMove) baseXPx + moveOffsetX else baseXPx
+    val renderYPx = if (isDraggingMove) baseYPx + moveOffsetY else baseYPx
 
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .onGloballyPositioned { coordinates ->
-                val bounds = coordinates.boundsInWindow()
-                itemTopPx = bounds.top
-                itemLeftX = bounds.left
-                cellWidthPx = (coordinates.size.width.toFloat() / itemSpan).coerceAtLeast(1f)
-                cellHeightPx = coordinates.size.height.toFloat().coerceAtLeast(1f)
-            }
+            .offset { IntOffset(renderXPx.roundToInt(), renderYPx.roundToInt()) }
+            .size(baseWDp, baseHDp)
+            .zIndex(if (isDraggingMove || isResizing) 1000f else if (isSelected && isDragMode) 20f else 1f)
             .then(
                 if (isDragMode) {
                     Modifier.border(
-                        width = 0.8.dp,
-                        color = if (isInteractive) LauncherColors.AccentCyan.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(12.dp),
+                        width = if (isSelected && isCustomWidget) 1.5.dp else 0.8.dp,
+                        color = if (isCustomWidget) {
+                            LauncherColors.AccentCyan.copy(alpha = if (isSelected) 0.95f else 0.55f)
+                        } else {
+                            LauncherColors.AccentCyan.copy(alpha = 0.45f)
+                        },
+                        shape = RoundedCornerShape(if (isCustomWidget) (customSpec?.cornerRadiusDp ?: 16).dp else 12.dp),
                     )
                 } else {
                     Modifier
-                }
+                },
             )
             .then(
-                if (isInteractive && isDragMode) {
-                    Modifier.pointerInput(entry.key, slotIndex, isDragMode, gridColumns, gridRows) {
-                        detectDragGesturesAfterLongPress(
+                if (isDragMode) {
+                    Modifier.pointerInput(
+                        item.key,
+                        col,
+                        row,
+                        spanX,
+                        spanY,
+                        gridColumns,
+                        cellWidthPx,
+                        cellHeightPx,
+                        colGapPx,
+                        rowGapPx,
+                    ) {
+                        detectDragGestures(
                             onDragStart = {
-                                offsetX = 0f
-                                offsetY = 0f
-                                onStartDrag(entry, itemLeftX, itemTopPx)
-                            },
-                            onDragEnd = {
-                                val hasMoved = abs(offsetX) > 10f || abs(offsetY) > 10f
-                                if (hasMoved) {
-                                    val colShift = (offsetX / cellWidthPx).roundToInt()
-                                    val rowShift = (offsetY / cellHeightPx).roundToInt()
-
-                                    val currentColumn = slotIndex % gridColumns
-                                    val currentRow = slotIndex / gridColumns
-
-                                    val targetColumn = (currentColumn + colShift).coerceIn(0, gridColumns - itemSpan)
-                                    val targetRow = currentRow + rowShift
-
-                                    val isDraggedAboveGrid = targetRow < 0 && offsetY < -cellHeightPx * (currentRow + 0.6f)
-
-                                    if (isDraggedAboveGrid) {
-                                        onRemoveItem(slotIndex)
-                                    } else {
-                                        val validTargetRow = targetRow.coerceIn(0, gridRows - 1)
-                                        val targetSlot = validTargetRow * gridColumns + targetColumn
-                                        if (targetSlot != slotIndex) {
-                                            onMoveItem(slotIndex, targetSlot)
-                                        }
-                                    }
-                                }
-                                offsetX = 0f
-                                offsetY = 0f
-                                onEndDrag()
-                            },
-                            onDragCancel = {
-                                offsetX = 0f
-                                offsetY = 0f
-                                onEndDrag()
+                                latestOnSelect()
+                                isDraggingMove = true
+                                moveOffsetX = 0f
+                                moveOffsetY = 0f
                             },
                             onDrag = { change, dragAmount ->
                                 change.consume()
-                                offsetX += dragAmount.x
-                                offsetY += dragAmount.y
-                                onDragUpdate(offsetX, offsetY)
+                                moveOffsetX += dragAmount.x
+                                moveOffsetY += dragAmount.y
+                            },
+                            onDragEnd = {
+                                val finalOffsetX = moveOffsetX
+                                val finalOffsetY = moveOffsetY
+                                val hasMoved = abs(finalOffsetX) > 10f || abs(finalOffsetY) > 10f
+                                if (hasMoved) {
+                                    val (endTargetCol, endTargetRow, endDraggedAboveGrid) =
+                                        resolveMoveTarget(finalOffsetX, finalOffsetY)
+                                    if (endDraggedAboveGrid) {
+                                        latestOnRemoveItem()
+                                    } else if (endTargetCol != col || endTargetRow != row) {
+                                        latestOnMoveItem2D(endTargetCol, endTargetRow)
+                                    }
+                                }
+                                isDraggingMove = false
+                                moveOffsetX = 0f
+                                moveOffsetY = 0f
+                            },
+                            onDragCancel = {
+                                isDraggingMove = false
+                                moveOffsetX = 0f
+                                moveOffsetY = 0f
                             },
                         )
                     }
                 } else {
                     Modifier
-                }
+                },
             )
             .graphicsLayer {
-                if (isBeingDragged) {
-                    alpha = 0.25f
+                if (isDraggingMove) {
+                    scaleX = if (isCustomWidget) 1.04f else 1.14f
+                    scaleY = if (isCustomWidget) 1.04f else 1.14f
+                    shadowElevation = 20f
                 }
             },
         contentAlignment = Alignment.Center,
     ) {
-        when (entry) {
-            is HomeDockEntry.App -> LauncherAppDockIcon(
-                app = entry.entry,
-                autostart = homeItems.firstOrNull { it.slotIndex == slotIndex }?.key == autostartKey,
-                iconScale = iconScale,
-                isDragMode = isDragMode,
-                borderEnabled = borderEnabled,
-                onClick = {
-                    if (!isDragMode) {
-                        launchLauncherApp(context, entry.entry.packageName, entry.entry.activityName)
-                    } else {
-                        onOpenContextMenu(slotIndex)
-                    }
-                },
-                onLongClick = onEnableDragMode,
-            )
-            is HomeDockEntry.Split -> LauncherSplitDockIcon(
-                preset = entry.preset,
-                leftApp = appsByPackage[entry.preset.leftPackage],
-                rightApp = appsByPackage[entry.preset.rightPackage],
-                autostart = homeItems.firstOrNull { it.slotIndex == slotIndex }?.key == autostartKey,
-                iconScale = iconScale,
-                isDragMode = isDragMode,
-                borderEnabled = borderEnabled,
-                onClick = {
-                    if (!isDragMode) {
-                        launchSplitPreset(context, entry.preset, visibleApps)
-                    } else {
-                        onOpenContextMenu(slotIndex)
-                    }
-                },
-                onLongClick = onEnableDragMode,
-            )
-            is HomeDockEntry.TbmAuto -> LauncherTbmAutoDockIcon(
-                automationId = entry.automationId,
-                name = entry.name,
-                iconName = entry.iconName,
-                autostart = homeItems.firstOrNull { it.slotIndex == slotIndex }?.key == autostartKey,
-                iconScale = iconScale,
-                isDragMode = isDragMode,
-                borderEnabled = borderEnabled,
-                onClick = {
-                    if (!isDragMode) {
-                        val tbmRepo = TbmRepositoryProvider.get(context)
-                        val execMsg = context.getString(R.string.launcher_tbm_automation_executed, entry.name)
-                        val failMsg = context.getString(R.string.launcher_tbm_automation_failed, entry.name, "Error")
-                        scope.launch {
-                            val res = tbmRepo.runAutomation(entry.automationId)
-                            if (res.getOrDefault(false)) {
-                                Toast.makeText(context, execMsg, Toast.LENGTH_SHORT).show()
+        when (item) {
+            is LauncherHomeItem.App -> {
+                val app = appsByPackage[item.packageName]
+                if (app != null) {
+                    LauncherAppDockIcon(
+                        app = app,
+                        autostart = item.key == autostartKey,
+                        iconScale = iconScale,
+                        isDragMode = isDragMode,
+                        borderEnabled = borderEnabled,
+                        onClick = {
+                            if (!isDragMode) {
+                                launchLauncherApp(context, app.packageName, app.activityName)
                             } else {
-                                Toast.makeText(context, failMsg, Toast.LENGTH_SHORT).show()
+                                onOpenContextMenu()
                             }
-                        }
-                    } else {
-                        onOpenContextMenu(slotIndex)
-                    }
-                },
-                onLongClick = onEnableDragMode,
-            )
-            is HomeDockEntry.Destination -> LauncherDestinationDockIcon(
-                item = entry.item,
-                autostart = homeItems.firstOrNull { it.slotIndex == slotIndex }?.key == autostartKey,
-                iconScale = iconScale,
-                isDragMode = isDragMode,
-                borderEnabled = borderEnabled,
-                onClick = {
-                    if (!isDragMode) {
-                        launchDestinationShortcut(context, entry.item.url)
-                    } else {
-                        onOpenContextMenu(slotIndex)
-                    }
-                },
-                onLongClick = onEnableDragMode,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            is HomeDockEntry.Empty -> Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height((60 * iconScale).dp)
-                    .then(
-                        if (isDragMode) {
-                            Modifier.clickableWithSound { onOpenAddMenu(slotIndex) }
-                        } else {
-                            Modifier.combinedClickableWithSound(
-                                onClick = {},
-                                onLongClick = onEnableDragMode,
-                            )
-                        }
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (isDragMode) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = "Добавить иконку",
-                        tint = LauncherColors.AccentCyan.copy(alpha = 0.8f),
-                        modifier = Modifier.size((22 * iconScale).dp),
+                        },
+                        onLongClick = onEnableDragMode,
                     )
                 }
+            }
+            is LauncherHomeItem.Split -> {
+                val preset = splitPresets.firstOrNull { it.id == item.presetId }
+                if (preset != null) {
+                    LauncherSplitDockIcon(
+                        preset = preset,
+                        leftApp = appsByPackage[preset.leftPackage],
+                        rightApp = appsByPackage[preset.rightPackage],
+                        autostart = item.key == autostartKey,
+                        iconScale = iconScale,
+                        isDragMode = isDragMode,
+                        borderEnabled = borderEnabled,
+                        onClick = {
+                            if (!isDragMode) {
+                                launchSplitPreset(context, preset, visibleApps)
+                            } else {
+                                onOpenContextMenu()
+                            }
+                        },
+                        onLongClick = onEnableDragMode,
+                    )
+                }
+            }
+            is LauncherHomeItem.TbmAutomation -> {
+                LauncherTbmAutoDockIcon(
+                    automationId = item.automationId,
+                    name = item.automationName,
+                    iconName = item.iconName,
+                    autostart = item.key == autostartKey,
+                    iconScale = iconScale,
+                    isDragMode = isDragMode,
+                    borderEnabled = borderEnabled,
+                    onClick = {
+                        if (!isDragMode) {
+                            val tbmRepo = TbmRepositoryProvider.get(context)
+                            val execMsg = context.getString(R.string.launcher_tbm_automation_executed, item.automationName)
+                            val failMsg = context.getString(R.string.launcher_tbm_automation_failed, item.automationName, "Error")
+                            scope.launch {
+                                val res = tbmRepo.runAutomation(item.automationId)
+                                if (res.getOrDefault(false)) {
+                                    Toast.makeText(context, execMsg, Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, failMsg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        } else {
+                            onOpenContextMenu()
+                        }
+                    },
+                    onLongClick = onEnableDragMode,
+                )
+            }
+            is LauncherHomeItem.Destination -> {
+                LauncherDestinationDockIcon(
+                    item = item,
+                    autostart = item.key == autostartKey,
+                    iconScale = iconScale,
+                    isDragMode = isDragMode,
+                    borderEnabled = borderEnabled,
+                    onClick = {
+                        if (!isDragMode) {
+                            launchDestinationShortcut(context, item.url)
+                        } else {
+                            onOpenContextMenu()
+                        }
+                    },
+                    onLongClick = onEnableDragMode,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            is LauncherHomeItem.CustomWidget -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (!isDragMode) {
+                                Modifier.combinedClickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {},
+                                    onLongClick = onEnableDragMode,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    if (customSpec != null) {
+                        LauncherCustomWidgetView(
+                            spec = customSpec,
+                            surface = CustomWidgetRenderSurface.DESKTOP,
+                            canViewModel = canViewModel,
+                            isDragOrEditMode = isDragMode,
+                            borderEnabled = borderEnabled,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(LauncherColors.CardDark.copy(alpha = 0.7f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.widget_builder_app_widget_unavailable),
+                                color = LauncherColors.TextMuted,
+                                fontSize = 11.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(6.dp),
+                            )
+                        }
+                    }
+
+                    if (isDragMode) {
+                        // Intercept taps in edit mode to open context menu safely (incl. AppWidgets)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickableWithSound { onOpenContextMenu() },
+                        )
+
+                        // Quick remove pill at TopEnd
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 5.dp, end = 6.dp)
+                                .size(20.dp)
+                                .background(LauncherColors.WarningRed, CircleShape)
+                                .clickable { onRemoveItem() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.launcher_icon_menu_remove),
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+
+                        // Quick content zoom pill (- / % / +) on third-party AppWidgets in edit mode
+                        if (customSpec != null && customSpec.kind == CustomWidgetKind.APP_WIDGET) {
+                            val currentScale = clampAppWidgetScale(customSpec.appWidgetScale)
+                            val showPercentLabel = baseWDp >= 115.dp
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(top = 5.dp, start = 6.dp, end = 30.dp)
+                                    .height(22.dp)
+                                    .clip(CircleShape)
+                                    .background(LauncherColors.CardDarkElevated.copy(alpha = 0.90f))
+                                    .border(1.dp, LauncherColors.AccentCyan.copy(alpha = 0.65f), CircleShape)
+                                    .padding(horizontal = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .clickableWithSound(enabled = currentScale > APP_WIDGET_SCALE_MIN + 0.005f) {
+                                            LauncherCustomWidgetStore.updateAppWidgetScale(
+                                                context = context,
+                                                widgetId = customSpec.id,
+                                                scale = currentScale - APP_WIDGET_SCALE_STEP,
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "−",
+                                        color = if (currentScale > APP_WIDGET_SCALE_MIN + 0.005f) {
+                                            Color.White
+                                        } else {
+                                            LauncherColors.TextMuted
+                                        },
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                if (showPercentLabel) {
+                                    Text(
+                                        text = "${(currentScale * 100).roundToInt()}%",
+                                        color = LauncherColors.AccentCyan,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickableWithSound {
+                                                LauncherCustomWidgetStore.updateAppWidgetScale(
+                                                    context = context,
+                                                    widgetId = customSpec.id,
+                                                    scale = 1.0f,
+                                                )
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .clickableWithSound(enabled = currentScale < APP_WIDGET_SCALE_MAX - 0.005f) {
+                                            LauncherCustomWidgetStore.updateAppWidgetScale(
+                                                context = context,
+                                                widgetId = customSpec.id,
+                                                scale = currentScale + APP_WIDGET_SCALE_STEP,
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "+",
+                                        color = if (currentScale < APP_WIDGET_SCALE_MAX - 0.005f) {
+                                            Color.White
+                                        } else {
+                                            LauncherColors.TextMuted
+                                        },
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Direct grid-snapping corner and edge resize handles for CustomWidget on the Desktop grid
+        if (isDragMode && isCustomWidget) {
+            // Right edge handle -> width (spanX)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(width = 18.dp, height = 36.dp)
+                    .pointerInput(item.key, col, spanX, spanY, cellWidthPx, colGapPx, gridColumns) {
+                        detectDragGestures(
+                            onDragStart = {
+                                onSelect()
+                                isResizing = true
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                resizeDragX += dragAmount.x
+                            },
+                            onDragEnd = {
+                                val nextX = (((baseWPx + resizeDragX + colGapPx) / (cellWidthPx + colGapPx)).roundToInt())
+                                    .coerceIn(1, maxSpanX)
+                                val ok = canPlaceHomeItem2D(
+                                    col = col,
+                                    row = row,
+                                    spanX = nextX,
+                                    spanY = spanY,
+                                    gridColumns = gridColumns,
+                                    items = homeItems,
+                                    excluded = setOf(item),
+                                )
+                                isResizing = false
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                                if (ok && nextX != spanX) {
+                                    onResizeItem2D(nextX, spanY)
+                                }
+                            },
+                            onDragCancel = {
+                                isResizing = false
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 4.dp, height = 22.dp)
+                        .background(LauncherColors.AccentCyan, CircleShape),
+                )
+            }
+
+            // Bottom edge handle -> height (spanY)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .size(width = 36.dp, height = 18.dp)
+                    .pointerInput(item.key, row, spanX, spanY, cellHeightPx, rowGapPx) {
+                        detectDragGestures(
+                            onDragStart = {
+                                onSelect()
+                                isResizing = true
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                resizeDragY += dragAmount.y
+                            },
+                            onDragEnd = {
+                                val nextY = (((baseHPx + resizeDragY + rowGapPx) / (cellHeightPx + rowGapPx)).roundToInt())
+                                    .coerceIn(1, maxSpanY)
+                                val ok = canPlaceHomeItem2D(
+                                    col = col,
+                                    row = row,
+                                    spanX = spanX,
+                                    spanY = nextY,
+                                    gridColumns = gridColumns,
+                                    items = homeItems,
+                                    excluded = setOf(item),
+                                )
+                                isResizing = false
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                                if (ok && nextY != spanY) {
+                                    onResizeItem2D(spanX, nextY)
+                                }
+                            },
+                            onDragCancel = {
+                                isResizing = false
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 22.dp, height = 4.dp)
+                        .background(LauncherColors.AccentCyan, CircleShape),
+                )
+            }
+
+            // Bottom-right corner handle -> both spanX & spanY
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(26.dp)
+                    .pointerInput(item.key, col, row, spanX, spanY, cellWidthPx, cellHeightPx, colGapPx, rowGapPx, gridColumns) {
+                        detectDragGestures(
+                            onDragStart = {
+                                onSelect()
+                                isResizing = true
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                resizeDragX += dragAmount.x
+                                resizeDragY += dragAmount.y
+                            },
+                            onDragEnd = {
+                                val nextX = (((baseWPx + resizeDragX + colGapPx) / (cellWidthPx + colGapPx)).roundToInt())
+                                    .coerceIn(1, maxSpanX)
+                                val nextY = (((baseHPx + resizeDragY + rowGapPx) / (cellHeightPx + rowGapPx)).roundToInt())
+                                    .coerceIn(1, maxSpanY)
+                                val ok = canPlaceHomeItem2D(
+                                    col = col,
+                                    row = row,
+                                    spanX = nextX,
+                                    spanY = nextY,
+                                    gridColumns = gridColumns,
+                                    items = homeItems,
+                                    excluded = setOf(item),
+                                )
+                                isResizing = false
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                                if (ok && (nextX != spanX || nextY != spanY)) {
+                                    onResizeItem2D(nextX, nextY)
+                                }
+                            },
+                            onDragCancel = {
+                                isResizing = false
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.BottomEnd,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(3.dp)
+                        .size(14.dp)
+                        .background(LauncherColors.AccentCyan, CircleShape)
+                        .border(2.dp, Color.White, CircleShape),
+                )
             }
         }
     }

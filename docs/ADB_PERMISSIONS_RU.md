@@ -54,6 +54,18 @@ pm grant ras.dashing.tbox.launcher android.permission.WRITE_SECURE_SETTINGS; app
 
 ---
 
+## Опционально: разрешить привязку Android-виджетов без системного диалога
+
+Чтобы при добавлении сторонних `AppWidget` на рабочий стол Android не запрашивал подтверждение на каждый виджет через системный диалог `ACTION_APPWIDGET_BIND`:
+
+```
+appwidget grantbind --package ras.dashing.tbox.launcher --user 0
+```
+
+> В лаунчере при отсутствии этого разрешения автоматически запускается стандартный системный запрос `ACTION_APPWIDGET_BIND`, поэтому команда необязательна.
+
+---
+
 ## Опционально: отключить родной лаунчер
 
 Чтобы не было диалога выбора HOME и сразу грузился TBox Launcher:

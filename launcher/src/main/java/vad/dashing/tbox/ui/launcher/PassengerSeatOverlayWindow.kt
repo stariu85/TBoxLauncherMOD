@@ -336,12 +336,16 @@ internal fun SeatAdjustContent(
     }
 }
 
+@Volatile
+internal var isSeatAdjustDragActive: Boolean = false
+
 @Composable
 internal fun SeatAdjustmentControl(
     spec: SeatAdjustSpec,
     seatWidth: Dp,
     modifier: Modifier = Modifier,
     showHint: Boolean = false,
+    enabled: Boolean = true,
 ) {
     var backrestCommand by remember { mutableIntStateOf(0) }
     var positionCommand by remember { mutableIntStateOf(0) }
@@ -350,6 +354,17 @@ internal fun SeatAdjustmentControl(
     var backrestTiltDeg by remember { mutableFloatStateOf(0f) }
     var seatOffsetXPx by remember { mutableFloatStateOf(0f) }
     var seatOffsetYPx by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            backrestCommand = 0
+            positionCommand = 0
+            heightCommand = 0
+            backrestTiltDeg = 0f
+            seatOffsetXPx = 0f
+            seatOffsetYPx = 0f
+        }
+    }
 
     LaunchedEffect(backrestCommand, spec.backrestPropertyId) {
         if (backrestCommand != 0) {
@@ -421,86 +436,95 @@ internal fun SeatAdjustmentControl(
                 modifier = Modifier
                     .width(seatWidth)
                     .aspectRatio(SEAT_VIEW_WIDTH / SEAT_VIEW_HEIGHT)
-                    .pointerInput(spec.heightPropertyId, spec.mirrorSeat, seatWidth) {
-                        // Horizontal drag on the backrest = recline. On the base the dominant
-                        // axis picks height (vertical) or seat position (horizontal).
-                        // The passenger seat is mirrored, so right = forward there.
-                        val dragScale = (seatWidth.value / 240f).coerceAtLeast(1f)
-                        val maxDragPx = 90.dp.toPx() * dragScale
-                        val deadZonePx = 6.dp.toPx() * dragScale
-                        val maxOffsetPx = 12.dp.toPx() * dragScale
-                        val heightEnabled = spec.heightPropertyId != null
-                        val commandSign = if (spec.mirrorSeat) -1f else 1f
-                        val tiltSign = if (spec.mirrorSeat) -1f else 1f
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val zone = resolveSeatTouchZone(
-                                localX = down.position.x,
-                                localY = down.position.y,
-                                viewWidth = size.width.toFloat(),
-                                viewHeight = size.height.toFloat(),
-                                mirrored = spec.mirrorSeat,
-                            )
-                            if (zone == SeatTouchZone.None) {
-                                return@awaitEachGesture
-                            }
-                            down.consume()
-                            val start = down.position
-                            var baseMode: SeatBaseDragMode? = null
-                            try {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) {
-                                        change.consume()
-                                        break
+                    .then(
+                        if (!enabled) {
+                            Modifier
+                        } else {
+                            Modifier.pointerInput(spec.heightPropertyId, spec.mirrorSeat, seatWidth) {
+                                // Horizontal drag on the backrest = recline. On the base the dominant
+                                // axis picks height (vertical) or seat position (horizontal).
+                                // The passenger seat is mirrored, so right = forward there.
+                                val dragScale = (seatWidth.value / 240f).coerceAtLeast(1f)
+                                val visualOffsetScale = (seatWidth.value / 240f).coerceIn(0.55f, 2f)
+                                val maxDragPx = 90.dp.toPx() * dragScale
+                                val deadZonePx = 6.dp.toPx() * dragScale
+                                val maxOffsetPx = 12.dp.toPx() * visualOffsetScale
+                                val heightEnabled = spec.heightPropertyId != null
+                                val commandSign = if (spec.mirrorSeat) -1f else 1f
+                                val tiltSign = if (spec.mirrorSeat) -1f else 1f
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val zone = resolveSeatTouchZone(
+                                        localX = down.position.x,
+                                        localY = down.position.y,
+                                        viewWidth = size.width.toFloat(),
+                                        viewHeight = size.height.toFloat(),
+                                        mirrored = spec.mirrorSeat,
+                                    )
+                                    if (zone == SeatTouchZone.None) {
+                                        return@awaitEachGesture
                                     }
-                                    val dx = change.position.x - start.x
-                                    val dy = change.position.y - start.y
-                                    if (zone == SeatTouchZone.Backrest) {
-                                        backrestTiltDeg =
-                                            resolveSeatDragFraction(dx, maxDragPx) *
-                                                SEAT_BACKREST_MAX_TILT_DEG * tiltSign
-                                        backrestCommand =
-                                            resolveSeatDragCommand(dx * commandSign, deadZonePx)
-                                    } else {
-                                        if (baseMode == null) {
-                                            if (abs(dx) < deadZonePx && abs(dy) < deadZonePx) {
+                                    isSeatAdjustDragActive = true
+                                    down.consume()
+                                    val start = down.position
+                                    var baseMode: SeatBaseDragMode? = null
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!change.pressed) {
                                                 change.consume()
-                                                continue
+                                                break
                                             }
-                                            baseMode = if (abs(dx) > abs(dy)) {
-                                                SeatBaseDragMode.Position
-                                            } else {
-                                                SeatBaseDragMode.Height
-                                            }
-                                        }
-                                        when (baseMode) {
-                                            SeatBaseDragMode.Position -> {
-                                                seatOffsetXPx =
-                                                    resolveSeatDragFraction(dx, maxDragPx) * maxOffsetPx
-                                                positionCommand =
+                                            val dx = change.position.x - start.x
+                                            val dy = change.position.y - start.y
+                                            if (zone == SeatTouchZone.Backrest) {
+                                                backrestTiltDeg =
+                                                    resolveSeatDragFraction(dx, maxDragPx) *
+                                                        SEAT_BACKREST_MAX_TILT_DEG * tiltSign
+                                                backrestCommand =
                                                     resolveSeatDragCommand(dx * commandSign, deadZonePx)
+                                            } else {
+                                                if (baseMode == null) {
+                                                    if (abs(dx) < deadZonePx && abs(dy) < deadZonePx) {
+                                                        change.consume()
+                                                        continue
+                                                    }
+                                                    baseMode = if (abs(dx) > abs(dy)) {
+                                                        SeatBaseDragMode.Position
+                                                    } else {
+                                                        SeatBaseDragMode.Height
+                                                    }
+                                                }
+                                                when (baseMode) {
+                                                    SeatBaseDragMode.Position -> {
+                                                        seatOffsetXPx =
+                                                            resolveSeatDragFraction(dx, maxDragPx) * maxOffsetPx
+                                                        positionCommand =
+                                                            resolveSeatDragCommand(dx * commandSign, deadZonePx)
+                                                    }
+                                                    SeatBaseDragMode.Height -> if (heightEnabled) {
+                                                        seatOffsetYPx =
+                                                            resolveSeatDragFraction(dy, maxDragPx) * maxOffsetPx
+                                                        heightCommand = resolveSeatDragCommand(dy, deadZonePx)
+                                                    }
+                                                }
                                             }
-                                            SeatBaseDragMode.Height -> if (heightEnabled) {
-                                                seatOffsetYPx =
-                                                    resolveSeatDragFraction(dy, maxDragPx) * maxOffsetPx
-                                                heightCommand = resolveSeatDragCommand(dy, deadZonePx)
-                                            }
+                                            change.consume()
                                         }
+                                    } finally {
+                                        isSeatAdjustDragActive = false
+                                        backrestCommand = 0
+                                        positionCommand = 0
+                                        heightCommand = 0
+                                        backrestTiltDeg = 0f
+                                        seatOffsetXPx = 0f
+                                        seatOffsetYPx = 0f
                                     }
-                                    change.consume()
                                 }
-                            } finally {
-                                backrestCommand = 0
-                                positionCommand = 0
-                                heightCommand = 0
-                                backrestTiltDeg = 0f
-                                seatOffsetXPx = 0f
-                                seatOffsetYPx = 0f
                             }
-                        }
-                    },
+                        },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(

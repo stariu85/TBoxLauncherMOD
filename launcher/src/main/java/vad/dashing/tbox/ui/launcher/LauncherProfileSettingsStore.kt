@@ -83,7 +83,7 @@ private val PROFILE_GROUP_SPECS: Map<LauncherProfileContentGroup, ProfileGroupSp
         prefixes = listOf("top_bar_"),
     ),
     LauncherProfileContentGroup.SHADE to ProfileGroupSpec(
-        extraPrefs = listOf(TOP_SHADE_PREFS),
+        extraPrefs = listOf(TOP_SHADE_PREFS, LauncherCustomWidgetStore.PREFS_NAME),
     ),
     LauncherProfileContentGroup.ADAS_PANEL to ProfileGroupSpec(
         keys = SHARED_PANEL_TRANSPARENCY_KEYS + setOf(
@@ -155,7 +155,7 @@ private val PROFILE_GROUP_SPECS: Map<LauncherProfileContentGroup, ProfileGroupSp
             "passenger_seat_button_offset_x_dp",
             "passenger_seat_button_offset_y_dp",
         ),
-        extraPrefs = listOf(SPLIT_PRESETS_PREFS),
+        extraPrefs = listOf(SPLIT_PRESETS_PREFS, LauncherCustomWidgetStore.PREFS_NAME),
     ),
 )
 
@@ -343,6 +343,9 @@ internal object LauncherProfileSettingsStore {
         if (appliedHome) {
             LauncherHomeStore.notifyChanged()
             LauncherSplitPresetStore.notifyChanged()
+        }
+        if (appliedShade || appliedHome) {
+            LauncherCustomWidgetStore.notifyChanged()
         }
         if (appliedWallpapers) {
             LauncherHomeSnapshotHolder.onWallpaperChanged(isDarkWallpaper = null)

@@ -440,6 +440,7 @@ object LauncherSafeMode {
             "tbox_launcher_solar",
             "tbox_launcher_split_preset",
             "tbox_launcher_split_presets",
+            "tbox_launcher_custom_widgets",
             "tbox_mirror_fold_store",
             "launcher_top_shade_prefs",
             "tbox_launcher_history",

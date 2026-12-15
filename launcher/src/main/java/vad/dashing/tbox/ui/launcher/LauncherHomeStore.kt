@@ -37,19 +37,282 @@ sealed class LauncherHomeItem {
         override val key: String = "destination@$slotIndex"
     }
 
+    data class CustomWidget(
+        val widgetId: String,
+        val col: Int,
+        val row: Int,
+        val spanX: Int = 2,
+        val spanY: Int = 2,
+        override val slotIndex: Int = 0,
+    ) : LauncherHomeItem() {
+        override val key: String = "widget:$widgetId@$slotIndex"
+    }
+
     fun withSlot(newSlot: Int): LauncherHomeItem = when (this) {
         is App -> copy(slotIndex = newSlot)
         is Split -> copy(presetId = presetId, slotIndex = newSlot)
         is TbmAutomation -> copy(slotIndex = newSlot)
         is Destination -> copy(slotIndex = newSlot)
+        is CustomWidget -> copy(slotIndex = newSlot)
+    }
+
+    fun withColRow(newCol: Int, newRow: Int, gridColumns: Int): LauncherHomeItem {
+        val cols = gridColumns.coerceAtLeast(1)
+        val safeCol = newCol.coerceIn(0, cols - 1)
+        val safeRow = newRow.coerceAtLeast(0)
+        val newSlot = safeRow * cols + safeCol
+        return when (this) {
+            is CustomWidget -> copy(col = safeCol, row = safeRow, slotIndex = newSlot)
+            else -> withSlot(newSlot)
+        }
     }
 }
 
 internal fun homeItemSpan(item: LauncherHomeItem): Int =
-    if (item is LauncherHomeItem.Destination) 2 else 1
+    when (item) {
+        is LauncherHomeItem.Destination -> 2
+        is LauncherHomeItem.CustomWidget -> item.spanX.coerceAtLeast(1)
+        else -> 1
+    }
 
 internal fun homeItemOccupiedSlots(item: LauncherHomeItem): List<Int> =
     item.slotIndex.let { start -> List(homeItemSpan(item)) { offset -> start + offset } }
+
+internal fun homeItemCol(item: LauncherHomeItem, gridColumns: Int): Int {
+    val cols = gridColumns.coerceAtLeast(1)
+    return if (item is LauncherHomeItem.CustomWidget) {
+        val sx = homeItemSpanX(item, cols)
+        item.col.coerceIn(0, (cols - sx).coerceAtLeast(0))
+    } else {
+        item.slotIndex.coerceAtLeast(0) % cols
+    }
+}
+
+internal fun homeItemRow(item: LauncherHomeItem, gridColumns: Int): Int {
+    val cols = gridColumns.coerceAtLeast(1)
+    return if (item is LauncherHomeItem.CustomWidget) {
+        item.row.coerceAtLeast(0)
+    } else {
+        item.slotIndex.coerceAtLeast(0) / cols
+    }
+}
+
+internal fun homeItemSpanX(item: LauncherHomeItem, gridColumns: Int): Int {
+    val cols = gridColumns.coerceAtLeast(1)
+    return when (item) {
+        is LauncherHomeItem.CustomWidget -> item.spanX.coerceIn(1, cols)
+        is LauncherHomeItem.Destination -> 2.coerceAtMost(cols)
+        else -> 1
+    }
+}
+
+internal fun homeItemSpanY(item: LauncherHomeItem): Int =
+    if (item is LauncherHomeItem.CustomWidget) item.spanY.coerceIn(1, 12) else 1
+
+internal fun homeItemOccupiedCells2D(
+    item: LauncherHomeItem,
+    gridColumns: Int,
+): List<Pair<Int, Int>> {
+    val startCol = homeItemCol(item, gridColumns)
+    val startRow = homeItemRow(item, gridColumns)
+    val sx = homeItemSpanX(item, gridColumns)
+    val sy = homeItemSpanY(item)
+    return buildList(sx * sy) {
+        for (r in startRow until startRow + sy) {
+            for (c in startCol until startCol + sx) {
+                add(c to r)
+            }
+        }
+    }
+}
+
+internal fun canPlaceHomeItem2D(
+    col: Int,
+    row: Int,
+    spanX: Int,
+    spanY: Int,
+    gridColumns: Int,
+    items: List<LauncherHomeItem>,
+    excluded: Set<LauncherHomeItem> = emptySet(),
+    maxRows: Int = Int.MAX_VALUE,
+): Boolean {
+    val cols = gridColumns.coerceAtLeast(1)
+    if (col < 0 || row < 0 || spanX < 1 || spanY < 1) return false
+    if (col + spanX > cols) return false
+    if (maxRows < Int.MAX_VALUE && row + spanY > maxRows) return false
+    val occupied = items.asSequence()
+        .filter { it !in excluded }
+        .flatMap { homeItemOccupiedCells2D(it, cols).asSequence() }
+        .toSet()
+    for (r in row until row + spanY) {
+        for (c in col until col + spanX) {
+            if ((c to r) in occupied) return false
+        }
+    }
+    return true
+}
+
+internal fun findAvailableArea2D(
+    items: List<LauncherHomeItem>,
+    spanX: Int,
+    spanY: Int,
+    gridColumns: Int,
+    preferredCol: Int = -1,
+    preferredRow: Int = -1,
+    maxRows: Int = 50,
+): Pair<Int, Int>? {
+    val cols = gridColumns.coerceAtLeast(1)
+    val sx = spanX.coerceIn(1, cols)
+    val sy = spanY.coerceIn(1, maxRows.coerceAtLeast(1))
+    if (preferredCol >= 0 && preferredRow >= 0 &&
+        canPlaceHomeItem2D(
+            col = preferredCol,
+            row = preferredRow,
+            spanX = sx,
+            spanY = sy,
+            gridColumns = cols,
+            items = items,
+            maxRows = maxRows,
+        )
+    ) {
+        return preferredCol to preferredRow
+    }
+    for (r in 0..(maxRows - sy)) {
+        for (c in 0..(cols - sx)) {
+            if (canPlaceHomeItem2D(c, r, sx, sy, cols, items, maxRows = maxRows)) {
+                return c to r
+            }
+        }
+    }
+    return null
+}
+
+internal fun moveHomeItem2D(
+    items: List<LauncherHomeItem>,
+    item: LauncherHomeItem,
+    targetCol: Int,
+    targetRow: Int,
+    gridColumns: Int,
+): List<LauncherHomeItem> {
+    val cols = gridColumns.coerceAtLeast(1)
+    val fromCol = homeItemCol(item, cols)
+    val fromRow = homeItemRow(item, cols)
+    if (fromCol == targetCol && fromRow == targetRow) return items
+
+    val sx = homeItemSpanX(item, cols)
+    val sy = homeItemSpanY(item)
+    if (targetCol < 0 || targetRow < 0 || targetCol + sx > cols) return items
+
+    val targetCells = buildSet {
+        for (r in targetRow until targetRow + sy) {
+            for (c in targetCol until targetCol + sx) {
+                add(c to r)
+            }
+        }
+    }
+
+    val overlapping = items.filter { other ->
+        other != item && homeItemOccupiedCells2D(other, cols).any { it in targetCells }
+    }
+
+    if (overlapping.isEmpty()) {
+        return items.map { cur ->
+            if (cur == item) cur.withColRow(targetCol, targetRow, cols) else cur
+        }
+    }
+
+    if (overlapping.size == 1) {
+        val targetItem = overlapping.first()
+        val excluded = setOf(item, targetItem)
+        val tSx = homeItemSpanX(targetItem, cols)
+        val tSy = homeItemSpanY(targetItem)
+        val canPlaceMoved = canPlaceHomeItem2D(targetCol, targetRow, sx, sy, cols, items, excluded)
+        val canPlaceSwapped = canPlaceHomeItem2D(fromCol, fromRow, tSx, tSy, cols, items, excluded)
+        if (canPlaceMoved && canPlaceSwapped) {
+            return items.map { cur ->
+                when (cur) {
+                    item -> cur.withColRow(targetCol, targetRow, cols)
+                    targetItem -> cur.withColRow(fromCol, fromRow, cols)
+                    else -> cur
+                }
+            }
+        }
+    }
+
+    return items
+}
+
+internal fun canMoveHomeItem2D(
+    items: List<LauncherHomeItem>,
+    item: LauncherHomeItem,
+    targetCol: Int,
+    targetRow: Int,
+    gridColumns: Int,
+): Boolean {
+    val cols = gridColumns.coerceAtLeast(1)
+    val fromCol = homeItemCol(item, cols)
+    val fromRow = homeItemRow(item, cols)
+    if (fromCol == targetCol && fromRow == targetRow) return true
+
+    val sx = homeItemSpanX(item, cols)
+    val sy = homeItemSpanY(item)
+    if (targetCol < 0 || targetRow < 0 || targetCol + sx > cols) return false
+
+    val targetCells = buildSet {
+        for (r in targetRow until targetRow + sy) {
+            for (c in targetCol until targetCol + sx) {
+                add(c to r)
+            }
+        }
+    }
+
+    val overlapping = items.filter { other ->
+        other != item && homeItemOccupiedCells2D(other, cols).any { it in targetCells }
+    }
+    if (overlapping.isEmpty()) return true
+    if (overlapping.size == 1) {
+        val targetItem = overlapping.first()
+        val excluded = setOf(item, targetItem)
+        val tSx = homeItemSpanX(targetItem, cols)
+        val tSy = homeItemSpanY(targetItem)
+        return canPlaceHomeItem2D(targetCol, targetRow, sx, sy, cols, items, excluded) &&
+            canPlaceHomeItem2D(fromCol, fromRow, tSx, tSy, cols, items, excluded)
+    }
+    return false
+}
+
+internal fun resizeHomeItem2D(
+    items: List<LauncherHomeItem>,
+    item: LauncherHomeItem,
+    newSpanX: Int,
+    newSpanY: Int,
+    gridColumns: Int,
+    maxRows: Int = 50,
+): List<LauncherHomeItem> {
+    if (item !is LauncherHomeItem.CustomWidget) return items
+    val cols = gridColumns.coerceAtLeast(1)
+    val col = homeItemCol(item, cols)
+    val row = homeItemRow(item, cols)
+    val sx = newSpanX.coerceIn(1, (cols - col).coerceAtLeast(1))
+    val sy = newSpanY.coerceIn(1, (maxRows - row).coerceIn(1, 12))
+    if (sx == item.spanX && sy == item.spanY) return items
+    if (!canPlaceHomeItem2D(col, row, sx, sy, cols, items, excluded = setOf(item), maxRows = maxRows)) {
+        return items
+    }
+    return items.map { cur ->
+        if (cur == item) {
+            item.copy(
+                col = col,
+                row = row,
+                spanX = sx,
+                spanY = sy,
+                slotIndex = row * cols + col,
+            )
+        } else {
+            cur
+        }
+    }
+}
 
 internal fun findDestinationHomeSlot(
     items: List<LauncherHomeItem>,
@@ -58,31 +321,20 @@ internal fun findDestinationHomeSlot(
     maxSlot: Int = 1000,
 ): Int? {
     val columns = gridColumns.coerceAtLeast(2)
-    val occupied = items.flatMap(::homeItemOccupiedSlots).toSet()
-    val candidates = buildList {
-        if (targetSlot >= 0) add(targetSlot)
-        addAll(0..maxSlot)
-    }
-    return candidates.firstOrNull { slot ->
-        slot / columns == (slot + 1) / columns && slot !in occupied && slot + 1 !in occupied
-    }
-}
-
-private fun canPlaceHomeItem(
-    item: LauncherHomeItem,
-    slot: Int,
-    gridColumns: Int,
-    items: List<LauncherHomeItem>,
-    excluded: Set<LauncherHomeItem>,
-): Boolean {
-    if (slot < 0 || gridColumns <= 0) return false
-    val span = homeItemSpan(item)
-    if (slot / gridColumns != (slot + span - 1) / gridColumns) return false
-    val targetSlots = List(span) { offset -> slot + offset }
-    return items.asSequence()
-        .filter { it !in excluded }
-        .flatMap { homeItemOccupiedSlots(it).asSequence() }
-        .none { it in targetSlots }
+    val prefCol = if (targetSlot >= 0) targetSlot % columns else -1
+    val prefRow = if (targetSlot >= 0) targetSlot / columns else -1
+    val maxRows = (maxSlot / columns).coerceAtLeast(20)
+    val pos = findAvailableArea2D(
+        items = items,
+        spanX = 2,
+        spanY = 1,
+        gridColumns = columns,
+        preferredCol = prefCol,
+        preferredRow = prefRow,
+        maxRows = maxRows,
+    ) ?: return null
+    val slot = pos.second * columns + pos.first
+    return if (slot <= maxSlot) slot else null
 }
 
 internal fun moveHomeItems(
@@ -91,23 +343,11 @@ internal fun moveHomeItems(
     toSlot: Int,
     gridColumns: Int,
 ): List<LauncherHomeItem> {
-    if (fromSlot == toSlot) return items
+    if (fromSlot == toSlot || gridColumns <= 0) return items
     val fromItem = items.firstOrNull { it.slotIndex == fromSlot } ?: return items
-    val targetItem = items.firstOrNull { it != fromItem && toSlot in homeItemOccupiedSlots(it) }
-    val excluded = setOfNotNull(fromItem, targetItem)
-    if (!canPlaceHomeItem(fromItem, toSlot, gridColumns, items, excluded)) return items
-    if (targetItem != null &&
-        !canPlaceHomeItem(targetItem, fromSlot, gridColumns, items, excluded)
-    ) {
-        return items
-    }
-    return items.map { item ->
-        when (item) {
-            fromItem -> item.withSlot(toSlot)
-            targetItem -> item.withSlot(fromSlot)
-            else -> item
-        }
-    }
+    val targetCol = toSlot % gridColumns
+    val targetRow = toSlot / gridColumns
+    return moveHomeItem2D(items, fromItem, targetCol, targetRow, gridColumns)
 }
 
 internal object LauncherHomeStore {
@@ -178,6 +418,16 @@ internal object LauncherHomeStore {
                         .put("color_hue", item.colorHue?.toDouble() ?: JSONObject.NULL)
                         .put("slot", item.slotIndex),
                 )
+                is LauncherHomeItem.CustomWidget -> array.put(
+                    JSONObject()
+                        .put("type", "custom_widget")
+                        .put("widgetId", item.widgetId)
+                        .put("col", item.col)
+                        .put("row", item.row)
+                        .put("spanX", item.spanX)
+                        .put("spanY", item.spanY)
+                        .put("slot", item.slotIndex),
+                )
             }
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -187,29 +437,36 @@ internal object LauncherHomeStore {
         notifyChanged()
     }
 
-    private fun occupiedSlots(items: List<LauncherHomeItem>): Set<Int> =
-        items.flatMap(::homeItemOccupiedSlots).toSet()
+    private fun resolveSingleCellSlot(
+        context: Context,
+        items: List<LauncherHomeItem>,
+        targetSlot: Int,
+    ): Int {
+        val cols = LauncherAppConfigStore.gridColumns(context).coerceAtLeast(1)
+        val prefCol = if (targetSlot >= 0) targetSlot % cols else -1
+        val prefRow = if (targetSlot >= 0) targetSlot / cols else -1
+        val pos = findAvailableArea2D(
+            items = items,
+            spanX = 1,
+            spanY = 1,
+            gridColumns = cols,
+            preferredCol = prefCol,
+            preferredRow = prefRow,
+            maxRows = 100,
+        ) ?: return (items.maxOfOrNull { it.slotIndex } ?: -1) + 1
+        return pos.second * cols + pos.first
+    }
 
     fun addApp(context: Context, packageName: String, targetSlot: Int = -1) {
         val items = loadItems(context).toMutableList()
-        val occupiedSlots = occupiedSlots(items)
-        val slot = if (targetSlot >= 0 && targetSlot !in occupiedSlots) {
-            targetSlot
-        } else {
-            (0..1000).first { it !in occupiedSlots }
-        }
+        val slot = resolveSingleCellSlot(context, items, targetSlot)
         items.add(LauncherHomeItem.App(packageName, slot))
         saveItems(context, items)
     }
 
     fun addSplit(context: Context, presetId: String, targetSlot: Int = -1) {
         val items = loadItems(context).toMutableList()
-        val occupiedSlots = occupiedSlots(items)
-        val slot = if (targetSlot >= 0 && targetSlot !in occupiedSlots) {
-            targetSlot
-        } else {
-            (0..1000).first { it !in occupiedSlots }
-        }
+        val slot = resolveSingleCellSlot(context, items, targetSlot)
         items.add(LauncherHomeItem.Split(presetId, slot))
         saveItems(context, items)
     }
@@ -222,12 +479,7 @@ internal object LauncherHomeStore {
         targetSlot: Int = -1,
     ) {
         val items = loadItems(context).toMutableList()
-        val occupiedSlots = occupiedSlots(items)
-        val slot = if (targetSlot >= 0 && targetSlot !in occupiedSlots) {
-            targetSlot
-        } else {
-            (0..1000).first { it !in occupiedSlots }
-        }
+        val slot = resolveSingleCellSlot(context, items, targetSlot)
         items.add(LauncherHomeItem.TbmAutomation(automationId, automationName, iconName, slot))
         saveItems(context, items)
     }
@@ -248,6 +500,62 @@ internal object LauncherHomeStore {
         ) ?: return
         items.add(LauncherHomeItem.Destination(title.trim(), url.trim(), iconName, slot, colorHue))
         saveItems(context, items)
+    }
+
+    fun addCustomWidget(
+        context: Context,
+        widgetId: String,
+        spanX: Int = 2,
+        spanY: Int = 2,
+        targetSlot: Int = -1,
+    ): Boolean {
+        val items = loadItems(context).toMutableList()
+        val cols = LauncherAppConfigStore.gridColumns(context).coerceAtLeast(1)
+        val clampedSpanX = spanX.coerceIn(1, cols)
+        val clampedSpanY = spanY.coerceIn(1, 12)
+        val prefCol = if (targetSlot >= 0) targetSlot % cols else -1
+        val prefRow = if (targetSlot >= 0) targetSlot / cols else -1
+        val area = findAvailableArea2D(
+            items = items,
+            spanX = clampedSpanX,
+            spanY = clampedSpanY,
+            gridColumns = cols,
+            preferredCol = prefCol,
+            preferredRow = prefRow,
+            maxRows = 50,
+        ) ?: findAvailableArea2D(
+            items = items,
+            spanX = 1,
+            spanY = 1,
+            gridColumns = cols,
+            preferredCol = prefCol,
+            preferredRow = prefRow,
+            maxRows = 50,
+        ) ?: return false
+
+        val finalSpanX = if (canPlaceHomeItem2D(area.first, area.second, clampedSpanX, clampedSpanY, cols, items)) {
+            clampedSpanX
+        } else {
+            1
+        }
+        val finalSpanY = if (canPlaceHomeItem2D(area.first, area.second, finalSpanX, clampedSpanY, cols, items)) {
+            clampedSpanY
+        } else {
+            1
+        }
+        val slot = area.second * cols + area.first
+        items.add(
+            LauncherHomeItem.CustomWidget(
+                widgetId = widgetId,
+                col = area.first,
+                row = area.second,
+                spanX = finalSpanX,
+                spanY = finalSpanY,
+                slotIndex = slot,
+            ),
+        )
+        saveItems(context, items)
+        return true
     }
 
     fun updateDestination(
@@ -313,6 +621,21 @@ internal object LauncherHomeStore {
         if (autostartKey(context) == item.key) setAutostartKey(context, null)
     }
 
+    fun removeItem(context: Context, item: LauncherHomeItem) {
+        val items = loadItems(context).toMutableList()
+        if (!items.remove(item)) return
+        saveItems(context, items)
+        if (autostartKey(context) == item.key) setAutostartKey(context, null)
+    }
+
+    fun removeWidgetReferences(context: Context, widgetId: String) {
+        val items = loadItems(context)
+        val filtered = items.filterNot { it is LauncherHomeItem.CustomWidget && it.widgetId == widgetId }
+        if (filtered.size != items.size) {
+            saveItems(context, filtered)
+        }
+    }
+
     fun replaceAtSlot(context: Context, slotIndex: Int, newItem: LauncherHomeItem) {
         val items = loadItems(context).toMutableList()
         val item = items.firstOrNull { it.slotIndex == slotIndex }
@@ -328,20 +651,42 @@ internal object LauncherHomeStore {
     fun moveItem(context: Context, fromSlot: Int, toSlot: Int) {
         val items = loadItems(context)
         val fromItem = items.firstOrNull { it.slotIndex == fromSlot } ?: return
-        val targetItem = items.firstOrNull { it != fromItem && toSlot in homeItemOccupiedSlots(it) }
-        val updated = moveHomeItems(
-            items = items,
-            fromSlot = fromSlot,
-            toSlot = toSlot,
-            gridColumns = LauncherAppConfigStore.gridColumns(context),
-        )
+        val cols = LauncherAppConfigStore.gridColumns(context).coerceAtLeast(1)
+        moveItem2D(context, fromItem, toSlot % cols, toSlot / cols)
+    }
+
+    fun moveItem2D(context: Context, item: LauncherHomeItem, targetCol: Int, targetRow: Int) {
+        val items = loadItems(context)
+        val cols = LauncherAppConfigStore.gridColumns(context).coerceAtLeast(1)
+        val fromCol = homeItemCol(item, cols)
+        val fromRow = homeItemRow(item, cols)
+        val updated = moveHomeItem2D(items, item, targetCol, targetRow, cols)
         if (updated == items) return
         val currentAutostart = autostartKey(context)
-        if (currentAutostart == fromItem.key) {
-            setAutostartKey(context, fromItem.withSlot(toSlot).key)
-        } else if (targetItem != null && currentAutostart == targetItem.key) {
-            setAutostartKey(context, targetItem.withSlot(fromSlot).key)
+        if (currentAutostart != null) {
+            if (currentAutostart == item.key) {
+                setAutostartKey(context, item.withColRow(targetCol, targetRow, cols).key)
+            } else {
+                val movedTarget = items.firstOrNull { it != item && currentAutostart == it.key }
+                if (movedTarget != null && updated.none { it == movedTarget }) {
+                    setAutostartKey(context, movedTarget.withColRow(fromCol, fromRow, cols).key)
+                }
+            }
         }
+        saveItems(context, updated)
+    }
+
+    fun resizeItem2D(
+        context: Context,
+        item: LauncherHomeItem,
+        newSpanX: Int,
+        newSpanY: Int,
+        maxRows: Int = 50,
+    ) {
+        val items = loadItems(context)
+        val cols = LauncherAppConfigStore.gridColumns(context).coerceAtLeast(1)
+        val updated = resizeHomeItem2D(items, item, newSpanX, newSpanY, cols, maxRows = maxRows)
+        if (updated == items) return
         saveItems(context, updated)
     }
 
@@ -380,6 +725,25 @@ internal object LauncherHomeStore {
                                         } else {
                                             null
                                         },
+                                    ),
+                                )
+                            }
+                        }
+                        "custom_widget" -> {
+                            val widgetId = obj.optString("widgetId").trim()
+                            if (widgetId.isNotBlank()) {
+                                val col = obj.optInt("col", 0).coerceAtLeast(0)
+                                val row = obj.optInt("row", 0).coerceAtLeast(0)
+                                val spanX = obj.optInt("spanX", 2).coerceIn(1, 12)
+                                val spanY = obj.optInt("spanY", 2).coerceIn(1, 12)
+                                add(
+                                    LauncherHomeItem.CustomWidget(
+                                        widgetId = widgetId,
+                                        col = col,
+                                        row = row,
+                                        spanX = spanX,
+                                        spanY = spanY,
+                                        slotIndex = slot,
                                     ),
                                 )
                             }

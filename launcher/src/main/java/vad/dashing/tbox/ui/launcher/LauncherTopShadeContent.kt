@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -159,30 +160,6 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private val isOperatingWindowsFlow = MutableStateFlow(false)
-private val activeSeatMemorySlotFlow = MutableStateFlow<Int?>(null)
-
-private fun recallSeatMemorySlot(context: Context, slot: Int, scope: CoroutineScope) {
-    activeSeatMemorySlotFlow.value = slot
-    Toast.makeText(context, context.getString(R.string.top_shade_seat_memory_toast, slot), Toast.LENGTH_SHORT).show()
-    scope.launch(Dispatchers.IO) {
-        applySeatMemoryProfile(slot)
-        delay(1500L)
-        activeSeatMemorySlotFlow.value = null
-    }
-}
-
-private fun triggerSequentialWindows(targetPercent: Int, scope: CoroutineScope) {
-    scope.launch(Dispatchers.IO) {
-        isOperatingWindowsFlow.value = true
-        try {
-            sendSequentialWindowCommands(targetPercent)
-        } finally {
-            isOperatingWindowsFlow.value = false
-        }
-    }
-}
 
 private val IconResizeWidth: ImageVector by lazy {
     ImageVector.Builder(
@@ -400,6 +377,7 @@ private fun Modifier.shadeSwipeUpDismiss(
                 totalDeltaX += deltaX
 
                 if (!isDraggingUp) {
+                    if (isSeatAdjustDragActive) return@awaitEachGesture
                     if (totalDeltaY < -triggerThresholdPx && abs(totalDeltaY) > abs(totalDeltaX) * 1.2f) {
                         isDraggingUp = true
                         change.consume()
@@ -450,6 +428,17 @@ internal fun LauncherTopShadeContent(
     val iconScale = 1.0f + (iconScaleOffset / 100f)
     var isEditMode by remember { mutableStateOf(false) }
     var showAddModal by remember { mutableStateOf(false) }
+    var selectedTileId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(isEditMode) {
+        if (!isEditMode) {
+            selectedTileId = null
+        }
+    }
+    val canViewModel = remember { vad.dashing.tbox.CanDataViewModel() }
+    val customWidgetRevision by LauncherCustomWidgetStore.revisionFlow.collectAsStateWithLifecycle()
+    val customWidgetsById = remember(context, customWidgetRevision) {
+        LauncherCustomWidgetStore.loadWidgets(context).associateBy { it.id }
+    }
 
     // Start 500ms polling for OpenOS A9 volume channels & CAN headrest mode
     DisposableEffect(context) {
@@ -690,7 +679,20 @@ internal fun LauncherTopShadeContent(
                     LauncherTopShadeConfigStore.ensureValidGridCoordinates(tiles, numCols, numRows)
                 }
 
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (isEditMode) {
+                                Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { selectedTileId = null }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
                     // 1. Grid Cell Background Guides (Shown in Edit Mode)
                     if (isEditMode) {
                         for (r in 0 until numRows) {
@@ -715,6 +717,12 @@ internal fun LauncherTopShadeContent(
                             val yPx = outerYPx + item.row * (cellHeightPx + rowGapPx)
                             val wDp = with(density) { (item.spanX * cellWidthPx + (item.spanX - 1) * columnGapPx).toDp() }
                             val hDp = with(density) { (item.spanY * cellHeightPx + (item.spanY - 1) * rowGapPx).toDp() }
+                            val customWidgetSpec = if (item.type == TopShadeTileType.CUSTOM_WIDGET) {
+                                LauncherCustomWidgetStore.widgetIdFromTopShadeActionKey(item.actionKey)
+                                    ?.let { customWidgetsById[it] }
+                            } else {
+                                null
+                            }
 
                             TopShadeTileCanvasItemView(
                                 spec = item,
@@ -732,11 +740,16 @@ internal fun LauncherTopShadeContent(
                                 xPx = xPx,
                                 yPx = yPx,
                                 isEditMode = isEditMode,
+                                isSelected = selectedTileId == item.id,
                                 isDark = isDark,
                                 fontScale = fontScale,
                                 iconScale = iconScale,
+                                customWidgetSpec = customWidgetSpec,
+                                canViewModel = canViewModel,
+                                onSelect = { selectedTileId = item.id },
                                 onClose = onClose,
                                 onRemove = {
+                                    if (selectedTileId == item.id) selectedTileId = null
                                     val next = tiles.toMutableList().apply { removeAt(index) }
                                     LauncherTopShadeConfigStore.setTiles(context, next)
                                 },
@@ -746,7 +759,9 @@ internal fun LauncherTopShadeContent(
                                     LauncherTopShadeConfigStore.setTiles(context, next)
                                 },
                                 onClick = {
-                                    if (!isEditMode) {
+                                    if (isEditMode) {
+                                        selectedTileId = item.id
+                                    } else {
                                         executeTileAction(context, item, scope, onClose)
                                     }
                                 },
@@ -797,9 +812,13 @@ internal fun LauncherTopShadeContent(
                         numCols,
                         numRows,
                     ).toMutableList()
-                    val (c, r) = findFirstAvailableCell(current, newTile.spanX, newTile.spanY, numCols, numRows)
-                    current.add(newTile.copy(col = c, row = r))
+                    val clampedSpanX = newTile.spanX.coerceIn(1, numCols)
+                    val clampedSpanY = newTile.spanY.coerceIn(1, numRows)
+                    val (c, r) = findFirstAvailableCell(current, clampedSpanX, clampedSpanY, numCols, numRows)
+                    val placed = newTile.copy(col = c, row = r, spanX = clampedSpanX, spanY = clampedSpanY)
+                    current.add(placed)
                     LauncherTopShadeConfigStore.setTiles(context, current)
+                    selectedTileId = placed.id
                     showAddModal = false
                 },
             )
@@ -1178,15 +1197,20 @@ private fun TopShadeTileCanvasItemView(
     xPx: Float,
     yPx: Float,
     isEditMode: Boolean,
+    isSelected: Boolean,
     isDark: Boolean,
     fontScale: Float,
     iconScale: Float,
+    customWidgetSpec: CustomWidgetSpec?,
+    canViewModel: vad.dashing.tbox.CanDataViewModel,
+    onSelect: () -> Unit,
     onClose: () -> Unit,
     onRemove: () -> Unit,
     onUpdateTile: (TopShadeTileSpec) -> Unit,
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val tileState = rememberResolvedTileState(spec = spec, context = context)
     val isActive = tileState.isActive
     val activeColor = tileState.activeColor
@@ -1195,44 +1219,70 @@ private fun TopShadeTileCanvasItemView(
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
 
-    val targetCol = remember(dragOffsetX, spec.col, cellWidthPx, gapPx) {
+    var resizeDragX by remember { mutableFloatStateOf(0f) }
+    var resizeDragY by remember { mutableFloatStateOf(0f) }
+    var isResizing by remember { mutableStateOf(false) }
+
+    val targetCol = remember(dragOffsetX, spec.col, cellWidthPx, gapPx, numCols, spec.spanX) {
         val colShift = (dragOffsetX / (cellWidthPx + gapPx)).roundToInt()
         (spec.col + colShift).coerceIn(0, (numCols - spec.spanX).coerceAtLeast(0))
     }
-    val targetRow = remember(dragOffsetY, spec.row, cellHeightPx, rowGapPx) {
+    val targetRow = remember(dragOffsetY, spec.row, cellHeightPx, rowGapPx, numRows, spec.spanY) {
         val rowShift = (dragOffsetY / (cellHeightPx + rowGapPx)).roundToInt()
         (spec.row + rowShift).coerceIn(0, (numRows - spec.spanY).coerceAtLeast(0))
+    }
+
+    val currentWidthPx = spec.spanX * cellWidthPx + (spec.spanX - 1) * gapPx
+    val currentHeightPx = spec.spanY * cellHeightPx + (spec.spanY - 1) * rowGapPx
+    val maxSpanX = (numCols - spec.col).coerceAtLeast(1)
+    val maxSpanY = (numRows - spec.row).coerceAtLeast(1)
+
+    val snappedSpanX = remember(resizeDragX, spec.spanX, currentWidthPx, cellWidthPx, gapPx, maxSpanX) {
+        (((currentWidthPx + resizeDragX + gapPx) / (cellWidthPx + gapPx)).roundToInt()).coerceIn(1, maxSpanX)
+    }
+    val snappedSpanY = remember(resizeDragY, spec.spanY, currentHeightPx, cellHeightPx, rowGapPx, maxSpanY) {
+        (((currentHeightPx + resizeDragY + rowGapPx) / (cellHeightPx + rowGapPx)).roundToInt()).coerceIn(1, maxSpanY)
     }
 
     val renderXPx = if (isDragging) xPx + dragOffsetX else xPx
     val renderYPx = if (isDragging) yPx + dragOffsetY else yPx
 
+    val isCustomWidget = spec.type == TopShadeTileType.CUSTOM_WIDGET
     val containerBg = if (isDragging) {
         LauncherColors.AccentBlue.copy(alpha = 0.65f)
+    } else if (isCustomWidget) {
+        if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.90f)
     } else if (isActive) {
         activeColor.copy(alpha = if (isDark) 0.35f else 0.25f)
     } else {
         if (isDark) Color.White.copy(alpha = 0.07f) else Color.White
     }
-    val borderColor = if (isDragging) {
-        LauncherColors.AccentBlue
-    } else if (isActive) {
+    val borderColor = if (isDragging || isResizing || (isEditMode && isSelected)) {
+        LauncherColors.AccentCyan
+    } else if (isActive && !isCustomWidget) {
         activeColor
     } else {
         if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
     }
 
-    val isInteractive = spec.actionKey.startsWith("vol_") ||
+    val isInteractive = isCustomWidget ||
+        spec.actionKey.startsWith("vol_") ||
         spec.actionKey == "brightness" ||
         spec.actionKey in listOf("temp_driver", "temp_pass", "hvac_heater_level")
 
-    val tileShape = if (spec.spanX > 1 || spec.spanY > 1) RoundedCornerShape(30.dp) else CircleShape
+    val tileShape = if (isCustomWidget) {
+        RoundedCornerShape((customWidgetSpec?.cornerRadiusDp ?: 20).dp)
+    } else if (spec.spanX > 1 || spec.spanY > 1) {
+        RoundedCornerShape(30.dp)
+    } else {
+        CircleShape
+    }
 
     Box(
         modifier = Modifier
             .offset { IntOffset(renderXPx.roundToInt(), renderYPx.roundToInt()) }
             .size(wDp, hDp)
-            .zIndex(if (isDragging) 100f else 1f),
+            .zIndex(if (isDragging || isResizing) 105f else if (isSelected && isEditMode) 20f else 1f),
     ) {
         if (isDragging) {
             val targetXPx = startXPx + targetCol * (cellWidthPx + gapPx)
@@ -1248,44 +1298,71 @@ private fun TopShadeTileCanvasItemView(
             )
         }
 
+        if (isResizing) {
+            val ghostWDp = with(density) { (snappedSpanX * cellWidthPx + (snappedSpanX - 1) * gapPx).toDp() }
+            val ghostHDp = with(density) { (snappedSpanY * cellHeightPx + (snappedSpanY - 1) * rowGapPx).toDp() }
+            val ghostShape = if (isCustomWidget) tileShape else if (snappedSpanX > 1 || snappedSpanY > 1) RoundedCornerShape(30.dp) else CircleShape
+            Box(
+                modifier = Modifier
+                    .size(ghostWDp, ghostHDp)
+                    .border(2.dp, LauncherColors.AccentCyan, ghostShape)
+                    .background(LauncherColors.AccentCyan.copy(alpha = 0.22f), ghostShape)
+                    .padding(6.dp),
+            ) {
+                Text(
+                    text = "${snappedSpanX}×${snappedSpanY}",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .background(LauncherColors.AccentCyan.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+
         Card(
             modifier = Modifier
                 .fillMaxSize()
-                .border(1.dp, borderColor, tileShape)
+                .border(if (isEditMode && isSelected) 2.dp else 1.dp, borderColor, tileShape)
                 .clip(tileShape)
                 .then(
                     if (isEditMode) {
-                        Modifier.pointerInput(spec, index, cellWidthPx, cellHeightPx, gapPx, rowGapPx) {
-                            detectDragGestures(
-                                onDragStart = {
-                                    isDragging = true
-                                    dragOffsetX = 0f
-                                    dragOffsetY = 0f
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    dragOffsetX += dragAmount.x
-                                    dragOffsetY += dragAmount.y
-                                },
-                                onDragEnd = {
-                                    val colShift = (dragOffsetX / (cellWidthPx + gapPx)).roundToInt()
-                                    val rowShift = (dragOffsetY / (cellHeightPx + rowGapPx)).roundToInt()
-                                    val finalCol = (spec.col + colShift).coerceIn(0, (numCols - spec.spanX).coerceAtLeast(0))
-                                    val finalRow = (spec.row + rowShift).coerceIn(0, (numRows - spec.spanY).coerceAtLeast(0))
+                        Modifier
+                            .clickable(onClick = onSelect)
+                            .pointerInput(spec, index, cellWidthPx, cellHeightPx, gapPx, rowGapPx) {
+                                detectDragGestures(
+                                    onDragStart = {
+                                        onSelect()
+                                        isDragging = true
+                                        dragOffsetX = 0f
+                                        dragOffsetY = 0f
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragOffsetX += dragAmount.x
+                                        dragOffsetY += dragAmount.y
+                                    },
+                                    onDragEnd = {
+                                        val colShift = (dragOffsetX / (cellWidthPx + gapPx)).roundToInt()
+                                        val rowShift = (dragOffsetY / (cellHeightPx + rowGapPx)).roundToInt()
+                                        val finalCol = (spec.col + colShift).coerceIn(0, (numCols - spec.spanX).coerceAtLeast(0))
+                                        val finalRow = (spec.row + rowShift).coerceIn(0, (numRows - spec.spanY).coerceAtLeast(0))
 
-                                    isDragging = false
-                                    dragOffsetX = 0f
-                                    dragOffsetY = 0f
+                                        isDragging = false
+                                        dragOffsetX = 0f
+                                        dragOffsetY = 0f
 
-                                    onUpdateTile(spec.copy(col = finalCol, row = finalRow))
-                                },
-                                onDragCancel = {
-                                    isDragging = false
-                                    dragOffsetX = 0f
-                                    dragOffsetY = 0f
-                                },
-                            )
-                        }
+                                        onUpdateTile(spec.copy(col = finalCol, row = finalRow))
+                                    },
+                                    onDragCancel = {
+                                        isDragging = false
+                                        dragOffsetX = 0f
+                                        dragOffsetY = 0f
+                                    },
+                                )
+                            }
                     } else if (isInteractive) {
                         Modifier
                     } else {
@@ -1299,14 +1376,35 @@ private fun TopShadeTileCanvasItemView(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                when (spec.actionKey) {
-                    "brightness" -> BrightnessTileContent(spec = spec, isEditMode = isEditMode, isDark = isDark, fontScale = fontScale, iconScale = iconScale)
-                    "vol_media" -> ChannelVolumeTileContent(PlatformVolumeChannel.Media, spec = spec, isEditMode = isEditMode, isDark = isDark, fontScale = fontScale, iconScale = iconScale)
-                    "vol_phone" -> ChannelVolumeTileContent(PlatformVolumeChannel.Phone, spec = spec, isEditMode = isEditMode, isDark = isDark, fontScale = fontScale, iconScale = iconScale)
-                    "vol_navi" -> ChannelVolumeTileContent(PlatformVolumeChannel.Navi, spec = spec, isEditMode = isEditMode, isDark = isDark, fontScale = fontScale, iconScale = iconScale)
-                    "vol_voice" -> ChannelVolumeTileContent(PlatformVolumeChannel.Voice, spec = spec, isEditMode = isEditMode, isDark = isDark, fontScale = fontScale, iconScale = iconScale)
-                    "headrest_speaker" -> HeadrestTileContent(spec = spec, headrestMode = tileState.headrestMode, isDark = isDark, fontScale = fontScale, iconScale = iconScale)
-                    "seat_heat_left", "seat_vent_left", "seat_heat_right", "seat_vent_right", "seat_heat_rear_left", "seat_heat_rear_right" -> {
+                when {
+                    isCustomWidget -> {
+                        if (customWidgetSpec != null) {
+                            LauncherCustomWidgetView(
+                                spec = customWidgetSpec,
+                                surface = CustomWidgetRenderSurface.TOP_SHADE,
+                                canViewModel = canViewModel,
+                                onCloseShade = onClose,
+                                isDragOrEditMode = isEditMode,
+                                borderEnabled = false,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text(
+                                text = spec.title,
+                                color = if (isDark) Color.White.copy(alpha = 0.6f) else Color(0xFF4B5563),
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(6.dp),
+                            )
+                        }
+                    }
+                    spec.actionKey == "brightness" -> BrightnessTileContent(spec = spec, isEditMode = isEditMode, isDark = isDark, fontScale = fontScale, iconScale = iconScale)
+                    spec.actionKey == "vol_media" -> ChannelVolumeTileContent(PlatformVolumeChannel.Media, spec = spec, isEditMode = isEditMode, isDark = isDark, fontScale = fontScale, iconScale = iconScale)
+                    spec.actionKey == "vol_phone" -> ChannelVolumeTileContent(PlatformVolumeChannel.Phone, spec = spec, isEditMode = isEditMode, isDark = isDark, fontScale = fontScale, iconScale = iconScale)
+                    spec.actionKey == "vol_navi" -> ChannelVolumeTileContent(PlatformVolumeChannel.Navi, spec = spec, isEditMode = isEditMode, isDark = isDark, fontScale = fontScale, iconScale = iconScale)
+                    spec.actionKey == "vol_voice" -> ChannelVolumeTileContent(PlatformVolumeChannel.Voice, spec = spec, isEditMode = isEditMode, isDark = isDark, fontScale = fontScale, iconScale = iconScale)
+                    spec.actionKey == "headrest_speaker" -> HeadrestTileContent(spec = spec, headrestMode = tileState.headrestMode, isDark = isDark, fontScale = fontScale, iconScale = iconScale)
+                    spec.actionKey in listOf("seat_heat_left", "seat_vent_left", "seat_heat_right", "seat_vent_right", "seat_heat_rear_left", "seat_heat_rear_right") -> {
                         SeatTileContent(
                             spec = spec,
                             seatMode = tileState.seatMode,
@@ -1315,7 +1413,7 @@ private fun TopShadeTileCanvasItemView(
                             iconScale = iconScale,
                         )
                     }
-                    "hvac_auto", "hvac_sync" -> {
+                    spec.actionKey == "hvac_auto" || spec.actionKey == "hvac_sync" -> {
                         HvacTextTileContent(
                             spec = spec,
                             text = if (spec.actionKey == "hvac_sync") "SYNC" else "AUTO",
@@ -1326,7 +1424,7 @@ private fun TopShadeTileCanvasItemView(
                             iconScale = iconScale,
                         )
                     }
-                    "hvac_fan_speed" -> {
+                    spec.actionKey == "hvac_fan_speed" -> {
                         HvacFanSpeedTileContent(
                             spec = spec,
                             speedRaw = tileState.hvacFanSpeed,
@@ -1337,7 +1435,7 @@ private fun TopShadeTileCanvasItemView(
                             iconScale = iconScale,
                         )
                     }
-                    "temp_driver" -> {
+                    spec.actionKey == "temp_driver" -> {
                         HvacTempStepperTileContent(
                             spec = spec,
                             temp = tileState.temp,
@@ -1349,7 +1447,7 @@ private fun TopShadeTileCanvasItemView(
                             iconScale = iconScale,
                         )
                     }
-                    "temp_pass" -> {
+                    spec.actionKey == "temp_pass" -> {
                         HvacTempStepperTileContent(
                             spec = spec,
                             temp = tileState.temp,
@@ -1361,7 +1459,7 @@ private fun TopShadeTileCanvasItemView(
                             iconScale = iconScale,
                         )
                     }
-                    "hvac_heater_level" -> {
+                    spec.actionKey == "hvac_heater_level" -> {
                         HvacHeaterLevelTileContent(
                             spec = spec,
                             driverTemp = tileState.temp,
@@ -1372,7 +1470,7 @@ private fun TopShadeTileCanvasItemView(
                             iconScale = iconScale,
                         )
                     }
-                    "headlights" -> {
+                    spec.actionKey == "headlights" -> {
                         HeadlightsTileContent(
                             spec = spec,
                             raw = tileState.vehicleControls.lightControlRaw ?: LIGHT_CONTROL_OFF,
@@ -1406,63 +1504,65 @@ private fun TopShadeTileCanvasItemView(
                 }
 
                 if (isEditMode) {
-                    val isWideTile = spec.actionKey == "brightness" ||
-                        spec.actionKey.startsWith("vol_") ||
-                        spec.actionKey == "volume" ||
-                        spec.actionKey in listOf("temp_driver", "temp_pass", "hvac_heater_level")
+                    if (!isCustomWidget && !isSelected) {
+                        val isWideTile = spec.actionKey == "brightness" ||
+                            spec.actionKey.startsWith("vol_") ||
+                            spec.actionKey == "volume" ||
+                            spec.actionKey in listOf("temp_driver", "temp_pass", "hvac_heater_level")
 
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(top = 6.dp, start = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(18.dp)
-                                .background(
-                                    if ((isWideTile && spec.spanX > 2) || (!isWideTile && spec.spanX > 1)) LauncherColors.AccentBlue else if (isDark) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.15f),
-                                    CircleShape,
-                                )
-                                .clickable {
-                                    val nextSpanX = if (isWideTile) {
-                                        if (spec.spanX == 2) 4 else 2
-                                    } else {
-                                        if (spec.spanX == 1) 2 else 1
-                                    }
-                                    val nextCol = if (spec.col + nextSpanX > numCols) (numCols - nextSpanX).coerceAtLeast(0) else spec.col
-                                    onUpdateTile(spec.copy(spanX = nextSpanX, col = nextCol))
-                                },
-                            contentAlignment = Alignment.Center,
+                                .align(Alignment.TopStart)
+                                .padding(top = 6.dp, start = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Icon(
-                                imageVector = IconResizeWidth,
-                                contentDescription = "Resize Width",
-                                tint = Color.White,
-                                modifier = Modifier.size(12.dp),
-                            )
-                        }
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .background(
+                                        if ((isWideTile && spec.spanX > 2) || (!isWideTile && spec.spanX > 1)) LauncherColors.AccentBlue else if (isDark) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.15f),
+                                        CircleShape,
+                                    )
+                                    .clickable {
+                                        val nextSpanX = if (isWideTile) {
+                                            if (spec.spanX == 2) 4 else 2
+                                        } else {
+                                            if (spec.spanX == 1) 2 else 1
+                                        }
+                                        val nextCol = if (spec.col + nextSpanX > numCols) (numCols - nextSpanX).coerceAtLeast(0) else spec.col
+                                        onUpdateTile(spec.copy(spanX = nextSpanX, col = nextCol))
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = IconResizeWidth,
+                                    contentDescription = "Resize Width",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
 
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .background(
-                                    if (spec.spanY > 1) LauncherColors.AccentBlue else if (isDark) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.15f),
-                                    CircleShape,
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .background(
+                                        if (spec.spanY > 1) LauncherColors.AccentBlue else if (isDark) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.15f),
+                                        CircleShape,
+                                    )
+                                    .clickable {
+                                        val nextSpanY = if (spec.spanY == 1) 2 else 1
+                                        val nextRow = if (spec.row + nextSpanY > numRows) (numRows - nextSpanY).coerceAtLeast(0) else spec.row
+                                        onUpdateTile(spec.copy(spanY = nextSpanY, row = nextRow))
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = IconResizeHeight,
+                                    contentDescription = "Resize Height",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(12.dp),
                                 )
-                                .clickable {
-                                    val nextSpanY = if (spec.spanY == 1) 2 else 1
-                                    val nextRow = if (spec.row + nextSpanY > numRows) (numRows - nextSpanY).coerceAtLeast(0) else spec.row
-                                    onUpdateTile(spec.copy(spanY = nextSpanY, row = nextRow))
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = IconResizeHeight,
-                                contentDescription = "Resize Height",
-                                tint = Color.White,
-                                modifier = Modifier.size(12.dp),
-                            )
+                            }
                         }
                     }
 
@@ -1470,7 +1570,7 @@ private fun TopShadeTileCanvasItemView(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 6.dp, end = 8.dp)
-                            .size(18.dp)
+                            .size(20.dp)
                             .background(Color.Red, CircleShape)
                             .clickable(onClick = onRemove),
                         contentAlignment = Alignment.Center,
@@ -1479,10 +1579,146 @@ private fun TopShadeTileCanvasItemView(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Remove",
                             tint = Color.White,
-                            modifier = Modifier.size(10.dp),
+                            modifier = Modifier.size(12.dp),
                         )
                     }
                 }
+            }
+        }
+
+        // Direct grid-snapping resize handles (right edge, bottom edge, bottom-right corner)
+        if (isEditMode && (isSelected || isCustomWidget)) {
+            // Right edge handle -> width (spanX)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(width = 16.dp, height = 34.dp)
+                    .pointerInput(spec.id, spec.col, spec.spanX, spec.spanY, cellWidthPx, gapPx, numCols) {
+                        detectDragGestures(
+                            onDragStart = {
+                                onSelect()
+                                isResizing = true
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                resizeDragX += dragAmount.x
+                            },
+                            onDragEnd = {
+                                val nextX = (((currentWidthPx + resizeDragX + gapPx) / (cellWidthPx + gapPx)).roundToInt())
+                                    .coerceIn(1, maxSpanX)
+                                isResizing = false
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                                if (nextX != spec.spanX) {
+                                    onUpdateTile(spec.copy(spanX = nextX))
+                                }
+                            },
+                            onDragCancel = {
+                                isResizing = false
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 4.dp, height = 22.dp)
+                        .background(LauncherColors.AccentCyan, CircleShape),
+                )
+            }
+
+            // Bottom edge handle -> height (spanY)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .size(width = 34.dp, height = 16.dp)
+                    .pointerInput(spec.id, spec.row, spec.spanX, spec.spanY, cellHeightPx, rowGapPx, numRows) {
+                        detectDragGestures(
+                            onDragStart = {
+                                onSelect()
+                                isResizing = true
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                resizeDragY += dragAmount.y
+                            },
+                            onDragEnd = {
+                                val nextY = (((currentHeightPx + resizeDragY + rowGapPx) / (cellHeightPx + rowGapPx)).roundToInt())
+                                    .coerceIn(1, maxSpanY)
+                                isResizing = false
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                                if (nextY != spec.spanY) {
+                                    onUpdateTile(spec.copy(spanY = nextY))
+                                }
+                            },
+                            onDragCancel = {
+                                isResizing = false
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 22.dp, height = 4.dp)
+                        .background(LauncherColors.AccentCyan, CircleShape),
+                )
+            }
+
+            // Bottom-right corner handle -> both spanX & spanY
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(26.dp)
+                    .pointerInput(spec.id, spec.col, spec.row, spec.spanX, spec.spanY, cellWidthPx, cellHeightPx, gapPx, rowGapPx, numCols, numRows) {
+                        detectDragGestures(
+                            onDragStart = {
+                                onSelect()
+                                isResizing = true
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                resizeDragX += dragAmount.x
+                                resizeDragY += dragAmount.y
+                            },
+                            onDragEnd = {
+                                val nextX = (((currentWidthPx + resizeDragX + gapPx) / (cellWidthPx + gapPx)).roundToInt())
+                                    .coerceIn(1, maxSpanX)
+                                val nextY = (((currentHeightPx + resizeDragY + rowGapPx) / (cellHeightPx + rowGapPx)).roundToInt())
+                                    .coerceIn(1, maxSpanY)
+                                isResizing = false
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                                if (nextX != spec.spanX || nextY != spec.spanY) {
+                                    onUpdateTile(spec.copy(spanX = nextX, spanY = nextY))
+                                }
+                            },
+                            onDragCancel = {
+                                isResizing = false
+                                resizeDragX = 0f
+                                resizeDragY = 0f
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .background(LauncherColors.AccentCyan, CircleShape)
+                        .border(2.dp, Color.White, CircleShape),
+                )
             }
         }
     }
@@ -2997,6 +3233,15 @@ private fun findFirstAvailableCell(
     return Pair(0, 0)
 }
 
+private enum class AddTopShadeModalTab {
+    VEHICLE,
+    CLIMATE,
+    SYSTEM,
+    MY_WIDGETS,
+    APPS,
+    TBM,
+}
+
 @Composable
 private fun AddTopShadeTileModal(
     isDark: Boolean,
@@ -3004,7 +3249,7 @@ private fun AddTopShadeTileModal(
     onAdd: (TopShadeTileSpec) -> Unit,
 ) {
     val context = LocalContext.current
-    var selectedCategory by remember { mutableIntStateOf(0) } // 0: Auto, 1: Climate, 2: System, 3: Apps, 4: TBM (optional)
+    var selectedTab by remember { mutableStateOf(AddTopShadeModalTab.VEHICLE) }
 
     val tbmRepo = remember(context) { TbmRepositoryProvider.get(context) }
     val tbmConnectionState by tbmRepo.connectionState.collectAsStateWithLifecycle()
@@ -3013,12 +3258,18 @@ private fun AddTopShadeTileModal(
     val isTbmConnected = tbmConnectionState is TbmConnectionState.Connected
     val hasTbmAutomations = isTbmConnected && tbmAutomations.isNotEmpty()
 
+    val widgetRev by LauncherCustomWidgetStore.revisionFlow.collectAsStateWithLifecycle()
+    val myWidgets = remember(context, widgetRev) {
+        LauncherCustomWidgetStore.loadWidgets(context).filter { it.supportsTopShade() }
+    }
+
     val categoryTabs = listOfNotNull(
-        stringResource(R.string.top_shade_category_vehicle),
-        stringResource(R.string.top_shade_category_climate),
-        stringResource(R.string.top_shade_category_system),
-        stringResource(R.string.top_shade_category_apps),
-        if (hasTbmAutomations) stringResource(R.string.top_shade_category_tbm) else null,
+        AddTopShadeModalTab.VEHICLE to stringResource(R.string.top_shade_category_vehicle),
+        AddTopShadeModalTab.CLIMATE to stringResource(R.string.top_shade_category_climate),
+        AddTopShadeModalTab.SYSTEM to stringResource(R.string.top_shade_category_system),
+        AddTopShadeModalTab.MY_WIDGETS to stringResource(R.string.top_shade_category_my_widgets),
+        AddTopShadeModalTab.APPS to stringResource(R.string.top_shade_category_apps),
+        if (hasTbmAutomations) AddTopShadeModalTab.TBM to stringResource(R.string.top_shade_category_tbm) else null,
     )
 
     val carOptions = remember {
@@ -3195,22 +3446,23 @@ private fun AddTopShadeTileModal(
                         .padding(vertical = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    categoryTabs.forEachIndexed { idx, title ->
+                    categoryTabs.forEach { (tab, title) ->
+                        val isTabSelected = selectedTab == tab
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(76.dp)
                                 .clip(RoundedCornerShape(38.dp))
-                                .background(if (selectedCategory == idx) LauncherColors.AccentBlue else if (isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.08f))
-                                .clickable { selectedCategory = idx }
+                                .background(if (isTabSelected) LauncherColors.AccentBlue else if (isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.08f))
+                                .clickable { selectedTab = tab }
                                 .padding(horizontal = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = title,
-                                color = if (selectedCategory == idx) Color.White else textColor,
-                                fontSize = 33.sp,
-                                lineHeight = 36.sp,
+                                color = if (isTabSelected) Color.White else textColor,
+                                fontSize = 28.sp,
+                                lineHeight = 32.sp,
                                 fontWeight = FontWeight.Medium,
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
@@ -3220,14 +3472,120 @@ private fun AddTopShadeTileModal(
                     }
                 }
 
+                if (selectedTab == AddTopShadeModalTab.MY_WIDGETS) {
+                    if (myWidgets.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.top_shade_my_widgets_empty),
+                                color = textColor.copy(alpha = 0.72f),
+                                fontSize = 20.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(24.dp),
+                            )
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 220.dp),
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(bottom = 12.dp),
+                        ) {
+                            items(myWidgets, key = { it.id }) { widget ->
+                                val kindLabelRes = when (widget.kind) {
+                                    CustomWidgetKind.TELEMETRY -> R.string.widget_builder_kind_telemetry
+                                    CustomWidgetKind.CONTROLS -> R.string.widget_builder_kind_controls
+                                    CustomWidgetKind.HYBRID -> R.string.widget_builder_kind_hybrid
+                                    CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(145.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(itemBg)
+                                        .border(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+                                        .clickable {
+                                            onAdd(
+                                                TopShadeTileSpec(
+                                                    id = "cw_${widget.id}_${System.currentTimeMillis()}",
+                                                    title = widget.name,
+                                                    type = TopShadeTileType.CUSTOM_WIDGET,
+                                                    actionKey = LauncherCustomWidgetStore.topShadeActionKeyForWidget(widget.id),
+                                                    iconResName = null,
+                                                    spanX = widget.defaultSpanX,
+                                                    spanY = widget.defaultSpanY,
+                                                ),
+                                            )
+                                        }
+                                        .padding(14.dp),
+                                ) {
+                                    Text(
+                                        text = "${widget.defaultSpanX}×${widget.defaultSpanY}",
+                                        color = textColor.copy(alpha = 0.7f),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .background(if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(26.dp)
+                                            .background(LauncherColors.AccentBlue.copy(alpha = 0.18f), CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = "Add",
+                                            tint = LauncherColors.AccentBlue,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterStart)
+                                            .padding(top = 14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = widget.name,
+                                            color = textColor,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "${stringResource(kindLabelRes)} · ${widget.blocks.size}",
+                                            color = textColor.copy(alpha = 0.65f),
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return@Column
+                }
+
                 // Selected Category List
-                val currentList = when (selectedCategory) {
-                    0 -> carOptions
-                    1 -> climateOptions
-                    2 -> systemOptions
-                    3 -> appOptions
-                    4 -> tbmAutomationOptions
-                    else -> emptyList()
+                val currentList = when (selectedTab) {
+                    AddTopShadeModalTab.VEHICLE -> carOptions
+                    AddTopShadeModalTab.CLIMATE -> climateOptions
+                    AddTopShadeModalTab.SYSTEM -> systemOptions
+                    AddTopShadeModalTab.APPS -> appOptions
+                    AddTopShadeModalTab.TBM -> tbmAutomationOptions
+                    AddTopShadeModalTab.MY_WIDGETS -> emptyList()
                 }
 
                 LazyVerticalGrid(

@@ -1,6 +1,7 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
+import android.graphics.Rect
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -213,6 +214,121 @@ internal object RootSvcWmBridge {
             RootSvcWmResult(ok = true, backend = "dclwm:force_stop")
         }.getOrElse { err ->
             RootSvcWmResult(ok = false, backend = "dclwm:force_stop", detail = err.message)
+        }
+    }
+
+    fun resizeTask(context: Context, taskId: Int, bounds: Rect): RootSvcWmResult {
+        val appCtx = context.applicationContext
+        if (taskId <= 0 || bounds.isEmpty) {
+            return RootSvcWmResult(ok = false, backend = "invalid_args", detail = "taskId=$taskId bounds=$bounds")
+        }
+        if (isEnabled(appCtx) && hasCapability(appCtx, RootSvcProtocol.CMD_WM_RESIZE)) {
+            val args = JSONObject()
+                .put("taskId", taskId)
+                .put("left", bounds.left)
+                .put("top", bounds.top)
+                .put("right", bounds.right)
+                .put("bottom", bounds.bottom)
+            val result = RootSvcClient.call(
+                RootSvcProtocol.CMD_WM_RESIZE,
+                args,
+                RootSvcProtocol.DEFAULT_RESULT_TIMEOUT_MS,
+                appCtx.packageName,
+                BuildConfig.VERSION_NAME,
+            )
+            if (result.isOk) {
+                return RootSvcWmResult(ok = true, backend = "rootsvc:wm.resize")
+            }
+            if (!FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_RESIZE)) {
+                return RootSvcWmResult(
+                    ok = false,
+                    backend = "rootsvc:wm.resize",
+                    detail = result.err ?: result.reason ?: result.msg ?: result.kind.name,
+                )
+            }
+        }
+        return runCatching {
+            DclwmClient().resize(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
+            RootSvcWmResult(ok = true, backend = "dclwm:resize")
+        }.getOrElse { err ->
+            RootSvcWmResult(ok = false, backend = "dclwm:resize", detail = err.message)
+        }
+    }
+
+    fun restoreFreeformTask(context: Context, taskId: Int, bounds: Rect): RootSvcWmResult {
+        val appCtx = context.applicationContext
+        if (taskId <= 0 || bounds.isEmpty) {
+            return RootSvcWmResult(ok = false, backend = "invalid_args", detail = "taskId=$taskId bounds=$bounds")
+        }
+        if (isEnabled(appCtx) && hasCapability(appCtx, RootSvcProtocol.CMD_WM_RESTORE_FREEFORM)) {
+            val args = JSONObject()
+                .put("taskId", taskId)
+                .put("left", bounds.left)
+                .put("top", bounds.top)
+                .put("right", bounds.right)
+                .put("bottom", bounds.bottom)
+            val result = RootSvcClient.call(
+                RootSvcProtocol.CMD_WM_RESTORE_FREEFORM,
+                args,
+                LONG_WM_TIMEOUT_MS,
+                appCtx.packageName,
+                BuildConfig.VERSION_NAME,
+            )
+            if (result.isOk) {
+                return RootSvcWmResult(ok = true, backend = "rootsvc:wm.restore_freeform")
+            }
+            if (!FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_RESTORE_FREEFORM)) {
+                return RootSvcWmResult(
+                    ok = false,
+                    backend = "rootsvc:wm.restore_freeform",
+                    detail = result.err ?: result.reason ?: result.msg ?: result.kind.name,
+                )
+            }
+        }
+        return runCatching {
+            DclwmClient().restoreFreeform(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
+            RootSvcWmResult(ok = true, backend = "dclwm:restore_freeform")
+        }.getOrElse { err ->
+            RootSvcWmResult(ok = false, backend = "dclwm:restore_freeform", detail = err.message)
+        }
+    }
+
+    fun movePackageToDisplay(context: Context, packageName: String, displayId: Int): RootSvcWmResult {
+        val appCtx = context.applicationContext
+        if (displayId < 0 || !isSafeRootSvcPackageName(packageName, appCtx.packageName)) {
+            return RootSvcWmResult(
+                ok = false,
+                backend = "protected",
+                detail = "invalid args or protected package: pkg=$packageName displayId=$displayId",
+            )
+        }
+        if (isEnabled(appCtx) && hasCapability(appCtx, RootSvcProtocol.CMD_VD_MOVE_PACKAGE)) {
+            val args = JSONObject()
+                .put("packageName", packageName)
+                .put("displayId", displayId)
+            val result = RootSvcClient.call(
+                RootSvcProtocol.CMD_VD_MOVE_PACKAGE,
+                args,
+                LONG_WM_TIMEOUT_MS,
+                appCtx.packageName,
+                BuildConfig.VERSION_NAME,
+            )
+            if (result.isOk) {
+                return RootSvcWmResult(ok = true, backend = "rootsvc:vd.move_package")
+            }
+            if (!FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_VD_MOVE_PACKAGE)) {
+                return RootSvcWmResult(
+                    ok = false,
+                    backend = "rootsvc:vd.move_package",
+                    detail = result.err ?: result.reason ?: result.msg ?: result.kind.name,
+                )
+            }
+        }
+        return runCatching {
+            DclwmClient().movePackageToDisplay(packageName, displayId)
+            RootSvcWmResult(ok = true, backend = "dclwm:move_pkg_to_display")
+        }.getOrElse { err ->
+            RootSvcWmResult(ok = false, backend = "dclwm:move_pkg_to_display", detail = err.message)
         }
     }
 

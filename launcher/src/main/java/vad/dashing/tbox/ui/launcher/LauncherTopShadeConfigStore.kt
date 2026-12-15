@@ -15,6 +15,7 @@ enum class TopShadeTileType {
     SYSTEM_TOGGLE,
     TELEMETRY,
     SHORTCUT,
+    CUSTOM_WIDGET,
 }
 
 data class TopShadeTileSpec(
@@ -268,7 +269,13 @@ internal object LauncherTopShadeConfigStore {
             }
         }
         return ensureValidGridCoordinates(loaded, GRID_COLS, GRID_ROWS).map { tile ->
-            tile.copy(title = tile.localizedTitle(context))
+            if (tile.type == TopShadeTileType.CUSTOM_WIDGET) {
+                val widgetId = LauncherCustomWidgetStore.widgetIdFromTopShadeActionKey(tile.actionKey)
+                val widgetName = widgetId?.let { LauncherCustomWidgetStore.getWidget(context, it)?.name }
+                tile.copy(title = widgetName ?: tile.title)
+            } else {
+                tile.copy(title = tile.localizedTitle(context))
+            }
         }
     }
 
@@ -294,6 +301,42 @@ internal object LauncherTopShadeConfigStore {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save top shade tiles JSON", e)
         }
+    }
+
+    fun addCustomWidget(context: Context, spec: CustomWidgetSpec): Boolean {
+        if (!spec.supportsTopShade()) return false
+        val numCols = getGridCols(context)
+        val numRows = getGridRows(context)
+        val current = getTiles(context)
+        val desiredX = spec.defaultSpanX.coerceIn(1, numCols)
+        val desiredY = spec.defaultSpanY.coerceIn(1, numRows)
+        val area = findFirstAvailableTopShadeCell(current, desiredX, desiredY, numCols, numRows)
+            ?: findFirstAvailableTopShadeCell(current, 2.coerceAtMost(numCols), 2.coerceAtMost(numRows), numCols, numRows)
+            ?: findFirstAvailableTopShadeCell(current, 1, 1, numCols, numRows)
+            ?: return false
+        val (placedSpanX, placedSpanY) = if (
+            findFirstAvailableTopShadeCell(current, desiredX, desiredY, numCols, numRows) == area
+        ) {
+            desiredX to desiredY
+        } else if (
+            findFirstAvailableTopShadeCell(current, 2.coerceAtMost(numCols), 2.coerceAtMost(numRows), numCols, numRows) == area
+        ) {
+            2.coerceAtMost(numCols) to 2.coerceAtMost(numRows)
+        } else {
+            1 to 1
+        }
+        val newTile = TopShadeTileSpec(
+            id = "cw_${spec.id}_${System.currentTimeMillis()}",
+            title = spec.name,
+            type = TopShadeTileType.CUSTOM_WIDGET,
+            actionKey = LauncherCustomWidgetStore.topShadeActionKeyForWidget(spec.id),
+            spanX = placedSpanX,
+            spanY = placedSpanY,
+            col = area.first,
+            row = area.second,
+        )
+        setTiles(context, current + newTile)
+        return true
     }
 
     fun resetToDefault(context: Context) {
@@ -344,4 +387,48 @@ internal object LauncherTopShadeConfigStore {
     }
 
     private fun String?.isNull_or_blank(): Boolean = this == null || this.trim().isEmpty()
+}
+
+internal fun findFirstAvailableTopShadeCell(
+    tiles: List<TopShadeTileSpec>,
+    spanX: Int,
+    spanY: Int,
+    numCols: Int,
+    numRows: Int,
+): Pair<Int, Int>? {
+    if (spanX < 1 || spanY < 1 || spanX > numCols || spanY > numRows) return null
+    for (r in 0..(numRows - spanY)) {
+        for (c in 0..(numCols - spanX)) {
+            val collides = tiles.any { tile ->
+                val tx = tile.col
+                val ty = tile.row
+                if (tx < 0 || ty < 0) return@any false
+                c < tx + tile.spanX &&
+                    c + spanX > tx &&
+                    r < ty + tile.spanY &&
+                    r + spanY > ty
+            }
+            if (!collides) return c to r
+        }
+    }
+    return null
+}
+
+internal fun resizeTopShadeTile(
+    tiles: List<TopShadeTileSpec>,
+    tileId: String,
+    newSpanX: Int,
+    newSpanY: Int,
+    numCols: Int,
+    numRows: Int,
+): List<TopShadeTileSpec> {
+    val target = tiles.firstOrNull { it.id == tileId } ?: return tiles
+    val col = target.col.coerceAtLeast(0)
+    val row = target.row.coerceAtLeast(0)
+    val sx = newSpanX.coerceIn(1, (numCols - col).coerceAtLeast(1))
+    val sy = newSpanY.coerceIn(1, (numRows - row).coerceAtLeast(1))
+    if (sx == target.spanX && sy == target.spanY) return tiles
+    return tiles.map { tile ->
+        if (tile.id == tileId) tile.copy(spanX = sx, spanY = sy) else tile
+    }
 }

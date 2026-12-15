@@ -664,6 +664,7 @@ private const val KEY_AMBIENT_DRIVE_MODE_LINK = "ambient_drive_mode_link"
 private const val KEY_LAUNCHER_SETTINGS_ON_DOUBLE_TAP = "launcher_settings_on_double_tap"
 private const val KEY_PANEL_SWIPE_LEFT_MAP = "panel_swipe_left_map"
 private const val KEY_PANEL_SWIPE_RIGHT_MAP = "panel_swipe_right_map"
+private const val KEY_ADAS_CUSTOM_PANELS_JSON = "adas_custom_panels_json"
 const val HEADLIGHT_BEAMS_OFF = 0
 const val HEADLIGHT_BEAMS_DARK_THEME = 1
 const val HEADLIGHT_BEAMS_NIGHT_ONLY = 2
@@ -1123,6 +1124,9 @@ internal object LauncherAppConfigStore {
     private val enabledAdasPanelsRevision = registeredRevisionFlow()
     internal val enabledAdasPanelsRevisionFlow: StateFlow<Int> = enabledAdasPanelsRevision
 
+    private val customAdasPanelsRevision = registeredRevisionFlow()
+    internal val customAdasPanelsRevisionFlow: StateFlow<Int> = customAdasPanelsRevision
+
     val ALL_ADAS_PANEL_IDS = listOf(
         "assist",
         "acc_presets",
@@ -1219,6 +1223,9 @@ internal object LauncherAppConfigStore {
         if (!camdControlsPanelVisible(context)) {
             defaults.remove("camd_controls")
         }
+        customAdasPanels(context).forEach { panel ->
+            if (panel.enabled) defaults.add(panel.id)
+        }
         return defaults
     }
 
@@ -1235,6 +1242,16 @@ internal object LauncherAppConfigStore {
         }
         prefs(context).edit().putString(KEY_ENABLED_ADAS_PANEL_IDS, current.joinToString(",")).apply()
         enabledAdasPanelsRevision.value++
+
+        if (isCustomAdasPanelId(panelId)) {
+            val panels = customAdasPanels(context)
+            val idx = panels.indexOfFirst { it.id == panelId }
+            if (idx >= 0 && panels[idx].enabled != enabled) {
+                val updated = panels.toMutableList()
+                updated[idx] = updated[idx].copy(enabled = enabled, updatedAtMs = System.currentTimeMillis())
+                saveCustomAdasPanels(context, updated)
+            }
+        }
 
         when (panelId) {
             "car_color" -> setCarColorPanelVisible(context, enabled)
@@ -1274,6 +1291,159 @@ internal object LauncherAppConfigStore {
             } else if (panelId !in quickTop && panelId !in quickBottom) {
                 quickBottom.add(panelId)
                 setQuickSettingsPanelsLayout(context, quickTop, quickBottom)
+            }
+        }
+    }
+
+    fun customAdasPanels(context: Context): List<CustomAdasPanelSpec> {
+        val raw = prefs(context).getString(KEY_ADAS_CUSTOM_PANELS_JSON, null)
+        return parseCustomAdasPanelsJson(raw)
+    }
+
+    fun customAdasPanel(context: Context, panelId: String): CustomAdasPanelSpec? =
+        customAdasPanels(context).firstOrNull { it.id == panelId }
+
+    fun saveCustomAdasPanels(context: Context, panels: List<CustomAdasPanelSpec>) {
+        val json = encodeCustomAdasPanelsJson(panels)
+        prefs(context).edit().putString(KEY_ADAS_CUSTOM_PANELS_JSON, json).apply()
+        customAdasPanelsRevision.value++
+    }
+
+    fun upsertCustomAdasPanel(context: Context, spec: CustomAdasPanelSpec): CustomAdasPanelSpec? {
+        val current = customAdasPanels(context).toMutableList()
+        val now = System.currentTimeMillis()
+        val normalized = normalizeCustomAdasPanelSpec(
+            spec.copy(
+                createdAtMs = if (spec.createdAtMs > 0L) spec.createdAtMs else now,
+                updatedAtMs = now,
+            ),
+        )
+        val idx = current.indexOfFirst { it.id == normalized.id }
+        if (idx >= 0) {
+            current[idx] = normalized
+        } else {
+            if (current.size >= MAX_CUSTOM_ADAS_PANELS) {
+                return null
+            }
+            current.add(normalized)
+            val enabledSet = enabledAdasPanels(context).toMutableSet()
+            if (normalized.enabled) {
+                enabledSet.add(normalized.id)
+                prefs(context).edit().putString(KEY_ENABLED_ADAS_PANEL_IDS, enabledSet.joinToString(",")).apply()
+                enabledAdasPanelsRevision.value++
+            }
+        }
+        saveCustomAdasPanels(context, current)
+        return normalized
+    }
+
+    fun deleteCustomAdasPanel(context: Context, panelId: String) {
+        val current = customAdasPanels(context).filterNot { it.id == panelId }
+        saveCustomAdasPanels(context, current)
+
+        val enabledSet = enabledAdasPanels(context).toMutableSet()
+        if (enabledSet.remove(panelId)) {
+            prefs(context).edit().putString(KEY_ENABLED_ADAS_PANEL_IDS, enabledSet.joinToString(",")).apply()
+            enabledAdasPanelsRevision.value++
+        }
+
+        val top = adasTopPanels(context).filter { it != panelId }
+        val bottom = adasBottomPanels(context).filter { it != panelId }
+        setAdasPanelsLayout(context, top, bottom)
+
+        val quickTop = quickSettingsTopPanels(context).filter { it != panelId }
+        val quickBottom = quickSettingsBottomPanels(context).filter { it != panelId }
+        setQuickSettingsPanelsLayout(context, quickTop, quickBottom)
+    }
+
+    fun customAdasPanelPlacement(context: Context, panelId: String): CustomAdasPanelPlacement {
+        val panel = customAdasPanel(context, panelId) ?: return CustomAdasPanelPlacement.HIDDEN
+        if (!panel.enabled || !isAdasPanelEnabled(context, panelId)) {
+            return CustomAdasPanelPlacement.HIDDEN
+        }
+        if (panelId in adasTopPanels(context)) return CustomAdasPanelPlacement.TOP
+        if (panelId in adasBottomPanels(context)) return CustomAdasPanelPlacement.BOTTOM
+        return CustomAdasPanelPlacement.QUICK_MENU
+    }
+
+    /**
+     * Updates placement for a custom ADAS panel.
+     * Returns true if the requested placement succeeded, or false if ADAS screen reached its panel limit
+     * and the panel was placed in Quick Menu instead.
+     */
+    fun setCustomAdasPanelPlacement(
+        context: Context,
+        panelId: String,
+        placement: CustomAdasPanelPlacement,
+    ): Boolean {
+        val panels = customAdasPanels(context).toMutableList()
+        val idx = panels.indexOfFirst { it.id == panelId }
+        if (idx < 0) return false
+
+        val shouldBeEnabled = placement != CustomAdasPanelPlacement.HIDDEN
+        if (panels[idx].enabled != shouldBeEnabled) {
+            panels[idx] = panels[idx].copy(enabled = shouldBeEnabled, updatedAtMs = System.currentTimeMillis())
+            saveCustomAdasPanels(context, panels)
+        }
+
+        val enabledSet = enabledAdasPanels(context).toMutableSet()
+        if (shouldBeEnabled) enabledSet.add(panelId) else enabledSet.remove(panelId)
+        prefs(context).edit().putString(KEY_ENABLED_ADAS_PANEL_IDS, enabledSet.joinToString(",")).apply()
+        enabledAdasPanelsRevision.value++
+
+        val currentTop = adasTopPanels(context).filter { it != panelId }.toMutableList()
+        val currentBottom = adasBottomPanels(context).filter { it != panelId }.toMutableList()
+        val quickTop = quickSettingsTopPanels(context).filter { it != panelId }.toMutableList()
+        val quickBottom = quickSettingsBottomPanels(context).filter { it != panelId }.toMutableList()
+
+        return when (placement) {
+            CustomAdasPanelPlacement.TOP, CustomAdasPanelPlacement.BOTTOM -> {
+                val activeOnScreen = (currentTop + currentBottom).filter { id ->
+                    when (id) {
+                        "media_player" -> mediaMiniPlayerVisible(context)
+                        "drive_mode" -> driveModeBarVisible(context)
+                        "assist", "presets" -> assistPanelVisible(context)
+                        "body_controls" -> bodyControlsPanelVisible(context)
+                        "car_color" -> carColorPanelVisible(context)
+                        "camd_controls" -> camdControlsPanelVisible(context) && vad.dashing.tbox.camd.CamdSocketClient.isInstalled(context)
+                        "smart_panel" -> smartPanelEnabled(context)
+                        else -> id in enabledSet
+                    }
+                }.distinct()
+                val maxAllowed = if ("media_player" in activeOnScreen) 4 else 5
+                if (activeOnScreen.size >= maxAllowed) {
+                    if (panelId !in quickTop && panelId !in quickBottom) {
+                        quickBottom.add(panelId)
+                    }
+                    setAdasPanelsLayout(context, currentTop, currentBottom)
+                    setQuickSettingsPanelsLayout(context, quickTop, quickBottom)
+                    false
+                } else {
+                    if (placement == CustomAdasPanelPlacement.TOP) {
+                        currentTop.add(panelId)
+                    } else {
+                        currentBottom.add(0, panelId)
+                    }
+                    setAdasPanelsLayout(context, currentTop, currentBottom)
+                    if (panelId !in quickTop && panelId !in quickBottom) {
+                        quickBottom.add(panelId)
+                        setQuickSettingsPanelsLayout(context, quickTop, quickBottom)
+                    }
+                    true
+                }
+            }
+            CustomAdasPanelPlacement.QUICK_MENU -> {
+                setAdasPanelsLayout(context, currentTop, currentBottom)
+                if (panelId !in quickTop && panelId !in quickBottom) {
+                    quickBottom.add(panelId)
+                }
+                setQuickSettingsPanelsLayout(context, quickTop, quickBottom)
+                true
+            }
+            CustomAdasPanelPlacement.HIDDEN -> {
+                setAdasPanelsLayout(context, currentTop, currentBottom)
+                setQuickSettingsPanelsLayout(context, quickTop, quickBottom)
+                true
             }
         }
     }

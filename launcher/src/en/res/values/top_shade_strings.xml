@@ -139,4 +139,6 @@
     <string name="top_shade_tile_las">LAS sensitivity</string>
     <string name="top_shade_tile_homelight_delay">Follow-me-home lights</string>
     <string name="top_shade_tile_driver_unlock_mode">Door unlock mode</string>
+    <string name="top_shade_category_my_widgets">My widgets</string>
+    <string name="top_shade_my_widgets_empty">No custom widgets yet. Create them in Settings → Launcher → Widget Builder.</string>
 </resources>

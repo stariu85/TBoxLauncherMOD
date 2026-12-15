@@ -514,5 +514,6 @@ private fun launchHomeItem(context: Context, item: LauncherHomeItem) {
                 tbmRepo.runAutomation(item.automationId)
             }
         }
+        is LauncherHomeItem.CustomWidget -> Unit
     }
 }

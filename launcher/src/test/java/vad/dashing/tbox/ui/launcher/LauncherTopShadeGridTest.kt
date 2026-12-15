@@ -53,4 +53,61 @@ class LauncherTopShadeGridTest {
         assertEquals(0, fitted.col)
         assertEquals(0, fitted.row)
     }
+
+    @Test
+    fun findFirstAvailableTopShadeCellSkipsOccupiedRegions() {
+        val tiles = listOf(
+            TopShadeTileSpec(
+                id = "a",
+                title = "A",
+                type = TopShadeTileType.CAR_CONTROL,
+                actionKey = "acc",
+                spanX = 4,
+                spanY = 2,
+                col = 0,
+                row = 0,
+            ),
+            TopShadeTileSpec(
+                id = "b",
+                title = "B",
+                type = TopShadeTileType.CAR_CONTROL,
+                actionKey = "ngp",
+                spanX = 2,
+                spanY = 2,
+                col = 4,
+                row = 0,
+            ),
+        )
+
+        val found = findFirstAvailableTopShadeCell(tiles, spanX = 3, spanY = 2, numCols = 8, numRows = 8)
+        assertEquals(0 to 2, found)
+    }
+
+    @Test
+    fun resizeTopShadeTileClampsToGridLimits() {
+        val tiles = listOf(
+            TopShadeTileSpec(
+                id = "cw_1",
+                title = "Custom",
+                type = TopShadeTileType.CUSTOM_WIDGET,
+                actionKey = "custom_widget:w1",
+                spanX = 2,
+                spanY = 2,
+                col = 5,
+                row = 4,
+            ),
+        )
+
+        val resized = resizeTopShadeTile(
+            tiles = tiles,
+            tileId = "cw_1",
+            newSpanX = 10,
+            newSpanY = 10,
+            numCols = 8,
+            numRows = 6,
+        ).single()
+
+        assertEquals(3, resized.spanX)
+        assertEquals(2, resized.spanY)
+    }
 }

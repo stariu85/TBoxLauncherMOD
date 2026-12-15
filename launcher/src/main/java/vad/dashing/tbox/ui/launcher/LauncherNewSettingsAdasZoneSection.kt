@@ -2264,6 +2264,11 @@ private fun NewSettingsAdasPanelsSelectorControl(
     val enabledPanels = remember(context, enabledPanelsRevision) {
         LauncherAppConfigStore.enabledAdasPanels(context)
     }
+    val customPanelsRevision by LauncherAppConfigStore.customAdasPanelsRevisionFlow
+        .collectAsStateWithLifecycle()
+    val customPanels = remember(context, customPanelsRevision) {
+        LauncherAppConfigStore.customAdasPanels(context)
+    }
     val (resolvedFavorite, resolvedToggleFavorite) = rememberResolvedFavoriteProps(
         settingId = settingId,
         isFavoriteOverride = null,
@@ -2296,6 +2301,7 @@ private fun NewSettingsAdasPanelsSelectorControl(
         titleWipers,
         titleCarColor,
         titleCamdControls,
+        customPanels,
     ) {
         listOf(
             // Row 1
@@ -2361,7 +2367,13 @@ private fun NewSettingsAdasPanelsSelectorControl(
                 title = titleCamdControls,
                 content = { AdasCamdControlsCompositeMiniature() },
             ),
-        )
+        ) + customPanels.map { customPanel ->
+            AdasPanelSelectorItem(
+                id = customPanel.id,
+                title = customPanel.name,
+                content = { CustomAdasPanelMiniature(spec = customPanel) },
+            )
+        }
     }
 
     val rows = remember(panelItems) { panelItems.chunked(4) }
@@ -2406,7 +2418,7 @@ private fun NewSettingsAdasPanelsSelectorControl(
                 horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.FavoriteStarLabelSpacing),
             ) {
                 Text(
-                    text = "${enabledPanels.size}/${panelItems.size}",
+                    text = "${panelItems.count { it.id in enabledPanels }}/${panelItems.size}",
                     color = NewSettingsDesign.TextSecondaryColor,
                     fontSize = NewSettingsDesign.HelperTextSize,
                     fontWeight = FontWeight.Medium,
