@@ -2,6 +2,7 @@ package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Looper
 import android.util.Log
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
@@ -12,8 +13,10 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,8 +34,12 @@ import vad.dashing.tbox.settingsDataStore
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class LauncherProfileContentGroup(val key: String) {
     WALLPAPERS("wallpapers"),
@@ -42,6 +49,7 @@ internal enum class LauncherProfileContentGroup(val key: String) {
     SHADE("shade"),
     ADAS_PANEL("adas_panel"),
     HOME("home"),
+    VEHICLE_PARAMS("vehicle_params"),
     SETTINGS("settings"),
 }
 
@@ -59,6 +67,7 @@ private const val WALLPAPER_DIR = "wallpapers"
 private const val PROFILE_WALLPAPER_DIR = "profile_wallpapers"
 private const val PROFILE_LOG_TAG = "LauncherProfiles"
 private const val KEY_PROFILE_SYNC_MIGRATED_V1 = "profile_sync_system_migrated_v1"
+private const val KEY_PROFILE_SYNC_VEHICLE_PARAMS_MIGRATED_V1 = "profile_sync_vehicle_params_migrated_v1"
 private const val MIGRATION_FLAG_SUFFIX = "_v1"
 private const val SYNC_DEBOUNCE_MS = 120L
 
@@ -193,7 +202,6 @@ private val PROFILE_GROUP_SPECS: Map<LauncherProfileContentGroup, ProfileGroupSp
             "body_controls_panel_visible",
             "camd_controls_panel_visible",
             "car_color_panel_visible",
-            "ambient_drive_mode_link",
             "assist_presets_active_tab",
             "show_player_name_in_widget",
             "enable_media_text_animation",
@@ -224,7 +232,11 @@ private val PROFILE_GROUP_SPECS: Map<LauncherProfileContentGroup, ProfileGroupSp
             "pdc_",
             "headlight_beams_",
         ),
-        excludeKeys = setOf("nav_buttons_visible", "adas_custom_panels_json"),
+        excludeKeys = setOf(
+            "nav_buttons_visible",
+            "adas_custom_panels_json",
+            "tire_low_temp_alert_enabled",
+        ),
     ),
     LauncherProfileContentGroup.HOME to ProfileGroupSpec(
         keys = setOf(
@@ -246,6 +258,24 @@ private val PROFILE_GROUP_SPECS: Map<LauncherProfileContentGroup, ProfileGroupSp
         ),
         extraPrefs = listOf(SPLIT_PRESETS_PREFS),
     ),
+    LauncherProfileContentGroup.VEHICLE_PARAMS to ProfileGroupSpec(
+        keys = setOf(
+            "launcher_gearbox_type",
+            "gearbox_type_is_6dct",
+            "cruise_control_type",
+            "head_unit_android_version",
+            "ccs_pulse_off_ms",
+            "fuel_price_rub",
+            "fuel_tank_capacity_liters",
+            "ignore_idle_fuel",
+            "tire_low_temp_alert_enabled",
+            "ambient_drive_mode_link",
+        ),
+        prefixes = listOf(CAR_PROFILE_PREF_PREFIX),
+        dataStoreKeys = setOf(
+            "head_unit_can_mode",
+        ),
+    ),
     LauncherProfileContentGroup.SETTINGS to ProfileGroupSpec(
         themePrefsKeys = THEME_PREFS_SETTINGS_KEYS,
         dataStoreKeys = setOf(
@@ -254,7 +284,6 @@ private val PROFILE_GROUP_SPECS: Map<LauncherProfileContentGroup, ProfileGroupSp
             "usb_mount_enabled",
             "update_check_enabled",
             "update_channel",
-            "head_unit_can_mode",
             "can_auto_bind_enabled",
             "can_auto_bind_locked",
         ),
@@ -270,6 +299,7 @@ private val EXPLICIT_APP_CONFIG_GROUPS = listOf(
     LauncherProfileContentGroup.SHADE,
     LauncherProfileContentGroup.ADAS_PANEL,
     LauncherProfileContentGroup.HOME,
+    LauncherProfileContentGroup.VEHICLE_PARAMS,
 )
 
 private fun isExcludedAppConfigKey(key: String): Boolean =
@@ -299,6 +329,8 @@ internal fun resolveThemePrefsGroupForKey(key: String): LauncherProfileContentGr
 
 internal fun resolveDataStoreGroupForKey(key: String): LauncherProfileContentGroup? = when (key) {
     "current_theme" -> LauncherProfileContentGroup.THEME
+    in PROFILE_GROUP_SPECS.getValue(LauncherProfileContentGroup.VEHICLE_PARAMS).dataStoreKeys ->
+        LauncherProfileContentGroup.VEHICLE_PARAMS
     in PROFILE_GROUP_SPECS.getValue(LauncherProfileContentGroup.SETTINGS).dataStoreKeys ->
         LauncherProfileContentGroup.SETTINGS
     else -> null
@@ -363,6 +395,30 @@ internal object LauncherProfileSettingsStore {
     private val syncDispatcher = syncExecutor.asCoroutineDispatcher()
     private val syncScope = CoroutineScope(SupervisorJob() + syncDispatcher)
     private val applySuppressionCount = AtomicInteger(0)
+    internal fun isSyncSuppressed(): Boolean = applySuppressionCount.get() > 0
+    private val activeOperationsCount = AtomicInteger(0)
+    private val pendingDebounceTokens = ConcurrentHashMap<LauncherProfileContentGroup, Long>()
+    private val debounceTokenSeq = AtomicLong(0L)
+    private val _isBusyFlow = MutableStateFlow(false)
+    internal val isBusyFlow: StateFlow<Boolean> = _isBusyFlow.asStateFlow()
+    internal val isBusy: Boolean
+        get() = activeOperationsCount.get() > 0 || pendingDebounceTokens.isNotEmpty()
+
+    private fun refreshBusyState() {
+        _isBusyFlow.value = isBusy
+    }
+
+    private inline fun <T> withActiveOperation(block: () -> T): T {
+        activeOperationsCount.incrementAndGet()
+        refreshBusyState()
+        return try {
+            block()
+        } finally {
+            activeOperationsCount.decrementAndGet()
+            refreshBusyState()
+        }
+    }
+
     private val pendingDebounceJobs = mutableMapOf<LauncherProfileContentGroup, Job>()
 
     @Volatile
@@ -374,10 +430,17 @@ internal object LauncherProfileSettingsStore {
     @Volatile
     private var dataStoreJob: Job? = null
 
-    private var appConfigListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
-    private var themePrefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
-    private var topShadeListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
-    private var splitPresetsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private class RegisteredPrefsObserver(
+        val name: String,
+        val prefs: SharedPreferences,
+        val listener: SharedPreferences.OnSharedPreferenceChangeListener,
+    )
+
+    // Strong references to registered SharedPreferences listeners.
+    // SharedPreferencesImpl keeps listeners in a WeakHashMap, so this list MUST
+    // remain reachable and read at runtime (and kept by R8) to prevent GC from
+    // silently unregistering the observers in release builds.
+    private val registeredPrefsObservers = CopyOnWriteArrayList<RegisteredPrefsObserver>()
     private var lastObservedDataStoreValues: Map<String, Any?>? = null
 
     private fun appContext(context: Context): Context = context.applicationContext
@@ -400,9 +463,16 @@ internal object LauncherProfileSettingsStore {
     internal fun ensureInitializedAndMigratedAsync(context: Context) {
         val appCtx = appContext(context)
         LauncherProfilesStore.ensureActiveProfileLoaded(appCtx)
-        val alreadyMigrated = storagePrefs(appCtx).getBoolean(KEY_PROFILE_SYNC_MIGRATED_V1, false)
-        if (!alreadyMigrated) {
+        val storage = storagePrefs(appCtx)
+        val alreadyMigratedV1 = storage.getBoolean(KEY_PROFILE_SYNC_MIGRATED_V1, false)
+        val alreadyMigratedVehicleParams = storage.getBoolean(
+            KEY_PROFILE_SYNC_VEHICLE_PARAMS_MIGRATED_V1,
+            false,
+        )
+        if (!alreadyMigratedV1) {
             LauncherProfilesStore.setActiveProfileIndex(appCtx, LAUNCHER_PRIMARY_PROFILE_INDEX)
+        }
+        if (!alreadyMigratedV1 || !alreadyMigratedVehicleParams) {
             if (migrationJob == null || migrationJob?.isCancelled == true) {
                 migrationJob = syncScope.launch {
                     runMigrationIfNeededInternal(appCtx)
@@ -423,59 +493,100 @@ internal object LauncherProfileSettingsStore {
 
     internal fun startSyncObservers(context: Context) {
         val appCtx = appContext(context)
-        if (observersStarted) return
+        if (observersStarted && registeredPrefsObservers.isNotEmpty() && dataStoreJob?.isActive == true) {
+            return
+        }
         synchronized(this) {
-            if (observersStarted) return
-            observersStarted = true
-
-            val appListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (applySuppressionCount.get() > 0 || key == null) return@OnSharedPreferenceChangeListener
-                val group = resolveAppConfigGroupForKey(key) ?: return@OnSharedPreferenceChangeListener
-                scheduleGroupChangeCheck(appCtx, group, "app_config:$key")
-            }
-            appConfigListener = appListener
-            appConfigPrefs(appCtx).registerOnSharedPreferenceChangeListener(appListener)
-
-            val themeListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
-                if (applySuppressionCount.get() > 0 || key == null) return@OnSharedPreferenceChangeListener
-                if (shouldIgnoreAutoThemeDarkChange(
-                        key = key,
-                        autoThemeSystemEnabled = prefs.getBoolean("auto_theme_system_enabled", false),
-                        autoThemeSolarEnabled = prefs.getBoolean("auto_theme_solar_enabled", false),
-                    )
-                ) {
-                    return@OnSharedPreferenceChangeListener
+            if (registeredPrefsObservers.isEmpty()) {
+                val appListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    if (applySuppressionCount.get() > 0 || key == null) return@OnSharedPreferenceChangeListener
+                    val group = resolveAppConfigGroupForKey(key) ?: return@OnSharedPreferenceChangeListener
+                    scheduleGroupChangeCheck(appCtx, group, "app_config:$key")
                 }
-                val group = resolveThemePrefsGroupForKey(key) ?: return@OnSharedPreferenceChangeListener
-                scheduleGroupChangeCheck(appCtx, group, "theme:$key")
-            }
-            themePrefsListener = themeListener
-            themePrefs(appCtx).registerOnSharedPreferenceChangeListener(themeListener)
+                registeredPrefsObservers.add(
+                    RegisteredPrefsObserver(APP_CONFIG_PREFS, appConfigPrefs(appCtx), appListener),
+                )
 
-            val shadeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (applySuppressionCount.get() > 0 || key == null) return@OnSharedPreferenceChangeListener
-                scheduleGroupChangeCheck(appCtx, LauncherProfileContentGroup.SHADE, "top_shade:$key")
-            }
-            topShadeListener = shadeListener
-            appCtx.getSharedPreferences(TOP_SHADE_PREFS, Context.MODE_PRIVATE)
-                .registerOnSharedPreferenceChangeListener(shadeListener)
-
-            val splitListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (applySuppressionCount.get() > 0 || key == null) return@OnSharedPreferenceChangeListener
-                scheduleGroupChangeCheck(appCtx, LauncherProfileContentGroup.HOME, "split_presets:$key")
-            }
-            splitPresetsListener = splitListener
-            appCtx.getSharedPreferences(SPLIT_PRESETS_PREFS, Context.MODE_PRIVATE)
-                .registerOnSharedPreferenceChangeListener(splitListener)
-
-            dataStoreJob = syncScope.launch {
-                runCatching {
-                    appCtx.settingsDataStore.data.collect { prefs ->
-                        onDataStoreUpdated(appCtx, prefs)
+                val themeListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+                    if (applySuppressionCount.get() > 0 || key == null) return@OnSharedPreferenceChangeListener
+                    if (shouldIgnoreAutoThemeDarkChange(
+                            key = key,
+                            autoThemeSystemEnabled = prefs.getBoolean("auto_theme_system_enabled", false),
+                            autoThemeSolarEnabled = prefs.getBoolean("auto_theme_solar_enabled", false),
+                        )
+                    ) {
+                        return@OnSharedPreferenceChangeListener
                     }
-                }.onFailure { err ->
-                    Log.w(PROFILE_LOG_TAG, "DataStore observer stopped", err)
+                    val group = resolveThemePrefsGroupForKey(key) ?: return@OnSharedPreferenceChangeListener
+                    scheduleGroupChangeCheck(appCtx, group, "theme:$key")
                 }
+                registeredPrefsObservers.add(
+                    RegisteredPrefsObserver(THEME_PREFS, themePrefs(appCtx), themeListener),
+                )
+
+                val shadeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    if (applySuppressionCount.get() > 0 || key == null) return@OnSharedPreferenceChangeListener
+                    scheduleGroupChangeCheck(appCtx, LauncherProfileContentGroup.SHADE, "top_shade:$key")
+                }
+                registeredPrefsObservers.add(
+                    RegisteredPrefsObserver(
+                        TOP_SHADE_PREFS,
+                        appCtx.getSharedPreferences(TOP_SHADE_PREFS, Context.MODE_PRIVATE),
+                        shadeListener,
+                    ),
+                )
+
+                val splitListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    if (applySuppressionCount.get() > 0 || key == null) return@OnSharedPreferenceChangeListener
+                    scheduleGroupChangeCheck(appCtx, LauncherProfileContentGroup.HOME, "split_presets:$key")
+                }
+                registeredPrefsObservers.add(
+                    RegisteredPrefsObserver(
+                        SPLIT_PRESETS_PREFS,
+                        appCtx.getSharedPreferences(SPLIT_PRESETS_PREFS, Context.MODE_PRIVATE),
+                        splitListener,
+                    ),
+                )
+            }
+
+            reattachPrefsObservers()
+
+            if (dataStoreJob?.isActive != true) {
+                dataStoreJob = syncScope.launch {
+                    runCatching {
+                        appCtx.settingsDataStore.data.collect { prefs ->
+                            onDataStoreUpdated(appCtx, prefs)
+                        }
+                    }.onFailure { err ->
+                        Log.w(PROFILE_LOG_TAG, "DataStore observer stopped", err)
+                    }
+                }
+            }
+
+            if (!observersStarted) {
+                observersStarted = true
+                logProfile(
+                    "Sync observers active (${registeredPrefsObservers.size}): " +
+                        registeredPrefsObservers.joinToString(",") { it.name },
+                )
+            }
+        }
+    }
+
+    private fun reattachPrefsObservers() {
+        for (observer in registeredPrefsObservers) {
+            observer.prefs.registerOnSharedPreferenceChangeListener(observer.listener)
+        }
+    }
+
+    private suspend fun drainMainThreadPrefCallbacks() {
+        if (Looper.getMainLooper() == null) return
+        runCatching {
+            withContext(Dispatchers.Main) {
+                // Posting to the tail of the main looper ensures any
+                // OnSharedPreferenceChangeListener callbacks enqueued from
+                // background SharedPreferences edits have already executed
+                // while applySuppressionCount > 0.
             }
         }
     }
@@ -491,19 +602,41 @@ internal object LauncherProfileSettingsStore {
         return try {
             block()
         } finally {
-            applySuppressionCount.decrementAndGet()
+            try {
+                withContext(NonCancellable) {
+                    drainMainThreadPrefCallbacks()
+                }
+            } finally {
+                applySuppressionCount.decrementAndGet()
+            }
         }
     }
 
-    internal fun reloadAfterBackupRestore(context: Context) {
-        val appCtx = appContext(context)
-        LauncherProfilesStore.ensureActiveProfileLoaded(appCtx)
-        val restoredActive = appCtx.getSharedPreferences("tbox_launcher_profiles", Context.MODE_PRIVATE)
-            .getInt("active_profile_index", LAUNCHER_PRIMARY_PROFILE_INDEX)
-        LauncherProfilesStore.setActiveProfileIndex(appCtx, restoredActive)
-        syncScope.launch {
-            runCatching {
-                lastObservedDataStoreValues = extractManagedDataStoreMap(appCtx.settingsDataStore.data.first())
+    internal suspend fun reloadAfterBackupRestore(
+        context: Context,
+        hasProfileSettingsInBackup: Boolean = true,
+    ) = withActiveOperation {
+        withContext(syncDispatcher) {
+            val appCtx = appContext(context)
+            startSyncObservers(appCtx)
+            pendingDebounceJobs.values.forEach { it.cancel() }
+            pendingDebounceJobs.clear()
+            pendingDebounceTokens.clear()
+            refreshBusyState()
+
+            if (!hasProfileSettingsInBackup) {
+                logProfile("Backup did not contain profile snapshots; re-seeding profiles from restored settings")
+                storagePrefs(appCtx).edit().clear().commit()
+                runMigrationIfNeededInternal(appCtx)
+            } else {
+                LauncherProfilesStore.ensureActiveProfileLoaded(appCtx)
+                val restoredActive = appCtx.getSharedPreferences("tbox_launcher_profiles", Context.MODE_PRIVATE)
+                    .getInt("active_profile_index", LAUNCHER_PRIMARY_PROFILE_INDEX)
+                LauncherProfilesStore.setActiveProfileIndex(appCtx, restoredActive)
+                runCatching {
+                    lastObservedDataStoreValues = extractManagedDataStoreMap(appCtx.settingsDataStore.data.first())
+                }
+                runMigrationIfNeededInternal(appCtx)
             }
             withContext(Dispatchers.Main.immediate) {
                 LauncherThemeState.refreshThemeFromProfileApply(appCtx)
@@ -528,52 +661,69 @@ internal object LauncherProfileSettingsStore {
         group: LauncherProfileContentGroup,
         synced: Boolean,
         applyIfActive: Boolean = true,
-    ): Boolean = withContext(syncDispatcher) {
+    ): Boolean = withActiveOperation {
         val appCtx = appContext(context)
-        runMigrationIfNeededInternal(appCtx)
-        if (profileIndex <= LAUNCHER_PRIMARY_PROFILE_INDEX) return@withContext true
+        var appliedVehiclePreviousValues: Map<String, Any?>? = null
+        val ok = syncScope.async {
+            startSyncObservers(appCtx)
+            runMigrationIfNeededInternal(appCtx)
+            if (profileIndex <= LAUNCHER_PRIMARY_PROFILE_INDEX) return@async true
 
-        flushPendingChangesInternal(appCtx)
-        logProfile("setGroupSynced profile=$profileIndex group=${group.key} synced=$synced")
+            flushPendingChangesInternal(appCtx)
+            logProfile("setGroupSynced profile=$profileIndex group=${group.key} synced=$synced")
 
-        val result = runCatching {
-            storagePrefs(appCtx).edit()
-                .putBoolean(syncKey(profileIndex, group), synced)
-                .apply()
+            val result = runCatching {
+                storagePrefs(appCtx).edit()
+                    .putBoolean(syncKey(profileIndex, group), synced)
+                    .apply()
 
-            if (synced) {
-                if (!hasSnapshot(appCtx, LAUNCHER_PRIMARY_PROFILE_INDEX, group)) {
-                    val dataStore = readDataStoreSnapshot(appCtx)
-                    saveGroupInternal(appCtx, LAUNCHER_PRIMARY_PROFILE_INDEX, group, dataStore)
-                }
-                copyGroupSnapshotInternal(
-                    context = appCtx,
-                    fromProfile = LAUNCHER_PRIMARY_PROFILE_INDEX,
-                    toProfile = profileIndex,
-                    group = group,
-                )
-                if (applyIfActive && LauncherProfilesStore.getActiveProfileIndex(appCtx) == profileIndex) {
-                    val raw = storagePrefs(appCtx).getString(snapshotKey(profileIndex, group), null)
-                    val payload = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
-                    if (payload != null) {
-                        applySuppressionCount.incrementAndGet()
-                        try {
-                            applyGroupInternal(appCtx, profileIndex, group, payload)
-                            lastObservedDataStoreValues = extractManagedDataStoreMap(readDataStoreSnapshot(appCtx))
-                        } finally {
-                            applySuppressionCount.decrementAndGet()
+                if (synced) {
+                    if (!hasSnapshot(appCtx, LAUNCHER_PRIMARY_PROFILE_INDEX, group)) {
+                        val dataStore = readDataStoreSnapshot(appCtx)
+                        saveGroupInternal(appCtx, LAUNCHER_PRIMARY_PROFILE_INDEX, group, dataStore)
+                    }
+                    copyGroupSnapshotInternal(
+                        context = appCtx,
+                        fromProfile = LAUNCHER_PRIMARY_PROFILE_INDEX,
+                        toProfile = profileIndex,
+                        group = group,
+                    )
+                    if (applyIfActive && LauncherProfilesStore.getActiveProfileIndex(appCtx) == profileIndex) {
+                        val raw = storagePrefs(appCtx).getString(snapshotKey(profileIndex, group), null)
+                        val payload = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
+                        if (payload != null) {
+                            val previousCar = if (group == LauncherProfileContentGroup.VEHICLE_PARAMS) {
+                                LauncherVehicleProfileController.readSavedCarProfileValues(appCtx)
+                            } else {
+                                null
+                            }
+                            withSyncSuppressed {
+                                applyGroupInternal(appCtx, profileIndex, group, payload)
+                                notifyAppliedGroups(appCtx, setOf(group))
+                                lastObservedDataStoreValues = extractManagedDataStoreMap(readDataStoreSnapshot(appCtx))
+                            }
+                            if (group == LauncherProfileContentGroup.VEHICLE_PARAMS) {
+                                appliedVehiclePreviousValues = previousCar
+                            }
                         }
-                        notifyAppliedGroups(appCtx, setOf(group))
                     }
                 }
+                _revision.value = _revision.value + 1
+                true
             }
-            _revision.value = _revision.value + 1
-            true
+            result.onFailure { err ->
+                Log.e(PROFILE_LOG_TAG, "setGroupSynced failed profile=$profileIndex group=${group.key}", err)
+            }
+            result.getOrDefault(false)
+        }.await()
+
+        if (ok && appliedVehiclePreviousValues != null) {
+            LauncherVehicleProfileController.applySavedVehicleSettings(
+                context = appCtx,
+                previousSavedValues = appliedVehiclePreviousValues,
+            )
         }
-        result.onFailure { err ->
-            Log.e(PROFILE_LOG_TAG, "setGroupSynced failed profile=$profileIndex group=${group.key}", err)
-        }
-        result.getOrDefault(false)
+        ok
     }
 
     internal fun hasSnapshot(
@@ -609,37 +759,52 @@ internal object LauncherProfileSettingsStore {
         context: Context,
         profileIndex: Int,
         group: LauncherProfileContentGroup,
-    ): Boolean = withContext(syncDispatcher) {
-        val appCtx = appContext(context)
-        runMigrationIfNeededInternal(appCtx)
-        logProfile("saveGroup start profile=$profileIndex group=${group.key}")
-        val result = runCatching {
-            val dataStore = readDataStoreSnapshot(appCtx)
-            saveGroupInternal(appCtx, profileIndex, group, dataStore)
-            _revision.value = _revision.value + 1
-            true
+    ): Boolean = withActiveOperation {
+        withContext(syncDispatcher) {
+            val appCtx = appContext(context)
+            runMigrationIfNeededInternal(appCtx)
+            logProfile("saveGroup start profile=$profileIndex group=${group.key}")
+            val result = runCatching {
+                val dataStore = readDataStoreSnapshot(appCtx)
+                saveGroupInternal(appCtx, profileIndex, group, dataStore)
+                _revision.value = _revision.value + 1
+                true
+            }
+            result.onFailure { err ->
+                logProfile(
+                    "saveGroup FAILED profile=$profileIndex group=${group.key} " +
+                        "error=${err.javaClass.simpleName}: ${err.message}",
+                )
+                Log.e(PROFILE_LOG_TAG, "saveGroup failed profile=$profileIndex group=${group.key}", err)
+            }
+            val success = result.getOrDefault(false)
+            logProfile("saveGroup finish profile=$profileIndex group=${group.key} success=$success")
+            success
         }
-        result.onFailure { err ->
-            logProfile(
-                "saveGroup FAILED profile=$profileIndex group=${group.key} " +
-                    "error=${err.javaClass.simpleName}: ${err.message}",
-            )
-            Log.e(PROFILE_LOG_TAG, "saveGroup failed profile=$profileIndex group=${group.key}", err)
-        }
-        val success = result.getOrDefault(false)
-        logProfile("saveGroup finish profile=$profileIndex group=${group.key} success=$success")
-        success
     }
+
+    private data class ApplyGroupsOutcome(
+        val failures: List<LauncherProfileApplyFailure>,
+        val appliedGroups: Set<LauncherProfileContentGroup>,
+        val previousCarProfileValues: Map<String, Any?>,
+    )
 
     internal suspend fun applySavedGroups(
         context: Context,
         profileIndex: Int,
-    ): List<LauncherProfileApplyFailure> = withContext(syncDispatcher) {
+    ): List<LauncherProfileApplyFailure> = withActiveOperation {
         val appCtx = appContext(context)
-        runMigrationIfNeededInternal(appCtx)
-        flushPendingChangesInternal(appCtx)
-        logProfile("applySavedGroups start profile=$profileIndex")
-        val result = runCatching { applySavedGroupsInternal(appCtx, profileIndex) }
+        val result = syncScope.async {
+            startSyncObservers(appCtx)
+            runMigrationIfNeededInternal(appCtx)
+            // Flush any pending debounced edits into the PREVIOUS active profile
+            // before switching activeProfileIndex to the target profile.
+            flushPendingChangesInternal(appCtx)
+            LauncherProfilesStore.setActiveProfileIndex(appCtx, profileIndex)
+            logProfile("applySavedGroups start profile=$profileIndex")
+            runCatching { applySavedGroupsInternal(appCtx, profileIndex) }
+        }.await()
+
         result.onFailure { err ->
             logProfile(
                 "applySavedGroups FAILED profile=$profileIndex " +
@@ -647,11 +812,22 @@ internal object LauncherProfileSettingsStore {
             )
             Log.e(PROFILE_LOG_TAG, "applySavedGroups failed profile=$profileIndex", err)
         }
-        val failures = result.getOrElse { err ->
+
+        val outcome = result.getOrNull()
+        val failures = if (outcome != null) {
+            if (LauncherProfileContentGroup.VEHICLE_PARAMS in outcome.appliedGroups) {
+                LauncherVehicleProfileController.applySavedVehicleSettings(
+                    context = appCtx,
+                    previousSavedValues = outcome.previousCarProfileValues,
+                )
+            }
+            outcome.failures
+        } else {
+            val err = result.exceptionOrNull()
             listOf(
                 LauncherProfileApplyFailure(
                     group = null,
-                    message = errorMessage(err),
+                    message = err?.let(::errorMessage) ?: "Неизвестная ошибка",
                 ),
             )
         }
@@ -667,36 +843,305 @@ internal object LauncherProfileSettingsStore {
 
     private suspend fun runMigrationIfNeededInternal(appCtx: Context) {
         val storage = storagePrefs(appCtx)
-        if (storage.getBoolean(KEY_PROFILE_SYNC_MIGRATED_V1, false)) {
+        if (!storage.getBoolean(KEY_PROFILE_SYNC_MIGRATED_V1, false)) {
+            logProfile("Starting one-time profile sync migration")
+            withSyncSuppressed {
+                LauncherProfilesStore.setActiveProfileIndex(appCtx, LAUNCHER_PRIMARY_PROFILE_INDEX)
+                val dataStore = readDataStoreSnapshot(appCtx)
+                lastObservedDataStoreValues = extractManagedDataStoreMap(dataStore)
+
+                val editor = storage.edit()
+                for (index in 2..LAUNCHER_PROFILE_COUNT) {
+                    for (group in LauncherProfileContentGroup.entries) {
+                        editor.putBoolean(syncKey(index, group), true)
+                    }
+                }
+                editor.apply()
+
+                for (index in 1..LAUNCHER_PROFILE_COUNT) {
+                    for (group in LauncherProfileContentGroup.entries) {
+                        saveGroupInternal(appCtx, index, group, dataStore)
+                    }
+                }
+
+                storage.edit()
+                    .putBoolean(KEY_PROFILE_SYNC_MIGRATED_V1, true)
+                    .putBoolean(KEY_PROFILE_SYNC_VEHICLE_PARAMS_MIGRATED_V1, true)
+                    .apply()
+                _revision.value = _revision.value + 1
+                logProfile("Completed one-time profile sync migration across all $LAUNCHER_PROFILE_COUNT profiles")
+            }
             return
         }
-        logProfile("Starting one-time profile sync migration")
-        applySuppressionCount.incrementAndGet()
-        try {
-            LauncherProfilesStore.setActiveProfileIndex(appCtx, LAUNCHER_PRIMARY_PROFILE_INDEX)
+
+        if (!storage.getBoolean(KEY_PROFILE_SYNC_VEHICLE_PARAMS_MIGRATED_V1, false)) {
+            migrateVehicleParamsGroupInternal(appCtx, storage)
+        }
+    }
+
+    private suspend fun migrateVehicleParamsGroupInternal(
+        appCtx: Context,
+        storage: SharedPreferences,
+    ) {
+        logProfile("Starting incremental VEHICLE_PARAMS profile migration")
+        withSyncSuppressed {
+            val activeProfile = LauncherProfilesStore.getActiveProfileIndex(appCtx)
             val dataStore = readDataStoreSnapshot(appCtx)
             lastObservedDataStoreValues = extractManagedDataStoreMap(dataStore)
+            val vehicleGroup = LauncherProfileContentGroup.VEHICLE_PARAMS
 
-            val editor = storage.edit()
-            for (index in 2..LAUNCHER_PROFILE_COUNT) {
-                for (group in LauncherProfileContentGroup.entries) {
-                    editor.putBoolean(syncKey(index, group), true)
-                }
-            }
-            editor.apply()
-
+            // 1. Seed VEHICLE_PARAMS snapshot for all profiles 1..6 without losing
+            // existing per-profile vehicle customizations made before the split.
+            val signaturesByProfile = mutableMapOf<Int, String?>()
             for (index in 1..LAUNCHER_PROFILE_COUNT) {
-                for (group in LauncherProfileContentGroup.entries) {
-                    saveGroupInternal(appCtx, index, group, dataStore)
+                if (index == activeProfile ||
+                    !hasSnapshot(appCtx, index, LauncherProfileContentGroup.SETTINGS)
+                ) {
+                    saveGroupInternal(appCtx, index, vehicleGroup, dataStore)
+                } else {
+                    saveMigratedVehicleParamsSnapshot(appCtx, index, dataStore)
+                }
+                signaturesByProfile[index] = storage.getString(snapshotKey(index, vehicleGroup), null)
+                    ?.let { raw -> runCatching { JSONObject(raw).optString("signature") }.getOrNull() }
+            }
+
+            // 2. Enable sync for VEHICLE_PARAMS by default on profiles 2..6, unless a profile
+            // already had distinct custom vehicle values extracted from SETTINGS / ADAS_PANEL.
+            val primarySignature = signaturesByProfile[LAUNCHER_PRIMARY_PROFILE_INDEX]
+            val syncEditor = storage.edit()
+            for (index in 2..LAUNCHER_PROFILE_COUNT) {
+                val key = syncKey(index, vehicleGroup)
+                if (!storage.contains(key)) {
+                    val profileSignature = signaturesByProfile[index]
+                    val shouldSync = primarySignature == null ||
+                        profileSignature == null ||
+                        profileSignature == primarySignature
+                    syncEditor.putBoolean(key, shouldSync)
+                }
+            }
+            syncEditor.apply()
+
+            // 3. Remove moved VEHICLE_PARAMS keys from old ADAS_PANEL and SETTINGS snapshots.
+            val splitGroups = listOf(
+                LauncherProfileContentGroup.ADAS_PANEL,
+                LauncherProfileContentGroup.SETTINGS,
+            )
+            for (group in splitGroups) {
+                if (hasSnapshot(appCtx, activeProfile, group)) {
+                    saveGroupInternal(appCtx, activeProfile, group, dataStore)
+                }
+                for (index in 1..LAUNCHER_PROFILE_COUNT) {
+                    if (index == activeProfile) continue
+                    if (index > LAUNCHER_PRIMARY_PROFILE_INDEX &&
+                        isGroupSynced(appCtx, index, group) &&
+                        hasSnapshot(appCtx, LAUNCHER_PRIMARY_PROFILE_INDEX, group)
+                    ) {
+                        copyGroupSnapshotInternal(
+                            context = appCtx,
+                            fromProfile = LAUNCHER_PRIMARY_PROFILE_INDEX,
+                            toProfile = index,
+                            group = group,
+                        )
+                    } else {
+                        stripForeignKeysFromSnapshot(appCtx, index, group)
+                    }
                 }
             }
 
-            storage.edit().putBoolean(KEY_PROFILE_SYNC_MIGRATED_V1, true).apply()
+            // Ensure any inactive profile synced with primary mirrors primary's VEHICLE_PARAMS.
+            for (index in 2..LAUNCHER_PROFILE_COUNT) {
+                if (index != activeProfile &&
+                    isGroupSynced(appCtx, index, vehicleGroup) &&
+                    hasSnapshot(appCtx, LAUNCHER_PRIMARY_PROFILE_INDEX, vehicleGroup)
+                ) {
+                    copyGroupSnapshotInternal(
+                        context = appCtx,
+                        fromProfile = LAUNCHER_PRIMARY_PROFILE_INDEX,
+                        toProfile = index,
+                        group = vehicleGroup,
+                    )
+                }
+            }
+
+            storage.edit()
+                .putBoolean(KEY_PROFILE_SYNC_VEHICLE_PARAMS_MIGRATED_V1, true)
+                .apply()
             _revision.value = _revision.value + 1
-            logProfile("Completed one-time profile sync migration across all $LAUNCHER_PROFILE_COUNT profiles")
-        } finally {
-            applySuppressionCount.decrementAndGet()
+            logProfile("Completed incremental VEHICLE_PARAMS profile migration")
         }
+    }
+
+    private fun saveMigratedVehicleParamsSnapshot(
+        appCtx: Context,
+        profileIndex: Int,
+        dataStore: Preferences?,
+    ) {
+        val vehicleGroup = LauncherProfileContentGroup.VEHICLE_PARAMS
+        val spec = PROFILE_GROUP_SPECS.getValue(vehicleGroup)
+        val storage = storagePrefs(appCtx)
+        val appPrefs = appConfigPrefs(appCtx)
+        val dsMap = extractManagedDataStoreMap(dataStore)
+        val tPrefs = themePrefs(appCtx)
+        val autoThemeActive = isAutoThemeActive(tPrefs)
+
+        val oldSettingsPayload = storage.getString(
+            snapshotKey(profileIndex, LauncherProfileContentGroup.SETTINGS),
+            null,
+        )?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val oldAdasPayload = storage.getString(
+            snapshotKey(profileIndex, LauncherProfileContentGroup.ADAS_PANEL),
+            null,
+        )?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+        val values = JSONObject()
+        val decodedAppValues = mutableMapOf<String, Any?>()
+
+        fun collectVehicleKeysFrom(sourceValues: JSONObject?) {
+            if (sourceValues == null) return
+            for (key in sourceValues.keys()) {
+                if (resolveAppConfigGroupForKey(key) != vehicleGroup) continue
+                val encoded = sourceValues.optJSONObject(key) ?: continue
+                val decoded = decodePrefValue(encoded) ?: continue
+                values.put(key, encoded)
+                decodedAppValues[key] = decoded
+            }
+        }
+        collectVehicleKeysFrom(oldSettingsPayload?.optJSONObject("values"))
+        collectVehicleKeysFrom(oldAdasPayload?.optJSONObject("values"))
+
+        for (key in spec.keys) {
+            if (!values.has(key)) {
+                val liveValue = appPrefs.all[key] ?: continue
+                encodePrefValue(liveValue)?.let {
+                    values.put(key, it)
+                    decodedAppValues[key] = liveValue
+                }
+            }
+        }
+
+        val dsJson = JSONObject()
+        val decodedDsValues = mutableMapOf<String, Any?>()
+        val oldDs = oldSettingsPayload?.optJSONObject("datastore")
+        for (key in spec.dataStoreKeys) {
+            val encoded = oldDs?.optJSONObject(key)
+            val decoded = decodePrefValue(encoded)
+            if (encoded != null && decoded != null) {
+                dsJson.put(key, encoded)
+                decodedDsValues[key] = decoded
+            } else {
+                val liveDsValue = dsMap[key] ?: continue
+                encodePrefValue(liveDsValue)?.let {
+                    dsJson.put(key, it)
+                    decodedDsValues[key] = liveDsValue
+                }
+            }
+        }
+
+        val signature = computeGroupSignatureFromMaps(
+            group = vehicleGroup,
+            appConfigValues = decodedAppValues,
+            extraPrefsMaps = emptyMap(),
+            themePrefsValues = emptyMap(),
+            autoThemeActive = autoThemeActive,
+            dataStoreValues = decodedDsValues,
+            wallpaperDarkUri = "",
+            wallpaperLightUri = "",
+        )
+
+        val payload = JSONObject()
+            .put("signature", signature)
+            .put("values", values)
+            .put("datastore", dsJson)
+            .put("saved_at", System.currentTimeMillis())
+
+        storage.edit()
+            .putString(snapshotKey(profileIndex, vehicleGroup), payload.toString())
+            .apply()
+    }
+
+    private fun stripForeignKeysFromSnapshot(
+        appCtx: Context,
+        profileIndex: Int,
+        group: LauncherProfileContentGroup,
+    ) {
+        val storage = storagePrefs(appCtx)
+        val raw = storage.getString(snapshotKey(profileIndex, group), null) ?: return
+        val payload = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        val spec = PROFILE_GROUP_SPECS.getValue(group)
+        var changed = false
+
+        val values = payload.optJSONObject("values")
+        val decodedAppValues = mutableMapOf<String, Any?>()
+        if (values != null) {
+            val keysToRemove = mutableListOf<String>()
+            for (key in values.keys()) {
+                if (resolveAppConfigGroupForKey(key) != group) {
+                    keysToRemove += key
+                } else {
+                    decodePrefValue(values.optJSONObject(key))?.let { decodedAppValues[key] = it }
+                }
+            }
+            if (keysToRemove.isNotEmpty()) {
+                keysToRemove.forEach { values.remove(it) }
+                changed = true
+            }
+        }
+
+        val dsJson = payload.optJSONObject("datastore")
+        val decodedDsValues = mutableMapOf<String, Any?>()
+        if (dsJson != null) {
+            val keysToRemove = mutableListOf<String>()
+            for (key in dsJson.keys()) {
+                if (key !in spec.dataStoreKeys) {
+                    keysToRemove += key
+                } else {
+                    decodePrefValue(dsJson.optJSONObject(key))?.let { decodedDsValues[key] = it }
+                }
+            }
+            if (keysToRemove.isNotEmpty()) {
+                keysToRemove.forEach { dsJson.remove(it) }
+                changed = true
+            }
+        }
+
+        if (!changed) return
+
+        val decodedExtraPrefs = mutableMapOf<String, Map<String, Any?>>()
+        val extraPrefsJson = payload.optJSONObject("extra_prefs")
+        if (extraPrefsJson != null) {
+            for (prefName in spec.extraPrefs) {
+                val savedExtra = extraPrefsJson.optJSONObject(prefName) ?: continue
+                val map = mutableMapOf<String, Any?>()
+                for (key in savedExtra.keys()) {
+                    decodePrefValue(savedExtra.optJSONObject(key))?.let { map[key] = it }
+                }
+                decodedExtraPrefs[prefName] = map
+            }
+        }
+
+        val decodedThemePrefs = mutableMapOf<String, Any?>()
+        val themeJson = payload.optJSONObject("theme_prefs")
+        if (themeJson != null) {
+            for (key in themeJson.keys()) {
+                decodePrefValue(themeJson.optJSONObject(key))?.let { decodedThemePrefs[key] = it }
+            }
+        }
+
+        val autoThemeActive = isAutoThemeActive(themePrefs(appCtx))
+        val newSignature = computeGroupSignatureFromMaps(
+            group = group,
+            appConfigValues = decodedAppValues,
+            extraPrefsMaps = decodedExtraPrefs,
+            themePrefsValues = decodedThemePrefs,
+            autoThemeActive = autoThemeActive,
+            dataStoreValues = if (spec.dataStoreKeys.isNotEmpty()) decodedDsValues else null,
+            wallpaperDarkUri = "",
+            wallpaperLightUri = "",
+        )
+        payload.put("signature", newSignature)
+        storage.edit()
+            .putString(snapshotKey(profileIndex, group), payload.toString())
+            .apply()
     }
 
     private fun scheduleGroupChangeCheck(
@@ -704,23 +1149,38 @@ internal object LauncherProfileSettingsStore {
         group: LauncherProfileContentGroup,
         reason: String,
     ) {
+        val token = debounceTokenSeq.incrementAndGet()
+        pendingDebounceTokens[group] = token
+        refreshBusyState()
         syncScope.launch {
             pendingDebounceJobs[group]?.cancel()
             pendingDebounceJobs[group] = syncScope.launch {
-                delay(SYNC_DEBOUNCE_MS)
-                pendingDebounceJobs.remove(group)
-                handleGroupChangedInternal(appCtx, group, reason)
+                try {
+                    delay(SYNC_DEBOUNCE_MS)
+                    if (pendingDebounceTokens[group] != token) return@launch
+                    pendingDebounceJobs.remove(group)
+                    withActiveOperation {
+                        handleGroupChangedInternal(appCtx, group, reason)
+                    }
+                } finally {
+                    pendingDebounceTokens.remove(group, token)
+                    refreshBusyState()
+                }
             }
         }
     }
 
     private suspend fun flushPendingChangesInternal(appCtx: Context) {
-        val pendingGroups = pendingDebounceJobs.keys.toList()
+        val pendingGroups = (pendingDebounceJobs.keys + pendingDebounceTokens.keys).distinct()
         if (pendingGroups.isEmpty()) return
         for (group in pendingGroups) {
             pendingDebounceJobs.remove(group)?.cancel()
-            handleGroupChangedInternal(appCtx, group, "flush")
+            pendingDebounceTokens.remove(group)
+            withActiveOperation {
+                handleGroupChangedInternal(appCtx, group, "flush")
+            }
         }
+        refreshBusyState()
     }
 
     private fun onDataStoreUpdated(appCtx: Context, prefs: Preferences) {
@@ -880,10 +1340,11 @@ internal object LauncherProfileSettingsStore {
     private suspend fun applySavedGroupsInternal(
         context: Context,
         profileIndex: Int,
-    ): List<LauncherProfileApplyFailure> {
+    ): ApplyGroupsOutcome {
         val appCtx = appContext(context)
         val storage = storagePrefs(appCtx)
         val failures = mutableListOf<LauncherProfileApplyFailure>()
+        val previousCarProfileValues = LauncherVehicleProfileController.readSavedCarProfileValues(appCtx)
 
         // Before applying profiles 2..6, refresh any synced groups from profile 1
         // so the latest primary changes are guaranteed to be present.
@@ -916,11 +1377,14 @@ internal object LauncherProfileSettingsStore {
         )
         if (availableGroups.isEmpty()) {
             logProfile("applySavedGroups profile=$profileIndex no snapshots found, nothing to apply")
-            return failures
+            return ApplyGroupsOutcome(
+                failures = failures,
+                appliedGroups = emptySet(),
+                previousCarProfileValues = previousCarProfileValues,
+            )
         }
 
-        applySuppressionCount.incrementAndGet()
-        try {
+        withSyncSuppressed {
             for (group in LauncherProfileContentGroup.entries) {
                 val raw = storage.getString(snapshotKey(profileIndex, group), null) ?: continue
                 val payload = runCatching { JSONObject(raw) }.getOrNull()
@@ -950,14 +1414,17 @@ internal object LauncherProfileSettingsStore {
                     )
                 }
             }
+            if (appliedGroups.isNotEmpty()) {
+                notifyAppliedGroups(appCtx, appliedGroups)
+            }
             lastObservedDataStoreValues = extractManagedDataStoreMap(readDataStoreSnapshot(appCtx))
-        } finally {
-            applySuppressionCount.decrementAndGet()
         }
 
-        if (appliedGroups.isEmpty()) return failures
-        notifyAppliedGroups(appCtx, appliedGroups)
-        return failures
+        return ApplyGroupsOutcome(
+            failures = failures,
+            appliedGroups = appliedGroups,
+            previousCarProfileValues = previousCarProfileValues,
+        )
     }
 
     private suspend fun notifyAppliedGroups(
@@ -982,13 +1449,21 @@ internal object LauncherProfileSettingsStore {
                 LauncherThemeState.refreshThemeFromProfileApply(appCtx)
             }
         }
+        if (LauncherProfileContentGroup.VEHICLE_PARAMS in appliedGroups) {
+            UniversalCanRepository.syncModeFromAppConfig(appCtx)
+            CanDataRepository.setGearboxType(LauncherAppConfigStore.gearboxType(appCtx))
+            CanDataRepository.onFuelTankCapacityChanged()
+            CanDataRepository.onIgnoreIdleFuelSettingChanged()
+            LauncherVehicleAlertsRepository.refresh()
+            if (LauncherAppConfigStore.ambientDriveModeLinkEnabled(appCtx)) {
+                LauncherAmbientDriveModeController.start(appCtx)
+            }
+        }
         if (LauncherProfileContentGroup.SETTINGS in appliedGroups) {
             withContext(Dispatchers.Main.immediate) {
                 LauncherThemeState.refreshWeatherFromProfileApply(appCtx)
             }
-            UniversalCanRepository.syncModeFromAppConfig(appCtx)
             LauncherCpuAffinity.syncExperimentalFlagsFromStore(appCtx)
-            CanDataRepository.setGearboxType(LauncherAppConfigStore.gearboxType(appCtx))
         }
         LauncherAppConfigStore.notifyAllRevisionsChanged()
         logProfile(
@@ -1104,6 +1579,7 @@ internal object LauncherProfileSettingsStore {
         }
         for (key in values.keys()) {
             if (isExcludedAppConfigKey(key)) continue
+            if (resolveAppConfigGroupForKey(key) != group) continue
             val savedValue = values.optJSONObject(key)
                 ?: throw IllegalStateException("Некорректное значение $key")
             val value = decodePrefValue(savedValue)
@@ -1217,71 +1693,104 @@ internal object LauncherProfileSettingsStore {
         dataStore: Preferences? = null,
     ): String {
         val spec = PROFILE_GROUP_SPECS.getValue(group)
+        val appPrefs = appConfigPrefs(context)
+        val extraPrefsMaps = spec.extraPrefs.associateWith { prefName ->
+            context.getSharedPreferences(prefName, Context.MODE_PRIVATE).all.toMap()
+        }
+        val tPrefs = themePrefs(context)
+        val autoThemeActive = isAutoThemeActive(tPrefs)
+        val dsMap = if (spec.dataStoreKeys.isNotEmpty()) {
+            val resolvedDs = dataStore ?: runCatching {
+                runBlocking { context.applicationContext.settingsDataStore.data.first() }
+            }.getOrNull()
+            resolvedDs?.let(::extractManagedDataStoreMap)
+        } else {
+            null
+        }
+        return computeGroupSignatureFromMaps(
+            group = group,
+            appConfigValues = appPrefs.all,
+            extraPrefsMaps = extraPrefsMaps,
+            themePrefsValues = tPrefs.all,
+            autoThemeActive = autoThemeActive,
+            dataStoreValues = dsMap,
+            wallpaperDarkUri = if (spec.includeWallpaperFiles) {
+                appPrefs.getString("wallpaper_dark_uri", "").orEmpty()
+            } else {
+                ""
+            },
+            wallpaperLightUri = if (spec.includeWallpaperFiles) {
+                appPrefs.getString("wallpaper_light_uri", "").orEmpty()
+            } else {
+                ""
+            },
+        )
+    }
+
+    private fun computeGroupSignatureFromMaps(
+        group: LauncherProfileContentGroup,
+        appConfigValues: Map<String, Any?>,
+        extraPrefsMaps: Map<String, Map<String, Any?>>,
+        themePrefsValues: Map<String, Any?>,
+        autoThemeActive: Boolean,
+        dataStoreValues: Map<String, Any?>?,
+        wallpaperDarkUri: String,
+        wallpaperLightUri: String,
+    ): String {
+        val spec = PROFILE_GROUP_SPECS.getValue(group)
         val body = StringBuilder()
         fun append(value: String) {
             body.append(value.length).append(':').append(value).append('|')
         }
 
         append("group:${group.key}")
-        val appPrefs = appConfigPrefs(context)
-        val allValues = appPrefs.all
-        for (key in managedAppConfigKeys(appPrefs, group).sorted()) {
+        for (key in appConfigValues.keys.filter { resolveAppConfigGroupForKey(it) == group }.sorted()) {
             append("key:$key")
-            append(canonicalPrefValue(allValues[key]))
+            append(canonicalPrefValue(appConfigValues[key]))
         }
         for (prefName in spec.extraPrefs.sorted()) {
             append("extra:$prefName")
-            val extraPrefs = context.getSharedPreferences(prefName, Context.MODE_PRIVATE)
-            val extraValues = extraPrefs.all
+            val extraValues = extraPrefsMaps[prefName].orEmpty()
             for (key in extraValues.keys.sorted()) {
                 append("key:$key")
                 append(canonicalPrefValue(extraValues[key]))
             }
         }
 
-        val tPrefs = themePrefs(context)
-        val autoThemeActive = isAutoThemeActive(tPrefs)
         if (spec.themePrefsKeys.isNotEmpty()) {
             append("theme_prefs")
-            val themeValues = tPrefs.all
             for (key in spec.themePrefsKeys.sorted()) {
                 if (group == LauncherProfileContentGroup.THEME && key == "dark_theme" && autoThemeActive) {
                     continue
                 }
                 append("tkey:$key")
-                append(canonicalPrefValue(themeValues[key]))
+                append(canonicalPrefValue(themePrefsValues[key]))
             }
         }
 
-        if (spec.dataStoreKeys.isNotEmpty()) {
-            val resolvedDs = dataStore ?: runCatching {
-                runBlocking { context.applicationContext.settingsDataStore.data.first() }
-            }.getOrNull()
-            if (resolvedDs != null) {
-                val dsMap = extractManagedDataStoreMap(resolvedDs)
-                append("datastore")
-                for (key in spec.dataStoreKeys.sorted()) {
-                    if (group == LauncherProfileContentGroup.THEME && key == "current_theme" && autoThemeActive) {
-                        continue
-                    }
-                    append("ds:$key")
-                    append(canonicalPrefValue(dsMap[key]))
+        if (spec.dataStoreKeys.isNotEmpty() && dataStoreValues != null) {
+            append("datastore")
+            for (key in spec.dataStoreKeys.sorted()) {
+                if (group == LauncherProfileContentGroup.THEME && key == "current_theme" && autoThemeActive) {
+                    continue
                 }
+                append("ds:$key")
+                append(canonicalPrefValue(dataStoreValues[key]))
             }
         }
 
         if (spec.includeWallpaperFiles) {
             append(
                 "wallpaper-file:" +
-                    appPrefs.getString("wallpaper_dark_uri", "").orEmpty() +
+                    wallpaperDarkUri +
                     ":" +
-                    wallpaperFileSignature(appPrefs.getString("wallpaper_dark_uri", "").orEmpty()),
+                    wallpaperFileSignature(wallpaperDarkUri),
             )
             append(
                 "wallpaper-file:" +
-                    appPrefs.getString("wallpaper_light_uri", "").orEmpty() +
+                    wallpaperLightUri +
                     ":" +
-                    wallpaperFileSignature(appPrefs.getString("wallpaper_light_uri", "").orEmpty()),
+                    wallpaperFileSignature(wallpaperLightUri),
             )
         }
 

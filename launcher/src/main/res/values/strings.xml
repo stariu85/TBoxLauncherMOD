@@ -1875,7 +1875,9 @@
     <string name="new_settings_profile_memory_none">Нет</string>
     <string name="new_settings_profile_memory_preset_hint">Нажмите «Применить», чтобы применить профиль с выбранным пресетом памяти M1–M6. Если выбрано «Нет», память сиденья к профилю не применяется.</string>
     <string name="new_settings_profile_apply">Применить</string>
+    <string name="new_settings_profile_applying">Применяется…</string>
     <string name="new_settings_profile_applied_toast">Профиль «%1$s» применён</string>
+    <string name="new_settings_profile_busy_toast">Подождите, профиль ещё применяется или сохраняется</string>
     <string name="new_settings_profile_boot_picker">Добавить в выбор профилей при старте</string>
     <string name="new_settings_profile_boot_picker_desc">Показывать профиль в приветственном окне при запуске системы.</string>
     <string name="new_settings_profile_sync_with_primary_title">Синхронизировать с основным профилем</string>
@@ -1895,6 +1897,7 @@
     <string name="new_settings_profile_group_shade">Конфигурация шторки</string>
     <string name="new_settings_profile_group_adas_panel">Конфигурация левой панели (ADAS)</string>
     <string name="new_settings_profile_group_home">Рабочий стол</string>
+    <string name="new_settings_profile_group_vehicle_params">Параметры машины</string>
     <string name="new_settings_profile_group_settings">Настройки</string>
     <string name="new_settings_sub_vehicle_tires">Шины</string>
     <string name="new_settings_vehicle_tires_title">Давление в шинах</string>

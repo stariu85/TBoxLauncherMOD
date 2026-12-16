@@ -25,6 +25,7 @@ import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.HeadUnitCanMode
 import vad.dashing.tbox.SettingsManager
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
+import vad.dashing.tbox.ui.launcher.LauncherVehicleProfileController
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -576,21 +577,28 @@ object UniversalCanRepository {
         }
     }
 
-    fun launchExecute(command: MbCanCommand) {
+    fun launchExecute(command: MbCanCommand, recordInProfile: Boolean = true) {
         scope.launch {
-            execute(command)
+            execute(command, recordInProfile = recordInProfile)
         }
     }
 
-    suspend fun execute(command: MbCanCommand): MbCanCommandResult {
+    suspend fun execute(command: MbCanCommand, recordInProfile: Boolean = true): MbCanCommandResult {
+        val activeMode = _mode.value
         if (DclLogRecorder.isLoggingActive()) {
-            DclLogRecorder.log("CanCommand", "execute command=$command mode=${_mode.value}")
+            DclLogRecorder.log("CanCommand", "execute command=$command mode=$activeMode")
         }
-        return if (_mode.value == HeadUnitCanMode.Android9MbCan) {
+        val result = if (activeMode == HeadUnitCanMode.Android9MbCan) {
             MbCanRepository.execute(command)
         } else {
             Android10VhalRepository.execute(command)
         }
+        if (recordInProfile && result.success) {
+            AppContextHolder.appContextOrNull?.let { appCtx ->
+                LauncherVehicleProfileController.recordCanCommand(appCtx, command, result, activeMode)
+            }
+        }
+        return result
     }
 
     suspend fun refreshSignalsNow(signals: Collection<MbCanSignal>) {
@@ -601,15 +609,21 @@ object UniversalCanRepository {
         }
     }
 
-    suspend fun setSlaRecognitionEnabled(enabled: Boolean): MbCanCommandResult {
+    suspend fun setSlaRecognitionEnabled(enabled: Boolean, recordInProfile: Boolean = true): MbCanCommandResult {
         if (DclLogRecorder.isLoggingActive()) {
             DclLogRecorder.log("CanCommand", "setSlaRecognitionEnabled enabled=$enabled mode=${_mode.value}")
         }
-        return if (_mode.value == HeadUnitCanMode.Android9MbCan) {
+        val result = if (_mode.value == HeadUnitCanMode.Android9MbCan) {
             MbCanRepository.setSlaRecognitionEnabled(enabled)
         } else {
             Android10VhalRepository.setSlaRecognitionEnabled(enabled)
         }
+        if (recordInProfile && result.success) {
+            AppContextHolder.appContextOrNull?.let { appCtx ->
+                LauncherVehicleProfileController.recordSlaRecognition(appCtx, enabled, result.success)
+            }
+        }
+        return result
     }
 
     suspend fun setAudioVolume(value: Int): MbCanCommandResult {

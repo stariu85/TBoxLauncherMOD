@@ -10,3 +10,9 @@
 -keepclasseswithmembernames class * {
     native <methods>;
 }
+
+# SharedPreferencesImpl stores OnSharedPreferenceChangeListener in a WeakHashMap.
+# Keep the strong-reference observer registry alive in release builds.
+-keepclassmembers class vad.dashing.tbox.ui.launcher.LauncherProfileSettingsStore {
+    private static final java.util.concurrent.CopyOnWriteArrayList registeredPrefsObservers;
+}

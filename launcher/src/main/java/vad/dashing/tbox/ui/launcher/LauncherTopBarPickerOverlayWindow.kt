@@ -22,12 +22,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -163,7 +166,10 @@ internal object LauncherTopBarPickerOverlayWindow {
         val metrics = activity.resources.displayMetrics
         val density = metrics.density
         val topOffsetPx = ((topBarHeightDp + 50) * density).toInt()
-        val pickerWidthPx = ((500 * density).toInt()).coerceAtMost(metrics.widthPixels - (32 * density).toInt())
+        val pickerWidthPx = ((750 * density).toInt()).coerceAtMost(metrics.widthPixels - (32 * density).toInt())
+        val maxMenuHeightPx = (metrics.heightPixels - topOffsetPx - (16 * density).toInt())
+            .coerceAtLeast((240 * density).toInt())
+        val maxMenuHeightDp = (maxMenuHeightPx / density).dp
 
         val params = WindowManager.LayoutParams(
             pickerWidthPx,
@@ -213,6 +219,7 @@ internal object LauncherTopBarPickerOverlayWindow {
                     TboxAppTheme(theme = if (isDark) 2 else 1) {
                         LauncherTopBarPickerContent(
                             activeItems = activeItems,
+                            maxHeight = maxMenuHeightDp,
                             onSelectItem = { itemId ->
                                 onSelectItem(itemId)
                                 dismiss()
@@ -272,6 +279,7 @@ internal object LauncherTopBarPickerOverlayWindow {
 @Composable
 internal fun LauncherTopBarPickerContent(
     activeItems: List<String>,
+    maxHeight: Dp = Dp.Unspecified,
     onSelectItem: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -299,12 +307,13 @@ internal fun LauncherTopBarPickerContent(
         shadowElevation = 12.dp,
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (maxHeight != Dp.Unspecified) Modifier.heightIn(max = maxHeight) else Modifier)
             .padding(8.dp),
     ) {
         Column(
             modifier = Modifier
-                .padding(14.dp)
-                .wrapContentWidth(),
+                .fillMaxWidth()
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // Header
@@ -324,317 +333,324 @@ internal fun LauncherTopBarPickerContent(
                 }
             }
 
-            val context = LocalContext.current
-            var cellular4gVisible by remember {
-                mutableStateOf(LauncherAppConfigStore.topBarCellularNetworkTypeVisible(context))
-            }
-            var modemCellularVisible by remember {
-                mutableStateOf(LauncherAppConfigStore.topBarModemCellularVisible(context))
-            }
-            var borderEnabled by remember {
-                mutableStateOf(LauncherAppConfigStore.topBarIndicatorsBorderEnabled(context))
-            }
-            var backgroundEnabled by remember {
-                mutableStateOf(LauncherAppConfigStore.topBarIndicatorsBackgroundEnabled(context))
-            }
-            var timeSignalBorderEnabled by remember {
-                mutableStateOf(LauncherAppConfigStore.topBarTimeSignalBorderEnabled(context))
-            }
-
-            // Toggle for 4G network indicator TBox
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(cardBg)
-                    .clickable {
-                        val next = !cellular4gVisible
-                        cellular4gVisible = next
-                        LauncherAppConfigStore.setTopBarCellularNetworkTypeVisible(context, next)
-                    }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = "Показатель 4G (TBox)",
-                    color = LauncherColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Switch(
-                    checked = cellular4gVisible,
-                    onCheckedChange = { checked ->
-                        cellular4gVisible = checked
-                        LauncherAppConfigStore.setTopBarCellularNetworkTypeVisible(context, checked)
-                    },
-                    colors = launcherSwitchColors(),
-                )
-            }
+                var cellular4gVisible by remember {
+                    mutableStateOf(LauncherAppConfigStore.topBarCellularNetworkTypeVisible(context))
+                }
+                var modemCellularVisible by remember {
+                    mutableStateOf(LauncherAppConfigStore.topBarModemCellularVisible(context))
+                }
+                var borderEnabled by remember {
+                    mutableStateOf(LauncherAppConfigStore.topBarIndicatorsBorderEnabled(context))
+                }
+                var backgroundEnabled by remember {
+                    mutableStateOf(LauncherAppConfigStore.topBarIndicatorsBackgroundEnabled(context))
+                }
+                var timeSignalBorderEnabled by remember {
+                    mutableStateOf(LauncherAppConfigStore.topBarTimeSignalBorderEnabled(context))
+                }
 
-            // Toggle for 4G network indicator Wi-Fi modem (TBM API)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(cardBg)
-                    .clickable {
-                        val next = !modemCellularVisible
-                        modemCellularVisible = next
-                        LauncherAppConfigStore.setTopBarModemCellularVisible(context, next)
+                // Toggle for 4G network indicator TBox
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(cardBg)
+                        .clickable {
+                            val next = !cellular4gVisible
+                            cellular4gVisible = next
+                            LauncherAppConfigStore.setTopBarCellularNetworkTypeVisible(context, next)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Показатель 4G (TBox)",
+                        color = LauncherColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Switch(
+                        checked = cellular4gVisible,
+                        onCheckedChange = { checked ->
+                            cellular4gVisible = checked
+                            LauncherAppConfigStore.setTopBarCellularNetworkTypeVisible(context, checked)
+                        },
+                        colors = launcherSwitchColors(),
+                    )
+                }
+
+                // Toggle for 4G network indicator Wi-Fi modem (TBM API)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(cardBg)
+                        .clickable {
+                            val next = !modemCellularVisible
+                            modemCellularVisible = next
+                            LauncherAppConfigStore.setTopBarModemCellularVisible(context, next)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Показатель 4G (Wi-Fi модем TBM)",
+                        color = LauncherColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Switch(
+                        checked = modemCellularVisible,
+                        onCheckedChange = { checked ->
+                            modemCellularVisible = checked
+                            LauncherAppConfigStore.setTopBarModemCellularVisible(context, checked)
+                        },
+                        colors = launcherSwitchColors(),
+                    )
+                }
+
+                // Toggle for indicators border
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(cardBg)
+                        .clickable {
+                            val next = !borderEnabled
+                            borderEnabled = next
+                            LauncherAppConfigStore.setTopBarIndicatorsBorderEnabled(context, next)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Обводка показателей",
+                        color = LauncherColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Switch(
+                        checked = borderEnabled,
+                        onCheckedChange = { checked ->
+                            borderEnabled = checked
+                            LauncherAppConfigStore.setTopBarIndicatorsBorderEnabled(context, checked)
+                        },
+                        colors = launcherSwitchColors(),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(cardBg)
+                        .clickable {
+                            val next = !backgroundEnabled
+                            backgroundEnabled = next
+                            LauncherAppConfigStore.setTopBarIndicatorsBackgroundEnabled(context, next)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Подложка под виджетами",
+                        color = LauncherColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Switch(
+                        checked = backgroundEnabled,
+                        onCheckedChange = { checked ->
+                            backgroundEnabled = checked
+                            LauncherAppConfigStore.setTopBarIndicatorsBackgroundEnabled(context, checked)
+                        },
+                        colors = launcherSwitchColors(),
+                    )
+                }
+
+                // Toggle for time and signal border
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(cardBg)
+                        .clickable {
+                            val next = !timeSignalBorderEnabled
+                            timeSignalBorderEnabled = next
+                            LauncherAppConfigStore.setTopBarTimeSignalBorderEnabled(context, next)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Обводка у времени и сигнала",
+                        color = LauncherColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Switch(
+                        checked = timeSignalBorderEnabled,
+                        onCheckedChange = { checked ->
+                            timeSignalBorderEnabled = checked
+                            LauncherAppConfigStore.setTopBarTimeSignalBorderEnabled(context, checked)
+                        },
+                        colors = launcherSwitchColors(),
+                    )
+                }
+
+                // Section 1: Кнопки
+                Text(
+                    text = "Кнопки",
+                    color = LauncherColors.TextSecondary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                if (availableButtons.isEmpty()) {
+                    Text(
+                        text = "Все кнопки уже добавлены",
+                        color = LauncherColors.TextMuted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        availableButtons.forEach { desc ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(cardBg)
+                                    .clickable { onSelectItem(desc.id) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(buttonCircleBg)
+                                        .border(1.dp, buttonCircleBorder, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (desc.iconRes != null) {
+                                        Image(
+                                            painter = painterResource(desc.iconRes),
+                                            contentDescription = desc.title,
+                                            modifier = Modifier.size(18.dp),
+                                            colorFilter = ColorFilter.tint(LauncherColors.TextPrimary),
+                                        )
+                                    } else if (desc.id == "autohold") {
+                                        Text(
+                                            text = "HOLD",
+                                            color = LauncherColors.TextPrimary,
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = TextStyle(
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
+                                        )
+                                    } else if (desc.id == "spacer") {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(4.dp)
+                                                .height(16.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(LauncherColors.TextPrimary),
+                                        )
+                                    } else if (desc.id == "spacer_small") {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(2.dp)
+                                                .height(16.dp)
+                                                .clip(RoundedCornerShape(1.dp))
+                                                .background(LauncherColors.TextPrimary),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = desc.title,
+                                    color = LauncherColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
                     }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Показатель 4G (Wi-Fi модем TBM)",
-                    color = LauncherColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Switch(
-                    checked = modemCellularVisible,
-                    onCheckedChange = { checked ->
-                        modemCellularVisible = checked
-                        LauncherAppConfigStore.setTopBarModemCellularVisible(context, checked)
-                    },
-                    colors = launcherSwitchColors(),
-                )
-            }
+                }
 
-            // Toggle for indicators border
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(cardBg)
-                    .clickable {
-                        val next = !borderEnabled
-                        borderEnabled = next
-                        LauncherAppConfigStore.setTopBarIndicatorsBorderEnabled(context, next)
-                    }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Обводка показателей",
-                    color = LauncherColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Switch(
-                    checked = borderEnabled,
-                    onCheckedChange = { checked ->
-                        borderEnabled = checked
-                        LauncherAppConfigStore.setTopBarIndicatorsBorderEnabled(context, checked)
-                    },
-                    colors = launcherSwitchColors(),
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(cardBg)
-                    .clickable {
-                        val next = !backgroundEnabled
-                        backgroundEnabled = next
-                        LauncherAppConfigStore.setTopBarIndicatorsBackgroundEnabled(context, next)
-                    }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Подложка под виджетами",
-                    color = LauncherColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Switch(
-                    checked = backgroundEnabled,
-                    onCheckedChange = { checked ->
-                        backgroundEnabled = checked
-                        LauncherAppConfigStore.setTopBarIndicatorsBackgroundEnabled(context, checked)
-                    },
-                    colors = launcherSwitchColors(),
-                )
-            }
-
-            // Toggle for time and signal border
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(cardBg)
-                    .clickable {
-                        val next = !timeSignalBorderEnabled
-                        timeSignalBorderEnabled = next
-                        LauncherAppConfigStore.setTopBarTimeSignalBorderEnabled(context, next)
-                    }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Обводка у времени и сигнала",
-                    color = LauncherColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Switch(
-                    checked = timeSignalBorderEnabled,
-                    onCheckedChange = { checked ->
-                        timeSignalBorderEnabled = checked
-                        LauncherAppConfigStore.setTopBarTimeSignalBorderEnabled(context, checked)
-                    },
-                    colors = launcherSwitchColors(),
-                )
-            }
-
-            // Section 1: Кнопки
-            Text(
-                text = "Кнопки",
-                color = LauncherColors.TextSecondary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-
-            if (availableButtons.isEmpty()) {
-                Text(
-                    text = "Все кнопки уже добавлены",
-                    color = LauncherColors.TextMuted,
-                    fontSize = 13.sp,
+                // Separator line
+                HorizontalDivider(
+                    color = popupBorder.copy(alpha = 0.5f),
+                    thickness = 1.dp,
                     modifier = Modifier.padding(vertical = 4.dp),
                 )
-            } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    availableButtons.forEach { desc ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(cardBg)
-                                .clickable { onSelectItem(desc.id) }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            Box(
+
+                // Section 2: Показатели
+                Text(
+                    text = "Показатели",
+                    color = LauncherColors.TextSecondary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                if (availableIndicators.isEmpty()) {
+                    Text(
+                        text = "Все показатели уже добавлены",
+                        color = LauncherColors.TextMuted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        availableIndicators.forEach { desc ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(buttonCircleBg)
-                                    .border(1.dp, buttonCircleBorder, CircleShape),
-                                contentAlignment = Alignment.Center,
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(cardBg)
+                                    .clickable { onSelectItem(desc.id) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                             ) {
-                                if (desc.iconRes != null) {
+                                desc.iconRes?.let { res ->
                                     Image(
-                                        painter = painterResource(desc.iconRes),
+                                        painter = painterResource(res),
                                         contentDescription = desc.title,
                                         modifier = Modifier.size(18.dp),
                                         colorFilter = ColorFilter.tint(LauncherColors.TextPrimary),
                                     )
-                                } else if (desc.id == "autohold") {
-                                    Text(
-                                        text = "HOLD",
-                                        color = LauncherColors.TextPrimary,
-                                        fontSize = 8.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        style = TextStyle(
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                        ),
-                                    )
-                                } else if (desc.id == "spacer") {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(4.dp)
-                                            .height(16.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(LauncherColors.TextPrimary),
-                                    )
-                                } else if (desc.id == "spacer_small") {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(2.dp)
-                                            .height(16.dp)
-                                            .clip(RoundedCornerShape(1.dp))
-                                            .background(LauncherColors.TextPrimary),
-                                    )
                                 }
-                            }
-                            Text(
-                                text = desc.title,
-                                color = LauncherColors.TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Separator line
-            HorizontalDivider(
-                color = popupBorder.copy(alpha = 0.5f),
-                thickness = 1.dp,
-                modifier = Modifier.padding(vertical = 4.dp),
-            )
-
-            // Section 2: Показатели
-            Text(
-                text = "Показатели",
-                color = LauncherColors.TextSecondary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-
-            if (availableIndicators.isEmpty()) {
-                Text(
-                    text = "Все показатели уже добавлены",
-                    color = LauncherColors.TextMuted,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(vertical = 4.dp),
-                )
-            } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    availableIndicators.forEach { desc ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(cardBg)
-                                .clickable { onSelectItem(desc.id) }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                        ) {
-                            desc.iconRes?.let { res ->
-                                Image(
-                                    painter = painterResource(res),
-                                    contentDescription = desc.title,
-                                    modifier = Modifier.size(18.dp),
-                                    colorFilter = ColorFilter.tint(LauncherColors.TextPrimary),
+                                Text(
+                                    text = desc.title,
+                                    color = LauncherColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
                                 )
                             }
-                            Text(
-                                text = desc.title,
-                                color = LauncherColors.TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
                         }
                     }
                 }

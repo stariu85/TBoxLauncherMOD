@@ -20,9 +20,7 @@ import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.PlatformAudioDomain
 import vad.dashing.tbox.mbcan.MbCanEngineFacade
 import vad.dashing.tbox.mbcan.MbCanKnownAudioPropertyId
-import java.lang.reflect.Method
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
@@ -56,7 +54,7 @@ enum class PlatformVolumeChannel(
         maxVal = 10,
         a9Usage = 12, // USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
         a10StreamType = 7,
-        a9FallbackStream = 7,
+        a9FallbackStream = resolveA9NavigationStream(),
     ),
     Voice(
         title = "Громкость Голоса",
@@ -93,7 +91,6 @@ internal object PlatformAudioRepository {
     @Volatile private var isObserving = false
     @Volatile private var appContext: Context? = null
     private var observeRefCount = 0
-    private val a9FallbackLogged = ConcurrentHashMap.newKeySet<PlatformVolumeChannel>()
 
     @Synchronized
     fun startObserving(context: Context) {
@@ -193,7 +190,7 @@ internal object PlatformAudioRepository {
         return next
     }
 
-    fun setHeadrestMode(uiValue: Int): Boolean {
+    fun setHeadrestMode(uiValue: Int, recordInProfile: Boolean = true): Boolean {
         if (uiValue !in PlatformAudioDomain.headrestUiValues) return false
         _headrestMode.value = uiValue
         val ok = if (HeadUnitDayNightMapping.usesAdayoKeys()) {
@@ -201,8 +198,26 @@ internal object PlatformAudioRepository {
         } else {
             writeHeadrestMbCan(uiValue)
         }
+        if (ok && recordInProfile) {
+            (appContext ?: AppContextHolder.appContextOrNull)?.let { ctx ->
+                LauncherVehicleProfileController.recordHeadrestMode(ctx, uiValue)
+            }
+        }
         Log.d(TAG, "setHeadrestMode to $uiValue (ok=$ok)")
         return ok
+    }
+
+    fun readCurrentHeadrestMode(): Int? {
+        val value = if (HeadUnitDayNightMapping.usesAdayoKeys()) {
+            readHeadrestAdayo()
+        } else {
+            readHeadrestMbCan()
+        }
+        if (value != null && value in PlatformAudioDomain.headrestUiValues) {
+            _headrestMode.value = value
+            return value
+        }
+        return null
     }
 
     private fun readHeadrestAdayo(): Int? =
@@ -233,7 +248,6 @@ internal object PlatformAudioRepository {
     }
 
     private fun writeA9Volume(channel: PlatformVolumeChannel, value: Int): Boolean {
-        if (OpenOsAudio.setVolume(channel, value)) return true
         val context = audioContext() ?: return false
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
         val stream = channel.a9FallbackStream
@@ -241,19 +255,11 @@ internal object PlatformAudioRepository {
             val maxStreamVol = am.getStreamMaxVolume(stream).coerceAtLeast(1)
             val streamTarget = mapUiVolumeToStream(channel, value, maxStreamVol)
             am.setStreamVolume(stream, streamTarget, 0)
-            if (a9FallbackLogged.add(channel)) {
-                Log.w(
-                    TAG,
-                    "A9 ${channel.name}: OpenOS group unavailable, wrote AudioManager " +
-                        "stream=$stream value=$streamTarget (ui=$value, streamMax=$maxStreamVol)",
-                )
-            }
             true
         }.getOrDefault(false)
     }
 
     private fun readA9Volume(channel: PlatformVolumeChannel): Int? {
-        OpenOsAudio.getVolume(channel)?.let { return it }
         val context = audioContext() ?: return null
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
         val stream = channel.a9FallbackStream
@@ -276,159 +282,15 @@ internal object PlatformAudioRepository {
         if (!posted) return default
         return runCatching { pending.get(2, TimeUnit.SECONDS) }.getOrDefault(default)
     }
-
-    private object OpenOsAudio {
-        @Volatile
-        private var manager: Any? = null
-        @Volatile
-        private var probeCompleted = false
-
-        @Volatile
-        private var getGroupVolumeMethod: Method? = null
-        @Volatile
-        private var getVolumeGroupIdForUsageMethod: Method? = null
-        @Volatile
-        private var setGroupVolumeMethod: Method? = null
-        private val groupIdCache = ConcurrentHashMap<PlatformVolumeChannel, Int>()
-        private val invalidGroupLogged = ConcurrentHashMap.newKeySet<PlatformVolumeChannel>()
-
-        fun getVolume(channel: PlatformVolumeChannel): Int? = runCatching {
-            val audio = manager() ?: return null
-            val groupId = groupId(audio, channel) ?: return null
-            val method = getGroupVolumeMethod ?: return null
-            (method.invoke(audio, groupId) as? Number)?.toInt()
-        }.onFailure { Log.w(TAG, "OpenOS getVolume failed: ${it.javaClass.simpleName}: ${it.message}") }
-            .getOrNull()
-
-        fun setVolume(channel: PlatformVolumeChannel, value: Int): Boolean = runCatching {
-            val audio = manager() ?: return false
-            val groupId = groupId(audio, channel) ?: return false
-            val method = setGroupVolumeMethod ?: return false
-            if (method.parameterTypes.size == 3) {
-                method.invoke(audio, groupId, value, 0)
-            } else {
-                method.invoke(audio, groupId, value)
-            }
-            true
-        }.onFailure { Log.w(TAG, "OpenOS setVolume failed: ${it.javaClass.simpleName}: ${it.message}") }
-            .getOrDefault(false)
-
-        private fun groupId(audio: Any, channel: PlatformVolumeChannel): Int? {
-            groupIdCache[channel]?.let { return it }
-            val method = getVolumeGroupIdForUsageMethod ?: return null
-            val resolved = runCatching {
-                (method.invoke(audio, channel.a9Usage) as? Number)?.toInt()
-            }.onFailure {
-                Log.w(
-                    TAG,
-                    "OpenOS getVolumeGroupIdForUsage(${channel.a9Usage}) failed: " +
-                        "${it.javaClass.simpleName}: ${it.message}",
-                )
-            }.getOrNull() ?: return null
-            // -1 (INVALID_VOLUME_GROUP_ID) must never be cached or written: setGroupVolume(-1, …)
-            // is a silent no-op on the head unit, which made the navigator slider look alive
-            // while the navigation channel kept its old volume.
-            if (!isUsableVolumeGroupId(resolved)) {
-                if (invalidGroupLogged.add(channel)) {
-                    Log.w(
-                        TAG,
-                        "OpenOS has no volume group for ${channel.name} " +
-                            "(usage=${channel.a9Usage}, id=$resolved); using AudioManager fallback",
-                    )
-                }
-                return null
-            }
-            groupIdCache[channel] = resolved
-            return resolved
-        }
-
-        private fun cacheMethods(audio: Any) {
-            val methods = audio.javaClass.methods
-            getGroupVolumeMethod = methods.firstOrNull {
-                it.name == "getGroupVolume" && it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType))
-            }
-            getVolumeGroupIdForUsageMethod = methods.firstOrNull {
-                it.name == "getVolumeGroupIdForUsage" && it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType))
-            }
-            setGroupVolumeMethod = methods.firstOrNull { candidate ->
-                candidate.name == "setGroupVolume" &&
-                    candidate.parameterTypes.size == 3 &&
-                    candidate.parameterTypes.all { it == Int::class.javaPrimitiveType }
-            } ?: methods.firstOrNull {
-                it.name == "setGroupVolume" &&
-                    it.parameterTypes.size == 2 &&
-                    it.parameterTypes.all { type -> type == Int::class.javaPrimitiveType }
-            }
-        }
-
-        private fun manager(): Any? {
-            if (probeCompleted) return manager
-            if (Looper.myLooper() != Looper.getMainLooper()) {
-                return callOnMain(null) { manager() }
-            }
-            val context = audioContext() ?: return null
-            synchronized(this) {
-                if (probeCompleted) return manager
-                val created = runCatching {
-                    val openOsClass = Class.forName("com.openos.OpenOSContext")
-                    val instance = openOsClass.getField("INSTANCE").get(null)
-                    val audioCtx = Class.forName("com.openos.ManagerContext\$AudioManagerContext")
-                        .getField("INSTANCE")
-                        .get(null)
-                    openOsClass.methods.firstOrNull { it.name == "initContext" && it.parameterTypes.size == 2 }
-                        ?.invoke(instance, context, audioCtx)
-                    openOsClass.methods.firstOrNull { it.name == "getManager" && it.parameterTypes.size == 1 }
-                        ?.invoke(instance, audioCtx)
-                }.onFailure { e ->
-                    Log.w(
-                        TAG,
-                        "OpenOS AudioManager unavailable (${e.javaClass.simpleName}); using AudioManager streams",
-                    )
-                }.getOrNull()
-                if (created != null) {
-                    cacheMethods(created)
-                    logResolvedGroups(created)
-                } else {
-                    Log.w(TAG, "OpenOS audio manager is null; using AudioManager streams")
-                }
-                manager = created
-                probeCompleted = true
-                return created
-            }
-        }
-
-        private fun logResolvedGroups(audio: Any) {
-            val groupMethod = getVolumeGroupIdForUsageMethod
-            if (groupMethod == null) {
-                Log.w(TAG, "OpenOS getVolumeGroupIdForUsage(int) not found; using AudioManager streams")
-                return
-            }
-            val resolved = PlatformVolumeChannel.entries.map { channel ->
-                val id = runCatching {
-                    (groupMethod.invoke(audio, channel.a9Usage) as? Number)?.toInt()
-                }.getOrNull()
-                channel to id
-            }
-            val groups = resolved.joinToString(separator = ", ") { (channel, id) ->
-                "${channel.name}(usage=${channel.a9Usage})=$id"
-            }
-            Log.i(TAG, "OpenOS volume groups: $groups; setGroupVolume=${setGroupVolumeMethod != null}")
-            // A shared group means the UI slider changes another channel (typically media),
-            // which is exactly the "navigation volume does not react" symptom.
-            resolved.filter { it.second != null }
-                .groupBy { it.second }
-                .filterValues { it.size > 1 }
-                .forEach { (groupId, channels) ->
-                    Log.w(
-                        TAG,
-                        "OpenOS group $groupId is shared by " +
-                            channels.joinToString { it.first.name } +
-                            "; those channels are not independently adjustable",
-                    )
-                }
-        }
-    }
 }
+
+/**
+ * Android 9 head-unit firmware adds a hidden STREAM_NAVIGATION stream; it is not part of
+ * the public SDK, so resolve it at runtime instead of hard-coding a stock AOSP stream.
+ */
+private fun resolveA9NavigationStream(): Int =
+    runCatching { AudioManager::class.java.getField("STREAM_NAVIGATION").getInt(null) }
+        .getOrDefault(10)
 
 /** `AudioManager` returns -1 (`INVALID_VOLUME_GROUP_ID`) when a usage has no platform group. */
 internal fun isUsableVolumeGroupId(groupId: Int?): Boolean = groupId != null && groupId >= 0

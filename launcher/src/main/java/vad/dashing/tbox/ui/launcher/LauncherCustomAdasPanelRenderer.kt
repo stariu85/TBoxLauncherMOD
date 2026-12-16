@@ -37,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -1178,6 +1179,7 @@ internal fun AdasAtomicButtonView(
             }
             val profiles = rememberLauncherProfiles()
             val activeProfileIndex = rememberActiveLauncherProfileIndex()
+            val isProfileBusy by LauncherProfileSwitchCoordinator.isBusyFlow.collectAsStateWithLifecycle()
             val memoryController = rememberSeatMemoryProfileController()
             val profile = profiles.firstOrNull { it.index == profileIdx }
                 ?: LauncherProfile(
@@ -1193,6 +1195,7 @@ internal fun AdasAtomicButtonView(
             val fullName = resolveProfileFullName(context, profile.fullName, profile.index)
             Box(
                 modifier = modifier
+                    .alpha(if (isProfileBusy) 0.55f else 1f)
                     .clip(RoundedCornerShape(16.dp))
                     .background(bg)
                     .then(
@@ -1202,7 +1205,10 @@ internal fun AdasAtomicButtonView(
                             Modifier
                         }
                     )
-                    .clickable(onClick = wrapAction { memoryController.applyProfile(profile, fullName) }),
+                    .clickable(
+                        enabled = !isProfileBusy,
+                        onClick = wrapAction { memoryController.applyProfile(profile, fullName) },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(

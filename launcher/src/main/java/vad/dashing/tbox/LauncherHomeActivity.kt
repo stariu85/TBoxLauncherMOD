@@ -292,6 +292,7 @@ class LauncherHomeActivity : ComponentActivity() {
 
             // Start CAN auto-bind now that desktop and UI thread are completely unblocked
             UniversalCanRepository.triggerStartupCanAutoBind(settingsManager, UniversalCanRepository.appScope)
+            vad.dashing.tbox.ui.launcher.LauncherVehicleProfileController.scheduleBootReconciliation(appCtx)
 
             // Start USB Mount watcher and dclwm watcher in Stage 2 (check storage every 1s until ready, before full boot ends)
             vad.dashing.tbox.usbmount.UsbMountManager.startStage2Watcher(appCtx)

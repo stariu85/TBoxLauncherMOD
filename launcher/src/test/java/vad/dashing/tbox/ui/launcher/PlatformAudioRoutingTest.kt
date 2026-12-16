@@ -8,7 +8,8 @@ import org.junit.Test
 
 /**
  * Regression guards for the stock head-unit mixer mapping shared with TBox:
- * A9 uses OpenOS volume groups by AudioAttributes usage, A10 uses SettingsSvc streams.
+ * A9 uses AudioManager streams (including the hidden vendor STREAM_NAVIGATION),
+ * A10 uses SettingsSvc streams.
  */
 class PlatformAudioRoutingTest {
     @Test
@@ -29,7 +30,9 @@ class PlatformAudioRoutingTest {
         assertEquals(10, PlatformVolumeChannel.Navi.maxVal)
         assertEquals(12, PlatformVolumeChannel.Navi.a9Usage)
         assertEquals(7, PlatformVolumeChannel.Navi.a10StreamType)
-        assertEquals(7, PlatformVolumeChannel.Navi.a9FallbackStream)
+        // Hidden vendor stream STREAM_NAVIGATION is 10 on Android 9 head units.
+        // 7 is STREAM_SYSTEM_ENFORCED and never touches the navigator channel.
+        assertEquals(10, PlatformVolumeChannel.Navi.a9FallbackStream)
 
         assertEquals(2, PlatformVolumeChannel.Voice.minVal)
         assertEquals(10, PlatformVolumeChannel.Voice.maxVal)

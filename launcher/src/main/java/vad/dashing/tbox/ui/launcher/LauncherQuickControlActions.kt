@@ -326,24 +326,11 @@ internal fun applyDriverProfileQuick(context: Context, profileIndex: Int, scope:
     val profiles = LauncherProfilesStore.loadProfiles(context)
     val profile = profiles.firstOrNull { it.index == profileIndex } ?: return
     val name = resolveProfileFullName(context, profile.fullName, profileIndex)
-    LauncherProfilesStore.setActiveProfileIndex(context, profileIndex)
-    Toast.makeText(context, context.getString(R.string.new_settings_profile_applied_toast, name), Toast.LENGTH_SHORT).show()
-    scope.launch(Dispatchers.IO) {
-        val failures = LauncherProfileSettingsStore.applySavedGroups(context, profileIndex)
-        if (failures.isNotEmpty()) {
-            withContext(Dispatchers.Main.immediate) {
-                LauncherProfilesApplyWarningWindow.show(
-                    context = context,
-                    profileName = name,
-                    failures = failures,
-                )
-            }
-        }
-        val slot = profile.memorySlot.takeIf { it in 1..LAUNCHER_MEMORY_PRESET_COUNT }
-        if (slot != null) {
-            applySeatMemoryProfile(slot)
-        }
-    }
+    LauncherProfileSwitchCoordinator.requestApplyProfile(
+        context = context,
+        profile = profile,
+        displayName = name,
+    )
 }
 
 internal fun triggerSequentialWindows(targetPercent: Int, scope: CoroutineScope) {

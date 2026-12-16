@@ -99,7 +99,7 @@
   `LauncherProfilesStore`, preferences `tbox_launcher_profiles`): шесть вкладок
   DRV1–DRV6 с полным именем, коротким именем до 4 символов и выбором одного из
   77 значков, новые иконки приведены к визуальному масштабу старых; значок ставится перед коротким именем на вкладках и кнопках
-  панели профилей, а на вкладке первого (основного) профиля справа от названия отображается звёздочка.
+  панели профилей, название активного профиля на вкладке в настройках выделяется зелёным цветом (`NewSettingsDesign.SuccessColor`), а на вкладке первого (основного) профиля справа от названия отображается звёздочка.
   В каждой вкладке выбирается привязанный пресет памяти
   водительского сиденья M1–M6 или «Нет» (по умолчанию во всех профилях «Нет»,
   не синхронизируется между профилями), кнопка «Применить» в правом верхнем углу
@@ -119,7 +119,7 @@
   Синхронизация параметров (`LauncherProfileSettingsStore`, preferences `tbox_launcher_profile_settings`):
   первый профиль является основным (на его вкладке выводится пояснение без переключателей),
   а у профилей 2–6 отображается раздел «Синхронизировать с основным профилем» с
-  переключателями по 8 группам параметров (по умолчанию включены; при однократной
+  переключателями по 9 группам параметров (по умолчанию включены; при однократной
   миграции текущие настройки записываются во все 6 профилей, активным становится
   профиль 1): «Обои» (`wallpaper_*` и файлы в `files/profile_wallpapers/profile_N`,
   включая `.mp4`), «Тема» (стиль интерфейса, скругления, прозрачность панелей,
@@ -128,11 +128,32 @@
   (`bottom_bar_*`, `bottom_slots_*`, `dock_*` кроме `dock_packages`, `climate_*`,
   `floating_home_*`, `nav_buttons_visible`), «Конфигурация верхней панели» (`top_bar_*`),
   «Конфигурация шторки» (`launcher_top_shade_prefs`), «Конфигурация левой панели (ADAS)»
-  (`adas_*` кроме `adas_custom_panels_json`, `nav_*`, `car_model_*`, `camera_*`, `tire_*`,
-  `media_*`, `pdc_*`, `headlight_beams_*`, панели/быстрое меню), «Рабочий стол»
-  (`home_items_json`, `autostart_item_key`, сетка, `hidden_packages`, `grid_packages`,
-  `dock_packages`, смещения кнопок и `tbox_launcher_split_presets`) и «Настройки»
-  (остальные пользовательские настройки `tbox_launcher_app_config`, погоды и `SettingsManager`).
+  (`adas_*` кроме `adas_custom_panels_json`, `nav_*`, `car_model_*`, `camera_*`, `tire_*`
+  кроме `tire_low_temp_alert_enabled`, `media_*`, `pdc_*`, `headlight_beams_*`,
+  панели/быстрое меню), «Рабочий стол» (`home_items_json`, `autostart_item_key`, сетка,
+  `hidden_packages`, `grid_packages`, `dock_packages`, смещения кнопок и
+  `tbox_launcher_split_presets`), «Параметры машины» (настройки раздела «Автомобиль», сохраняемые в лаунчере:
+  `launcher_gearbox_type`, `gearbox_type_is_6dct`, `cruise_control_type`,
+  `head_unit_android_version`, `head_unit_can_mode`, `ccs_pulse_off_ms`,
+  `fuel_price_rub`, `fuel_tank_capacity_liters`, `ignore_idle_fuel`,
+  `tire_low_temp_alert_enabled`, `ambient_drive_mode_link`, а также записанные
+  пользовательские CAN/системные настройки автомобиля под префиксом `car_profile_*`
+  — режим вождения, EPS, `ESC OFF`, ассистенты ADAS/AVH/SLA/LAS/TJA/ACC/HMA/BSD/DOW/FCW,
+  замки/свет/атмосферная подсветка/дворники/зеркала/комфорт, HUD/ICM/яркость ГУ,
+  подголовники/звук/эквалайзер — управляемые через `LauncherVehicleProfileController`
+  с исключением ситуативных и опасных команд вроде HDC, фар, окон/люка,
+  обогревов и громкости) и «Настройки» (остальные пользовательские настройки
+  `tbox_launcher_app_config`, погоды и `SettingsManager`).
+  При переключении профиля по CAN отправляются только те параметры, которые
+  отличаются от актуального состояния CAN (или изменились относительно предыдущего
+  профиля при отсутствии live-ответа CAN). При старте системы массовая повторная
+  отправка CAN-настроек не выполняется: `scheduleBootReconciliation` дожидается
+  готовности CAN и сверяет поступившие из шины значения с активным профилем,
+  отправляя только расходящиеся параметры (например, повторное выключение `ESC OFF`,
+  если ЭБУ сбросил его после перезагрузки). Переключение профилей координируется
+  через `LauncherProfileSwitchCoordinator`: пока предыдущий профиль сохраняется
+  или применяется (включая CAN и память сиденья), повторное переключение
+  блокируется на уровне контроллера и UI.
   Пользовательские виджеты (`tbox_launcher_custom_widgets`) и кастомные панели ADAS
   (`adas_custom_panels_json`) синхронизируются глобально между всеми профилями, тогда как
   их расположение и отображение на рабочем столе, в шторке и в зоне ADAS хранятся отдельно
@@ -250,7 +271,9 @@
 - Глобальные общие пресеты (не привязанные к профилям водителей) хранятся в
   `LauncherDestinationPresetStore` (`tbox_launcher_destination_presets`, ключи
   `dest_preset:<id>`) и `LauncherPhonePresetStore` (`tbox_launcher_phone_presets`,
-  ключи `phone_dial:<id>`, включая флаг `showNumber`) в `LauncherContactPresets.kt`
+  ключи `phone_dial:<id>`, включая флаг `showNumber`; набор иконок
+  `LAUNCHER_PHONE_ICONS` объединяет базовые иконки и все 77 значков профилей
+  `profile_01`..`profile_77`) в `LauncherContactPresets.kt`
   и включены в резервное копирование `LauncherBackupManager`.
 - Раздел «Контакты» (`NEW_SETTINGS_CATEGORY_CONTACTS_ID` в
   `LauncherNewSettingsScreen.kt` / `LauncherNewSettingsContactsSection.kt`)

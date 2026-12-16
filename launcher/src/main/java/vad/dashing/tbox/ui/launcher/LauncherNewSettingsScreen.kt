@@ -728,6 +728,7 @@ fun LauncherNewSettingsScreen(
         }
     }
     val profiles = rememberLauncherProfiles()
+    val activeProfileIndex = rememberActiveLauncherProfileIndex()
 
     val currentCategory = categoriesById[effectiveSelectedCategoryId]
         ?: categoriesById[resolvedCategoryIds.firstOrNull()]
@@ -966,6 +967,12 @@ fun LauncherNewSettingsScreen(
                                     null
                                 }
                                 if (profile != null) {
+                                    val isActiveProfile = profile.index == activeProfileIndex
+                                    val profileNameColor = if (isActiveProfile) {
+                                        NewSettingsDesign.SuccessColor
+                                    } else {
+                                        tabTextColor
+                                    }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -980,7 +987,7 @@ fun LauncherNewSettingsScreen(
                                         )
                                         Text(
                                             text = resolveProfileShortName(profile.shortName, profile.index),
-                                            color = tabTextColor,
+                                            color = profileNameColor,
                                             fontSize = NewSettingsDesign.TabTitleSize,
                                             fontWeight = tabFontWeight,
                                             maxLines = 1,

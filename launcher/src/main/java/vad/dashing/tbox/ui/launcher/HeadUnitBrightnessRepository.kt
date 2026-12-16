@@ -62,7 +62,7 @@ object HeadUnitBrightnessRepository {
             }.getOrNull()
         }
 
-    fun writeBrightnessUiLevel(context: Context, level: Int): Boolean {
+    fun writeBrightnessUiLevel(context: Context, level: Int, recordInProfile: Boolean = true): Boolean {
         val raw = HeadUnitBrightnessDomain.encodeRawLevel(level)
         val success = if (HeadUnitDayNightMapping.usesAdayoKeys()) {
             AdayoSettingsService.setInt("setSysBacklight", raw)
@@ -71,11 +71,16 @@ object HeadUnitBrightnessRepository {
                 Settings.System.putInt(context.contentResolver, SCREEN_BRIGHTNESS_KEY, raw)
             }.getOrDefault(false)
         }
-        if (success) publish(context)
+        if (success) {
+            if (recordInProfile) {
+                LauncherVehicleProfileController.recordHuBrightness(context, level)
+            }
+            publish(context)
+        }
         return success
     }
 
-    fun writeAutoBrightness(context: Context, enabled: Boolean): Boolean {
+    fun writeAutoBrightness(context: Context, enabled: Boolean, recordInProfile: Boolean = true): Boolean {
         val success = if (HeadUnitDayNightMapping.usesAdayoKeys()) {
             // Adayo brightness auto modes: 1 automatic, 4 manual.
             AdayoSettingsService.setInt("setDayNightMode", if (enabled) 1 else 4)
@@ -84,7 +89,12 @@ object HeadUnitBrightnessRepository {
                 Settings.Global.putInt(context.contentResolver, AUTO_BRIGHTNESS_KEY, if (enabled) 2 else 1)
             }.getOrDefault(false)
         }
-        if (success) publish(context)
+        if (success) {
+            if (recordInProfile) {
+                LauncherVehicleProfileController.recordHuAutoBrightness(context, enabled)
+            }
+            publish(context)
+        }
         return success
     }
 

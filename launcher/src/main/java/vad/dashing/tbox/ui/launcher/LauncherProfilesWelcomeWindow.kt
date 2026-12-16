@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -168,6 +170,7 @@ private fun LauncherProfilesWelcomeContent(
         if (showAllProfiles) profiles else bootWelcomeProfiles(profiles)
     }
     val memoryController = rememberSeatMemoryProfileController()
+    val isProfileBusy by LauncherProfileSwitchCoordinator.isBusyFlow.collectAsStateWithLifecycle()
     val shape = RoundedCornerShape(24.dp)
     val dismissClick = rememberWrappedOnClick(onDismiss)
 
@@ -249,11 +252,13 @@ private fun LauncherProfilesWelcomeContent(
                                         profile = profile,
                                         displayName = displayName,
                                         isActive = activeProfileIndex == profile.index,
+                                        enabled = !isProfileBusy,
                                         avatarSize = 128.dp,
                                         iconSize = 74.dp,
                                         onClick = {
-                                            memoryController.applyProfile(profile, displayName)
-                                            onDismiss()
+                                            if (memoryController.applyProfile(profile, displayName)) {
+                                                onDismiss()
+                                            }
                                         },
                                     )
                                 }
@@ -275,9 +280,11 @@ private fun LauncherProfilesWelcomeContent(
                                 profile = profile,
                                 displayName = displayName,
                                 isActive = false,
+                                enabled = !isProfileBusy,
                                 onClick = {
-                                    memoryController.applyProfile(profile, displayName)
-                                    onDismiss()
+                                    if (memoryController.applyProfile(profile, displayName)) {
+                                        onDismiss()
+                                    }
                                 },
                             )
                         }
@@ -311,6 +318,7 @@ private fun WelcomeProfileButton(
     profile: LauncherProfile,
     displayName: String,
     isActive: Boolean,
+    enabled: Boolean = true,
     avatarSize: Dp = 144.dp,
     iconSize: Dp = 86.dp,
     onClick: () -> Unit,
@@ -324,6 +332,7 @@ private fun WelcomeProfileButton(
     Column(
         modifier = Modifier
             .width(200.dp)
+            .alpha(if (enabled) 1f else 0.5f)
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = wrappedOnClick)
             .padding(horizontal = 8.dp, vertical = 10.dp),

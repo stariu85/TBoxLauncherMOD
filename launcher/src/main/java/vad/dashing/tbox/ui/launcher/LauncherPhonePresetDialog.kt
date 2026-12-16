@@ -7,16 +7,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -27,6 +34,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,12 +46,14 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import vad.dashing.tbox.R
 import vad.dashing.tbox.phone.normalizeDialPhoneNumber
 
@@ -58,10 +68,20 @@ internal fun LauncherPhonePresetDialog(
     val defaultName = stringResource(R.string.contacts_phone_default_name)
     @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
+    val scrollState = rememberScrollState()
+    val nameBringIntoView = remember { BringIntoViewRequester() }
+    val numberBringIntoView = remember { BringIntoViewRequester() }
+    var nameFocused by remember(visible) { mutableStateOf(false) }
     var numberFocused by remember(visible) { mutableStateOf(false) }
     var selectedIcon by remember(visible, initialPreset) {
         mutableStateOf(initialPreset?.iconName ?: "phone")
     }
+    val initialIconScrollIndex = remember(visible, initialPreset) {
+        val targetKey = initialPreset?.iconName ?: "phone"
+        val index = LAUNCHER_PHONE_ICONS.indexOfFirst { it.key == targetKey }
+        if (index >= 15) index else 0
+    }
+    val iconGridState = rememberLazyGridState(initialFirstVisibleItemIndex = initialIconScrollIndex)
     var colorHue by remember(visible, initialPreset) {
         mutableStateOf(initialPreset?.colorHue)
     }
@@ -88,6 +108,20 @@ internal fun LauncherPhonePresetDialog(
     val hueGradient = remember {
         (0..360 step 60).map { hue -> destinationHueColor(hue.toFloat()) }
     }
+    val density = LocalDensity.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    LaunchedEffect(nameFocused, imeBottomPx) {
+        if (nameFocused) {
+            delay(80)
+            nameBringIntoView.bringIntoView()
+        }
+    }
+    LaunchedEffect(numberFocused, imeBottomPx, isNumberError) {
+        if (numberFocused) {
+            delay(80)
+            numberBringIntoView.bringIntoView()
+        }
+    }
 
     LauncherDarkAlertDialog(
         onDismissRequest = onDismiss,
@@ -101,7 +135,9 @@ internal fun LauncherPhonePresetDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -110,6 +146,7 @@ internal fun LauncherPhonePresetDialog(
                     fontSize = 12.sp,
                 )
                 LazyVerticalGrid(
+                    state = iconGridState,
                     columns = GridCells.Fixed(5),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -117,7 +154,7 @@ internal fun LauncherPhonePresetDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(LAUNCHER_PHONE_ICONS) { option ->
+                    items(LAUNCHER_PHONE_ICONS, key = { it.key }) { option ->
                         val selected = option.key == selectedIcon
                         Box(
                             modifier = Modifier
@@ -151,10 +188,17 @@ internal fun LauncherPhonePresetDialog(
                     label = { Text(stringResource(R.string.contacts_phone_name)) },
                     placeholder = { Text(stringResource(R.string.contacts_phone_name_hint)) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(nameBringIntoView)
+                        .onFocusChanged { nameFocused = it.isFocused },
                     colors = phoneTextFieldColors(),
                 )
-                Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(numberBringIntoView),
+                ) {
                     OutlinedTextField(
                         value = number,
                         onValueChange = { number = it.take(32) },

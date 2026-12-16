@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import vad.dashing.tbox.R
 import vad.dashing.tbox.phone.normalizeDialPhoneNumber
+import java.util.Locale
 import java.util.UUID
 
 internal const val DESTINATION_PRESET_ACTION_PREFIX = "dest_preset:"
@@ -49,7 +50,7 @@ internal data class LauncherPhonePreset(
     val colorHue: Float? = null,
 )
 
-internal val LAUNCHER_PHONE_ICONS = listOf(
+private val LAUNCHER_PHONE_BASE_ICONS = listOf(
     LauncherDestinationIconOption("phone", R.drawable.ic_widget_phone),
     LauncherDestinationIconOption("man", R.drawable.ic_destination_man),
     LauncherDestinationIconOption("heart", R.drawable.ic_destination_heart),
@@ -72,10 +73,24 @@ internal val LAUNCHER_PHONE_ICONS = listOf(
     LauncherDestinationIconOption("bluetooth", R.drawable.ic_launcher_bluetooth),
 )
 
+internal fun phoneProfileIconKey(iconIndex: Int): String =
+    String.format(Locale.US, "profile_%02d", iconIndex + 1)
+
+private val LAUNCHER_PHONE_PROFILE_ICONS =
+    LauncherProfilesStore.profileIconPickerOrder.map { iconIndex ->
+        LauncherDestinationIconOption(
+            key = phoneProfileIconKey(iconIndex),
+            drawableRes = LauncherProfilesStore.iconResFor(iconIndex),
+        )
+    }
+
+internal val LAUNCHER_PHONE_ICONS = LAUNCHER_PHONE_BASE_ICONS + LAUNCHER_PHONE_PROFILE_ICONS
+
+private val LAUNCHER_PHONE_ICON_MAP = LAUNCHER_PHONE_ICONS.associate { it.key to it.drawableRes }
+
 @DrawableRes
 internal fun phoneIconRes(key: String): Int =
-    LAUNCHER_PHONE_ICONS.firstOrNull { it.key == key }?.drawableRes
-        ?: R.drawable.ic_widget_phone
+    LAUNCHER_PHONE_ICON_MAP[key] ?: R.drawable.ic_widget_phone
 
 internal object LauncherDestinationPresetStore {
     internal const val PREFS_NAME = "tbox_launcher_destination_presets"

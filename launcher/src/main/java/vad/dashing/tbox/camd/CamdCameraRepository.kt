@@ -190,6 +190,15 @@ object CamdCameraRepository {
     val activeTurnSignalSide: TurnSignalSide?
         get() = _activeTurnSignalSide.value
 
+    private val _activeTurnSignalIsLowSpeed = MutableStateFlow(false)
+    val activeTurnSignalIsLowSpeed: StateFlow<Boolean> = _activeTurnSignalIsLowSpeed.asStateFlow()
+
+    private val _isCornerTurnSignalOpening = MutableStateFlow(false)
+    val isCornerTurnSignalOpening: StateFlow<Boolean> = _isCornerTurnSignalOpening.asStateFlow()
+
+    @Volatile
+    private var cameraWindowCloseMutationSeq: Long = 0L
+
     @Volatile
     private var appContext: Context? = null
 
@@ -274,16 +283,30 @@ object CamdCameraRepository {
             if (ctx == null) {
                 null
             } else {
-                val logicalCamId = if (target.side == TurnSignalSide.Left) CAMERA_ID_LEFT else CAMERA_ID_RIGHT
-                openTurnSignalSideCamera(
-                    context = ctx,
-                    cameraId = logicalCamId,
-                    isLowSpeed = target.isLowSpeed,
-                    preSendCheck = {
-                        sideCameraReconciler.currentDesiredTarget() == target &&
-                            canOpenSideCameraNow(ctx, target)
-                    },
-                )
+                val isCorner = !target.isLowSpeed &&
+                    (LauncherAppConfigStore.camdSideCamerasShapeCircle(ctx) ||
+                        LauncherAppConfigStore.camdSideCamerasRectCorners(ctx))
+                if (isCorner) {
+                    _isCornerTurnSignalOpening.value = true
+                }
+                var opened: Int? = null
+                try {
+                    val logicalCamId = if (target.side == TurnSignalSide.Left) CAMERA_ID_LEFT else CAMERA_ID_RIGHT
+                    opened = openTurnSignalSideCamera(
+                        context = ctx,
+                        cameraId = logicalCamId,
+                        isLowSpeed = target.isLowSpeed,
+                        preSendCheck = {
+                            sideCameraReconciler.currentDesiredTarget() == target &&
+                                canOpenSideCameraNow(ctx, target)
+                        },
+                    )
+                    opened
+                } finally {
+                    if (opened == null) {
+                        _isCornerTurnSignalOpening.value = false
+                    }
+                }
             }
         },
         closeCamera = { inputId ->
@@ -295,7 +318,10 @@ object CamdCameraRepository {
         onAppliedStateChanged = { applied ->
             _activeTurnSignalCamera.value = applied?.inputId
             _activeTurnSignalSide.value = applied?.side
-            _activeIsLowSpeed = applied?.isLowSpeed ?: false
+            val lowSpeed = applied?.isLowSpeed ?: false
+            _activeIsLowSpeed = lowSpeed
+            _activeTurnSignalIsLowSpeed.value = lowSpeed
+            _isCornerTurnSignalOpening.value = false
         },
         onClosedToIdle = {
             val ctx = appContext
@@ -1079,6 +1105,7 @@ object CamdCameraRepository {
                 nowMs = nowMs,
                 lastPresetsMs = lastPresetsFetchedAtMs,
             )
+            val closeMutationSeqBefore = cameraWindowCloseMutationSeq
             val s = CamdSocketClient.checkStatus(
                 context = context,
                 fetchPresets = effectiveFetchPresets,
@@ -1090,23 +1117,51 @@ object CamdCameraRepository {
             if (effectiveFetchPresets && s is CamdConnectionStatus.Connected && s.presets.isNotEmpty()) {
                 lastPresetsFetchedAtMs = finishedAtMs
             }
-            applyStatusUpdate(s, forceLog = forceLog)
+            applyStatusUpdate(
+                s = s,
+                forceLog = forceLog,
+                preserveOpenWindowsIfStale = closeMutationSeqBefore != cameraWindowCloseMutationSeq,
+            )
         }
     }
 
-    private fun applyStatusUpdate(s: CamdConnectionStatus, forceLog: Boolean) {
-        val prev = _status.value
-        if (s != prev) {
-            _status.value = s
-            vad.dashing.tbox.DclLogRecorder.log("CamdCameraRepository", "refreshStatus: status=$s")
-        } else if (forceLog) {
-            vad.dashing.tbox.DclLogRecorder.log("CamdCameraRepository", "refreshStatus: status=$s")
+    private fun applyStatusUpdate(
+        s: CamdConnectionStatus,
+        forceLog: Boolean,
+        preserveOpenWindowsIfStale: Boolean = false,
+    ) {
+        val effectiveStatus = if (preserveOpenWindowsIfStale && s is CamdConnectionStatus.Connected) {
+            val currentOpenWindows = (_status.value as? CamdConnectionStatus.Connected)?.openWindows.orEmpty()
+            s.copy(openWindows = currentOpenWindows)
+        } else {
+            s
         }
-        if (s is CamdConnectionStatus.Connected) {
-            val physicalWindows = s.openWindows.map { getPhysicalCameraId(it) }
+        val prev = _status.value
+        if (effectiveStatus != prev) {
+            _status.value = effectiveStatus
+            vad.dashing.tbox.DclLogRecorder.log("CamdCameraRepository", "refreshStatus: status=$effectiveStatus")
+        } else if (forceLog) {
+            vad.dashing.tbox.DclLogRecorder.log("CamdCameraRepository", "refreshStatus: status=$effectiveStatus")
+        }
+        if (effectiveStatus is CamdConnectionStatus.Connected) {
+            val physicalWindows = effectiveStatus.openWindows.map { getPhysicalCameraId(it) }
             val hasAllFour = listOf(CAMERA_ID_LEFT, CAMERA_ID_RIGHT, CAMERA_ID_FRONT, CAMERA_ID_REAR)
                 .all { it in physicalWindows }
             _isDesktopCamerasOpen.value = hasAllFour
+        }
+    }
+
+    private fun markWindowsClosedLocked(closedId: Int?) {
+        cameraWindowCloseMutationSeq++
+        val current = _status.value as? CamdConnectionStatus.Connected ?: return
+        if (current.openWindows.isEmpty()) return
+        val nextWindows = if (closedId == null) {
+            emptyList()
+        } else {
+            current.openWindows.filterNot { it == closedId }
+        }
+        if (nextWindows != current.openWindows) {
+            _status.value = current.copy(openWindows = nextWindows)
         }
     }
 
@@ -1539,6 +1594,8 @@ object CamdCameraRepository {
         _activeTurnSignalCamera.value = null
         _activeTurnSignalSide.value = null
         _activeIsLowSpeed = false
+        _activeTurnSignalIsLowSpeed.value = false
+        _isCornerTurnSignalOpening.value = false
 
         reverseCamerasJob = scope.launch {
             if (active != null) {
@@ -1557,6 +1614,7 @@ object CamdCameraRepository {
         if (res.isFailure) {
             CamdSocketClient.sendCommandWithWakeup(context, "CLOSE")
         }
+        markWindowsClosedLocked(null)
         _isReverseCamerasOpen.value = false
         activeReverseCameraLayout = ReverseCameraLayout.NONE
     }
@@ -1654,6 +1712,7 @@ object CamdCameraRepository {
             if (res.isFailure) {
                 CamdSocketClient.sendCommandWithWakeup(context, "CLOSE")
             }
+            markWindowsClosedLocked(null)
             _isReverseCamerasOpen.value = false
             activeReverseCameraLayout = ReverseCameraLayout.NONE
             pendingReverseCameraLayout = ReverseCameraLayout.NONE
@@ -2093,6 +2152,7 @@ object CamdCameraRepository {
             if (res.isFailure) {
                 CamdSocketClient.sendCommandWithWakeup(context, "CLOSE")
             }
+            markWindowsClosedLocked(null)
             _isDesktopCamerasOpen.value = false
             _activeWidgetCameraMode.value = CamdWidgetCameraMode.NONE
             _isReverseCamerasOpen.value = false
@@ -2101,6 +2161,8 @@ object CamdCameraRepository {
             reverseCamerasTriggered = false
             pdcCamerasTriggered = false
             _activeIsLowSpeed = false
+            _activeTurnSignalIsLowSpeed.value = false
+            _isCornerTurnSignalOpening.value = false
             _activeTurnSignalCamera.value = null
             _activeTurnSignalSide.value = null
             sideCameraReconciler.onExternalClosedAll()
@@ -2118,21 +2180,27 @@ object CamdCameraRepository {
             if (res.isFailure) {
                 CamdSocketClient.sendCommandWithWakeup(context, cmd)
             }
-            if (id != null && (res.isFailure || CamdSocketClient.isErrorResponse(res.getOrNull().orEmpty()))) {
+            val fallbackTriggered = id != null && (res.isFailure || CamdSocketClient.isErrorResponse(res.getOrNull().orEmpty()))
+            if (fallbackTriggered) {
                 vad.dashing.tbox.DclLogRecorder.log("CamdCameraRepository", "closeCamera id=$id failed (${res.getOrNull()}), fallback to CLOSE")
                 CamdSocketClient.sendCommandWithWakeup(context, "CLOSE")
             }
+            markWindowsClosedLocked(if (id == null || fallbackTriggered) null else id)
             if (clearSideState) {
-                if (id == null) {
+                if (id == null || fallbackTriggered) {
                     _isDesktopCamerasOpen.value = false
                     _activeTurnSignalCamera.value = null
                     _activeTurnSignalSide.value = null
                     _activeIsLowSpeed = false
+                    _activeTurnSignalIsLowSpeed.value = false
+                    _isCornerTurnSignalOpening.value = false
                 } else {
                     if (_activeTurnSignalCamera.value == id) {
                         _activeTurnSignalCamera.value = null
                         _activeTurnSignalSide.value = null
                         _activeIsLowSpeed = false
+                        _activeTurnSignalIsLowSpeed.value = false
+                        _isCornerTurnSignalOpening.value = false
                     }
                 }
             }
@@ -2438,6 +2506,8 @@ object CamdCameraRepository {
                 _activeTurnSignalCamera.value = null
                 _activeTurnSignalSide.value = null
                 _activeIsLowSpeed = false
+                _activeTurnSignalIsLowSpeed.value = false
+                _isCornerTurnSignalOpening.value = false
                 if (current != null) {
                     closeCamera(context, current)
                 } else {
@@ -2450,11 +2520,26 @@ object CamdCameraRepository {
                     closeCamera(context, current, clearSideState = false)
                     _activeTurnSignalCamera.value = null
                 }
-                _activeTurnSignalSide.value = side
-                _activeIsLowSpeed = lowSpeed
-                val openedCamId = openTurnSignalSideCamera(context, cameraId, isLowSpeed = lowSpeed)
-                _activeTurnSignalCamera.value = openedCamId
-                _activeTurnSignalSide.value = if (openedCamId != null) side else null
+                val isCorner = !lowSpeed &&
+                    (LauncherAppConfigStore.camdSideCamerasShapeCircle(context) ||
+                        LauncherAppConfigStore.camdSideCamerasRectCorners(context))
+                if (isCorner) {
+                    _isCornerTurnSignalOpening.value = true
+                }
+                try {
+                    _activeTurnSignalSide.value = side
+                    _activeIsLowSpeed = lowSpeed
+                    _activeTurnSignalIsLowSpeed.value = lowSpeed
+                    val openedCamId = openTurnSignalSideCamera(context, cameraId, isLowSpeed = lowSpeed)
+                    _activeTurnSignalCamera.value = openedCamId
+                    _activeTurnSignalSide.value = if (openedCamId != null) side else null
+                    if (openedCamId == null) {
+                        _activeIsLowSpeed = false
+                        _activeTurnSignalIsLowSpeed.value = false
+                    }
+                } finally {
+                    _isCornerTurnSignalOpening.value = false
+                }
             }
         }
     }

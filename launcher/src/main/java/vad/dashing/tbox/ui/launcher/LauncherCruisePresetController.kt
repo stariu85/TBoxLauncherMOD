@@ -538,7 +538,8 @@ internal object LauncherCruisePresetController {
                 // Enable NGP if configured (ACC only)
                 if (!conventional && ngpConfig && !ngpOn) {
                     UniversalCanRepository.execute(
-                        MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.TJA_ICA, 2)
+                        MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.TJA_ICA, 2),
+                        recordInProfile = false,
                     )
                 }
 

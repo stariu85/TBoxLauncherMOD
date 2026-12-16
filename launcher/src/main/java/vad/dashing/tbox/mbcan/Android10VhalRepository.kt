@@ -2382,7 +2382,7 @@ object Android10VhalRepository {
                 }
                 if (ok) requestBurstPolling()
                 refreshSignal(MbCanSignal.Fcw)
-                MbCanCommandResult(ok, if (ok) "Set ok" else "Set failed")
+                MbCanCommandResult(ok, if (ok) "Set ok" else "Set failed", appliedValue = if (ok) value else null)
             }
             is MbCanCommand.ToggleProperty -> {
                 val spec = MbCanCommandRegistry.get(command.propertyId)
@@ -2390,6 +2390,7 @@ object Android10VhalRepository {
                 val effectivePropertyId = FirmwareVehicleJsonMapper.resolveWritePropertyId(command.propertyId)
                     ?: command.propertyId
                 logDebug("ToggleProperty request=${command.propertyId} effective=$effectivePropertyId")
+                var canonicalApplied: Int? = null
                 val target = when (spec.policy) {
                     is MbCanCommandPolicy.ToggleHvacFrontDefrost -> {
                         val readPropertyId = FirmwareVehicleJsonMapper.resolveReadPropertyId(command.propertyId)
@@ -2409,16 +2410,19 @@ object Android10VhalRepository {
                             MbCanBinaryState.Off -> true
                             else -> true
                         }
+                        canonicalApplied = if (targetOn) spec.policy.onValue else spec.policy.offValue
                         encodeVhalBinaryWriteValue(command.propertyId, targetOn)
                             ?: return MbCanCommandResult(false, "No VHAL write mapping for propertyId=${command.propertyId}")
                     } else {
                         val current = bridge?.getIntProperty(effectivePropertyId)
                             ?: return MbCanCommandResult(false, "Property read failed")
-                        when (current) {
+                        val next = when (current) {
                             spec.policy.onValue -> spec.policy.offValue
                             spec.policy.offValue -> spec.policy.onValue
                             else -> spec.policy.unknownFallbackValue
                         }
+                        canonicalApplied = next
+                        next
                     }
                     else -> return MbCanCommandResult(false, "Toggle unsupported for propertyId=${command.propertyId}")
                 }
@@ -2433,7 +2437,11 @@ object Android10VhalRepository {
                     requestBurstPolling()
                 }
                 spec.refreshSignal?.let { refreshSignal(it) }
-                MbCanCommandResult(ok, if (ok) "Set ok" else "Set failed")
+                MbCanCommandResult(
+                    ok,
+                    if (ok) "Set ok" else "Set failed",
+                    appliedValue = if (ok) canonicalApplied else null,
+                )
             }
             is MbCanCommand.SetProperty -> {
                 val spec = MbCanCommandRegistry.get(command.propertyId)
@@ -2493,7 +2501,11 @@ object Android10VhalRepository {
                     requestBurstPolling()
                 }
                 spec.refreshSignal?.let { refreshSignal(it) }
-                MbCanCommandResult(ok, if (ok) "Set ok" else "Set failed")
+                MbCanCommandResult(
+                    ok,
+                    if (ok) "Set ok" else "Set failed",
+                    appliedValue = if (ok) command.value else null,
+                )
             }
             is MbCanCommand.ToggleAudioProperty -> {
                 val spec = MbCanAudioCommandRegistry.get(command.propertyId)
@@ -2514,7 +2526,7 @@ object Android10VhalRepository {
                 logDebug("ToggleAudioProperty result=$ok propertyId=$effectivePropertyId current=$current target=$target")
                 if (ok) requestBurstPolling()
                 spec.refreshSignal?.let { refreshSignal(it) }
-                MbCanCommandResult(ok, if (ok) "Set ok" else "Set failed")
+                MbCanCommandResult(ok, if (ok) "Set ok" else "Set failed", appliedValue = if (ok) target else null)
             }
             is MbCanCommand.SetAudioProperty -> {
                 val spec = MbCanAudioCommandRegistry.get(command.propertyId)
@@ -2537,7 +2549,11 @@ object Android10VhalRepository {
                 logDebug("SetAudioProperty result=$ok propertyId=$effectivePropertyId value=${command.value}")
                 if (ok) requestBurstPolling()
                 spec.refreshSignal?.let { refreshSignal(it) }
-                MbCanCommandResult(ok, if (ok) "Set ok" else "Set failed")
+                MbCanCommandResult(
+                    ok,
+                    if (ok) "Set ok" else "Set failed",
+                    appliedValue = if (ok) command.value else null,
+                )
             }
             is MbCanCommand.RefreshSignal -> {
                 logDebug("RefreshSignal ${command.signal}")

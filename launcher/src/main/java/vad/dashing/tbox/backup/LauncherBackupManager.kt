@@ -352,6 +352,8 @@ object LauncherBackupManager {
         runCatching {
             LauncherProfileSettingsStore.withSyncSuppressed {
                 val rootJson = JSONObject(jsonText)
+                val backupHasProfileSettings = rootJson.optJSONObject("shared_prefs")
+                    ?.has("tbox_launcher_profile_settings") == true
 
                 // 1. Restore SharedPreferences
                 if (rootJson.has("shared_prefs")) {
@@ -398,7 +400,10 @@ object LauncherBackupManager {
                 // 4. Invalidate all in-memory config revisions so UI reloads from restored SharedPreferences
                 LauncherThemeState.refreshContentSaturation(context)
                 LauncherAppConfigStore.notifyAllRevisionsChanged()
-                LauncherProfileSettingsStore.reloadAfterBackupRestore(context)
+                LauncherProfileSettingsStore.reloadAfterBackupRestore(
+                    context = context,
+                    hasProfileSettingsInBackup = backupHasProfileSettings,
+                )
             }
         }
     }

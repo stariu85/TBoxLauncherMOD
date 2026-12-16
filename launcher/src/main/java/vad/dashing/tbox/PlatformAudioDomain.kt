@@ -3,7 +3,8 @@ package vad.dashing.tbox
 /**
  * Stock SystemSettings mixer mapping (not mbCAN/VHAL).
  *
- * A9: OpenOS `AudioManager` volume groups by `AudioAttributes.USAGE`.
+ * A9: vendor `AudioManager` streams mapped from the stock mixer's
+ * `AudioAttributes.USAGE` groups.
  * A10: Adayo `SettingsSvcIfManager.setAudioStreamVolume`.
  */
 object PlatformAudioDomain {

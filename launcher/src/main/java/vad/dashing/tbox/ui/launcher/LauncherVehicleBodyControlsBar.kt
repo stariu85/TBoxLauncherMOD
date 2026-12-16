@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.CanDataViewModel
@@ -239,6 +241,7 @@ internal fun LauncherSeatMemoryPresetsPage(
     val cardColor = rememberLeftPanelCardColor()
     val activeGreen = Color(0xFF10B981)
     val activeProfileIndex = rememberActiveLauncherProfileIndex()
+    val isProfileBusy by LauncherProfileSwitchCoordinator.isBusyFlow.collectAsStateWithLifecycle()
     val pageProfiles = profiles.drop(pageIndex * 3).take(3)
 
     Row(
@@ -259,6 +262,7 @@ internal fun LauncherSeatMemoryPresetsPage(
                 modifier = Modifier
                     .weight(1f)
                     .height(ButtonHeight)
+                    .alpha(if (isProfileBusy) 0.55f else 1f)
                     .clip(RoundedCornerShape(16.dp))
                     .background(bg)
                     .then(
@@ -268,7 +272,7 @@ internal fun LauncherSeatMemoryPresetsPage(
                             Modifier
                         }
                     )
-                    .clickable {
+                    .clickable(enabled = !isProfileBusy) {
                         memoryController.applyProfile(profile, fullName)
                     },
                 contentAlignment = Alignment.Center,

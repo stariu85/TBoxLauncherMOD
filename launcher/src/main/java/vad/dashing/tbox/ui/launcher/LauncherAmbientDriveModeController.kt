@@ -351,6 +351,7 @@ object LauncherAmbientDriveModeController {
                                 MbCanKnownVehiclePropertyId.ATMO_LIGHT_COLOR,
                                 color,
                             ),
+                            recordInProfile = false,
                         )
                         if (res.success) {
                             lastAppliedKey = decision.nextLastAppliedKey

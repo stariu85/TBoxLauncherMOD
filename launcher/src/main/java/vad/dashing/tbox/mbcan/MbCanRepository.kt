@@ -139,7 +139,8 @@ sealed class MbCanSeatModeState {
 
 data class MbCanCommandResult(
     val success: Boolean,
-    val message: String
+    val message: String,
+    val appliedValue: Int? = null,
 )
 
 data class WirelessChargingCanSnapshot(
@@ -1209,7 +1210,12 @@ object MbCanRepository {
         )
         val results = ids.map { executeSetViaRegistry(it, value) }
         refreshSignal(MbCanSignal.Fcw)
-        return MbCanCommandResult(results.all { it.success }, "FCW/AEB/distance warning updated")
+        val ok = results.all { it.success }
+        return MbCanCommandResult(
+            success = ok,
+            message = "FCW/AEB/distance warning updated",
+            appliedValue = if (ok) value else null,
+        )
     }
 
     private suspend fun executeToggleViaRegistry(propertyId: Int): MbCanCommandResult {
@@ -1296,7 +1302,7 @@ object MbCanRepository {
         MbCanDiagnostics.log("DEBUG", "set result=$setResult propertyId=$propertyId value=$targetValue")
         if (setResult >= 0 && propertyId in MFS_CRUISE_PULSE_PROPERTIES) {
             delay(POST_MFS_CRUISE_PULSE_DELAY_MS)
-            return MbCanCommandResult(true, "MFS pulse set result: $setResult")
+            return MbCanCommandResult(true, "MFS pulse set result: $setResult", appliedValue = targetValue)
         }
         var verified = setResult >= 0
         if (setResult >= 0) {
@@ -1324,7 +1330,7 @@ object MbCanRepository {
                 spec.refreshSignal?.let { refreshSignal(it) }
             }
         }
-        return MbCanCommandResult(verified, "Set result: $setResult")
+        return MbCanCommandResult(verified, "Set result: $setResult", appliedValue = if (verified) targetValue else null)
     }
 
     private suspend fun confirmFrontWindscreenHeatSet(targetValue: Int, initialValue: Int?): Boolean {
@@ -1393,7 +1399,8 @@ object MbCanRepository {
             MbCanKnownAudioPropertyId.FADER -> CarSettingsAudioDomain.encodeBalanceFader(value)
             else -> value
         } ?: return MbCanCommandResult(false, "Value $value cannot be encoded for audio propertyId=$propertyId")
-        return applyAudioSetAndVerify(spec, encodedValue)
+        val result = applyAudioSetAndVerify(spec, encodedValue)
+        return if (result.success) result.copy(appliedValue = value) else result
     }
 
     private suspend fun applyAudioSetAndVerify(spec: MbCanAudioCommandSpec, targetValue: Int): MbCanCommandResult {
@@ -1409,7 +1416,8 @@ object MbCanRepository {
             MbCanDiagnostics.log("DEBUG", "audio set verify propertyId=$propertyId after=$after")
             spec.refreshSignal?.let { refreshSignal(it) }
         }
-        return MbCanCommandResult(setResult >= 0, "Set result: $setResult")
+        val ok = setResult >= 0
+        return MbCanCommandResult(ok, "Set result: $setResult", appliedValue = if (ok) targetValue else null)
     }
 
     suspend fun refreshSignal(signal: MbCanSignal) {

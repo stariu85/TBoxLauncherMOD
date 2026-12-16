@@ -30,6 +30,20 @@ class LauncherContactPresetsTest {
     }
 
     @Test
+    fun phoneIconsIncludeAllProfileIconsWithUniqueKeys() {
+        val keys = LAUNCHER_PHONE_ICONS.map { it.key }
+        assertEquals(keys.size, keys.distinct().size)
+
+        val profileCount = LauncherProfilesStore.profileIconResIds.size
+        assertEquals(20 + profileCount, LAUNCHER_PHONE_ICONS.size)
+
+        for (index in 0 until profileCount) {
+            val key = phoneProfileIconKey(index)
+            assertEquals(LauncherProfilesStore.iconResFor(index), phoneIconRes(key))
+        }
+    }
+
+    @Test
     fun homeItemModelsPreserveContactPresetKeysSpansAndSlotMoves() {
         val presetDest = LauncherHomeItem.Destination(
             title = "Дом",

@@ -430,8 +430,9 @@ object LauncherThemeState {
             }
         } else {
             val storedDark = prefs.getBoolean(KEY_DARK, previousDark)
+            themeRevision++
             darkTheme = storedDark
-            persistDarkTheme(appContext, storedDark)
+            publishCurrentTheme(storedDark)
             HeadUnitDayNightRepository.setSystemDark(appContext, storedDark)
         }
 

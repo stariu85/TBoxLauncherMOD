@@ -33,6 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
@@ -61,6 +62,8 @@ internal fun NewSettingsProfilesSection(
     val memoryController = rememberSeatMemoryProfileController()
     val coroutineScope = rememberCoroutineScope()
     val syncStateRevision by LauncherProfileSettingsStore.revisionFlow.collectAsStateWithLifecycle()
+    val isProfileBusy by LauncherProfileSwitchCoordinator.isBusyFlow.collectAsStateWithLifecycle()
+    val switchingProfileIndex by LauncherProfileSwitchCoordinator.switchingProfileIndexFlow.collectAsStateWithLifecycle()
 
     LaunchedEffect(profile.index) {
         LauncherProfileSettingsStore.ensureInitializedAndMigrated(context)
@@ -153,12 +156,14 @@ internal fun NewSettingsProfilesSection(
             }
 
             // Top-right: apply this profile.
+            val isApplyingThisProfile = switchingProfileIndex == profile.index
             Box(
                 modifier = Modifier
                     .height(NewSettingsDesign.ActionButtonMinHeight)
+                    .alpha(if (isProfileBusy) 0.55f else 1f)
                     .clip(RoundedCornerShape(NewSettingsDesign.ActionButtonCornerRadius))
                     .background(NewSettingsDesign.AccentColor)
-                    .clickable {
+                    .clickable(enabled = !isProfileBusy) {
                         val appliedName = resolveProfileFullName(
                             context = context,
                             stored = fullNameInput,
@@ -176,7 +181,13 @@ internal fun NewSettingsProfilesSection(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = stringResource(R.string.new_settings_profile_apply),
+                    text = stringResource(
+                        if (isApplyingThisProfile) {
+                            R.string.new_settings_profile_applying
+                        } else {
+                            R.string.new_settings_profile_apply
+                        },
+                    ),
                     color = NewSettingsDesign.OnAccentColor,
                     fontSize = NewSettingsDesign.ControlLabelSize,
                     fontWeight = FontWeight.SemiBold,
@@ -297,9 +308,9 @@ internal fun NewSettingsProfilesSection(
                     NewSettingsToggleRow(
                         label = label,
                         active = isSynced,
-                        enabled = togglingGroup == null,
+                        enabled = togglingGroup == null && !isProfileBusy,
                         onClick = {
-                            if (togglingGroup != null) return@NewSettingsToggleRow
+                            if (togglingGroup != null || isProfileBusy) return@NewSettingsToggleRow
                             val nextSynced = !isSynced
                             togglingGroup = group
                             coroutineScope.launch {
@@ -365,6 +376,7 @@ internal fun launcherProfileContentGroupLabelRes(group: LauncherProfileContentGr
     LauncherProfileContentGroup.SHADE -> R.string.new_settings_profile_group_shade
     LauncherProfileContentGroup.ADAS_PANEL -> R.string.new_settings_profile_group_adas_panel
     LauncherProfileContentGroup.HOME -> R.string.new_settings_profile_group_home
+    LauncherProfileContentGroup.VEHICLE_PARAMS -> R.string.new_settings_profile_group_vehicle_params
     LauncherProfileContentGroup.SETTINGS -> R.string.new_settings_profile_group_settings
 }
 

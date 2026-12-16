@@ -7,15 +7,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -24,6 +31,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,11 +43,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import vad.dashing.tbox.R
 
 @Composable
@@ -74,10 +84,20 @@ internal fun LauncherDestinationShortcutDialog(
     val defaultTitle = stringResource(R.string.launcher_destination_default_name)
     @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
+    val scrollState = rememberScrollState()
+    val titleBringIntoView = remember { BringIntoViewRequester() }
+    val linkBringIntoView = remember { BringIntoViewRequester() }
+    var titleFocused by remember(visible) { mutableStateOf(false) }
     var linkFocused by remember(visible) { mutableStateOf(false) }
     var selectedIcon by remember(visible, initialIconName) {
         mutableStateOf(initialIconName.ifBlank { "house" })
     }
+    val initialIconScrollIndex = remember(visible, initialIconName) {
+        val targetKey = initialIconName.ifBlank { "house" }
+        val index = LAUNCHER_DESTINATION_ICONS.indexOfFirst { it.key == targetKey }
+        if (index >= 15) index else 0
+    }
+    val iconGridState = rememberLazyGridState(initialFirstVisibleItemIndex = initialIconScrollIndex)
     var colorHue by remember(visible, initialColorHue) {
         mutableStateOf(initialColorHue)
     }
@@ -99,6 +119,20 @@ internal fun LauncherDestinationShortcutDialog(
     val hueGradient = remember {
         (0..360 step 60).map { hue -> destinationHueColor(hue.toFloat()) }
     }
+    val density = LocalDensity.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    LaunchedEffect(titleFocused, imeBottomPx) {
+        if (titleFocused) {
+            delay(80)
+            titleBringIntoView.bringIntoView()
+        }
+    }
+    LaunchedEffect(linkFocused, imeBottomPx) {
+        if (linkFocused) {
+            delay(80)
+            linkBringIntoView.bringIntoView()
+        }
+    }
 
     LauncherDarkAlertDialog(
         onDismissRequest = onDismiss,
@@ -112,7 +146,9 @@ internal fun LauncherDestinationShortcutDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -121,6 +157,7 @@ internal fun LauncherDestinationShortcutDialog(
                     fontSize = 12.sp,
                 )
                 LazyVerticalGrid(
+                    state = iconGridState,
                     columns = GridCells.Fixed(5),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -128,7 +165,7 @@ internal fun LauncherDestinationShortcutDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(LAUNCHER_DESTINATION_ICONS) { option ->
+                    items(LAUNCHER_DESTINATION_ICONS, key = { it.key }) { option ->
                         val selected = option.key == selectedIcon
                         Box(
                             modifier = Modifier
@@ -161,7 +198,10 @@ internal fun LauncherDestinationShortcutDialog(
                     onValueChange = { title = it.take(40) },
                     label = { Text(stringResource(R.string.launcher_destination_name)) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(titleBringIntoView)
+                        .onFocusChanged { titleFocused = it.isFocused },
                     colors = destinationTextFieldColors(),
                 )
                 Row(
@@ -230,7 +270,11 @@ internal fun LauncherDestinationShortcutDialog(
                         ),
                     )
                 }
-                Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(linkBringIntoView),
+                ) {
                     OutlinedTextField(
                         value = url,
                         onValueChange = { url = it },

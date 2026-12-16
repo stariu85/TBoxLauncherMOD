@@ -2,6 +2,8 @@ package vad.dashing.tbox.ui.launcher
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import vad.dashing.tbox.LauncherHomeActivityHolder
@@ -10,6 +12,7 @@ import vad.dashing.tbox.LauncherWindowState
 import vad.dashing.tbox.camd.CamdCameraRepository
 import vad.dashing.tbox.camd.CamdConnectionStatus
 import vad.dashing.tbox.camd.CamdWidgetCameraMode
+import vad.dashing.tbox.mbcan.TurnSignalSide
 
 internal data class RightPanelAnimationSnapshot(
     val isFirstDrawComplete: Boolean,
@@ -142,12 +145,57 @@ internal fun shouldAnimateLeftPanel(
 }
 
 /**
+ * Determines whether Camd cameras should pause desktop animations / live wallpapers.
+ *
+ * Turn-signal cameras displayed in circular or rectangular corner windows
+ * ([sideCamerasShapeCircle] or [sideCamerasRectCorners] with [activeTurnSignalIsLowSpeed] == false)
+ * leave the desktop visible and therefore do NOT pause live wallpapers on the desktop
+ * (if an external app or overlay is open, [shouldAnimateRightPanel] still pauses them).
+ */
+internal fun isCamdCameraActiveForAnimation(
+    isDesktopCamerasOpen: Boolean,
+    isReverseCamerasOpen: Boolean,
+    activeWidgetCameraMode: CamdWidgetCameraMode,
+    activeTurnSignalCamera: Int?,
+    activeTurnSignalSide: TurnSignalSide?,
+    activeTurnSignalIsLowSpeed: Boolean,
+    isCornerTurnSignalOpening: Boolean,
+    sideCamerasShapeCircle: Boolean,
+    sideCamerasRectCorners: Boolean,
+    openCamdWindows: List<Int>,
+): Boolean {
+    if (isDesktopCamerasOpen) return true
+    if (isReverseCamerasOpen) return true
+    if (activeWidgetCameraMode != CamdWidgetCameraMode.NONE) return true
+
+    val isCornerWindowMode = sideCamerasShapeCircle || sideCamerasRectCorners
+    val hasActiveTurnSignal = (activeTurnSignalCamera != null) || (activeTurnSignalSide != null)
+    val isCornerTurnSignalActive = hasActiveTurnSignal && !activeTurnSignalIsLowSpeed && isCornerWindowMode
+
+    if (hasActiveTurnSignal && !isCornerTurnSignalActive) {
+        return true
+    }
+
+    if (openCamdWindows.isNotEmpty()) {
+        val singleCornerTurnSignalWindow =
+            (isCornerTurnSignalActive || (isCornerTurnSignalOpening && isCornerWindowMode)) &&
+                openCamdWindows.size <= 1
+        if (!singleCornerTurnSignalWindow) {
+            return true
+        }
+    }
+
+    return false
+}
+
+/**
  * Collects all workspace/overlay/camera visibility signals using [Lifecycle.State.CREATED]
  * so `onStop()` (`isStarted = false`) and pause signals are always delivered even after the
  * activity transitions to `STOPPED`.
  */
 @Composable
 internal fun rememberRightPanelAnimationSnapshot(): RightPanelAnimationSnapshot {
+    val context = LocalContext.current
     val isFirstDrawComplete by LauncherHomeActivityHolder.firstDrawFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isActivityStarted by LauncherHomeActivityHolder.isStartedFlow
@@ -186,15 +234,33 @@ internal fun rememberRightPanelAnimationSnapshot(): RightPanelAnimationSnapshot 
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val activeTurnSignalSide by CamdCameraRepository.activeTurnSignalSideFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val activeTurnSignalIsLowSpeed by CamdCameraRepository.activeTurnSignalIsLowSpeed
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isCornerTurnSignalOpening by CamdCameraRepository.isCornerTurnSignalOpening
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val camdStatus by CamdCameraRepository.status
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val camdConfigRevision by LauncherAppConfigStore.camdConfigRevisionFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val sideCamerasShapeCircle = remember(context, camdConfigRevision) {
+        LauncherAppConfigStore.camdSideCamerasShapeCircle(context)
+    }
+    val sideCamerasRectCorners = remember(context, camdConfigRevision) {
+        LauncherAppConfigStore.camdSideCamerasRectCorners(context)
+    }
 
-    val isCamdCameraActive = isDesktopCamerasOpen ||
-        isReverseCamerasOpen ||
-        activeWidgetCameraMode != CamdWidgetCameraMode.NONE ||
-        activeTurnSignalCamera != null ||
-        activeTurnSignalSide != null ||
-        ((camdStatus as? CamdConnectionStatus.Connected)?.openWindows?.isNotEmpty() == true)
+    val isCamdCameraActive = isCamdCameraActiveForAnimation(
+        isDesktopCamerasOpen = isDesktopCamerasOpen,
+        isReverseCamerasOpen = isReverseCamerasOpen,
+        activeWidgetCameraMode = activeWidgetCameraMode,
+        activeTurnSignalCamera = activeTurnSignalCamera,
+        activeTurnSignalSide = activeTurnSignalSide,
+        activeTurnSignalIsLowSpeed = activeTurnSignalIsLowSpeed,
+        isCornerTurnSignalOpening = isCornerTurnSignalOpening,
+        sideCamerasShapeCircle = sideCamerasShapeCircle,
+        sideCamerasRectCorners = sideCamerasRectCorners,
+        openCamdWindows = (camdStatus as? CamdConnectionStatus.Connected)?.openWindows.orEmpty(),
+    )
 
     return RightPanelAnimationSnapshot(
         isFirstDrawComplete = isFirstDrawComplete,
