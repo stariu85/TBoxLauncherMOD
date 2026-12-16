@@ -8,17 +8,44 @@ import org.junit.Test
 class AdasCustomPanelModelsTest {
 
     @Test
-    fun atomicButtonCatalogHasUniqueIdsAndCoversAllCategories() {
+    fun atomicButtonCatalogHasUniqueIdsAndCoversStaticCategories() {
         val ids = AdasAtomicButtonId.entries.map { it.id }
         assertEquals(ids.size, ids.toSet().size)
-        AdasButtonCategory.entries.forEach { category ->
-            assertTrue(
-                "Category $category should contain at least one button",
-                AdasAtomicButtonId.entries.any { it.category == category },
-            )
-        }
+        AdasButtonCategory.entries
+            .filterNot { it == AdasButtonCategory.CONTACTS }
+            .forEach { category ->
+                assertTrue(
+                    "Category $category should contain at least one button",
+                    AdasAtomicButtonId.entries.any { it.category == category },
+                )
+            }
         assertTrue(AdasAtomicButtonId.find("acc") == AdasAtomicButtonId.ACC)
         assertTrue(AdasAtomicButtonId.find("cam_360")?.requiresCamd == true)
+        assertTrue(isCustomAdasButtonId("acc"))
+        assertTrue(isCustomAdasButtonId("dest_preset:dst_1"))
+        assertTrue(isCustomAdasButtonId("phone_dial:ph_1"))
+        assertFalse(isCustomAdasButtonId("dest_preset:"))
+        assertFalse(isCustomAdasButtonId("phone_dial:"))
+        assertFalse(isCustomAdasButtonId("unknown_btn"))
+    }
+
+    @Test
+    fun normalizePanelPreservesContactPresetButtons() {
+        val spec = CustomAdasPanelSpec(
+            id = "custom_contacts",
+            name = "Contacts",
+            pages = listOf(
+                CustomAdasPanelPageSpec(
+                    id = "p_0",
+                    buttons = listOf("dest_preset:dst_home", "phone_dial:ph_1", "acc", "unknown_btn"),
+                ),
+            ),
+        )
+        val normalized = normalizeCustomAdasPanelSpec(spec)
+        assertEquals(
+            listOf("dest_preset:dst_home", "phone_dial:ph_1", "acc"),
+            normalized.pages.single().buttons,
+        )
     }
 
     @Test

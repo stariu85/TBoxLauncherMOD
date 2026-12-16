@@ -226,5 +226,6 @@ internal fun isInternalAvmOrVdPauseActivity(
 ): Boolean {
     if (windowPackage != ownPackage || windowClassName.isNullOrBlank()) return false
     return windowClassName == LauncherAvmBlankActivity::class.java.name ||
-        windowClassName == LauncherVdPauseActivity::class.java.name
+        windowClassName == LauncherVdPauseActivity::class.java.name ||
+        windowClassName == LauncherScreenOffActivity::class.java.name
 }

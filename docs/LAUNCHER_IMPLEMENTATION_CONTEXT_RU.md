@@ -205,10 +205,12 @@
 
 ## Сторонние AppWidget-виджеты
 
-- Рендеринг сторонних `AppWidget` на рабочем столе и в верхней шторке
+- Рендеринг сторонних `AppWidget` на рабочем столе и в предпросмотре
   (`LauncherAppWidgetHostView` / `LauncherAppWidgetManager`) поддерживает ручное
-  масштабирование содержимого `appWidgetScale` (`0.70f..2.00f`) с центрированным
-  pivot в настройках конструктора и на рабочем столе.
+  масштабирование содержимого `appWidgetScale` (`0.70f..2.00f`) и регулировку
+  целевого DPI `appWidgetDpi` (`0` = авто/системный или `120..480 dpi`) с
+  пересчётом логического размера `dp` и центрированного layout-контейнера
+  `AppWidgetScaleContainer` в настройках конструктора и меню виджета на рабочем столе.
 - Перехват кликов реализован через `AppWidgetInterceptContextWrapper` +
   `LauncherAppWidgetClickInterceptor`, оборачивающий `Context` при создании
   `AppWidgetHostView`:
@@ -242,6 +244,37 @@
   `passenger_seat_adjust` справа, по `colSpan = 3`, с увеличенным весом строки
   `3.2f` против `1.0f`), а под ними — ряд из 6 кнопок памяти `M1`–`M6`
   (`seat_memory_1`..`seat_memory_6`, по `colSpan = 1`).
+
+## Контакты, адреса навигатора и быстрый набор (HFP)
+
+- Глобальные общие пресеты (не привязанные к профилям водителей) хранятся в
+  `LauncherDestinationPresetStore` (`tbox_launcher_destination_presets`, ключи
+  `dest_preset:<id>`) и `LauncherPhonePresetStore` (`tbox_launcher_phone_presets`,
+  ключи `phone_dial:<id>`, включая флаг `showNumber`) в `LauncherContactPresets.kt`
+  и включены в резервное копирование `LauncherBackupManager`.
+- Раздел «Контакты» (`NEW_SETTINGS_CATEGORY_CONTACTS_ID` в
+  `LauncherNewSettingsScreen.kt` / `LauncherNewSettingsContactsSection.kt`)
+  предоставляет вкладки «Навигатор» и «Быстрый набор» для создания, изменения,
+  тестового запуска/звонка и удаления пресетов с каскадной очисткой ссылок из
+  виджетов, верхней шторки и рабочего стола (`deleteDestinationPresetAndCleanup`,
+  `deletePhonePresetAndCleanup`).
+- Сохранённые адреса и контакты доступны в конструкторе виджетов и макросах
+  (`LauncherNewSettingsWidgetBuilderSection.kt`, `LauncherQuickControlActions.kt`,
+  `LauncherCustomWidgetView.kt`), на рабочем столе (`LauncherHomeItem.Destination`
+  с `presetId` и `LauncherHomeItem.PhoneContact` в `LauncherHomeStore.kt`,
+  `LauncherRightPanel.kt`, `LauncherAutostart.kt`, `LauncherEdgeGestureOverlay.kt`)
+  и на вкладке «Контакты» верхней шторки (`LauncherTopShadeContent.kt`,
+  `LauncherTopShadeConfigStore.kt`), а также в конструкторе панелей ADAS-зоны
+  (`AdasButtonCategory.CONTACTS`, `AdasCustomPanelModels.kt`,
+  `LauncherNewSettingsAdasBuilderSection.kt`, `LauncherCustomAdasPanelRenderer.kt`).
+- Исходящий быстрый набор реализован в пакете `vad.dashing.tbox.phone`
+  (`PhoneCallStateRepository`, `LauncherPhoneDialer`, `PhoneDialCallActivity`):
+  использует немедленный `Intent.ACTION_CALL` (`tel:`) через Telecom и
+  `HfpClientConnectionService` с проверкой подключённого Bluetooth HFP Client
+  (`BLUETOOTH_PROFILE_HEADSET_CLIENT = 16` + мониторинг `HeadsetClient` proxy и
+  broadcast-состояния) и bridge-активностью `PhoneDialCallActivity` для запроса
+  `CALL_PHONE`/`ANSWER_PHONE_CALLS` из сервисных `ComposeView`-оверлеев;
+  `CALL_PHONE` также проверяется в `LauncherStartupPermissionsDialog`.
 
 ## Runtime rig и TPMS
 

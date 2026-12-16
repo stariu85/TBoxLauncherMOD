@@ -75,6 +75,7 @@ import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.MbCanSeatModeState
 import vad.dashing.tbox.mbcan.MbCanSignal
 import vad.dashing.tbox.mbcan.UniversalCanRepository
+import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 import vad.dashing.tbox.resolveDriveModeDisplayLabel
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
 import vad.dashing.tbox.ui.HvacTempZone
@@ -232,6 +233,7 @@ internal val QUICK_CONTROL_CATALOG: List<QuickControlCatalogItem> = listOf(
     QuickControlCatalogItem("seat_memory_6", QuickControlCategory.PROFILES_AND_TRIPS, R.string.top_shade_tile_seat_memory_6, "ic_seat_memory_profile"),
     QuickControlCatalogItem("seat_adjust", QuickControlCategory.PROFILES_AND_TRIPS, R.string.top_shade_tile_seat_adjust, "ic_seat_memory_btn"),
     QuickControlCatalogItem("passenger_seat_adjust", QuickControlCategory.PROFILES_AND_TRIPS, R.string.top_shade_tile_passenger_seat_adjust, "ic_seat_memory_btn"),
+    QuickControlCatalogItem("seat_mirror_settings", QuickControlCategory.PROFILES_AND_TRIPS, R.string.top_shade_tile_seat_mirror_settings, "ic_settings_sliders"),
     QuickControlCatalogItem("drv_profile_1", QuickControlCategory.PROFILES_AND_TRIPS, R.string.new_settings_sub_profile_1, "ic_seat_memory_profile"),
     QuickControlCatalogItem("drv_profile_2", QuickControlCategory.PROFILES_AND_TRIPS, R.string.new_settings_sub_profile_2, "ic_seat_memory_profile"),
     QuickControlCatalogItem("drv_profile_3", QuickControlCategory.PROFILES_AND_TRIPS, R.string.new_settings_sub_profile_3, "ic_seat_memory_profile"),
@@ -267,6 +269,14 @@ internal fun quickControlDisplayTitle(context: Context, actionKey: String, custo
         return LauncherSplitPresetStore.loadPresets(context).firstOrNull { it.id == presetId }?.name
             ?.ifBlank { null }
             ?: "Split"
+    }
+    destinationPresetIdFromActionKey(actionKey)?.let { presetId ->
+        return LauncherDestinationPresetStore.getPreset(context, presetId)?.title
+            ?: context.getString(R.string.new_settings_sub_contacts_destinations)
+    }
+    phonePresetIdFromActionKey(actionKey)?.let { presetId ->
+        return LauncherPhonePresetStore.getPreset(context, presetId)?.name
+            ?: context.getString(R.string.contacts_phone_default_name)
     }
     return actionKey
 }
@@ -371,7 +381,7 @@ internal fun rememberResolvedQuickControlState(
 ): ResolvedQuickControlState {
     return when (actionKey) {
         "brightness", "vol_media", "vol_phone", "vol_navi", "vol_voice",
-        "seat_adjust", "passenger_seat_adjust", "dcl_log", "car_dialer",
+        "seat_adjust", "passenger_seat_adjust", "seat_mirror_settings", "dcl_log", "car_dialer",
         "radio_app", "screen_off", "reboot_hu", "avm_camera",
         "reset_trip_auto", "reset_trip_manual", "reset_avg_fuel",
         "open_vehicle_status", "open_vehicle_settings" -> ResolvedQuickControlState()
@@ -815,6 +825,10 @@ internal fun executeQuickControlAction(
             onClose()
             PassengerSeatOverlayWindow.show(context)
         }
+        "seat_mirror_settings" -> {
+            onClose()
+            launchMirrorAdjustSettingsEmbedded(context)
+        }
         "acc" -> LauncherCruisePresetController.launchStatusSingleTap(context)
         "ngp" -> LauncherCruisePresetController.launchNgpWithSetMinus(context)
         "adas_dist" -> {
@@ -967,7 +981,7 @@ internal fun executeQuickControlAction(
         }
         "screen_off" -> {
             onClose()
-            BlankWallpaperService.setSystemBlackWallpaper(context)
+            LauncherScreenOffActivity.show(context)
         }
         "reboot_hu" -> {
             onClose()
@@ -1032,6 +1046,22 @@ internal fun executeQuickControlAction(
                     val url = actionKey.removePrefix("destination:")
                     if (url.isNotBlank()) {
                         launchDestinationShortcut(context, url)
+                    }
+                }
+                destinationPresetIdFromActionKey(actionKey) != null -> {
+                    val presetId = destinationPresetIdFromActionKey(actionKey)
+                    val preset = presetId?.let { LauncherDestinationPresetStore.getPreset(context, it) }
+                    if (preset != null) {
+                        onClose()
+                        launchDestinationShortcut(context, preset.url)
+                    }
+                }
+                phonePresetIdFromActionKey(actionKey) != null -> {
+                    val presetId = phonePresetIdFromActionKey(actionKey)
+                    val preset = presetId?.let { LauncherPhonePresetStore.getPreset(context, it) }
+                    if (preset != null) {
+                        onClose()
+                        dialPhoneNumberOrRequestPermission(context, preset.number)
                     }
                 }
                 isShortcutPackage -> {
@@ -1230,6 +1260,34 @@ internal fun QuickControlActionIcon(
                     modifier = Modifier.size(iconSize * 0.88f),
                 )
             }
+            destinationPresetIdFromActionKey(actionKey) != null -> {
+                val destRev by LauncherDestinationPresetStore.revisionFlow.collectAsStateWithLifecycle()
+                val presetId = destinationPresetIdFromActionKey(actionKey)
+                val preset = remember(context, destRev, presetId) {
+                    presetId?.let { LauncherDestinationPresetStore.getPreset(context, it) }
+                }
+                val tint = destinationContentColor(preset?.colorHue, isDark)
+                Icon(
+                    painter = painterResource(destinationIconRes(preset?.iconName ?: "house")),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(iconSize * 0.9f),
+                )
+            }
+            phonePresetIdFromActionKey(actionKey) != null -> {
+                val phoneRev by LauncherPhonePresetStore.revisionFlow.collectAsStateWithLifecycle()
+                val presetId = phonePresetIdFromActionKey(actionKey)
+                val preset = remember(context, phoneRev, presetId) {
+                    presetId?.let { LauncherPhonePresetStore.getPreset(context, it) }
+                }
+                val tint = destinationContentColor(preset?.colorHue, isDark)
+                Icon(
+                    painter = painterResource(phoneIconRes(preset?.iconName ?: "phone")),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(iconSize * 0.9f),
+                )
+            }
             actionKey.startsWith("app:") -> {
                 val pkg = actionKey.removePrefix("app:")
                 val appIcon by produceState<ImageBitmap?>(initialValue = null, pkg) {
@@ -1271,6 +1329,7 @@ internal fun QuickControlActionIcon(
                         "hvac_pm25" -> if (state.isPm25On) R.drawable.ic_widget_pm25_on else R.drawable.ic_widget_pm25_off
                         "hvac_custom_mode" -> R.drawable.ic_widget_hvac_custom_mode
                         "mirror_fold" -> R.drawable.ic_launcher_mirror
+                        "screen_off" -> R.drawable.ic_widget_screen_off
                         else -> 0
                     }
                     if (dynamicRes != 0) {

@@ -156,6 +156,9 @@ object LauncherAvmRepository {
                     if (virtualDisplayMode) {
                         targetBeforeAvm = null
                         val pausedVisibleCount = LauncherVirtualDisplayManager.pauseVisibleForAvm(appCtx)
+                        if (LauncherScreenOffActivity.isShowing()) {
+                            LauncherScreenOffActivity.hide(appCtx)
+                        }
                         Log.w(
                             TAG,
                             "AVM turned ON: VirtualDisplay mode -> pausedVisibleVd=$pausedVisibleCount + showing blank activity on display 0",
@@ -176,27 +179,32 @@ object LauncherAvmRepository {
                         } else {
                             LauncherAvmBlankActivity.show(appCtx)
                         }
-                    } else when (cameraAction) {
-                        AVM_CAMERA_ACTION_DO_NOTHING -> {
-                            Log.w(TAG, "AVM turned ON: cameraAction=DO_NOTHING -> leaving active apps untouched")
-                            targetBeforeAvm = null
+                    } else {
+                        if (LauncherScreenOffActivity.isShowing()) {
+                            LauncherScreenOffActivity.hide(appCtx)
                         }
-                        AVM_CAMERA_ACTION_CLOSE_APPS -> {
-                            targetBeforeAvm = captureTargetBeforeAvm(appCtx)
-                            Log.w(TAG, "AVM turned ON: cameraAction=CLOSE_APPS -> targetBeforeAvm=$targetBeforeAvm, capturing snapshot & blank activity between app and cameras")
-                            LauncherHomeSnapshotHolder.captureSnapshot(LauncherHomeActivityHolder.instance) {
-                                if (!_isAvmActive.value) return@captureSnapshot
-                                LauncherAvmBlankActivity.show(appCtx)
-                                dismissForeignFreeformTasks(appCtx)
-                                goLauncherHome(appCtx, source = "AVM:camera_on")
+                        when (cameraAction) {
+                            AVM_CAMERA_ACTION_DO_NOTHING -> {
+                                Log.w(TAG, "AVM turned ON: cameraAction=DO_NOTHING -> leaving active apps untouched")
+                                targetBeforeAvm = null
                             }
-                        }
-                        else -> { // AVM_CAMERA_ACTION_MINIMIZE_APPS
-                            targetBeforeAvm = null
-                            Log.w(TAG, "AVM turned ON: cameraAction=MINIMIZE_APPS -> showing blank activity with desktop snapshot over active apps")
-                            LauncherHomeSnapshotHolder.captureSnapshot(LauncherHomeActivityHolder.instance) {
-                                if (!_isAvmActive.value) return@captureSnapshot
-                                LauncherAvmBlankActivity.show(appCtx)
+                            AVM_CAMERA_ACTION_CLOSE_APPS -> {
+                                targetBeforeAvm = captureTargetBeforeAvm(appCtx)
+                                Log.w(TAG, "AVM turned ON: cameraAction=CLOSE_APPS -> targetBeforeAvm=$targetBeforeAvm, capturing snapshot & blank activity between app and cameras")
+                                LauncherHomeSnapshotHolder.captureSnapshot(LauncherHomeActivityHolder.instance) {
+                                    if (!_isAvmActive.value) return@captureSnapshot
+                                    LauncherAvmBlankActivity.show(appCtx)
+                                    dismissForeignFreeformTasks(appCtx)
+                                    goLauncherHome(appCtx, source = "AVM:camera_on")
+                                }
+                            }
+                            else -> { // AVM_CAMERA_ACTION_MINIMIZE_APPS
+                                targetBeforeAvm = null
+                                Log.w(TAG, "AVM turned ON: cameraAction=MINIMIZE_APPS -> showing blank activity with desktop snapshot over active apps")
+                                LauncherHomeSnapshotHolder.captureSnapshot(LauncherHomeActivityHolder.instance) {
+                                    if (!_isAvmActive.value) return@captureSnapshot
+                                    LauncherAvmBlankActivity.show(appCtx)
+                                }
                             }
                         }
                     }

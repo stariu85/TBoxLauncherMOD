@@ -55,16 +55,14 @@ internal fun LauncherAppDrawer(
     visible: Boolean,
     settingsViewModel: SettingsViewModel,
     onDismiss: () -> Unit,
-    configRevision: Int,
+    @Suppress("UNUSED_PARAMETER") configRevision: Int,
     onConfigChanged: () -> Unit,
     onLaunchApp: ((LaunchableAppEntry) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val iconRevision by settingsViewModel.launcherAppIconRevision.collectAsStateWithLifecycle()
-    val rawApps = rememberLaunchableAppEntries(settingsViewModel, iconRevision)
-    val hidden = remember(context, configRevision) { LauncherAppConfigStore.hiddenPackages(context) }
-    val visibleApps = remember(rawApps, hidden) { LauncherAppConfigStore.filterVisible(rawApps, hidden) }
+    val visibleApps = rememberLaunchableAppEntries(settingsViewModel, iconRevision)
 
     val pm = context.packageManager
     val apps = remember(visibleApps) {

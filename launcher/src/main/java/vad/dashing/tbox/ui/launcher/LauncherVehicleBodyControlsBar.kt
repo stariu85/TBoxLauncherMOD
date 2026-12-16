@@ -283,13 +283,11 @@ internal fun LauncherSeatMemoryPresetsPage(
                         ),
                         contentDescription = shortName,
                         modifier = Modifier.size(22.dp),
-                        colorFilter = ColorFilter.tint(
-                            if (isActive) activeGreen else LauncherColors.LeftTextPrimary
-                        ),
+                        colorFilter = ColorFilter.tint(LauncherColors.LeftTextPrimary),
                     )
                     Text(
                         text = shortName,
-                        color = if (isActive) activeGreen else LauncherColors.LeftTextPrimary,
+                        color = LauncherColors.LeftTextPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
                     )

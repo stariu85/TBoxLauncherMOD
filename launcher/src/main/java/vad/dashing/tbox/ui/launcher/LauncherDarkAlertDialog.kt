@@ -1,5 +1,12 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.PixelFormat
+import android.provider.Settings
+import android.view.Gravity
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,11 +26,168 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.ViewModelStoreOwner
+import vad.dashing.tbox.LauncherHomeActivityHolder
+import vad.dashing.tbox.ui.ProvideUiClickSounds
+import vad.dashing.tbox.ui.theme.TboxAppTheme
+
+internal class LauncherDialogPortalEntry(
+    initialContent: @Composable () -> Unit,
+) {
+    val contentState = mutableStateOf(initialContent)
+}
+
+internal class LauncherDialogPortalHostState {
+    val entries = mutableStateListOf<LauncherDialogPortalEntry>()
+
+    fun add(entry: LauncherDialogPortalEntry) {
+        if (entry !in entries) {
+            entries.add(entry)
+        }
+    }
+
+    fun remove(entry: LauncherDialogPortalEntry) {
+        entries.remove(entry)
+    }
+}
+
+internal val LocalLauncherDialogPortalHost = staticCompositionLocalOf<LauncherDialogPortalHostState?> { null }
+
+@Composable
+internal fun LauncherDialogPortalOverlay(host: LauncherDialogPortalHostState) {
+    host.entries.forEach { entry ->
+        key(entry) {
+            entry.contentState.value()
+        }
+    }
+}
+
+internal class LauncherDarkDialogOverlayEntry(
+    initialContent: @Composable () -> Unit,
+    initialDismissOnBackPress: Boolean,
+    initialOnDismissRequest: () -> Unit,
+) {
+    val contentState = mutableStateOf(initialContent)
+    var dismissOnBackPress: Boolean = initialDismissOnBackPress
+    var onDismissRequest: () -> Unit = initialOnDismissRequest
+}
+
+internal object LauncherDarkDialogOverlayWindow {
+    private const val TAG = "LauncherDarkDialogWin"
+
+    private val overlayWindow = ManagedComposeOverlayWindow(TAG)
+    private val entries = mutableStateListOf<LauncherDarkDialogOverlayEntry>()
+
+    fun isShowing(): Boolean = overlayWindow.isShowing
+
+    fun add(context: Context, entry: LauncherDarkDialogOverlayEntry): Boolean {
+        if (entry !in entries) {
+            entries.add(entry)
+        }
+        val shown = ensureShown(context)
+        if (!shown) {
+            entries.remove(entry)
+        }
+        return shown
+    }
+
+    fun remove(entry: LauncherDarkDialogOverlayEntry) {
+        entries.remove(entry)
+        if (entries.isEmpty()) {
+            hide()
+        }
+    }
+
+    private fun ensureShown(context: Context): Boolean {
+        if (overlayWindow.isShowing) {
+            overlayWindow.composeView?.requestFocus()
+            return true
+        }
+        val activity = LauncherHomeActivityHolder.instance ?: context.findActivity()
+            ?: return false
+        if (activity.isFinishing || activity.isDestroyed) return false
+        if (!Settings.canDrawOverlays(activity)) {
+            return false
+        }
+
+        val type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        @Suppress("DEPRECATION")
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            type,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.CENTER
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        }
+
+        val shown = overlayWindow.show(
+            context = activity,
+            params = params,
+            viewModelStoreOwner = activity as? ViewModelStoreOwner,
+            focusableBackHandler = {
+                val top = entries.lastOrNull()
+                if (top != null && top.dismissOnBackPress) {
+                    top.onDismissRequest()
+                }
+            },
+        ) {
+            LauncherDevScaleProvider {
+                ProvideUiClickSounds {
+                    TboxAppTheme(theme = 2) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            entries.forEach { item ->
+                                key(item) {
+                                    item.contentState.value()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (shown) {
+            overlayWindow.composeView?.requestFocus()
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+                activity,
+                reason = "dark_dialog_overlay_shown",
+            )
+        }
+        return shown
+    }
+
+    fun hide() {
+        val wasShowing = overlayWindow.hide()
+        if (wasShowing) {
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+                reason = "dark_dialog_overlay_hidden",
+            )
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 /**
  * Helper to determine if any System Overlay Window (TYPE_APPLICATION_OVERLAY) is currently showing.
@@ -38,6 +203,9 @@ private fun isOverlayMode(): Boolean {
             LauncherTopBarPickerOverlayWindow.isShowing() ||
             LauncherBsdAlertOverlayWindow.isShowing() ||
             LauncherRightPanelOverlayWindow.isShowing() ||
+            LauncherProfilesWelcomeWindow.isShowing() ||
+            LauncherTopShadeWindow.isShowing() ||
+            LauncherAdasQuickSettingsWindow.isShowing() ||
             DriverSeatOverlayWindow.isShowing() ||
             PassengerSeatOverlayWindow.isShowing()
 }
@@ -47,7 +215,9 @@ private fun isOverlayMode(): Boolean {
  *
  * When rendered inside a System Overlay Window (TYPE_APPLICATION_OVERLAY),
  * Android's standard Dialog windows (Layer 1000) are drawn underneath Layer 2038.
- * In overlay mode, this renders an in-tree overlay Box that is 100% visible and interactive.
+ * In overlay mode, this renders into a dedicated full-screen [LauncherDarkDialogOverlayWindow]
+ * (above all overlays and independent of nested panes/scroll containers), falling back to
+ * [LocalLauncherDialogPortalHost] or an in-tree overlay Box when overlay permission is unavailable.
  */
 @Composable
 internal fun LauncherDarkAlertDialog(
@@ -61,67 +231,88 @@ internal fun LauncherDarkAlertDialog(
     properties: DialogProperties = DialogProperties(),
 ) {
     if (isOverlayMode()) {
-        if (properties.dismissOnBackPress) {
-            BackHandler(onBack = onDismissRequest)
+        val context = LocalContext.current
+        val portalHost = LocalLauncherDialogPortalHost.current
+        val backdropTokens = LocalNewSettingsBackdropTokens.current
+        val ambilightState = LocalLauncherAmbilightState.current
+        val favoriteController = LocalNewSettingsFavoriteController.current
+        val descriptionUnderTitle = LocalNewSettingsDescriptionUnderTitle.current
+
+        val dialogContent: @Composable () -> Unit = {
+            CompositionLocalProvider(
+                LocalNewSettingsBackdropTokens provides backdropTokens,
+                LocalLauncherAmbilightState provides ambilightState,
+                LocalNewSettingsFavoriteController provides favoriteController,
+                LocalNewSettingsDescriptionUnderTitle provides descriptionUnderTitle,
+            ) {
+                LauncherDarkOverlayDialogContent(
+                    onDismissRequest = onDismissRequest,
+                    confirmButton = confirmButton,
+                    modifier = modifier,
+                    dismissButton = dismissButton,
+                    icon = icon,
+                    title = title,
+                    text = text,
+                    properties = properties,
+                )
+            }
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(LauncherColors.DrawerScrim)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    enabled = properties.dismissOnClickOutside,
-                    onClick = onDismissRequest,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Surface(
-                modifier = modifier
-                    .widthIn(min = 280.dp, max = 520.dp)
-                    .padding(16.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}, // Consume click inside dialog card
-                    ),
-                shape = RoundedCornerShape(24.dp),
-                color = LauncherColors.CardDark,
-                shadowElevation = 12.dp,
-            ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    if (icon != null) {
-                        Box(modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                            icon()
-                        }
-                    }
-                    if (title != null) {
-                        CompositionLocalProvider(
-                            LocalContentColor provides LauncherColors.TextPrimary,
-                        ) {
-                            title()
-                        }
-                    }
-                    if (text != null) {
-                        CompositionLocalProvider(
-                            LocalContentColor provides LauncherColors.TextPrimary,
-                        ) {
-                            text()
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        dismissButton?.invoke()
-                        confirmButton()
+        val overlayEntry = remember {
+            LauncherDarkDialogOverlayEntry(
+                initialContent = dialogContent,
+                initialDismissOnBackPress = properties.dismissOnBackPress,
+                initialOnDismissRequest = onDismissRequest,
+            )
+        }
+        val canAttemptOverlayWindow = remember(context) {
+            val activity = LauncherHomeActivityHolder.instance ?: context.findActivity()
+            activity != null &&
+                !activity.isFinishing &&
+                !activity.isDestroyed &&
+                Settings.canDrawOverlays(activity)
+        }
+        var overlayWindowFailed by remember(context) { mutableStateOf(false) }
+
+        SideEffect {
+            overlayEntry.contentState.value = dialogContent
+            overlayEntry.dismissOnBackPress = properties.dismissOnBackPress
+            overlayEntry.onDismissRequest = onDismissRequest
+        }
+
+        if (canAttemptOverlayWindow && !overlayWindowFailed) {
+            DisposableEffect(context, overlayEntry) {
+                val shown = LauncherDarkDialogOverlayWindow.add(context, overlayEntry)
+                if (!shown) {
+                    overlayWindowFailed = true
+                }
+                onDispose {
+                    LauncherDarkDialogOverlayWindow.remove(overlayEntry)
+                }
+            }
+        } else {
+            if (portalHost != null) {
+                val portalEntry = remember(portalHost) { LauncherDialogPortalEntry(dialogContent) }
+                SideEffect {
+                    portalEntry.contentState.value = dialogContent
+                }
+                DisposableEffect(portalHost, portalEntry) {
+                    portalHost.add(portalEntry)
+                    onDispose {
+                        portalHost.remove(portalEntry)
                     }
                 }
+            } else {
+                LauncherDarkOverlayDialogContent(
+                    onDismissRequest = onDismissRequest,
+                    confirmButton = confirmButton,
+                    modifier = modifier,
+                    dismissButton = dismissButton,
+                    icon = icon,
+                    title = title,
+                    text = text,
+                    properties = properties,
+                )
             }
         }
     } else {
@@ -141,3 +332,79 @@ internal fun LauncherDarkAlertDialog(
     }
 }
 
+@Composable
+private fun LauncherDarkOverlayDialogContent(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier,
+    dismissButton: @Composable (() -> Unit)?,
+    icon: @Composable (() -> Unit)?,
+    title: @Composable (() -> Unit)?,
+    text: @Composable (() -> Unit)?,
+    properties: DialogProperties,
+) {
+    if (properties.dismissOnBackPress) {
+        BackHandler(onBack = onDismissRequest)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(LauncherColors.DrawerScrim)
+            .imePadding()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = properties.dismissOnClickOutside,
+                onClick = onDismissRequest,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = modifier
+                .widthIn(min = 280.dp, max = 520.dp)
+                .padding(16.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}, // Consume click inside dialog card
+                ),
+            shape = RoundedCornerShape(24.dp),
+            color = LauncherColors.CardDark,
+            shadowElevation = 12.dp,
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (icon != null) {
+                    Box(modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                        icon()
+                    }
+                }
+                if (title != null) {
+                    CompositionLocalProvider(
+                        LocalContentColor provides LauncherColors.TextPrimary,
+                    ) {
+                        title()
+                    }
+                }
+                if (text != null) {
+                    CompositionLocalProvider(
+                        LocalContentColor provides LauncherColors.TextPrimary,
+                    ) {
+                        text()
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    dismissButton?.invoke()
+                    confirmButton()
+                }
+            }
+        }
+    }
+}

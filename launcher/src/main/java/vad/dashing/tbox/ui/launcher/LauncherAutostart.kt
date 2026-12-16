@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.LauncherHomeActivityHolder
+import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
 import vad.dashing.tbox.ui.LaunchableAppEntry
 
@@ -61,6 +62,20 @@ internal fun launchAutostartShortcut(context: Context) {
             runCatching { launchSplitPreset(launchContext, preset, stubApps) }
                 .onFailure { Log.w(TAG, "autostart split failed id=$presetId ${it.message}") }
         }
+        key.startsWith(DESTINATION_PRESET_ACTION_PREFIX) -> {
+            val presetId = key.removePrefix(DESTINATION_PRESET_ACTION_PREFIX).substringBefore('@')
+            val preset = LauncherDestinationPresetStore.getPreset(launchContext, presetId)
+            val destItem = LauncherHomeStore.loadItems(launchContext)
+                .filterIsInstance<LauncherHomeItem.Destination>()
+                .firstOrNull { it.key == key }
+            val url = preset?.url ?: destItem?.url
+            if (url.isNullOrBlank()) {
+                LauncherHomeStore.setAutostartKey(launchContext, null)
+            } else {
+                runCatching { launchDestinationShortcut(launchContext, url) }
+                    .onFailure { Log.w(TAG, "autostart dest_preset failed ${it.message}") }
+            }
+        }
         key.startsWith("destination@") -> {
             val destination = LauncherHomeStore.loadItems(launchContext)
                 .filterIsInstance<LauncherHomeItem.Destination>()
@@ -70,6 +85,20 @@ internal fun launchAutostartShortcut(context: Context) {
             } else {
                 runCatching { launchDestinationShortcut(launchContext, destination.url) }
                     .onFailure { Log.w(TAG, "autostart destination failed ${it.message}") }
+            }
+        }
+        key.startsWith(PHONE_DIAL_ACTION_PREFIX) -> {
+            val presetId = key.removePrefix(PHONE_DIAL_ACTION_PREFIX).substringBefore('@')
+            val preset = LauncherPhonePresetStore.getPreset(launchContext, presetId)
+            val phoneItem = LauncherHomeStore.loadItems(launchContext)
+                .filterIsInstance<LauncherHomeItem.PhoneContact>()
+                .firstOrNull { it.key == key }
+            val number = preset?.number ?: phoneItem?.number
+            if (number.isNullOrBlank()) {
+                LauncherHomeStore.setAutostartKey(launchContext, null)
+            } else {
+                runCatching { dialPhoneNumberOrRequestPermission(launchContext, number) }
+                    .onFailure { Log.w(TAG, "autostart phone_dial failed ${it.message}") }
             }
         }
         key.startsWith("tbm_auto:") -> {

@@ -180,8 +180,70 @@ class CustomWidgetModelTest {
                 kind = CustomWidgetKind.APP_WIDGET,
                 appWidgetId = 7,
                 appWidgetScale = 3.2f,
+                appWidgetDpi = 999,
             ),
         )
         assertEquals(APP_WIDGET_SCALE_MAX, normalized.appWidgetScale, 0.001f)
+        assertEquals(APP_WIDGET_DPI_MAX, normalized.appWidgetDpi)
+    }
+
+    @Test
+    fun clampAppWidgetDpiPreservesAutoAndClampsPositiveRange() {
+        assertEquals(APP_WIDGET_DPI_AUTO, clampAppWidgetDpi(0))
+        assertEquals(APP_WIDGET_DPI_AUTO, clampAppWidgetDpi(-120))
+        assertEquals(APP_WIDGET_DPI_MIN, clampAppWidgetDpi(80))
+        assertEquals(APP_WIDGET_DPI_MAX, clampAppWidgetDpi(720))
+        assertEquals(320, clampAppWidgetDpi(320))
+    }
+
+    @Test
+    fun computeAppWidgetHostLayoutScalesLogicalSizeAndDpInverseToTargetDpi() {
+        val autoLayout = computeAppWidgetHostLayout(
+            containerWidthPx = 400,
+            containerHeightPx = 200,
+            systemDensity = 1.0f,
+            systemDensityDpi = 160,
+            appWidgetDpi = APP_WIDGET_DPI_AUTO,
+            appWidgetScale = 1.0f,
+        )
+        assertEquals(160, autoLayout.resolvedDpi)
+        assertEquals(1.0f, autoLayout.dpiFactor, 0.001f)
+        assertEquals(400, autoLayout.hostWidthPx)
+        assertEquals(200, autoLayout.hostHeightPx)
+        assertEquals(400, autoLayout.reportWidthDp)
+        assertEquals(200, autoLayout.reportHeightDp)
+        assertEquals(1.0f, autoLayout.totalScale, 0.001f)
+
+        val doubledDpi = computeAppWidgetHostLayout(
+            containerWidthPx = 400,
+            containerHeightPx = 200,
+            systemDensity = 1.0f,
+            systemDensityDpi = 160,
+            appWidgetDpi = 320,
+            appWidgetScale = 1.25f,
+        )
+        assertEquals(320, doubledDpi.resolvedDpi)
+        assertEquals(2.0f, doubledDpi.dpiFactor, 0.001f)
+        assertEquals(200, doubledDpi.hostWidthPx)
+        assertEquals(100, doubledDpi.hostHeightPx)
+        assertEquals(200, doubledDpi.reportWidthDp)
+        assertEquals(100, doubledDpi.reportHeightDp)
+        assertEquals(2.5f, doubledDpi.totalScale, 0.001f)
+
+        val reducedDpi = computeAppWidgetHostLayout(
+            containerWidthPx = 300,
+            containerHeightPx = 150,
+            systemDensity = 1.0f,
+            systemDensityDpi = 160,
+            appWidgetDpi = 120,
+            appWidgetScale = 1.0f,
+        )
+        assertEquals(120, reducedDpi.resolvedDpi)
+        assertEquals(0.75f, reducedDpi.dpiFactor, 0.001f)
+        assertEquals(400, reducedDpi.hostWidthPx)
+        assertEquals(200, reducedDpi.hostHeightPx)
+        assertEquals(400, reducedDpi.reportWidthDp)
+        assertEquals(200, reducedDpi.reportHeightDp)
+        assertEquals(0.75f, reducedDpi.totalScale, 0.001f)
     }
 }

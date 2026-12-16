@@ -68,6 +68,14 @@ internal object LauncherCustomWidgetStore {
         return upsertWidget(context, existing.copy(appWidgetScale = clamped))
     }
 
+    fun updateAppWidgetDpi(context: Context, widgetId: String, dpi: Int): CustomWidgetSpec? {
+        val existing = getWidget(context, widgetId) ?: return null
+        if (existing.kind != CustomWidgetKind.APP_WIDGET) return existing
+        val clamped = clampAppWidgetDpi(dpi)
+        if (existing.appWidgetDpi == clamped) return existing
+        return upsertWidget(context, existing.copy(appWidgetDpi = clamped))
+    }
+
     fun duplicateWidget(context: Context, widgetId: String, copySuffix: String = " (copy)"): CustomWidgetSpec? {
         val existing = getWidget(context, widgetId) ?: return null
         if (existing.kind == CustomWidgetKind.APP_WIDGET) {
@@ -105,6 +113,44 @@ internal object LauncherCustomWidgetStore {
         }
         if (filteredShade.size != shadeTiles.size) {
             LauncherTopShadeConfigStore.setTiles(context, filteredShade)
+        }
+    }
+
+    fun removeActionKeyReferences(context: Context, actionKey: String) {
+        if (actionKey.isBlank()) return
+        val current = loadWidgets(context)
+        var changed = false
+        val updated = current.map { spec ->
+            val nextBlocks = spec.blocks.mapNotNull { block ->
+                when (block.type) {
+                    CustomWidgetBlockType.ACTION -> {
+                        if (block.key == actionKey) {
+                            changed = true
+                            null
+                        } else {
+                            block
+                        }
+                    }
+                    CustomWidgetBlockType.MACRO -> {
+                        val nextActions = block.macroActions.filterNot { it == actionKey }
+                        if (nextActions.size != block.macroActions.size) {
+                            changed = true
+                            block.copy(macroActions = nextActions)
+                        } else {
+                            block
+                        }
+                    }
+                    else -> block
+                }
+            }
+            if (nextBlocks.size != spec.blocks.size || nextBlocks != spec.blocks) {
+                spec.copy(blocks = nextBlocks)
+            } else {
+                spec
+            }
+        }
+        if (changed) {
+            saveWidgets(context, updated)
         }
     }
 
@@ -180,6 +226,7 @@ internal object LauncherCustomWidgetStore {
                                 appWidgetProviderPackage = obj.optString("appWidgetProviderPackage", ""),
                                 appWidgetProviderClass = obj.optString("appWidgetProviderClass", ""),
                                 appWidgetScale = obj.optDouble("appWidgetScale", 1.0).toFloat(),
+                                appWidgetDpi = obj.optInt("appWidgetDpi", APP_WIDGET_DPI_AUTO),
                                 createdAtMs = obj.optLong("createdAtMs", 0L),
                                 updatedAtMs = obj.optLong("updatedAtMs", 0L),
                             ),
@@ -225,6 +272,7 @@ internal object LauncherCustomWidgetStore {
             .put("appWidgetProviderPackage", w.appWidgetProviderPackage)
             .put("appWidgetProviderClass", w.appWidgetProviderClass)
             .put("appWidgetScale", w.appWidgetScale.toDouble())
+            .put("appWidgetDpi", w.appWidgetDpi)
             .put("createdAtMs", w.createdAtMs)
             .put("updatedAtMs", w.updatedAtMs)
     }

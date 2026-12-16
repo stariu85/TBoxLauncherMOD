@@ -16,7 +16,9 @@
 ## Проверка при запуске и DCLinstall
 
 При каждом запуске лаунчер проверяет права из таблицы ниже, а также геолокацию,
-доступ к уведомлениям и хранилище. Если выданы не все, отображаются только
+доступ к уведомлениям, хранилище и разрешение на звонки (`CALL_PHONE`, которое
+можно выдать прямо кнопкой «Запросить» в стартовом окне или через ADB). Если выданы
+не все, отображаются только
 недостающие пункты с описанием затронутых функций. При первом запуске это
 предупреждение появляется после завершения окна настройки автомобиля.
 
@@ -32,7 +34,7 @@
 Скопируйте и выполните в Shell:
 
 ```
-pm grant ras.dashing.tbox.launcher android.permission.WRITE_SECURE_SETTINGS; appops set ras.dashing.tbox.launcher WRITE_SETTINGS allow; pm grant ras.dashing.tbox.launcher android.permission.MANAGE_ACTIVITY_STACKS; pm grant ras.dashing.tbox.launcher android.permission.ACTIVITY_EMBEDDING; pm grant ras.dashing.tbox.launcher android.permission.READ_LOGS; appops set ras.dashing.tbox.launcher SYSTEM_ALERT_WINDOW allow; appops set ras.dashing.tbox.launcher REQUEST_INSTALL_PACKAGES allow; settings put global enable_freeform_support 1; settings put global policy_control immersive.full=*; settings put secure enabled_accessibility_services ras.dashing.tbox.launcher/vad.dashing.tbox.ui.launcher.LauncherNavAccessibilityService; settings put secure accessibility_enabled 1
+pm grant ras.dashing.tbox.launcher android.permission.WRITE_SECURE_SETTINGS; appops set ras.dashing.tbox.launcher WRITE_SETTINGS allow; pm grant ras.dashing.tbox.launcher android.permission.MANAGE_ACTIVITY_STACKS; pm grant ras.dashing.tbox.launcher android.permission.ACTIVITY_EMBEDDING; pm grant ras.dashing.tbox.launcher android.permission.READ_LOGS; pm grant ras.dashing.tbox.launcher android.permission.CALL_PHONE; appops set ras.dashing.tbox.launcher SYSTEM_ALERT_WINDOW allow; appops set ras.dashing.tbox.launcher REQUEST_INSTALL_PACKAGES allow; settings put global enable_freeform_support 1; settings put global policy_control immersive.full=*; settings put secure enabled_accessibility_services ras.dashing.tbox.launcher/vad.dashing.tbox.ui.launcher.LauncherNavAccessibilityService; settings put secure accessibility_enabled 1
 ```
 
 ### Что это даёт
@@ -44,6 +46,7 @@ pm grant ras.dashing.tbox.launcher android.permission.WRITE_SECURE_SETTINGS; app
 | `MANAGE_ACTIVITY_STACKS` | Home закрывает freeform, управление стеком задач |
 | `ACTIVITY_EMBEDDING` | Запуск приложений в freeform-окнах |
 | `READ_LOGS` | QR Wi‑Fi SoftAP в настройках авто |
+| `CALL_PHONE` | Быстрый набор номера по Bluetooth (HFP) из контактов, виджетов, шторки и рабочего стола |
 | `SYSTEM_ALERT_WINDOW allow` | Drawer / настройки / about поверх freeform |
 | `REQUEST_INSTALL_PACKAGES allow` | OTA-обновления из лаунчера |
 | `enable_freeform_support 1` | Включить поддержку freeform на ГУ |
@@ -107,5 +110,5 @@ dumpsys package ras.dashing.tbox.launcher | grep granted=true; appops get ras.da
 ## Откат прав (по желанию)
 
 ```
-pm revoke ras.dashing.tbox.launcher android.permission.WRITE_SECURE_SETTINGS; pm revoke ras.dashing.tbox.launcher android.permission.MANAGE_ACTIVITY_STACKS; pm revoke ras.dashing.tbox.launcher android.permission.ACTIVITY_EMBEDDING; pm revoke ras.dashing.tbox.launcher android.permission.READ_LOGS; appops set ras.dashing.tbox.launcher SYSTEM_ALERT_WINDOW deny; appops set ras.dashing.tbox.launcher REQUEST_INSTALL_PACKAGES deny; settings put secure accessibility_enabled 0
+pm revoke ras.dashing.tbox.launcher android.permission.WRITE_SECURE_SETTINGS; pm revoke ras.dashing.tbox.launcher android.permission.MANAGE_ACTIVITY_STACKS; pm revoke ras.dashing.tbox.launcher android.permission.ACTIVITY_EMBEDDING; pm revoke ras.dashing.tbox.launcher android.permission.READ_LOGS; pm revoke ras.dashing.tbox.launcher android.permission.CALL_PHONE; appops set ras.dashing.tbox.launcher SYSTEM_ALERT_WINDOW deny; appops set ras.dashing.tbox.launcher REQUEST_INSTALL_PACKAGES deny; settings put secure accessibility_enabled 0
 ```

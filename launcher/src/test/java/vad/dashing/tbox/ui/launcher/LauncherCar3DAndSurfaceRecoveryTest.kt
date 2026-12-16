@@ -674,6 +674,13 @@ class LauncherCar3DAndSurfaceRecoveryTest {
                 ownPackage = own,
             ),
         )
+        assertTrue(
+            isInternalAvmOrVdPauseActivity(
+                windowPackage = own,
+                windowClassName = LauncherScreenOffActivity::class.java.name,
+                ownPackage = own,
+            ),
+        )
         assertFalse(
             isInternalAvmOrVdPauseActivity(
                 windowPackage = own,

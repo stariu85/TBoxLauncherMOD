@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -44,7 +45,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import vad.dashing.tbox.LauncherSafeMode
 import vad.dashing.tbox.R
 import kotlin.math.ceil
-import kotlin.math.roundToInt
 
 private const val APP_WIDGET_HOST_ID = 0x44434C57 // "DCLW"
 
@@ -290,15 +290,94 @@ internal object LauncherAppWidgetManager {
     }
 }
 
+private class AppWidgetScaleContainer(context: Context) : android.widget.FrameLayout(context) {
+    private var childHostView: AppWidgetHostView? = null
+    private var targetHostWidthPx: Int = 0
+    private var targetHostHeightPx: Int = 0
+    private var targetTotalScale: Float = 1.0f
+
+    init {
+        clipChildren = false
+        clipToPadding = false
+    }
+
+    fun attachHostView(view: AppWidgetHostView) {
+        if (childHostView === view && view.parent === this) return
+        removeAllViews()
+        (view.parent as? android.view.ViewGroup)?.removeView(view)
+        childHostView = view
+        addView(
+            view,
+            LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT,
+            ),
+        )
+    }
+
+    fun applySizing(hostWidthPx: Int, hostHeightPx: Int, totalScale: Float) {
+        val w = hostWidthPx.coerceAtLeast(1)
+        val h = hostHeightPx.coerceAtLeast(1)
+        val sizeChanged = targetHostWidthPx != w || targetHostHeightPx != h
+        targetHostWidthPx = w
+        targetHostHeightPx = h
+        targetTotalScale = totalScale
+        childHostView?.let { hv ->
+            hv.scaleX = totalScale
+            hv.scaleY = totalScale
+            if (hv.width > 0 && hv.height > 0) {
+                hv.pivotX = hv.width / 2f
+                hv.pivotY = hv.height / 2f
+            }
+            if (sizeChanged) {
+                hv.requestLayout()
+                requestLayout()
+            }
+        }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val containerW = MeasureSpec.getSize(widthMeasureSpec).coerceAtLeast(1)
+        val containerH = MeasureSpec.getSize(heightMeasureSpec).coerceAtLeast(1)
+        setMeasuredDimension(
+            resolveSize(containerW, widthMeasureSpec),
+            resolveSize(containerH, heightMeasureSpec),
+        )
+        val childW = if (targetHostWidthPx > 0) targetHostWidthPx else containerW
+        val childH = if (targetHostHeightPx > 0) targetHostHeightPx else containerH
+        childHostView?.measure(
+            MeasureSpec.makeMeasureSpec(childW, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(childH, MeasureSpec.EXACTLY),
+        )
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val hv = childHostView ?: return
+        val containerW = (right - left).coerceAtLeast(1)
+        val containerH = (bottom - top).coerceAtLeast(1)
+        val childW = hv.measuredWidth.coerceAtLeast(1)
+        val childH = hv.measuredHeight.coerceAtLeast(1)
+        val childLeft = (containerW - childW) / 2
+        val childTop = (containerH - childH) / 2
+        hv.layout(childLeft, childTop, childLeft + childW, childTop + childH)
+        hv.pivotX = childW / 2f
+        hv.pivotY = childH / 2f
+        hv.scaleX = targetTotalScale
+        hv.scaleY = targetTotalScale
+    }
+}
+
 @Composable
 internal fun LauncherAppWidgetHostView(
     appWidgetId: Int,
     scale: Float = 1.0f,
+    dpi: Int = APP_WIDGET_DPI_AUTO,
     isDragMode: Boolean = false,
     onActivityLaunched: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val composeDensity = LocalDensity.current
     val currentOnActivityLaunched by rememberUpdatedState(onActivityLaunched)
 
     if (LauncherSafeMode.isActive) {
@@ -352,36 +431,60 @@ internal fun LauncherAppWidgetHostView(
     }
 
     var lastReportedSize by remember(view) { mutableStateOf<Pair<Int, Int>?>(null) }
-    val clampedScale = clampAppWidgetScale(scale)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(14.dp)),
     ) {
-        val widthDp = maxWidth.value.roundToInt().coerceAtLeast(40)
-        val heightDp = maxHeight.value.roundToInt().coerceAtLeast(40)
+        val containerWidthPx = with(composeDensity) { maxWidth.roundToPx() }.coerceAtLeast(1)
+        val containerHeightPx = with(composeDensity) { maxHeight.roundToPx() }.coerceAtLeast(1)
+        val metrics = LocalResources.current.displayMetrics
+        val hostLayout = computeAppWidgetHostLayout(
+            containerWidthPx = containerWidthPx,
+            containerHeightPx = containerHeightPx,
+            systemDensity = metrics.density,
+            systemDensityDpi = metrics.densityDpi,
+            appWidgetDpi = dpi,
+            appWidgetScale = scale,
+        )
         AndroidView(
-            factory = { view },
-            update = { hv ->
-                val sizePair = widthDp to heightDp
+            factory = { ctx ->
+                AppWidgetScaleContainer(ctx).apply {
+                    attachHostView(view)
+                    applySizing(
+                        hostWidthPx = hostLayout.hostWidthPx,
+                        hostHeightPx = hostLayout.hostHeightPx,
+                        totalScale = hostLayout.totalScale,
+                    )
+                }
+            },
+            update = { container ->
+                container.attachHostView(view)
+                val sizePair = hostLayout.reportWidthDp to hostLayout.reportHeightDp
                 if (lastReportedSize != sizePair) {
-                    LauncherAppWidgetManager.updateHostViewSize(hv, widthDp, heightDp)
+                    LauncherAppWidgetManager.updateHostViewSize(
+                        view = view,
+                        widthDp = hostLayout.reportWidthDp,
+                        heightDp = hostLayout.reportHeightDp,
+                    )
                     lastReportedSize = sizePair
                 }
-                hv.setPadding(0, 0, 0, 0)
-                if (hv.width > 0 && hv.height > 0) {
-                    hv.pivotX = hv.width / 2f
-                    hv.pivotY = hv.height / 2f
-                }
-                hv.scaleX = clampedScale
-                hv.scaleY = clampedScale
-                hv.isEnabled = !isDragMode
-                hv.descendantFocusability = if (isDragMode) {
+                view.setPadding(0, 0, 0, 0)
+                container.applySizing(
+                    hostWidthPx = hostLayout.hostWidthPx,
+                    hostHeightPx = hostLayout.hostHeightPx,
+                    totalScale = hostLayout.totalScale,
+                )
+                view.isEnabled = !isDragMode
+                view.descendantFocusability = if (isDragMode) {
                     android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
                 } else {
                     android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
                 }
+            },
+            onRelease = { container ->
+                container.removeAllViews()
             },
             modifier = Modifier.fillMaxSize(),
         )

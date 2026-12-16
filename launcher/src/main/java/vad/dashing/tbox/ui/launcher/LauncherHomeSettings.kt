@@ -66,7 +66,6 @@ internal fun LauncherHomeSettingsContent() {
     ClimateCardBgToggle()
     ResetBottomSlotsButton()
     TopBarLeftIndicatorsToggle()
-    HiddenAppsSettings()
     LauncherSystemControlsContent()
 }
 
@@ -821,38 +820,5 @@ private fun NavBgTrafficLightWidgetToggle() {
             color = LauncherColors.TextMuted,
             fontSize = 12.sp,
         )
-    }
-}
-
-@Composable
-private fun HiddenAppsSettings() {
-    val context = LocalContext.current
-    var hiddenRevision by remember { mutableStateOf(0) }
-    val hidden = remember(context, hiddenRevision) { LauncherAppConfigStore.hiddenPackages(context) }
-    if (hidden.isNotEmpty()) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = "Скрытые приложения (${hidden.size})",
-                color = LauncherColors.TextPrimary,
-                fontSize = 16.sp,
-            )
-            Text(
-                text = "Приложения, скрытые из рабочего стола и поиска",
-                color = LauncherColors.TextMuted,
-                fontSize = 12.sp,
-            )
-            TextButton(
-                onClick = {
-                    LauncherAppConfigStore.unhideAllPackages(context)
-                    hiddenRevision++
-                },
-            ) {
-                Text(
-                    text = "Показать все скрытые приложения",
-                    color = LauncherColors.AccentCyan,
-                    fontSize = 13.sp,
-                )
-            }
-        }
     }
 }

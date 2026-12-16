@@ -19,6 +19,11 @@
         android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-feature
+        android:name="android.hardware.telephony"
+        android:required="false" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
@@ -137,6 +142,10 @@
         <intent>
             <action android:name="android.settings.SETTINGS" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.CALL" />
+            <data android:scheme="tel" />
+        </intent>
         <package android:name="vad.dashing.rootsvc" />
         <package android:name="com.wt.launcher3" />
         <package android:name="ru.yandex.yandexnavi" />
@@ -201,6 +210,14 @@
             android:theme="@style/Theme.TBox.Transparent" />
 
         <activity
+            android:name="vad.dashing.tbox.phone.PhoneDialCallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.TBox.Transparent" />
+
+        <activity
             android:name="vad.dashing.tbox.LauncherVehicleSettingsActivity"
             android:exported="false"
             android:excludeFromRecents="true"
@@ -220,6 +237,17 @@
             android:screenOrientation="landscape"
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density" />
+
+        <activity
+            android:name="vad.dashing.tbox.ui.launcher.LauncherScreenOffActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:screenOrientation="landscape"
+            android:taskAffinity=""
+            android:theme="@style/Theme.TBox.ScreenOff"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density" />
 
         <activity

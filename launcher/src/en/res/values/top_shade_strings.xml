@@ -86,6 +86,7 @@
     <string name="top_shade_tile_seat_memory_6">Memory M6</string>
     <string name="top_shade_tile_seat_adjust">Seat adjustment</string>
     <string name="top_shade_tile_passenger_seat_adjust">Passenger seat</string>
+    <string name="top_shade_tile_seat_mirror_settings">Seat settings</string>
     <string name="top_shade_tile_acc">ACC cruise</string>
     <string name="top_shade_tile_ngp">NGP assist</string>
     <string name="top_shade_tile_adas_dist">ACC distance</string>

@@ -8,6 +8,11 @@ import kotlin.math.roundToInt
 internal const val APP_WIDGET_SCALE_MIN = 0.70f
 internal const val APP_WIDGET_SCALE_MAX = 2.00f
 internal const val APP_WIDGET_SCALE_STEP = 0.05f
+internal const val APP_WIDGET_DPI_AUTO = 0
+internal const val APP_WIDGET_DPI_MIN = 120
+internal const val APP_WIDGET_DPI_MAX = 480
+internal const val APP_WIDGET_DPI_STEP = 20
+internal val APP_WIDGET_DPI_PRESETS = listOf(APP_WIDGET_DPI_AUTO, 160, 200, 240, 280, 320, 400, 480)
 
 internal enum class CustomWidgetKind {
     TELEMETRY,
@@ -79,6 +84,7 @@ internal data class CustomWidgetSpec(
     val appWidgetProviderPackage: String = "",
     val appWidgetProviderClass: String = "",
     val appWidgetScale: Float = 1.0f,
+    val appWidgetDpi: Int = APP_WIDGET_DPI_AUTO,
     val createdAtMs: Long = 0L,
     val updatedAtMs: Long = 0L,
 ) {
@@ -423,6 +429,53 @@ internal fun clampAppWidgetScale(scale: Float): Float {
     return (clamped * 100f).roundToInt() / 100f
 }
 
+internal fun clampAppWidgetDpi(dpi: Int): Int {
+    if (dpi <= 0) return APP_WIDGET_DPI_AUTO
+    return dpi.coerceIn(APP_WIDGET_DPI_MIN, APP_WIDGET_DPI_MAX)
+}
+
+internal data class AppWidgetHostLayoutSpec(
+    val resolvedDpi: Int,
+    val dpiFactor: Float,
+    val hostWidthPx: Int,
+    val hostHeightPx: Int,
+    val reportWidthDp: Int,
+    val reportHeightDp: Int,
+    val totalScale: Float,
+)
+
+internal fun computeAppWidgetHostLayout(
+    containerWidthPx: Int,
+    containerHeightPx: Int,
+    systemDensity: Float,
+    systemDensityDpi: Int,
+    appWidgetDpi: Int,
+    appWidgetScale: Float,
+): AppWidgetHostLayoutSpec {
+    val safeSystemDpi = systemDensityDpi.coerceAtLeast(120)
+    val safeSystemDensity = systemDensity.takeIf { it.isFinite() && it > 0.1f } ?: (safeSystemDpi / 160f)
+    val clampedDpi = clampAppWidgetDpi(appWidgetDpi)
+    val resolvedDpi = if (clampedDpi == APP_WIDGET_DPI_AUTO) safeSystemDpi else clampedDpi
+    val dpiFactor = (resolvedDpi.toFloat() / safeSystemDpi.toFloat()).coerceIn(0.25f, 6.0f)
+    val targetDensity = safeSystemDensity * dpiFactor
+    val safeContainerW = containerWidthPx.coerceAtLeast(1)
+    val safeContainerH = containerHeightPx.coerceAtLeast(1)
+    val hostWidthPx = (safeContainerW / dpiFactor).roundToInt().coerceAtLeast(1)
+    val hostHeightPx = (safeContainerH / dpiFactor).roundToInt().coerceAtLeast(1)
+    val reportWidthDp = (safeContainerW / targetDensity).roundToInt().coerceAtLeast(40)
+    val reportHeightDp = (safeContainerH / targetDensity).roundToInt().coerceAtLeast(40)
+    val totalScale = dpiFactor * clampAppWidgetScale(appWidgetScale)
+    return AppWidgetHostLayoutSpec(
+        resolvedDpi = resolvedDpi,
+        dpiFactor = dpiFactor,
+        hostWidthPx = hostWidthPx,
+        hostHeightPx = hostHeightPx,
+        reportWidthDp = reportWidthDp,
+        reportHeightDp = reportHeightDp,
+        totalScale = totalScale,
+    )
+}
+
 internal fun normalizeCustomWidgetSpec(spec: CustomWidgetSpec): CustomWidgetSpec {
     val cols = spec.internalCols.coerceIn(1, 6)
     val rows = spec.internalRows.coerceIn(1, 6)
@@ -441,6 +494,7 @@ internal fun normalizeCustomWidgetSpec(spec: CustomWidgetSpec): CustomWidgetSpec
         fontScale = spec.fontScale.coerceIn(0.6f, 1.8f),
         iconScale = spec.iconScale.coerceIn(0.6f, 1.8f),
         appWidgetScale = clampAppWidgetScale(spec.appWidgetScale),
+        appWidgetDpi = clampAppWidgetDpi(spec.appWidgetDpi),
         blocks = normalizedBlocks,
     )
 }

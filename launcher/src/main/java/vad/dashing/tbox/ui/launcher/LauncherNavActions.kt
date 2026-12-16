@@ -114,6 +114,13 @@ internal fun goLauncherHome(
             closedList += "CamdCameras"
         }
     }
+    val wasScreenOffShowing = LauncherScreenOffActivity.isShowing()
+    runCatching {
+        if (wasScreenOffShowing) {
+            LauncherScreenOffActivity.hide(context)
+            closedList += "ScreenOff"
+        }
+    }
 
     val home = LauncherHomeActivityHolder.instance
     if (home != null) {
@@ -147,6 +154,7 @@ internal fun goLauncherHome(
         hiddenForExternalAppBefore ||
         LauncherActiveAppTracker.isFullscreen() ||
         LauncherAvmBlankActivity.isShowing() ||
+        wasScreenOffShowing ||
         source.startsWith("AVM")
 
     if (hadVisibleVirtualDisplays || virtualDisplayMode) {
@@ -193,7 +201,7 @@ internal fun goLauncherHome(
         hiddenForExternalApp = hiddenForExternalAppBefore,
         hasForeignApp = hasForeignApp,
         hasActiveTrackedApp = hasActiveTrackedApp,
-        avmBlankShowing = LauncherAvmBlankActivity.isShowing(),
+        avmBlankShowing = LauncherAvmBlankActivity.isShowing() || wasScreenOffShowing,
     )
 
     if (!virtualDisplayMode) {

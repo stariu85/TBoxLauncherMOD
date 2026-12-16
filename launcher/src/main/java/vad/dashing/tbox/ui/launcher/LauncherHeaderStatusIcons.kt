@@ -1750,6 +1750,30 @@ private fun RenderTopBarItemContent(
                 )
             }
         }
+        itemId == "screen_off" -> {
+            val buttonCircleBg = if (isDark) Color(0xFF2D3B4E) else Color(0xFFCBD5E1)
+            val buttonCircleBorder = LauncherColors.contentColor(
+                if (isDark) Color(0x6038BDF8) else Color(0x4094A3B8),
+            )
+            Box(
+                modifier = Modifier
+                    .size(buttonDiameterDp.dp)
+                    .clip(CircleShape)
+                    .background(buttonCircleBg)
+                    .border(1.dp, buttonCircleBorder, CircleShape)
+                    .clickable {
+                        LauncherScreenOffActivity.show(context)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_widget_screen_off),
+                    contentDescription = stringResource(R.string.top_shade_tile_screen_off),
+                    modifier = Modifier.size((buttonDiameterDp * 0.55f).dp),
+                    colorFilter = ColorFilter.tint(LauncherColors.TextPrimary),
+                )
+            }
+        }
     }
 }
 

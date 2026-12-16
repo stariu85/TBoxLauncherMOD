@@ -86,6 +86,7 @@
     <string name="top_shade_tile_seat_memory_6">Память M6</string>
     <string name="top_shade_tile_seat_adjust">Настройка сиденья</string>
     <string name="top_shade_tile_passenger_seat_adjust">Пасс. сиденье</string>
+    <string name="top_shade_tile_seat_mirror_settings">Настройки сидений</string>
     <string name="top_shade_tile_acc">ACC Круиз</string>
     <string name="top_shade_tile_ngp">NGP Ассистент</string>
     <string name="top_shade_tile_adas_dist">Дистанция ACC</string>

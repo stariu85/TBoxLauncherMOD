@@ -1023,6 +1023,7 @@ private fun NewSettingsEdgeGestureActionPickerRow(
     val labelBack = stringResource(R.string.launcher_edge_action_back)
     val labelUndo = stringResource(R.string.launcher_edge_action_previous_app)
     val labelClose = stringResource(R.string.launcher_edge_action_close_all)
+    val labelScreenOff = stringResource(R.string.top_shade_tile_screen_off)
     val shortcutFormat = stringResource(R.string.launcher_edge_action_shortcut)
     val splitFormat = stringResource(R.string.launcher_edge_action_split)
 
@@ -1033,6 +1034,7 @@ private fun NewSettingsEdgeGestureActionPickerRow(
         labelBack,
         labelUndo,
         labelClose,
+        labelScreenOff,
     ) {
         listOf(
             EDGE_GESTURE_ACTION_SHADE to labelShade,
@@ -1041,6 +1043,7 @@ private fun NewSettingsEdgeGestureActionPickerRow(
             EDGE_GESTURE_ACTION_BACK to labelBack,
             EDGE_GESTURE_ACTION_PREVIOUS_APP to labelUndo,
             EDGE_GESTURE_ACTION_CLOSE_ALL to labelClose,
+            EDGE_GESTURE_ACTION_SCREEN_OFF to labelScreenOff,
         )
     }
 
@@ -1053,6 +1056,8 @@ private fun NewSettingsEdgeGestureActionPickerRow(
         value = withContext(Dispatchers.IO) {
             val desktopItems = LauncherHomeStore.loadItems(context)
             val presets = LauncherSplitPresetStore.loadPresets(context)
+            val destPresets = LauncherDestinationPresetStore.loadPresets(context).associateBy { it.id }
+            val phonePresets = LauncherPhonePresetStore.loadPresets(context).associateBy { it.id }
             val pm = context.packageManager
             desktopItems.mapNotNull { item ->
                 val key = "shortcut:${item.key}"
@@ -1064,11 +1069,16 @@ private fun NewSettingsEdgeGestureActionPickerRow(
                         }.getOrDefault(item.packageName)
                     }
                     is LauncherHomeItem.Split -> {
-                        val preset = presets.firstOrNull { it.id == item.presetId }
-                        preset?.name?.ifBlank { null }
+                        val preset = presets.firstOrNull { it.id == item.presetId } ?: return@mapNotNull null
+                        preset.name.ifBlank { null }
                             ?: String.format(splitFormat, item.presetId)
                     }
-                    is LauncherHomeItem.Destination -> item.title
+                    is LauncherHomeItem.Destination -> {
+                        item.presetId?.let { destPresets[it]?.title } ?: item.title
+                    }
+                    is LauncherHomeItem.PhoneContact -> {
+                        phonePresets[item.presetId]?.name ?: item.name
+                    }
                     is LauncherHomeItem.TbmAutomation -> {
                         item.automationName.ifBlank { "TBM: ${item.automationId}" }
                     }

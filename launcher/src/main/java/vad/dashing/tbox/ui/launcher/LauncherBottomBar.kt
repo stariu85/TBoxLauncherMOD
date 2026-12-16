@@ -287,6 +287,7 @@ internal val ALL_CLIMATE_DOCK_BUTTONS = listOf(
     LauncherDockButtonDescriptor("radio_app", "Радио", R.drawable.radio_vtkb246z55e9),
     LauncherDockButtonDescriptor("avm_camera", "Камеры 360", R.drawable.ic_launcher_avm),
     LauncherDockButtonDescriptor("camd_widget", "Виджет камер", R.drawable.ic_camd_widget_eye),
+    LauncherDockButtonDescriptor("screen_off", "Экран выкл", R.drawable.ic_widget_screen_off),
 )
 
 @Composable
@@ -830,15 +831,7 @@ fun LauncherBottomBar(
     }
 
     // Hoist launchable app entries once for all dock slots and the slot picker
-    val rawApps = rememberLaunchableAppEntries(null, 0)
-    val hiddenPackagesRevision by LauncherAppConfigStore.hiddenPackagesRevisionFlow
-        .collectAsStateWithLifecycle()
-    val hiddenPackages = remember(context, configRevision, hiddenPackagesRevision) {
-        LauncherAppConfigStore.hiddenPackages(context)
-    }
-    val visibleApps = remember(rawApps, hiddenPackages) {
-        LauncherAppConfigStore.filterVisible(rawApps, hiddenPackages)
-    }
+    val visibleApps = rememberLaunchableAppEntries(null, 0)
     val appsByPackage = remember(visibleApps) { visibleApps.associateBy { it.packageName } }
     val allSplitPresets = remember(context, configRevision, splitPresetsRevision) {
         LauncherSplitPresetStore.loadPresets(context)
@@ -1180,10 +1173,10 @@ fun LauncherBottomBar(
                 val activeSplitIds = remember(homeItems) {
                     homeItems.filterIsInstance<LauncherHomeItem.Split>().map { it.presetId }.toSet()
                 }
-                val missingPresets = remember(allSplitPresets, activeSplitIds, presentIds, hiddenPackages) {
+                val missingPresets = remember(allSplitPresets, activeSplitIds, presentIds) {
                     allSplitPresets
                         .filter { it.id in activeSplitIds }
-                        .filter { "split:${it.id}" !in presentIds && it.leftPackage !in hiddenPackages && it.rightPackage !in hiddenPackages }
+                        .filter { "split:${it.id}" !in presentIds }
                 }
 
                 DisposableEffect(slotIdx, missingButtons, pickerApps, missingPresets, bottomBarHeightDp) {
@@ -1670,6 +1663,18 @@ private fun LauncherBottomDockButtonContent(
         }
         "camd_widget", "camd_cameras", "camd_test_cameras", "camd_test" -> {
             CamdDockWidgetButton(context = context)
+        }
+        "screen_off" -> LauncherDockIcon(
+            onClick = {
+                LauncherScreenOffActivity.show(context)
+            },
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_widget_screen_off),
+                contentDescription = stringResource(R.string.top_shade_tile_screen_off),
+                colorFilter = ColorFilter.tint(LauncherColors.TextSecondary),
+                modifier = Modifier.size(dockDp(26f)),
+            )
         }
         "temp_driver" -> {
             val driverTemp by canViewModel.climateSetTemperature1.collectAsStateWithLifecycle()

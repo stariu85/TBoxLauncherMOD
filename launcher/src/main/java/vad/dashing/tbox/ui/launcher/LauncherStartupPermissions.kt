@@ -9,6 +9,8 @@ import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -38,6 +41,8 @@ import kotlinx.coroutines.launch
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.MediaControlNotificationListenerService
 import vad.dashing.tbox.R
+import vad.dashing.tbox.phone.PhoneDialCallActivity
+import vad.dashing.tbox.phone.hasCallPhonePermission
 import vad.dashing.tbox.ui.rememberWrappedOnClick
 import vad.dashing.tbox.ui.theme.tboxBody
 import vad.dashing.tbox.ui.theme.tboxButton
@@ -89,6 +94,10 @@ internal enum class LauncherStartupPermission(
         R.string.launcher_permission_storage_title,
         R.string.launcher_permission_storage_desc,
     ),
+    CALL_PHONE(
+        R.string.launcher_permission_call_phone_title,
+        R.string.launcher_permission_call_phone_desc,
+    ),
 }
 
 internal object LauncherStartupPermissionChecker {
@@ -122,6 +131,7 @@ internal object LauncherStartupPermissionChecker {
                     ComponentName(context, MediaControlNotificationListenerService::class.java),
                 )
                 LauncherStartupPermission.STORAGE -> DclLogRecorder.hasStoragePermission(context)
+                LauncherStartupPermission.CALL_PHONE -> hasCallPhonePermission(context)
             }
         }
 
@@ -197,12 +207,33 @@ internal fun LauncherStartupPermissionsDialog(
                 )
                 missingPermissions.forEach { permission ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = stringResource(permission.titleRes),
-                            color = LauncherColors.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(permission.titleRes),
+                                color = LauncherColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (permission == LauncherStartupPermission.CALL_PHONE) {
+                                TextButton(
+                                    onClick = rememberWrappedOnClick {
+                                        PhoneDialCallActivity.startPermissionRequest(context)
+                                    },
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.launcher_permission_request_action),
+                                        color = LauncherColors.AccentCyan,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = stringResource(permission.descriptionRes),
                             color = LauncherColors.TextSecondary,

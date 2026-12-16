@@ -71,6 +71,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -89,6 +90,7 @@ import vad.dashing.tbox.R
 import vad.dashing.tbox.SettingsViewModel
 import vad.dashing.tbox.TboxViewModel
 import vad.dashing.tbox.mbcan.UniversalCanRepository
+import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 import vad.dashing.tbox.resolveDriveModeDisplayLabel
 import vad.dashing.tbox.tbm.TbmAutomationItem
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
@@ -137,11 +139,6 @@ fun LauncherRightPanel(
     val iconRevision by settingsViewModel.launcherAppIconRevision.collectAsStateWithLifecycle()
     val rawApps = rememberLaunchableAppEntries(settingsViewModel, iconRevision)
     val priority = remember(context) { LauncherOemAppSort.loadPriorityPackages(context) }
-    val hiddenPackagesRevision by LauncherAppConfigStore.hiddenPackagesRevisionFlow
-        .collectAsStateWithLifecycle()
-    val hidden = remember(context, configRevision, hiddenPackagesRevision) {
-        LauncherAppConfigStore.hiddenPackages(context)
-    }
     val homeStoreRevision by LauncherHomeStore.revisionFlow.collectAsStateWithLifecycle()
     val splitPresetsRevision by LauncherSplitPresetStore.revisionFlow.collectAsStateWithLifecycle()
     val homeItems = remember(context, configRevision, homeStoreRevision) {
@@ -153,7 +150,17 @@ fun LauncherRightPanel(
     val splitPresets = remember(context, configRevision, splitPresetsRevision) {
         LauncherSplitPresetStore.loadPresets(context)
     }
-    val visibleApps = remember(rawApps, hidden) { LauncherAppConfigStore.filterVisible(rawApps, hidden) }
+    val validSplitIds = remember(splitPresets) { splitPresets.mapTo(mutableSetOf()) { it.id } }
+    val activeHomeItems = remember(homeItems, validSplitIds) {
+        homeItems.filterNot { it is LauncherHomeItem.Split && it.presetId !in validSplitIds }
+    }
+    LaunchedEffect(homeItems, validSplitIds) {
+        if (homeItems.any { it is LauncherHomeItem.Split && it.presetId !in validSplitIds }) {
+            LauncherHomeStore.removeOrphanSplitReferences(context, validSplitIds)
+            onConfigChanged()
+        }
+    }
+    val visibleApps = rawApps
     val pickerApps = remember(visibleApps, priority) { LauncherOemAppSort.sortEntries(visibleApps, priority) }
     val appsByPackage = remember(visibleApps) { visibleApps.associateBy { it.packageName } }
 
@@ -188,6 +195,20 @@ fun LauncherRightPanel(
     val customWidgetsById = remember(customWidgets) {
         customWidgets.associateBy { it.id }
     }
+    val destinationPresetsRevision by LauncherDestinationPresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val destinationPresets = remember(context, configRevision, destinationPresetsRevision) {
+        LauncherDestinationPresetStore.loadPresets(context)
+    }
+    val destinationPresetsById = remember(destinationPresets) {
+        destinationPresets.associateBy { it.id }
+    }
+    val phonePresetsRevision by LauncherPhonePresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val phonePresets = remember(context, configRevision, phonePresetsRevision) {
+        LauncherPhonePresetStore.loadPresets(context)
+    }
+    val phonePresetsById = remember(phonePresets) {
+        phonePresets.associateBy { it.id }
+    }
 
     var addMenuVisible by remember { mutableStateOf(false) }
     var appPickerVisible by remember { mutableStateOf(false) }
@@ -195,8 +216,12 @@ fun LauncherRightPanel(
     var appWidgetPickerVisible by remember { mutableStateOf(false) }
     var splitCreateVisible by remember { mutableStateOf(false) }
     var splitEditPreset by remember { mutableStateOf<LauncherSplitPreset?>(null) }
+    var destinationPickerVisible by remember { mutableStateOf(false) }
     var destinationDialogVisible by remember { mutableStateOf(false) }
     var destinationEditSlot by remember { mutableIntStateOf(-1) }
+    var phonePickerVisible by remember { mutableStateOf(false) }
+    var phoneCreateDialogVisible by remember { mutableStateOf(false) }
+    var phoneEditPreset by remember { mutableStateOf<LauncherPhonePreset?>(null) }
     var contextMenuItemKey by remember { mutableStateOf<String?>(null) }
     var selectedItemKey by remember { mutableStateOf<String?>(null) }
     var replaceIndex by remember { mutableIntStateOf(-1) }
@@ -205,7 +230,6 @@ fun LauncherRightPanel(
     LaunchedEffect(isDragMode) {
         if (!isDragMode) selectedItemKey = null
     }
-    var showHiddenDialogVisible by remember { mutableStateOf(false) }
     val vehicleStatusDialogVisible = LauncherVehicleStatusDialogState.isVisible
 
     var tbmAutomationPickerVisible by remember { mutableStateOf(false) }
@@ -242,8 +266,9 @@ fun LauncherRightPanel(
     }
 
     val anyLocalDialog = addMenuVisible || appPickerVisible || widgetPickerVisible || appWidgetPickerVisible ||
-        splitCreateVisible || destinationDialogVisible || destinationEditSlot >= 0 ||
-        showHiddenDialogVisible || vehicleStatusDialogVisible || wallpaperDialogVisible ||
+        splitCreateVisible || destinationPickerVisible || destinationDialogVisible || destinationEditSlot >= 0 ||
+        phonePickerVisible || phoneCreateDialogVisible || phoneEditPreset != null ||
+        vehicleStatusDialogVisible || wallpaperDialogVisible ||
         tbmAutomationPickerVisible || tbmIconPickerVisible ||
         contextMenuItemKey != null || replaceIndex >= 0 || settingsIndex >= 0
     LaunchedEffect(anyLocalDialog) {
@@ -295,9 +320,21 @@ fun LauncherRightPanel(
         },
     )
 
+    val editDestinationItem = remember(homeItems, destinationEditSlot) {
+        if (destinationEditSlot >= 0) {
+            homeItems.firstOrNull { it.slotIndex == destinationEditSlot } as? LauncherHomeItem.Destination
+        } else {
+            null
+        }
+    }
+    val editDestinationPreset = editDestinationItem?.presetId?.let { destinationPresetsById[it] }
+
     LauncherDestinationShortcutDialog(
         visible = destinationDialogVisible || destinationEditSlot >= 0,
-        initialItem = homeItems.firstOrNull { it.slotIndex == destinationEditSlot } as? LauncherHomeItem.Destination,
+        initialTitle = editDestinationPreset?.title ?: editDestinationItem?.title,
+        initialUrl = editDestinationPreset?.url ?: editDestinationItem?.url,
+        initialIconName = editDestinationPreset?.iconName ?: editDestinationItem?.iconName ?: "house",
+        initialColorHue = editDestinationPreset?.colorHue ?: editDestinationItem?.colorHue,
         onDismiss = {
             destinationDialogVisible = false
             destinationEditSlot = -1
@@ -305,26 +342,85 @@ fun LauncherRightPanel(
         },
         onSave = { iconName, title, url, colorHue ->
             if (destinationEditSlot >= 0) {
-                LauncherHomeStore.updateDestination(
-                    context = context,
-                    slotIndex = destinationEditSlot,
-                    title = title,
-                    url = url,
-                    iconName = iconName,
-                    colorHue = colorHue,
-                )
+                val presetId = editDestinationItem?.presetId
+                if (!presetId.isNullOrBlank()) {
+                    val saved = LauncherDestinationPresetStore.upsertPreset(
+                        context = context,
+                        preset = LauncherDestinationPreset(
+                            id = presetId,
+                            title = title,
+                            url = url,
+                            iconName = iconName,
+                            colorHue = colorHue,
+                        ),
+                    )
+                    LauncherHomeStore.syncDestinationPresetSnapshots(context, saved)
+                } else {
+                    LauncherHomeStore.updateDestination(
+                        context = context,
+                        slotIndex = destinationEditSlot,
+                        title = title,
+                        url = url,
+                        iconName = iconName,
+                        colorHue = colorHue,
+                    )
+                }
             } else {
-                LauncherHomeStore.addDestination(
+                val saved = LauncherDestinationPresetStore.upsertPreset(
                     context = context,
-                    title = title,
-                    url = url,
-                    iconName = iconName,
-                    colorHue = colorHue,
+                    preset = LauncherDestinationPreset(
+                        id = LauncherDestinationPresetStore.newId(),
+                        title = title,
+                        url = url,
+                        iconName = iconName,
+                        colorHue = colorHue,
+                    ),
+                )
+                LauncherHomeStore.addDestinationPreset(
+                    context = context,
+                    preset = saved,
                     targetSlot = pickerSlotIndex,
                 )
             }
             destinationDialogVisible = false
             destinationEditSlot = -1
+            pickerSlotIndex = -1
+            onConfigChanged()
+        },
+    )
+
+    LauncherPhonePresetDialog(
+        visible = phoneCreateDialogVisible || phoneEditPreset != null,
+        initialPreset = phoneEditPreset,
+        onDismiss = {
+            phoneCreateDialogVisible = false
+            phoneEditPreset = null
+            pickerSlotIndex = -1
+        },
+        onSave = { iconName, name, number, showNumber, colorHue ->
+            val editing = phoneEditPreset
+            val saved = LauncherPhonePresetStore.upsertPreset(
+                context = context,
+                preset = LauncherPhonePreset(
+                    id = editing?.id ?: LauncherPhonePresetStore.newId(),
+                    name = name,
+                    number = number,
+                    showNumber = showNumber,
+                    iconName = iconName,
+                    colorHue = colorHue,
+                ),
+            )
+            if (editing != null) {
+                LauncherHomeStore.syncPhonePresetSnapshots(context, saved)
+            } else {
+                LauncherHomeStore.addPhoneContact(
+                    context = context,
+                    preset = saved,
+                    targetSlot = pickerSlotIndex,
+                )
+            }
+            phoneCreateDialogVisible = false
+            phoneEditPreset = null
             pickerSlotIndex = -1
             onConfigChanged()
         },
@@ -420,7 +516,19 @@ fun LauncherRightPanel(
                             .clip(RoundedCornerShape(10.dp))
                             .clickable {
                                 addMenuVisible = false
-                                destinationDialogVisible = true
+                                destinationPickerVisible = true
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.TextPrimary,
+                    )
+                    Text(
+                        text = stringResource(R.string.launcher_home_add_phone),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                addMenuVisible = false
+                                phonePickerVisible = true
                             }
                             .padding(12.dp),
                         color = LauncherColors.TextPrimary,
@@ -465,6 +573,249 @@ fun LauncherRightPanel(
             },
             confirmButton = {
                 TextButton(onClick = { addMenuVisible = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (destinationPickerVisible) {
+        LauncherDarkAlertDialog(
+            onDismissRequest = {
+                destinationPickerVisible = false
+                pickerSlotIndex = -1
+            },
+            title = { Text(stringResource(R.string.contacts_picker_destination_title)) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.contacts_picker_new_destination),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LauncherColors.AccentCyan.copy(alpha = 0.16f))
+                            .clickable {
+                                destinationPickerVisible = false
+                                destinationDialogVisible = true
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.AccentCyan,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (destinationPresets.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.new_settings_contacts_destinations_title),
+                            color = LauncherColors.TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        destinationPresets.forEach { preset ->
+                            val tint = destinationContentColor(preset.colorHue, LauncherThemeState.darkTheme)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(LauncherColors.CardDark)
+                                    .clickable {
+                                        LauncherHomeStore.addDestinationPreset(
+                                            context = context,
+                                            preset = preset,
+                                            targetSlot = pickerSlotIndex,
+                                        )
+                                        onConfigChanged()
+                                        destinationPickerVisible = false
+                                        pickerSlotIndex = -1
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    painter = painterResource(destinationIconRes(preset.iconName)),
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = preset.title,
+                                    color = LauncherColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = null,
+                                    tint = LauncherColors.AccentCyan,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.contacts_open_settings_action),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LauncherColors.CardDarkElevated)
+                            .clickable {
+                                destinationPickerVisible = false
+                                pickerSlotIndex = -1
+                                isDragMode = false
+                                openContactsSettings(
+                                    context = context,
+                                    subcategoryId = NEW_SETTINGS_SUBCATEGORY_CONTACTS_DESTINATIONS_ID,
+                                )
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.TextSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        destinationPickerVisible = false
+                        pickerSlotIndex = -1
+                    },
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (phonePickerVisible) {
+        LauncherDarkAlertDialog(
+            onDismissRequest = {
+                phonePickerVisible = false
+                pickerSlotIndex = -1
+            },
+            title = { Text(stringResource(R.string.contacts_picker_phone_title)) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.contacts_picker_new_phone),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LauncherColors.AccentCyan.copy(alpha = 0.16f))
+                            .clickable {
+                                phonePickerVisible = false
+                                phoneEditPreset = null
+                                phoneCreateDialogVisible = true
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.AccentCyan,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (phonePresets.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.new_settings_contacts_phones_title),
+                            color = LauncherColors.TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        phonePresets.forEach { preset ->
+                            val tint = destinationContentColor(preset.colorHue, LauncherThemeState.darkTheme)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(LauncherColors.CardDark)
+                                    .clickable {
+                                        LauncherHomeStore.addPhoneContact(
+                                            context = context,
+                                            preset = preset,
+                                            targetSlot = pickerSlotIndex,
+                                        )
+                                        onConfigChanged()
+                                        phonePickerVisible = false
+                                        pickerSlotIndex = -1
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    painter = painterResource(phoneIconRes(preset.iconName)),
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = preset.name,
+                                        color = LauncherColors.TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = preset.number,
+                                        color = LauncherColors.TextMuted,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = null,
+                                    tint = LauncherColors.AccentCyan,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.contacts_open_settings_action),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LauncherColors.CardDarkElevated)
+                            .clickable {
+                                phonePickerVisible = false
+                                pickerSlotIndex = -1
+                                isDragMode = false
+                                openContactsSettings(
+                                    context = context,
+                                    subcategoryId = NEW_SETTINGS_SUBCATEGORY_CONTACTS_PHONES_ID,
+                                )
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.TextSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        phonePickerVisible = false
+                        pickerSlotIndex = -1
+                    },
+                ) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },
@@ -838,102 +1189,6 @@ fun LauncherRightPanel(
         )
     }
 
-    if (showHiddenDialogVisible) {
-        val hiddenApps = remember(rawApps, hidden) { rawApps.filter { it.packageName in hidden } }
-        LauncherDarkAlertDialog(
-            onDismissRequest = { showHiddenDialogVisible = false },
-            title = { Text("Скрытые приложения") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (hiddenApps.isEmpty() && hidden.isEmpty()) {
-                        Text(
-                            text = "Нет скрытых приложений",
-                            color = LauncherColors.TextMuted,
-                            fontSize = 13.sp,
-                        )
-                    } else {
-                        val scrollState = rememberScrollState()
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 280.dp)
-                                .verticalScroll(scrollState),
-                        ) {
-                            hidden.forEach { pkg ->
-                                val app = hiddenApps.firstOrNull { it.packageName == pkg }
-                                val label = app?.label ?: pkg.substringAfterLast('.')
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(LauncherColors.CardDark)
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        if (app?.icon != null) {
-                                            Image(
-                                                bitmap = app.icon,
-                                                contentDescription = label,
-                                                modifier = Modifier.size(24.dp),
-                                                contentScale = ContentScale.Fit,
-                                            )
-                                        }
-                                        Text(
-                                            text = label,
-                                            color = LauncherColors.TextPrimary,
-                                            fontSize = 13.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            LauncherAppConfigStore.showPackage(context, pkg)
-                                            onConfigChanged()
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    ) {
-                                        Text(
-                                            text = "Показать",
-                                            color = LauncherColors.AccentCyan,
-                                            fontSize = 12.sp,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        TextButton(
-                            onClick = {
-                                LauncherAppConfigStore.unhideAllPackages(context)
-                                onConfigChanged()
-                                showHiddenDialogVisible = false
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = "Показать все скрытые",
-                                color = LauncherColors.AccentCyan,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showHiddenDialogVisible = false }) {
-                    Text(stringResource(R.string.action_close))
-                }
-            },
-        )
-    }
-
     if (vehicleStatusDialogVisible) {
         LauncherVehicleStatusDialog(
             onDismissRequest = { LauncherVehicleStatusDialogState.hide() },
@@ -1270,7 +1525,7 @@ fun LauncherRightPanel(
 
             Spacer(modifier = Modifier.height(if (floatingUiEnabled) 2.dp else 10.dp))
 
-            val hasShortcuts = homeItems.isNotEmpty()
+            val hasShortcuts = activeHomeItems.isNotEmpty()
             val density = LocalDensity.current
             val topPadDp = if (floatingUiEnabled) 12.dp else 4.dp
             val bottomPadDp = if (floatingUiEnabled) 6.dp else 4.dp
@@ -1279,8 +1534,8 @@ fun LauncherRightPanel(
             val rowGapDp = gridRowSpacingDp.dp
             val cellHeightDp = (60f * homeIconScale).dp
 
-            val totalRows = remember(homeItems, gridColumns, gridRows) {
-                val maxOccupiedRow = homeItems.maxOfOrNull { homeItemRow(it, gridColumns) + homeItemSpanY(it) } ?: 0
+            val totalRows = remember(activeHomeItems, gridColumns, gridRows) {
+                val maxOccupiedRow = activeHomeItems.maxOfOrNull { homeItemRow(it, gridColumns) + homeItemSpanY(it) } ?: 0
                 maxOf(gridRows, maxOccupiedRow).coerceAtLeast(1)
             }
             val canvasHeightDp = topPadDp + cellHeightDp * totalRows +
@@ -1322,8 +1577,8 @@ fun LauncherRightPanel(
                             ),
                     ) {
                         if (isDragMode) {
-                            val occupiedCells = remember(homeItems, gridColumns) {
-                                homeItems.flatMap { homeItemOccupiedCells2D(it, gridColumns) }.toSet()
+                            val occupiedCells = remember(activeHomeItems, gridColumns) {
+                                activeHomeItems.flatMap { homeItemOccupiedCells2D(it, gridColumns) }.toSet()
                             }
                             for (r in 0 until totalRows) {
                                 for (c in 0 until gridColumns) {
@@ -1368,7 +1623,7 @@ fun LauncherRightPanel(
                             }
                         }
 
-                        homeItems.forEach { item ->
+                        activeHomeItems.forEach { item ->
                             androidx.compose.runtime.key(item.key) {
                                 val col = homeItemCol(item, gridColumns)
                                 val row = homeItemRow(item, gridColumns)
@@ -1402,10 +1657,12 @@ fun LauncherRightPanel(
                                     colGapPx = colGapPx,
                                     rowGapPx = rowGapPx,
                                     gridColumns = gridColumns,
-                                    homeItems = homeItems,
+                                    homeItems = activeHomeItems,
                                     autostartKey = autostartKey,
                                     appsByPackage = appsByPackage,
                                     splitPresets = splitPresets,
+                                    destinationPresetsById = destinationPresetsById,
+                                    phonePresetsById = phonePresetsById,
                                     visibleApps = visibleApps,
                                     customSpec = customSpec,
                                     canViewModel = canViewModel,
@@ -1584,6 +1841,27 @@ fun LauncherRightPanel(
                                 color = LauncherColors.TextPrimary,
                             )
                         }
+                        if (item is LauncherHomeItem.PhoneContact) {
+                            Text(
+                                text = stringResource(R.string.launcher_icon_menu_configure),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        phoneEditPreset = phonePresetsById[item.presetId]
+                                            ?: LauncherPhonePreset(
+                                                id = item.presetId,
+                                                name = item.name,
+                                                number = item.number,
+                                                showNumber = item.showNumber,
+                                                iconName = item.iconName,
+                                                colorHue = item.colorHue,
+                                            )
+                                        contextMenuItemKey = null
+                                    }
+                                    .padding(12.dp),
+                                color = LauncherColors.TextPrimary,
+                            )
+                        }
                         if (item is LauncherHomeItem.TbmAutomation) {
                             Text(
                                 text = stringResource(R.string.launcher_icon_menu_change_icon),
@@ -1663,6 +1941,79 @@ fun LauncherRightPanel(
                                             },
                                             valueRange = APP_WIDGET_SCALE_MIN..APP_WIDGET_SCALE_MAX,
                                             steps = 25,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(26.dp),
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = LauncherColors.AccentCyan,
+                                                activeTrackColor = LauncherColors.AccentCyan,
+                                                inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
+                                            ),
+                                        )
+
+                                        val systemDpi = LocalResources.current.displayMetrics.densityDpi
+                                            .coerceAtLeast(APP_WIDGET_DPI_MIN)
+                                        val sliderDpi = (
+                                            if (spec.appWidgetDpi == APP_WIDGET_DPI_AUTO) systemDpi else spec.appWidgetDpi
+                                            ).coerceIn(APP_WIDGET_DPI_MIN, APP_WIDGET_DPI_MAX).toFloat()
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.widget_builder_app_widget_dpi),
+                                                color = LauncherColors.TextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = if (spec.appWidgetDpi == APP_WIDGET_DPI_AUTO) {
+                                                        stringResource(R.string.widget_builder_app_widget_dpi_auto_value, systemDpi)
+                                                    } else {
+                                                        "${spec.appWidgetDpi} dpi"
+                                                    },
+                                                    color = LauncherColors.AccentCyan,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                                if (spec.appWidgetDpi != APP_WIDGET_DPI_AUTO) {
+                                                    Text(
+                                                        text = stringResource(R.string.widget_builder_app_widget_dpi_auto),
+                                                        color = LauncherColors.AccentCyan,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(LauncherColors.AccentCyan.copy(alpha = 0.16f))
+                                                            .clickable {
+                                                                LauncherCustomWidgetStore.updateAppWidgetDpi(
+                                                                    context = context,
+                                                                    widgetId = spec.id,
+                                                                    dpi = APP_WIDGET_DPI_AUTO,
+                                                                )
+                                                            }
+                                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Slider(
+                                            value = sliderDpi,
+                                            onValueChange = { next ->
+                                                val snapped = ((next / APP_WIDGET_DPI_STEP).roundToInt() * APP_WIDGET_DPI_STEP)
+                                                LauncherCustomWidgetStore.updateAppWidgetDpi(
+                                                    context = context,
+                                                    widgetId = spec.id,
+                                                    dpi = snapped,
+                                                )
+                                            },
+                                            valueRange = APP_WIDGET_DPI_MIN.toFloat()..APP_WIDGET_DPI_MAX.toFloat(),
+                                            steps = ((APP_WIDGET_DPI_MAX - APP_WIDGET_DPI_MIN) / APP_WIDGET_DPI_STEP) - 1,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(26.dp),
@@ -1795,6 +2146,8 @@ private fun LauncherDesktopGridItemView(
     autostartKey: String?,
     appsByPackage: Map<String, LaunchableAppEntry>,
     splitPresets: List<LauncherSplitPreset>,
+    destinationPresetsById: Map<String, LauncherDestinationPreset>,
+    phonePresetsById: Map<String, LauncherPhonePreset>,
     visibleApps: List<LaunchableAppEntry>,
     customSpec: CustomWidgetSpec?,
     canViewModel: CanDataViewModel,
@@ -2022,6 +2375,40 @@ private fun LauncherDesktopGridItemView(
                         },
                         onLongClick = onEnableDragMode,
                     )
+                } else if (isDragMode) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(LauncherColors.CardDark.copy(alpha = 0.78f))
+                            .clickableWithSound { onOpenContextMenu() }
+                            .padding(4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = item.packageName.substringAfterLast('.'),
+                            color = LauncherColors.TextMuted,
+                            fontSize = 10.sp,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(18.dp)
+                                .background(LauncherColors.WarningRed, CircleShape)
+                                .clickable { onRemoveItem() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.launcher_icon_menu_remove),
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp),
+                            )
+                        }
+                    }
                 }
             }
             is LauncherHomeItem.Split -> {
@@ -2076,15 +2463,54 @@ private fun LauncherDesktopGridItemView(
                 )
             }
             is LauncherHomeItem.Destination -> {
+                val livePreset = item.presetId?.let { destinationPresetsById[it] }
+                val resolvedItem = if (livePreset != null) {
+                    item.copy(
+                        title = livePreset.title,
+                        url = livePreset.url,
+                        iconName = livePreset.iconName,
+                        colorHue = livePreset.colorHue,
+                    )
+                } else {
+                    item
+                }
                 LauncherDestinationDockIcon(
-                    item = item,
+                    item = resolvedItem,
                     autostart = item.key == autostartKey,
                     iconScale = iconScale,
                     isDragMode = isDragMode,
                     borderEnabled = borderEnabled,
                     onClick = {
                         if (!isDragMode) {
-                            launchDestinationShortcut(context, item.url)
+                            launchDestinationShortcut(context, resolvedItem.url)
+                        } else {
+                            onOpenContextMenu()
+                        }
+                    },
+                    onLongClick = onEnableDragMode,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            is LauncherHomeItem.PhoneContact -> {
+                val livePreset = phonePresetsById[item.presetId]
+                val resolvedName = livePreset?.name ?: item.name
+                val resolvedNumber = livePreset?.number ?: item.number
+                val resolvedShowNumber = livePreset?.showNumber ?: item.showNumber
+                val resolvedIcon = livePreset?.iconName ?: item.iconName
+                val resolvedColorHue = livePreset?.colorHue ?: item.colorHue
+                LauncherPhoneDockIcon(
+                    name = resolvedName,
+                    number = resolvedNumber,
+                    showNumber = resolvedShowNumber,
+                    iconName = resolvedIcon,
+                    colorHue = resolvedColorHue,
+                    autostart = item.key == autostartKey,
+                    iconScale = iconScale,
+                    isDragMode = isDragMode,
+                    borderEnabled = borderEnabled,
+                    onClick = {
+                        if (!isDragMode) {
+                            dialPhoneNumberOrRequestPermission(context, resolvedNumber)
                         } else {
                             onOpenContextMenu()
                         }
@@ -2502,6 +2928,115 @@ private fun LauncherDestinationDockIcon(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (autostart) {
+            LauncherAutostartBadge(Modifier.align(Alignment.TopEnd).padding((3 * iconScale).dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LauncherPhoneDockIcon(
+    name: String,
+    number: String,
+    showNumber: Boolean,
+    iconName: String,
+    colorHue: Float?,
+    autostart: Boolean = false,
+    iconScale: Float = 1f,
+    isDragMode: Boolean = false,
+    borderEnabled: Boolean = true,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = LauncherThemeState.darkTheme
+    val contentColor = destinationContentColor(colorHue, isDark)
+    val ambilightState = LocalLauncherAmbilightState.current
+    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
+    val cornerRadius = (16 * iconScale).dp
+    val cardBg = if (isDark) {
+        LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
+    } else {
+        Color.White.copy(alpha = 0.75f)
+    }
+    val cardBorder = if (isDark) {
+        LauncherColors.TextMuted.copy(alpha = 0.25f)
+    } else {
+        Color.Black.copy(alpha = 0.15f)
+    }
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+
+    Box(
+        modifier = modifier
+            .height((60 * iconScale).dp)
+            .onGloballyPositioned { coordinates ->
+                cardBounds = coordinates.boundsInWindow()
+            }
+            .floatingDesktopCardSurface(
+                floatingUiEnabled = floatingUiEnabled,
+                isDarkTheme = isDark,
+                ambilightState = ambilightState,
+                cardBoundsProvider = { cardBounds },
+                cornerRadius = cornerRadius,
+                borderEnabled = borderEnabled,
+                classicBackgroundColor = cardBg,
+                classicBorderColor = cardBorder,
+            )
+            .then(
+                if (isDragMode) {
+                    Modifier.clickableWithSound(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier.combinedClickableWithSound(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    )
+                }
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(phoneIconRes(iconName)),
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size((28 * iconScale).dp),
+            )
+            Column(
+                horizontalAlignment = Alignment.Start,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = name,
+                    color = contentColor,
+                    fontSize = (13.5f * iconScale).sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (showNumber && number.isNotBlank()) {
+                    Text(
+                        text = number,
+                        color = contentColor.copy(alpha = 0.78f),
+                        fontSize = (10.5f * iconScale).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
         if (autostart) {
             LauncherAutostartBadge(Modifier.align(Alignment.TopEnd).padding((3 * iconScale).dp))

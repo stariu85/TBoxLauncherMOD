@@ -70,4 +70,23 @@ class LauncherVdPauseControllerTest {
         assertEquals(setOf(4), tracker.clearAll())
         assertTrue(tracker.pausedDisplayIds().isEmpty())
     }
+
+    @Test
+    fun tracker_screenOffPauseAndResumePreservesHiddenAndAvmReasons() {
+        val tracker = VdPauseStateTracker()
+
+        assertTrue(tracker.addReason(5, VdPauseReason.HIDDEN))
+        assertTrue(tracker.addReason(2, VdPauseReason.SCREEN_OFF))
+        assertFalse(tracker.addReason(5, VdPauseReason.SCREEN_OFF))
+        assertTrue(tracker.addReason(3, VdPauseReason.AVM))
+        assertFalse(tracker.addReason(3, VdPauseReason.SCREEN_OFF))
+
+        val resumedAfterScreenOff = tracker.removeAllForReason(VdPauseReason.SCREEN_OFF)
+        assertEquals(setOf(2), resumedAfterScreenOff)
+        assertFalse(tracker.shouldStayPaused(2))
+        assertTrue(tracker.shouldStayPaused(3))
+        assertTrue(tracker.shouldStayPaused(5))
+        assertTrue(tracker.isPausedForReason(3, VdPauseReason.AVM))
+        assertTrue(tracker.isPausedForReason(5, VdPauseReason.HIDDEN))
+    }
 }

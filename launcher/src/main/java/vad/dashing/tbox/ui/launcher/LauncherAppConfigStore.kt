@@ -304,6 +304,7 @@ internal const val EDGE_GESTURE_ACTION_BACK = "back"
 internal const val EDGE_GESTURE_ACTION_PREVIOUS_APP = "undo"
 internal const val EDGE_GESTURE_ACTION_CLOSE_ALL = "close_all"
 internal const val EDGE_GESTURE_ACTION_SHADE = "top_shade"
+internal const val EDGE_GESTURE_ACTION_SCREEN_OFF = "screen_off"
 
 const val PDC_VISUAL_ARCS = 0
 const val PDC_VISUAL_CLASSIC = 1
@@ -1346,6 +1347,33 @@ internal object LauncherAppConfigStore {
         val quickTop = quickSettingsTopPanels(context).filter { it != panelId }
         val quickBottom = quickSettingsBottomPanels(context).filter { it != panelId }
         setQuickSettingsPanelsLayout(context, quickTop, quickBottom)
+    }
+
+    fun removeButtonReferencesFromCustomAdasPanels(context: Context, buttonId: String) {
+        val current = customAdasPanels(context)
+        if (current.isEmpty()) return
+        var changed = false
+        val updated = current.map { panel ->
+            var panelChanged = false
+            val filteredPages = panel.pages.mapNotNull { page ->
+                if (buttonId !in page.buttons) {
+                    page
+                } else {
+                    panelChanged = true
+                    val nextButtons = page.buttons.filterNot { it == buttonId }
+                    if (nextButtons.isEmpty()) null else page.copy(buttons = nextButtons)
+                }
+            }
+            if (panelChanged) {
+                changed = true
+                normalizeCustomAdasPanelSpec(panel.copy(pages = filteredPages))
+            } else {
+                panel
+            }
+        }
+        if (changed) {
+            saveCustomAdasPanels(context, updated)
+        }
     }
 
     fun customAdasPanelPlacement(context: Context, panelId: String): CustomAdasPanelPlacement {
@@ -4227,8 +4255,7 @@ internal object LauncherAppConfigStore {
         )
     }
 
-    fun hiddenPackages(context: Context): Set<String> =
-        prefs(context).getStringSet(KEY_HIDDEN, emptySet()).orEmpty()
+    fun hiddenPackages(@Suppress("UNUSED_PARAMETER") context: Context): Set<String> = emptySet()
 
     private val hiddenPackagesRevision = registeredRevisionFlow()
     internal val hiddenPackagesRevisionFlow: StateFlow<Int> = hiddenPackagesRevision

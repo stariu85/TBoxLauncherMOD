@@ -2436,6 +2436,9 @@
     <string name="widget_builder_app_widget_empty">Системные виджеты не найдены</string>
     <string name="widget_builder_app_widget_scale">Масштаб содержимого</string>
     <string name="widget_builder_app_widget_scale_reset">Сбросить (100%)</string>
+    <string name="widget_builder_app_widget_dpi">DPI содержимого</string>
+    <string name="widget_builder_app_widget_dpi_auto">Авто</string>
+    <string name="widget_builder_app_widget_dpi_auto_value">Авто (%1$d dpi)</string>
     <string name="widget_builder_reset_hint">Двойной тап — сброс</string>
     <string name="home_add_widget">Виджет</string>
     <string name="home_add_widget_dialog_title">Добавить виджет на стол</string>
@@ -2610,6 +2613,10 @@
     <string name="adas_builder_cat_lights_wipers">Свет и дворники</string>
     <string name="adas_builder_cat_body_seats">Кузов и сиденья</string>
     <string name="adas_builder_cat_cameras_dvr">Камеры и DVR</string>
+    <string name="adas_builder_cat_contacts">Контакты</string>
+    <string name="adas_builder_contact_dest_badge">Навигатор</string>
+    <string name="adas_builder_contact_phone_badge">Звонок</string>
+    <string name="adas_builder_contacts_empty">Нет сохранённых адресов или номеров в разделе «Контакты»</string>
     <string name="adas_builder_badge_camd">Camd</string>
     <string name="adas_builder_badge_smart">Умная</string>
 
@@ -2659,4 +2666,51 @@
     <string name="adas_builder_btn_cam_360">Камеры 360°</string>
     <string name="adas_builder_btn_dvr_rec">Запись DVR (REC)</string>
     <string name="adas_builder_btn_dvr_sos">Экстренная SOS</string>
+
+    <!-- Contacts, Quick Dial & Destination Presets -->
+    <string name="new_settings_category_contacts">Контакты</string>
+    <string name="new_settings_sub_contacts_destinations">Навигатор</string>
+    <string name="new_settings_sub_contacts_phones">Быстрый набор</string>
+    <string name="new_settings_contacts_destinations_title">Адреса навигатора</string>
+    <string name="new_settings_contacts_destinations_desc">Общие сохранённые маршруты и координаты для виджетов, рабочего стола и шторки</string>
+    <string name="new_settings_contacts_phones_title">Быстрый набор</string>
+    <string name="new_settings_contacts_phones_desc">Общие номера телефонов для звонка по Bluetooth (HFP) в одно касание</string>
+    <string name="contacts_add_destination">Добавить адрес</string>
+    <string name="contacts_add_phone">Добавить номер</string>
+    <string name="contacts_destinations_empty">Нет сохранённых адресов. Нажмите «Добавить адрес», чтобы создать маршрут для виджетов, рабочего стола или шторки.</string>
+    <string name="contacts_phones_empty">Нет сохранённых номеров. Нажмите «Добавить номер», чтобы добавить контакт быстрого набора.</string>
+    <string name="contacts_phone_dialog_title">Контакт быстрого набора</string>
+    <string name="contacts_phone_name">Имя контакта</string>
+    <string name="contacts_phone_name_hint">Например, Дом или Работа</string>
+    <string name="contacts_phone_number">Номер телефона</string>
+    <string name="contacts_phone_number_hint">+7 999 123-45-67</string>
+    <string name="contacts_phone_number_invalid">Введите корректный номер телефона</string>
+    <string name="contacts_phone_show_number">Показывать номер на кнопке</string>
+    <string name="contacts_phone_default_name">Контакт</string>
+    <string name="contacts_edit_action">Изменить</string>
+    <string name="contacts_delete_action">Удалить</string>
+    <string name="contacts_test_call_action">Позвонить</string>
+    <string name="contacts_test_route_action">Открыть</string>
+    <string name="contacts_open_settings_action">Настроить в «Контактах»</string>
+    <string name="contacts_picker_destination_title">Выбрать адрес навигатора</string>
+    <string name="contacts_picker_phone_title">Выбрать контакт быстрого набора</string>
+    <string name="contacts_picker_new_destination">+ Новый адрес</string>
+    <string name="contacts_picker_new_phone">+ Новый номер</string>
+    <string name="launcher_home_add_phone">Быстрый набор</string>
+    <string name="top_shade_category_contacts">Контакты</string>
+    <string name="top_shade_contacts_empty">Нет сохранённых адресов или номеров в разделе «Контакты»</string>
+    <string name="widget_builder_contacts_destinations">Адреса навигатора</string>
+    <string name="widget_builder_contacts_phones">Быстрый набор</string>
+    <string name="widget_builder_contacts_empty_hint">Список пуст — добавьте пресеты в разделе настроек «Контакты»</string>
+
+    <!-- Quick Dial & CALL_PHONE Permissions -->
+    <string name="widget_phone_dial_empty_number">Задайте номер телефона</string>
+    <string name="widget_phone_dial_no_permission">Нет разрешения на звонки (CALL_PHONE)</string>
+    <string name="widget_phone_dial_no_hfp">Телефон не подключён по Bluetooth (HFP)</string>
+    <string name="widget_phone_dial_no_handler">Нет обработчика звонка</string>
+    <string name="widget_phone_dial_start_failed">Не удалось начать звонок</string>
+    <string name="permissions_call_phone_granted_toast">Разрешение на звонки выдано</string>
+    <string name="launcher_permission_call_phone_title">Телефонные звонки (CALL_PHONE)</string>
+    <string name="launcher_permission_call_phone_desc">Быстрый набор номера по Bluetooth (HFP) из виджетов, рабочего стола и шторки.</string>
+    <string name="launcher_permission_request_action">Запросить</string>
 </resources>

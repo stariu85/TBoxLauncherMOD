@@ -220,6 +220,14 @@ class LauncherProfilesPolicyTest {
                 "Custom widgets prefs must sync globally and never belong to ${group.key}",
                 profileGroupHandlesExtraPrefs(group, LauncherCustomWidgetStore.PREFS_NAME),
             )
+            assertFalse(
+                "Destination presets prefs must remain global and never belong to ${group.key}",
+                profileGroupHandlesExtraPrefs(group, LauncherDestinationPresetStore.PREFS_NAME),
+            )
+            assertFalse(
+                "Phone presets prefs must remain global and never belong to ${group.key}",
+                profileGroupHandlesExtraPrefs(group, LauncherPhonePresetStore.PREFS_NAME),
+            )
         }
 
         assertNull(resolveDataStoreGroupForKey("tbm_api_token"))

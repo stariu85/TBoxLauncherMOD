@@ -31,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.LauncherHomeActivity
 import vad.dashing.tbox.LauncherHomeActivityHolder
+import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
 import vad.dashing.tbox.ui.LaunchableAppEntry
 import vad.dashing.tbox.ui.MyLifecycleOwner
@@ -465,6 +466,9 @@ internal fun executeEdgeGesture(context: Context, actionKey: String) {
         actionKey == EDGE_GESTURE_ACTION_CLOSE_ALL -> {
             dismissForeignFreeformTasks(context, source = "EdgeGesture:close_all")
         }
+        actionKey == EDGE_GESTURE_ACTION_SCREEN_OFF -> {
+            LauncherScreenOffActivity.show(context)
+        }
         actionKey.startsWith("shortcut:") -> {
             val key = actionKey.removePrefix("shortcut:")
             val items = LauncherHomeStore.loadItems(context)
@@ -484,6 +488,20 @@ internal fun executeEdgeGesture(context: Context, actionKey: String) {
                             val leftApp = LaunchableAppEntry(preset.leftPackage, preset.leftPackage, null, null)
                             val rightApp = LaunchableAppEntry(preset.rightPackage, preset.rightPackage, null, null)
                             launchSplitApps(context, leftApp, rightApp, preset.leftRatio)
+                        }
+                    }
+                    key.startsWith(DESTINATION_PRESET_ACTION_PREFIX) -> {
+                        val presetId = key.removePrefix(DESTINATION_PRESET_ACTION_PREFIX).substringBefore("@")
+                        val preset = LauncherDestinationPresetStore.getPreset(context, presetId)
+                        if (preset != null) {
+                            launchDestinationShortcut(context, preset.url)
+                        }
+                    }
+                    key.startsWith(PHONE_DIAL_ACTION_PREFIX) -> {
+                        val presetId = key.removePrefix(PHONE_DIAL_ACTION_PREFIX).substringBefore("@")
+                        val preset = LauncherPhonePresetStore.getPreset(context, presetId)
+                        if (preset != null) {
+                            dialPhoneNumberOrRequestPermission(context, preset.number)
                         }
                     }
                 }
@@ -506,7 +524,12 @@ private fun launchHomeItem(context: Context, item: LauncherHomeItem) {
             }
         }
         is LauncherHomeItem.Destination -> {
-            launchDestinationShortcut(context, item.url)
+            val livePreset = item.presetId?.let { LauncherDestinationPresetStore.getPreset(context, it) }
+            launchDestinationShortcut(context, livePreset?.url ?: item.url)
+        }
+        is LauncherHomeItem.PhoneContact -> {
+            val livePreset = LauncherPhonePresetStore.getPreset(context, item.presetId)
+            dialPhoneNumberOrRequestPermission(context, livePreset?.number ?: item.number)
         }
         is LauncherHomeItem.TbmAutomation -> {
             val tbmRepo = TbmRepositoryProvider.get(context)

@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,9 +94,17 @@ internal fun NewSettingsAdasZonePanelBuilderSection(
     val customPanelsRev by LauncherAppConfigStore.customAdasPanelsRevisionFlow.collectAsStateWithLifecycle()
     val adasPanelsRev by LauncherAppConfigStore.adasPanelsRevisionFlow.collectAsStateWithLifecycle()
     val enabledPanelsRev by LauncherAppConfigStore.enabledAdasPanelsRevisionFlow.collectAsStateWithLifecycle()
+    val destPresetsRev by LauncherDestinationPresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val phonePresetsRev by LauncherPhonePresetStore.revisionFlow.collectAsStateWithLifecycle()
 
     val panels = remember(context, customPanelsRev) {
         LauncherAppConfigStore.customAdasPanels(context)
+    }
+    val destinationPresets = remember(context, destPresetsRev) {
+        LauncherDestinationPresetStore.loadPresets(context)
+    }
+    val phonePresets = remember(context, phonePresetsRev) {
+        LauncherPhonePresetStore.loadPresets(context)
     }
 
     var selectedPanelId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -103,7 +112,6 @@ internal fun NewSettingsAdasZonePanelBuilderSection(
     var selectedSlotIdx by rememberSaveable { mutableStateOf<Int?>(null) }
     var selectedCategoryFilter by rememberSaveable { mutableStateOf<AdasButtonCategory?>(null) }
 
-    var showTemplateDialog by remember { mutableStateOf(false) }
     var renameTargetPanel by remember { mutableStateOf<CustomAdasPanelSpec?>(null) }
     var deleteTargetPanel by remember { mutableStateOf<CustomAdasPanelSpec?>(null) }
 
@@ -200,12 +208,13 @@ internal fun NewSettingsAdasZonePanelBuilderSection(
                     )
                 }
             }
+            val tplEmptyName = stringResource(R.string.adas_builder_tpl_empty_name)
             BuilderPillButton(
                 label = stringResource(R.string.adas_builder_new_panel),
                 icon = Icons.Filled.Add,
                 accent = true,
                 enabled = panels.size < MAX_CUSTOM_ADAS_PANELS,
-                onClick = { showTemplateDialog = true },
+                onClick = { createFromTemplate(CustomAdasPanelTemplate.EMPTY_SINGLE, tplEmptyName) },
             )
         }
 
@@ -874,122 +883,139 @@ internal fun NewSettingsAdasZonePanelBuilderSection(
                     }
                 }
 
-                val filteredAtoms = remember(selectedCategoryFilter) {
-                    if (selectedCategoryFilter == null) {
-                        AdasAtomicButtonId.entries
-                    } else {
-                        AdasAtomicButtonId.entries.filter { it.category == selectedCategoryFilter }
+                val catalogEntries = remember(selectedCategoryFilter, destinationPresets, phonePresets) {
+                    buildList {
+                        if (selectedCategoryFilter != AdasButtonCategory.CONTACTS) {
+                            val atoms = if (selectedCategoryFilter == null) {
+                                AdasAtomicButtonId.entries
+                            } else {
+                                AdasAtomicButtonId.entries.filter { it.category == selectedCategoryFilter }
+                            }
+                            atoms.forEach { add(AdasCatalogEntry.Atomic(it)) }
+                        }
+                        if (selectedCategoryFilter == null || selectedCategoryFilter == AdasButtonCategory.CONTACTS) {
+                            destinationPresets.forEach { add(AdasCatalogEntry.Destination(it)) }
+                            phonePresets.forEach { add(AdasCatalogEntry.Phone(it)) }
+                        }
                     }
                 }
-                val rows = remember(filteredAtoms) { filteredAtoms.chunked(3) }
 
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                fun assignButtonToActivePage(buttonId: String) {
+                    val mutable = currentPage.buttons.toMutableList()
+                    val targetSlot = selectedSlotIdx?.takeIf { it in mutable.indices }
+                    if (targetSlot != null) {
+                        mutable[targetSlot] = buttonId
+                        val updatedPages = activePanel.pages.toMutableList()
+                        updatedPages[safePageIdx] = currentPage.copy(buttons = mutable)
+                        updatePanel(activePanel.copy(pages = updatedPages))
+                        selectedSlotIdx = null
+                    } else if (mutable.size < MAX_CUSTOM_ADAS_PANEL_BUTTONS) {
+                        mutable.add(buttonId)
+                        val updatedPages = activePanel.pages.toMutableList()
+                        updatedPages[safePageIdx] = currentPage.copy(buttons = mutable)
+                        updatePanel(activePanel.copy(pages = updatedPages))
+                    } else {
+                        // If all 4 slots are full and none selected, select slot 0 as visual prompt
+                        selectedSlotIdx = 0
+                    }
+                }
+
+                if (selectedCategoryFilter == AdasButtonCategory.CONTACTS &&
+                    destinationPresets.isEmpty() &&
+                    phonePresets.isEmpty()
                 ) {
-                    rows.forEach { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            rowItems.forEach { atom ->
-                                val isOnCurrentPage = atom.id in currentPage.buttons
-                                CatalogButtonCard(
-                                    atom = atom,
-                                    alreadyOnPage = isOnCurrentPage,
-                                    onClick = {
-                                        val mutable = currentPage.buttons.toMutableList()
-                                        val targetSlot = selectedSlotIdx?.takeIf { it in mutable.indices }
-                                        if (targetSlot != null) {
-                                            mutable[targetSlot] = atom.id
-                                            val updatedPages = activePanel.pages.toMutableList()
-                                            updatedPages[safePageIdx] = currentPage.copy(buttons = mutable)
-                                            updatePanel(activePanel.copy(pages = updatedPages))
-                                            selectedSlotIdx = null
-                                        } else if (mutable.size < MAX_CUSTOM_ADAS_PANEL_BUTTONS) {
-                                            mutable.add(atom.id)
-                                            val updatedPages = activePanel.pages.toMutableList()
-                                            updatedPages[safePageIdx] = currentPage.copy(buttons = mutable)
-                                            updatePanel(activePanel.copy(pages = updatedPages))
-                                        } else {
-                                            // If all 4 slots are full and none selected, select slot 0 as visual prompt
-                                            selectedSlotIdx = 0
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(AdasPanelBuilderDesign.CatalogCardCornerRadius))
+                            .background(NewSettingsDesign.resolvedSurfaceColor())
+                            .border(1.dp, NewSettingsDesign.BorderColor, RoundedCornerShape(AdasPanelBuilderDesign.CatalogCardCornerRadius))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.adas_builder_contacts_empty),
+                            color = NewSettingsDesign.TextMutedColor,
+                            fontSize = NewSettingsDesign.HelperTextSize,
+                        )
+                        BuilderPillButton(
+                            label = stringResource(R.string.contacts_open_settings_action),
+                            icon = Icons.Filled.Add,
+                            onClick = { openContactsSettings(context) },
+                        )
+                    }
+                } else {
+                    val rows = remember(catalogEntries) { catalogEntries.chunked(3) }
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rows.forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                rowItems.forEach { entry ->
+                                    when (entry) {
+                                        is AdasCatalogEntry.Atomic -> {
+                                            val isOnCurrentPage = entry.atom.id in currentPage.buttons
+                                            CatalogButtonCard(
+                                                atom = entry.atom,
+                                                alreadyOnPage = isOnCurrentPage,
+                                                onClick = { assignButtonToActivePage(entry.atom.id) },
+                                                modifier = Modifier.weight(1f),
+                                            )
                                         }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
+                                        is AdasCatalogEntry.Destination -> {
+                                            val actionKey = destinationPresetActionKey(entry.preset.id)
+                                            CatalogContactCard(
+                                                title = entry.preset.title,
+                                                subtitle = stringResource(R.string.adas_builder_contact_dest_badge),
+                                                iconRes = destinationIconRes(entry.preset.iconName),
+                                                colorHue = entry.preset.colorHue,
+                                                alreadyOnPage = actionKey in currentPage.buttons,
+                                                onClick = { assignButtonToActivePage(actionKey) },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                        is AdasCatalogEntry.Phone -> {
+                                            val actionKey = phonePresetActionKey(entry.preset.id)
+                                            CatalogContactCard(
+                                                title = entry.preset.name,
+                                                subtitle = entry.preset.number,
+                                                iconRes = phoneIconRes(entry.preset.iconName),
+                                                colorHue = entry.preset.colorHue,
+                                                alreadyOnPage = actionKey in currentPage.buttons,
+                                                onClick = { assignButtonToActivePage(actionKey) },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                    }
+                                }
+                                repeat(3 - rowItems.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
                             }
-                            repeat(3 - rowItems.size) {
-                                Spacer(modifier = Modifier.weight(1f))
+                        }
+                        if (selectedCategoryFilter == AdasButtonCategory.CONTACTS) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                BuilderPillButton(
+                                    label = stringResource(R.string.contacts_open_settings_action),
+                                    icon = Icons.Filled.Edit,
+                                    onClick = { openContactsSettings(context) },
+                                )
                             }
                         }
                     }
                 }
             }
         }
-    }
-
-    // --- Template picker dialog ---
-    if (showTemplateDialog) {
-        val tplEmptyName = stringResource(R.string.adas_builder_tpl_empty_name)
-        val tplHighwayName = stringResource(R.string.adas_builder_tpl_highway_name)
-        val tplCityName = stringResource(R.string.adas_builder_tpl_city_name)
-        val tplSmartName = stringResource(R.string.adas_builder_tpl_smart_pdp_name)
-        LauncherDarkAlertDialog(
-            onDismissRequest = { showTemplateDialog = false },
-            title = {
-                Text(
-                    text = stringResource(R.string.adas_builder_templates_title),
-                    color = NewSettingsDesign.TextPrimaryColor,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = NewSettingsDesign.GroupTitleSize,
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    TemplateDialogRow(
-                        title = stringResource(R.string.adas_builder_tpl_empty),
-                        onClick = {
-                            showTemplateDialog = false
-                            createFromTemplate(CustomAdasPanelTemplate.EMPTY_SINGLE, tplEmptyName)
-                        },
-                    )
-                    TemplateDialogRow(
-                        title = stringResource(R.string.adas_builder_tpl_highway),
-                        onClick = {
-                            showTemplateDialog = false
-                            createFromTemplate(CustomAdasPanelTemplate.HIGHWAY_CRUISE, tplHighwayName)
-                        },
-                    )
-                    TemplateDialogRow(
-                        title = stringResource(R.string.adas_builder_tpl_city),
-                        onClick = {
-                            showTemplateDialog = false
-                            createFromTemplate(CustomAdasPanelTemplate.CITY_LIGHTS_CAMERAS, tplCityName)
-                        },
-                    )
-                    TemplateDialogRow(
-                        title = stringResource(R.string.adas_builder_tpl_smart_pdp),
-                        accent = true,
-                        onClick = {
-                            showTemplateDialog = false
-                            createFromTemplate(CustomAdasPanelTemplate.SMART_TRIP_PDP, tplSmartName)
-                        },
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showTemplateDialog = false }) {
-                    Text(
-                        text = stringResource(R.string.action_cancel),
-                        color = NewSettingsDesign.TextSecondaryColor,
-                    )
-                }
-            },
-        )
     }
 
     // --- Rename dialog ---
@@ -1522,6 +1548,87 @@ private fun CategoryFilterChip(
     }
 }
 
+private sealed interface AdasCatalogEntry {
+    data class Atomic(val atom: AdasAtomicButtonId) : AdasCatalogEntry
+    data class Destination(val preset: LauncherDestinationPreset) : AdasCatalogEntry
+    data class Phone(val preset: LauncherPhonePreset) : AdasCatalogEntry
+}
+
+@Composable
+private fun CatalogContactCard(
+    title: String,
+    subtitle: String,
+    iconRes: Int,
+    colorHue: Float?,
+    alreadyOnPage: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(AdasPanelBuilderDesign.CatalogCardCornerRadius)
+    val contentColor = destinationContentColor(colorHue, LauncherThemeState.darkTheme)
+    Row(
+        modifier = modifier
+            .heightIn(min = 56.dp)
+            .clip(shape)
+            .background(
+                if (alreadyOnPage) NewSettingsDesign.SelectedTintColor
+                else NewSettingsDesign.resolvedSurfaceColor(),
+            )
+            .border(
+                width = if (alreadyOnPage) 1.5.dp else 1.dp,
+                color = if (alreadyOnPage) NewSettingsDesign.AccentColor else NewSettingsDesign.BorderColor,
+                shape = shape,
+            )
+            .clickable(onClick = rememberWrappedOnClick(onClick))
+            .padding(
+                horizontal = AdasPanelBuilderDesign.CatalogCardPaddingHorizontal,
+                vertical = AdasPanelBuilderDesign.CatalogCardPaddingVertical,
+            ),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(AdasPanelBuilderDesign.CatalogBadgeCornerRadius))
+                .background(contentColor.copy(alpha = 0.14f))
+                .border(
+                    1.dp,
+                    contentColor.copy(alpha = 0.50f),
+                    RoundedCornerShape(AdasPanelBuilderDesign.CatalogBadgeCornerRadius),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(id = iconRes),
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                color = NewSettingsDesign.TextPrimaryColor,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                color = NewSettingsDesign.TextMutedColor,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 @Composable
 private fun CatalogButtonCard(
     atom: AdasAtomicButtonId,
@@ -1536,6 +1643,7 @@ private fun CatalogButtonCard(
         AdasButtonCategory.LIGHTS_WIPERS -> Color(0xFFF59E0B)
         AdasButtonCategory.BODY_SEATS -> Color(0xFF8B5CF6)
         AdasButtonCategory.CAMERAS_DVR -> Color(0xFF06B6D4)
+        AdasButtonCategory.CONTACTS -> Color(0xFFEC4899)
     }
     Row(
         modifier = modifier
@@ -1627,47 +1735,6 @@ private fun TemplateChoiceChip(
             color = if (accent) NewSettingsDesign.AccentColor else NewSettingsDesign.TextPrimaryColor,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
-
-@Composable
-private fun TemplateDialogRow(
-    title: String,
-    accent: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(12.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(shape)
-            .background(
-                if (accent) NewSettingsDesign.SelectedTintColor
-                else NewSettingsDesign.resolvedCardElevatedColor(),
-            )
-            .border(
-                1.dp,
-                if (accent) NewSettingsDesign.AccentColor else NewSettingsDesign.BorderColor,
-                shape,
-            )
-            .clickable(onClick = rememberWrappedOnClick(onClick))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            color = if (accent) NewSettingsDesign.AccentColor else NewSettingsDesign.TextPrimaryColor,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Icon(
-            imageVector = Icons.Filled.Add,
-            contentDescription = null,
-            tint = if (accent) NewSettingsDesign.AccentColor else NewSettingsDesign.TextSecondaryColor,
-            modifier = Modifier.size(18.dp),
         )
     }
 }

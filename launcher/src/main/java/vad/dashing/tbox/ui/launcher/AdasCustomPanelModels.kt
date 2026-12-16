@@ -21,6 +21,7 @@ internal enum class AdasButtonCategory(@param:StringRes val titleRes: Int) {
     LIGHTS_WIPERS(R.string.adas_builder_cat_lights_wipers),
     BODY_SEATS(R.string.adas_builder_cat_body_seats),
     CAMERAS_DVR(R.string.adas_builder_cat_cameras_dvr),
+    CONTACTS(R.string.adas_builder_cat_contacts),
 }
 
 internal enum class AdasAtomicButtonId(
@@ -91,6 +92,11 @@ internal enum class AdasAtomicButtonId(
         fun find(id: String): AdasAtomicButtonId? = byId[id]
     }
 }
+
+internal fun isCustomAdasButtonId(id: String): Boolean =
+    AdasAtomicButtonId.find(id) != null ||
+        destinationPresetIdFromActionKey(id) != null ||
+        phonePresetIdFromActionKey(id) != null
 
 internal enum class CustomAdasPanelPlacement {
     TOP,
@@ -257,7 +263,7 @@ internal fun normalizeCustomAdasPanelSpec(spec: CustomAdasPanelSpec): CustomAdas
     val rawPages = spec.pages.take(MAX_CUSTOM_ADAS_PANEL_PAGES)
     val cleanPages = rawPages.mapIndexed { idx, page ->
         val validButtons = page.buttons
-            .filter { AdasAtomicButtonId.find(it) != null }
+            .filter(::isCustomAdasButtonId)
             .take(MAX_CUSTOM_ADAS_PANEL_BUTTONS)
             .ifEmpty { listOf(AdasAtomicButtonId.ACC.id) }
         page.copy(

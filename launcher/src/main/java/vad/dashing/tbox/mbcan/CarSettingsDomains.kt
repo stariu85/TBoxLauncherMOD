@@ -209,9 +209,9 @@ object CarSettingsHudDomain {
 
     /** Stock CarSet5 formula: raw = (km/h - 30) / 5. */
     const val OVERSPEED_MIN_KMH = 30
-    const val OVERSPEED_MAX_KMH = 230
+    const val OVERSPEED_MAX_KMH = 170
     const val OVERSPEED_STEP_KMH = 5
-    val OVERSPEED_RAW_RANGE: IntRange = 0..40
+    val OVERSPEED_RAW_RANGE: IntRange = 0..28
 
     fun decodeOverspeedKmh(raw: Int): Int? =
         raw.takeIf { it in OVERSPEED_RAW_RANGE }?.let { it * OVERSPEED_STEP_KMH + OVERSPEED_MIN_KMH }

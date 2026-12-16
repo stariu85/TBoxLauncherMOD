@@ -93,12 +93,13 @@ class CarSettingsDomainsTest {
     fun hudAndBrightnessDomain_encodesOverspeedAndHuBrightness() {
         assertEquals(30, CarSettingsHudDomain.decodeOverspeedKmh(0))
         assertEquals(120, CarSettingsHudDomain.decodeOverspeedKmh(18))
-        assertEquals(230, CarSettingsHudDomain.decodeOverspeedKmh(40))
-        assertNull(CarSettingsHudDomain.decodeOverspeedKmh(41))
+        assertEquals(170, CarSettingsHudDomain.decodeOverspeedKmh(28))
+        assertNull(CarSettingsHudDomain.decodeOverspeedKmh(29))
 
         assertEquals(0, CarSettingsHudDomain.encodeOverspeedKmh(30))
         assertEquals(18, CarSettingsHudDomain.encodeOverspeedKmh(120))
-        assertEquals(40, CarSettingsHudDomain.encodeOverspeedKmh(230))
+        assertEquals(28, CarSettingsHudDomain.encodeOverspeedKmh(170))
+        assertNull(CarSettingsHudDomain.encodeOverspeedKmh(175))
         assertNull(CarSettingsHudDomain.encodeOverspeedKmh(32))
         assertNull(CarSettingsHudDomain.encodeOverspeedKmh(25))
 

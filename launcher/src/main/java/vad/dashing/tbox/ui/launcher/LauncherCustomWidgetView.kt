@@ -120,6 +120,7 @@ internal fun LauncherCustomWidgetView(
         LauncherAppWidgetHostView(
             appWidgetId = spec.appWidgetId,
             scale = spec.appWidgetScale,
+            dpi = spec.appWidgetDpi,
             isDragMode = isDragOrEditMode,
             onActivityLaunched = {
                 if (surface == CustomWidgetRenderSurface.TOP_SHADE) {
@@ -620,13 +621,21 @@ private fun ActionBlockView(
     val catalogEntry = remember(block.key) {
         QUICK_CONTROL_CATALOG.firstOrNull { it.actionKey == block.key }
     }
-    val defaultTitle = quickControlDisplayTitle(context, block.key, block.customLabel)
+    val destPresetsRev by LauncherDestinationPresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val phonePresetsRev by LauncherPhonePresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val phonePreset = remember(context, block.key, phonePresetsRev) {
+        phonePresetIdFromActionKey(block.key)?.let { LauncherPhonePresetStore.getPreset(context, it) }
+    }
+    val defaultTitle = remember(context, block.key, block.customLabel, destPresetsRev, phonePresetsRev) {
+        quickControlDisplayTitle(context, block.key, block.customLabel)
+    }
     val state = rememberResolvedQuickControlState(actionKey = block.key, context = context)
     val subtitle = if (block.customLabel.isNotBlank()) {
         block.customLabel
     } else {
         rememberQuickControlDynamicSubtitle(block.key, state, defaultTitle)
     }
+    val phoneNumberLine = phonePreset?.takeIf { it.showNumber && it.number.isNotBlank() }?.number
 
     val isActive = state.isActive
     val activeColor = state.activeColor
@@ -746,15 +755,38 @@ private fun ActionBlockView(
                     isDark = isDark,
                     modifier = Modifier.size(iconSize),
                 )
-                Text(
-                    text = subtitle,
-                    color = textColor,
-                    fontSize = (12f * fontScale).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                if (phoneNumberLine != null) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = subtitle,
+                            color = textColor,
+                            fontSize = (12f * fontScale).sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = phoneNumberLine,
+                            color = textColor.copy(alpha = 0.70f),
+                            fontSize = (10f * fontScale).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = subtitle,
+                        color = textColor,
+                        fontSize = (12f * fontScale).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         } else {
             val showLabel = boxMaxHeight >= 36.dp
@@ -785,10 +817,20 @@ private fun ActionBlockView(
                         fontSize = ((if (boxMaxHeight < 52.dp) 9.5f else 10.5f) * fontScale).sp,
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
-                        maxLines = if (boxMaxHeight < 52.dp) 1 else 2,
+                        maxLines = if (boxMaxHeight < 52.dp || phoneNumberLine != null) 1 else 2,
                         lineHeight = (12f * fontScale).sp,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (phoneNumberLine != null && boxMaxHeight >= 54.dp) {
+                        Text(
+                            text = phoneNumberLine,
+                            color = textColor.copy(alpha = 0.70f),
+                            fontSize = (9f * fontScale).sp,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

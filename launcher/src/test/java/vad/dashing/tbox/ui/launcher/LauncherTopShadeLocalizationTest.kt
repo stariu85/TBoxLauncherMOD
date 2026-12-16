@@ -20,6 +20,9 @@ class LauncherTopShadeLocalizationTest {
             )
         }
         assertNotNull(topShadeTileTitleResource("recirc"))
+        assertNotNull(topShadeTileTitleResource("seat_mirror_settings"))
+        assertNotNull(quickControlTitleRes("seat_mirror_settings"))
+        assertTrue(QUICK_CONTROL_CATALOG.any { it.actionKey == "seat_mirror_settings" })
         assertNull(topShadeTileTitleResource("com.example.app"))
     }
 

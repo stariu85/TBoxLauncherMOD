@@ -2433,6 +2433,9 @@
     <string name="widget_builder_app_widget_empty">No system widgets found</string>
     <string name="widget_builder_app_widget_scale">Content scale</string>
     <string name="widget_builder_app_widget_scale_reset">Reset (100%)</string>
+    <string name="widget_builder_app_widget_dpi">Content DPI</string>
+    <string name="widget_builder_app_widget_dpi_auto">Auto</string>
+    <string name="widget_builder_app_widget_dpi_auto_value">Auto (%1$d dpi)</string>
     <string name="widget_builder_reset_hint">Double tap to reset</string>
     <string name="home_add_widget">Widget</string>
     <string name="home_add_widget_dialog_title">Add widget to desktop</string>
@@ -2607,6 +2610,10 @@
     <string name="adas_builder_cat_lights_wipers">Lights &amp; Wipers</string>
     <string name="adas_builder_cat_body_seats">Body &amp; Seats</string>
     <string name="adas_builder_cat_cameras_dvr">Cameras &amp; DVR</string>
+    <string name="adas_builder_cat_contacts">Contacts</string>
+    <string name="adas_builder_contact_dest_badge">Navigator</string>
+    <string name="adas_builder_contact_phone_badge">Call</string>
+    <string name="adas_builder_contacts_empty">No saved destinations or phone numbers in Contacts</string>
     <string name="adas_builder_badge_camd">Camd</string>
     <string name="adas_builder_badge_smart">Smart</string>
 
@@ -2656,4 +2663,51 @@
     <string name="adas_builder_btn_cam_360">Cameras 360°</string>
     <string name="adas_builder_btn_dvr_rec">DVR Record (REC)</string>
     <string name="adas_builder_btn_dvr_sos">DVR Emergency SOS</string>
+
+    <!-- Contacts, Quick Dial & Destination Presets -->
+    <string name="new_settings_category_contacts">Contacts</string>
+    <string name="new_settings_sub_contacts_destinations">Navigator</string>
+    <string name="new_settings_sub_contacts_phones">Quick dial</string>
+    <string name="new_settings_contacts_destinations_title">Navigator addresses</string>
+    <string name="new_settings_contacts_destinations_desc">Shared saved routes and coordinates for custom widgets, desktop, and top shade</string>
+    <string name="new_settings_contacts_phones_title">Quick dial</string>
+    <string name="new_settings_contacts_phones_desc">Shared phone numbers for one-tap Bluetooth (HFP) calling</string>
+    <string name="contacts_add_destination">Add address</string>
+    <string name="contacts_add_phone">Add number</string>
+    <string name="contacts_destinations_empty">No saved addresses yet. Tap “Add address” to create a route for widgets, desktop, or top shade.</string>
+    <string name="contacts_phones_empty">No saved numbers yet. Tap “Add number” to add a quick-dial contact.</string>
+    <string name="contacts_phone_dialog_title">Quick-dial contact</string>
+    <string name="contacts_phone_name">Contact name</string>
+    <string name="contacts_phone_name_hint">e.g. Home or Office</string>
+    <string name="contacts_phone_number">Phone number</string>
+    <string name="contacts_phone_number_hint">+1 555 123-4567</string>
+    <string name="contacts_phone_number_invalid">Enter a valid phone number</string>
+    <string name="contacts_phone_show_number">Show number on button</string>
+    <string name="contacts_phone_default_name">Contact</string>
+    <string name="contacts_edit_action">Edit</string>
+    <string name="contacts_delete_action">Delete</string>
+    <string name="contacts_test_call_action">Call</string>
+    <string name="contacts_test_route_action">Open</string>
+    <string name="contacts_open_settings_action">Manage in “Contacts”</string>
+    <string name="contacts_picker_destination_title">Select navigator address</string>
+    <string name="contacts_picker_phone_title">Select quick-dial contact</string>
+    <string name="contacts_picker_new_destination">+ New address</string>
+    <string name="contacts_picker_new_phone">+ New number</string>
+    <string name="launcher_home_add_phone">Quick dial</string>
+    <string name="top_shade_category_contacts">Contacts</string>
+    <string name="top_shade_contacts_empty">No saved addresses or numbers in “Contacts”</string>
+    <string name="widget_builder_contacts_destinations">Navigator addresses</string>
+    <string name="widget_builder_contacts_phones">Quick dial</string>
+    <string name="widget_builder_contacts_empty_hint">List is empty — add presets in “Contacts” settings</string>
+
+    <!-- Quick Dial & CALL_PHONE Permissions -->
+    <string name="widget_phone_dial_empty_number">Set a phone number</string>
+    <string name="widget_phone_dial_no_permission">No permission to place calls (CALL_PHONE)</string>
+    <string name="widget_phone_dial_no_hfp">Phone is not connected via Bluetooth (HFP)</string>
+    <string name="widget_phone_dial_no_handler">No call handler</string>
+    <string name="widget_phone_dial_start_failed">Couldn\u0027t start the call</string>
+    <string name="permissions_call_phone_granted_toast">Call permission granted</string>
+    <string name="launcher_permission_call_phone_title">Phone calls (CALL_PHONE)</string>
+    <string name="launcher_permission_call_phone_desc">One-tap Bluetooth (HFP) quick dial from custom widgets, desktop, and top shade.</string>
+    <string name="launcher_permission_request_action">Request</string>
 </resources>

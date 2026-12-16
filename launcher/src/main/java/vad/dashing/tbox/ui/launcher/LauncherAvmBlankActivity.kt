@@ -316,7 +316,7 @@ object LauncherHomeSnapshotHolder {
         val lifecycleState = (act as? LifecycleOwner)?.lifecycle?.currentState
         val canCapture = canCaptureDesktopSnapshot(
             avmActive = LauncherAvmRepository.isAvmActive.value,
-            blankActivityShowing = LauncherAvmBlankActivity.isShowing(),
+            blankActivityShowing = LauncherAvmBlankActivity.isShowing() || LauncherScreenOffActivity.isShowing(),
             vehicleSettingsOpen = LauncherVehicleSettingsUiState.open,
             firstDrawComplete = LauncherHomeActivityHolder.isFirstDrawComplete,
             activityAlive = act != null && !act.isFinishing && !act.isDestroyed,

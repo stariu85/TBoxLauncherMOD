@@ -412,7 +412,7 @@ object MbCanKnownVehiclePropertyId {
     const val ICM_BRIGHTNESS_MODE = 208
     /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_ICM_BRIGHTNESS_MANUAL_ADJ] — manual level 1..10. */
     const val ICM_BRIGHTNESS_MANUAL = 209
-    /** Overspeed alarm threshold, raw 0..40 -> 30..230 km/h step 5. */
+    /** Overspeed alarm threshold, raw 0..28 -> 30..170 km/h step 5. */
     const val OVERSPEED_ALARM_SET = 296
 
     // --- Radio properties (experimental CAN tests / MBVehicleProperty) ---

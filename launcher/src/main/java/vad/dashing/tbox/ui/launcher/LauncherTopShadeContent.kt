@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,9 +34,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -105,6 +108,7 @@ import vad.dashing.tbox.mbcan.MbCanEngineFacade
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.MbCanSeatModeState
 import vad.dashing.tbox.mbcan.UniversalCanRepository
+import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 import vad.dashing.tbox.tbm.TbmConnectionState
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
 import vad.dashing.tbox.ui.LauncherAppIconLoader
@@ -850,7 +854,7 @@ private fun rememberResolvedTileState(
 ): ResolvedTopShadeTileState {
     return when (spec.actionKey) {
         "brightness", "vol_media", "vol_phone", "vol_navi", "vol_voice",
-        "seat_adjust", "passenger_seat_adjust", "dcl_log", "car_dialer",
+        "seat_adjust", "passenger_seat_adjust", "seat_mirror_settings", "dcl_log", "car_dialer",
         "radio_app", "screen_off", "reboot_hu", "avm_camera" -> ResolvedTopShadeTileState()
 
         "theme" -> ResolvedTopShadeTileState(isActive = LauncherThemeState.darkTheme)
@@ -2084,6 +2088,7 @@ private fun GeneralTileLayout(
     spec: TopShadeTileSpec,
     isDark: Boolean,
     title: String,
+    subtitle: String? = null,
     hasIcon: Boolean = true,
     fontScale: Float = 1.0f,
     iconScale: Float = 1.0f,
@@ -2134,7 +2139,7 @@ private fun GeneralTileLayout(
             }
         }
     } else if (spec.spanX >= 2 && spec.spanY == 1) {
-        // Горизонтально: слева значок, справа название
+        // Горизонтально: слева значок, справа название (и номер телефона при наличии)
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -2161,15 +2166,36 @@ private fun GeneralTileLayout(
                 }
             }
             Spacer(modifier = Modifier.width(8.dp + if (iconScale > 1f) 8.dp * (iconScale - 1f) else 0.dp))
-            AdaptiveTileText(
-                text = title,
-                color = textColor,
-                baseFontSize = (26f * fontScale).sp,
-                minFontSize = (13f * fontScale).sp,
-                maxLines = 2,
-                textAlign = TextAlign.Start,
-                modifier = Modifier.weight(1f),
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    AdaptiveTileText(
+                        text = title,
+                        color = textColor,
+                        baseFontSize = (23f * fontScale).sp,
+                        minFontSize = (12f * fontScale).sp,
+                        maxLines = 1,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = subtitle,
+                        color = textColor.copy(alpha = 0.72f),
+                        fontSize = (14f * fontScale).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                AdaptiveTileText(
+                    text = title,
+                    color = textColor,
+                    baseFontSize = (26f * fontScale).sp,
+                    minFontSize = (13f * fontScale).sp,
+                    maxLines = 2,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     } else {
         // Вертикально: сверху значок, снизу название
@@ -2199,17 +2225,42 @@ private fun GeneralTileLayout(
                     iconContent(Modifier.fillMaxSize())
                 }
             }
-            AdaptiveTileText(
-                text = title,
-                color = textColor,
-                baseFontSize = (26f * fontScale).sp,
-                minFontSize = (13f * fontScale).sp,
-                maxLines = if (spec.spanY >= 3) 3 else 2,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp, bottom = 2.dp),
-            )
+            if (!subtitle.isNullOrBlank()) {
+                AdaptiveTileText(
+                    text = title,
+                    color = textColor,
+                    baseFontSize = (22f * fontScale).sp,
+                    minFontSize = (12f * fontScale).sp,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                )
+                Text(
+                    text = subtitle,
+                    color = textColor.copy(alpha = 0.72f),
+                    fontSize = (13f * fontScale).sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 2.dp),
+                )
+            } else {
+                AdaptiveTileText(
+                    text = title,
+                    color = textColor,
+                    baseFontSize = (26f * fontScale).sp,
+                    minFontSize = (13f * fontScale).sp,
+                    maxLines = if (spec.spanY >= 3) 3 else 2,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp, bottom = 2.dp),
+                )
+            }
         }
     }
 }
@@ -2643,125 +2694,162 @@ private fun StandardTileContent(
     iconScale: Float = 1.0f,
 ) {
     val context = LocalContext.current
-
-    val displayTitle = when (spec.actionKey) {
-        "fcw" -> {
-            val isFcwActive = vehicleControls.fcw == true || adas.fcwActive
-            if (!isFcwActive) stringResource(R.string.top_shade_fcw_off)
-            else when (vehicleControls.fcwOption) {
-                1 -> stringResource(R.string.top_shade_fcw_near)
-                2 -> stringResource(R.string.top_shade_fcw_medium)
-                3 -> stringResource(R.string.top_shade_fcw_far)
-                else -> stringResource(R.string.top_shade_fcw_on)
-            }
+    val destPresetsRev by LauncherDestinationPresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val phonePresetsRev by LauncherPhonePresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val destPreset = remember(context, spec.actionKey, destPresetsRev) {
+        destinationPresetIdFromActionKey(spec.actionKey)?.let {
+            LauncherDestinationPresetStore.getPreset(context, it)
         }
-        "ldw" -> {
-            val curMode = vehicleControls.lasMode ?: adas.lasMode
-            if (curMode == 1) {
-                stringResource(
-                    if (vehicleControls.lasSensitivity == 1) R.string.top_shade_ldw_high
-                    else R.string.top_shade_ldw_low
-                )
-            } else "LDW"
+    }
+    val phonePreset = remember(context, spec.actionKey, phonePresetsRev) {
+        phonePresetIdFromActionKey(spec.actionKey)?.let {
+            LauncherPhonePresetStore.getPreset(context, it)
         }
-        "lka" -> {
-            val curMode = vehicleControls.lasMode ?: adas.lasMode
-            if (curMode == 2) {
-                stringResource(
-                    if (vehicleControls.lasSensitivity == 1) R.string.top_shade_lka_high
-                    else R.string.top_shade_lka_low
-                )
-            } else "LKA"
-        }
-        "esc_off" -> stringResource(
-            if (vehicleControls.escOff == true) R.string.top_shade_esp_off else R.string.top_shade_esp_on
-        )
-        "acc" -> {
-            val speed = adas.accSetSpeedKmh ?: tboxCruise?.toInt()?.takeIf { it > 0 }
-            if (speed != null && speed > 0 && (adas.accActive || (tboxCruise ?: 0u) > 0u)) {
-                stringResource(R.string.top_shade_acc_speed, speed)
-            } else "ACC"
-        }
-        "wiper_sensitivity" -> stringResource(R.string.top_shade_wiper_auto, vehicleControls.wiperSensitivity ?: 1)
-        "drive_mode" -> if (driveModeText.isNotBlank()) {
-            stringResource(R.string.top_shade_drive_mode_value, driveModeText)
-        } else {
-            stringResource(R.string.top_shade_drive_mode)
-        }
-        "hvac_custom_mode" -> when (hvacCustomMode) {
-            HvacCustomMode.Eco -> stringResource(R.string.top_shade_hvac_power_eco)
-            HvacCustomMode.Comfort -> stringResource(R.string.top_shade_hvac_power_comfort)
-            HvacCustomMode.Strong -> stringResource(R.string.top_shade_hvac_power_strong)
-            null -> spec.title
-        }
-        "seat_memory_1" -> "M1"
-        "seat_memory_2" -> "M2"
-        "seat_memory_3" -> "M3"
-        "seat_memory_4" -> "M4"
-        "seat_memory_5" -> "M5"
-        "seat_memory_6" -> "M6"
-        "adas_dist", "smart_acc" -> spec.title
-        "homelight_delay" -> when (vehicleControls.homelightDelay) {
-            1 -> stringResource(R.string.top_shade_homelight_30)
-            2 -> stringResource(R.string.top_shade_homelight_60)
-            3 -> stringResource(R.string.top_shade_homelight_90)
-            else -> stringResource(R.string.top_shade_homelight_off)
-        }
-        "driver_unlock_mode" -> when (vehicleControls.driverUnlockMode) {
-            1 -> stringResource(R.string.top_shade_doors_all)
-            2 -> stringResource(R.string.top_shade_doors_driver)
-            else -> stringResource(R.string.top_shade_unlock)
-        }
-        else -> spec.title
     }
 
-    val iconTint = if (isActive) {
-        activeColor
+    val displayTitle = when {
+        destPreset != null -> destPreset.title
+        phonePreset != null -> phonePreset.name
+        else -> when (spec.actionKey) {
+            "fcw" -> {
+                val isFcwActive = vehicleControls.fcw == true || adas.fcwActive
+                if (!isFcwActive) stringResource(R.string.top_shade_fcw_off)
+                else when (vehicleControls.fcwOption) {
+                    1 -> stringResource(R.string.top_shade_fcw_near)
+                    2 -> stringResource(R.string.top_shade_fcw_medium)
+                    3 -> stringResource(R.string.top_shade_fcw_far)
+                    else -> stringResource(R.string.top_shade_fcw_on)
+                }
+            }
+            "ldw" -> {
+                val curMode = vehicleControls.lasMode ?: adas.lasMode
+                if (curMode == 1) {
+                    stringResource(
+                        if (vehicleControls.lasSensitivity == 1) R.string.top_shade_ldw_high
+                        else R.string.top_shade_ldw_low
+                    )
+                } else "LDW"
+            }
+            "lka" -> {
+                val curMode = vehicleControls.lasMode ?: adas.lasMode
+                if (curMode == 2) {
+                    stringResource(
+                        if (vehicleControls.lasSensitivity == 1) R.string.top_shade_lka_high
+                        else R.string.top_shade_lka_low
+                    )
+                } else "LKA"
+            }
+            "esc_off" -> stringResource(
+                if (vehicleControls.escOff == true) R.string.top_shade_esp_off else R.string.top_shade_esp_on
+            )
+            "acc" -> {
+                val speed = adas.accSetSpeedKmh ?: tboxCruise?.toInt()?.takeIf { it > 0 }
+                if (speed != null && speed > 0 && (adas.accActive || (tboxCruise ?: 0u) > 0u)) {
+                    stringResource(R.string.top_shade_acc_speed, speed)
+                } else "ACC"
+            }
+            "wiper_sensitivity" -> stringResource(R.string.top_shade_wiper_auto, vehicleControls.wiperSensitivity ?: 1)
+            "drive_mode" -> if (driveModeText.isNotBlank()) {
+                stringResource(R.string.top_shade_drive_mode_value, driveModeText)
+            } else {
+                stringResource(R.string.top_shade_drive_mode)
+            }
+            "hvac_custom_mode" -> when (hvacCustomMode) {
+                HvacCustomMode.Eco -> stringResource(R.string.top_shade_hvac_power_eco)
+                HvacCustomMode.Comfort -> stringResource(R.string.top_shade_hvac_power_comfort)
+                HvacCustomMode.Strong -> stringResource(R.string.top_shade_hvac_power_strong)
+                null -> spec.title
+            }
+            "seat_memory_1" -> "M1"
+            "seat_memory_2" -> "M2"
+            "seat_memory_3" -> "M3"
+            "seat_memory_4" -> "M4"
+            "seat_memory_5" -> "M5"
+            "seat_memory_6" -> "M6"
+            "adas_dist", "smart_acc" -> spec.title
+            "homelight_delay" -> when (vehicleControls.homelightDelay) {
+                1 -> stringResource(R.string.top_shade_homelight_30)
+                2 -> stringResource(R.string.top_shade_homelight_60)
+                3 -> stringResource(R.string.top_shade_homelight_90)
+                else -> stringResource(R.string.top_shade_homelight_off)
+            }
+            "driver_unlock_mode" -> when (vehicleControls.driverUnlockMode) {
+                1 -> stringResource(R.string.top_shade_doors_all)
+                2 -> stringResource(R.string.top_shade_doors_driver)
+                else -> stringResource(R.string.top_shade_unlock)
+            }
+            else -> spec.title
+        }
+    }
+
+    val subtitle = if (phonePreset != null && phonePreset.showNumber && phonePreset.number.isNotBlank()) {
+        phonePreset.number
     } else {
-        if (isDark) Color.White else Color(0xFF374151)
+        null
     }
 
-    val iconRes = remember(spec.iconResName, spec.actionKey, hvacFanDirectionRaw, isRecircOn, isPm25On) {
-        when (spec.actionKey) {
-            "hvac_fan_direction" -> when (hvacFanDirectionRaw) {
-                MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FOOT -> R.drawable.ic_widget_fan_feet
-                MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE_FOOT -> R.drawable.ic_widget_fan_face_feet
-                MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE -> R.drawable.ic_widget_fan_face
-                MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_DEFROST_FOOT -> R.drawable.ic_widget_fan_defrost_feet
-                else -> R.drawable.ic_widget_fan_feet
-            }
-            "hvac_recirc", "recirc" -> {
-                if (isRecircOn) R.drawable.ic_widget_hvac_recirc_on else R.drawable.ic_widget_hvac_recirc_off
-            }
-            "hvac_pm25" -> {
-                if (isPm25On) R.drawable.ic_widget_pm25_on else R.drawable.ic_widget_pm25_off
-            }
-            "hvac_custom_mode" -> R.drawable.ic_widget_hvac_custom_mode
-            "mirror_fold" -> R.drawable.ic_launcher_mirror
-            "windows" -> R.drawable.ic_widget_side_window
-            "trunk_door" -> R.drawable.ic_launcher_trunk
-            "seat_memory_1" -> R.drawable.ic_seat_memory_drv1
-            "seat_memory_2" -> R.drawable.ic_seat_memory_drv2
-            "seat_memory_3" -> R.drawable.ic_seat_memory_drv3
-            "seat_memory_4", "seat_memory_5", "seat_memory_6" -> R.drawable.ic_seat_memory_profile
-            "seat_adjust", "passenger_seat_adjust" -> R.drawable.ic_seat_memory_btn
-            "acc" -> R.drawable.ic_launcher_cruise
-            "ngp" -> R.drawable.ic_adas_steering_wheel
-            "ldw", "lka" -> R.drawable.ic_adas_lka
-            "fcw" -> R.drawable.ic_fcw_arcs
-            "bsd" -> R.drawable.ic_bsd_blindspot
-            "dow" -> R.drawable.ic_dow_door
-            "parking_radar" -> R.drawable.ic_widget_parking_radar
-            "esc_off" -> R.drawable.ic_esp_icon
-            "hdc" -> R.drawable.ic_launcher_hdc
-            "avh" -> R.drawable.ic_hold_brake
-            "hma" -> R.drawable.ic_high_beam_auto
-            "rear_fog" -> R.drawable.ic_launcher_rear_fog
-            "wiper_maintenance" -> R.drawable.ic_wiper
-            "wiper_sensitivity" -> R.drawable.ic_windshield
-            else -> {
-                spec.iconResName?.let { name ->
-                    context.resources.getIdentifier(name, "drawable", context.packageName).takeIf { it != 0 }
+    val iconTint = when {
+        destPreset != null -> destinationContentColor(destPreset.colorHue, isDark)
+        phonePreset != null -> destinationContentColor(phonePreset.colorHue, isDark)
+        isActive -> activeColor
+        else -> if (isDark) Color.White else Color(0xFF374151)
+    }
+
+    val iconRes = remember(
+        spec.iconResName,
+        spec.actionKey,
+        hvacFanDirectionRaw,
+        isRecircOn,
+        isPm25On,
+        destPreset?.iconName,
+        phonePreset?.iconName,
+    ) {
+        when {
+            destPreset != null -> destinationIconRes(destPreset.iconName)
+            phonePreset != null -> phoneIconRes(phonePreset.iconName)
+            else -> when (spec.actionKey) {
+                "hvac_fan_direction" -> when (hvacFanDirectionRaw) {
+                    MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FOOT -> R.drawable.ic_widget_fan_feet
+                    MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE_FOOT -> R.drawable.ic_widget_fan_face_feet
+                    MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE -> R.drawable.ic_widget_fan_face
+                    MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_DEFROST_FOOT -> R.drawable.ic_widget_fan_defrost_feet
+                    else -> R.drawable.ic_widget_fan_feet
+                }
+                "hvac_recirc", "recirc" -> {
+                    if (isRecircOn) R.drawable.ic_widget_hvac_recirc_on else R.drawable.ic_widget_hvac_recirc_off
+                }
+                "hvac_pm25" -> {
+                    if (isPm25On) R.drawable.ic_widget_pm25_on else R.drawable.ic_widget_pm25_off
+                }
+                "hvac_custom_mode" -> R.drawable.ic_widget_hvac_custom_mode
+                "mirror_fold" -> R.drawable.ic_launcher_mirror
+                "windows" -> R.drawable.ic_widget_side_window
+                "trunk_door" -> R.drawable.ic_launcher_trunk
+                "seat_memory_1" -> R.drawable.ic_seat_memory_drv1
+                "seat_memory_2" -> R.drawable.ic_seat_memory_drv2
+                "seat_memory_3" -> R.drawable.ic_seat_memory_drv3
+                "seat_memory_4", "seat_memory_5", "seat_memory_6" -> R.drawable.ic_seat_memory_profile
+                "seat_adjust", "passenger_seat_adjust" -> R.drawable.ic_seat_memory_btn
+                "seat_mirror_settings" -> R.drawable.ic_settings_sliders
+                "acc" -> R.drawable.ic_launcher_cruise
+                "ngp" -> R.drawable.ic_adas_steering_wheel
+                "ldw", "lka" -> R.drawable.ic_adas_lka
+                "fcw" -> R.drawable.ic_fcw_arcs
+                "bsd" -> R.drawable.ic_bsd_blindspot
+                "dow" -> R.drawable.ic_dow_door
+                "parking_radar" -> R.drawable.ic_widget_parking_radar
+                "esc_off" -> R.drawable.ic_esp_icon
+                "hdc" -> R.drawable.ic_launcher_hdc
+                "avh" -> R.drawable.ic_hold_brake
+                "hma" -> R.drawable.ic_high_beam_auto
+                "rear_fog" -> R.drawable.ic_launcher_rear_fog
+                "wiper_maintenance" -> R.drawable.ic_wiper
+                "wiper_sensitivity" -> R.drawable.ic_windshield
+                "screen_off" -> R.drawable.ic_widget_screen_off
+                else -> {
+                    spec.iconResName?.let { name ->
+                        context.resources.getIdentifier(name, "drawable", context.packageName).takeIf { it != 0 }
+                    }
                 }
             }
         }
@@ -2782,6 +2870,7 @@ private fun StandardTileContent(
         spec = spec,
         isDark = isDark,
         title = displayTitle,
+        subtitle = subtitle,
         hasIcon = hasIcon,
         fontScale = fontScale,
         iconScale = iconScale,
@@ -3016,6 +3105,10 @@ private fun executeTileAction(
             onClose()
             PassengerSeatOverlayWindow.show(context)
         }
+        "seat_mirror_settings" -> {
+            onClose()
+            launchMirrorAdjustSettingsEmbedded(context)
+        }
         "acc" -> LauncherCruisePresetController.launchStatusSingleTap(context)
         "ngp" -> LauncherCruisePresetController.launchNgpWithSetMinus(context)
         "adas_dist" -> {
@@ -3172,7 +3265,7 @@ private fun executeTileAction(
         }
         "screen_off" -> {
             onClose()
-            BlankWallpaperService.setSystemBlackWallpaper(context)
+            LauncherScreenOffActivity.show(context)
         }
         "reboot_hu" -> {
             onClose()
@@ -3183,19 +3276,38 @@ private fun executeTileAction(
             launchLauncherAppEmbedded(context, "com.mengbo.avm")
         }
         else -> {
-            if (spec.actionKey.startsWith("tbm_auto:")) {
-                onClose()
-                val parts = spec.actionKey.removePrefix("tbm_auto:").split(":")
-                val autoId = parts.getOrNull(0) ?: ""
-                if (autoId.isNotBlank()) {
-                    val tbmRepo = TbmRepositoryProvider.get(context)
-                    scope.launch {
-                        tbmRepo.runAutomation(autoId)
+            val destPresetId = destinationPresetIdFromActionKey(spec.actionKey)
+            val phonePresetId = phonePresetIdFromActionKey(spec.actionKey)
+            when {
+                destPresetId != null -> {
+                    val preset = LauncherDestinationPresetStore.getPreset(context, destPresetId)
+                    if (preset != null) {
+                        onClose()
+                        launchDestinationShortcut(context, preset.url)
                     }
                 }
-            } else if (spec.type == TopShadeTileType.SHORTCUT) {
-                onClose()
-                launchLauncherAppEmbedded(context, spec.actionKey)
+                phonePresetId != null -> {
+                    val preset = LauncherPhonePresetStore.getPreset(context, phonePresetId)
+                    if (preset != null) {
+                        onClose()
+                        dialPhoneNumberOrRequestPermission(context, preset.number)
+                    }
+                }
+                spec.actionKey.startsWith("tbm_auto:") -> {
+                    onClose()
+                    val parts = spec.actionKey.removePrefix("tbm_auto:").split(":")
+                    val autoId = parts.getOrNull(0) ?: ""
+                    if (autoId.isNotBlank()) {
+                        val tbmRepo = TbmRepositoryProvider.get(context)
+                        scope.launch {
+                            tbmRepo.runAutomation(autoId)
+                        }
+                    }
+                }
+                spec.type == TopShadeTileType.SHORTCUT -> {
+                    onClose()
+                    launchLauncherAppEmbedded(context, spec.actionKey)
+                }
             }
         }
     }
@@ -3238,6 +3350,7 @@ private enum class AddTopShadeModalTab {
     CLIMATE,
     SYSTEM,
     MY_WIDGETS,
+    CONTACTS,
     APPS,
     TBM,
 }
@@ -3263,11 +3376,23 @@ private fun AddTopShadeTileModal(
         LauncherCustomWidgetStore.loadWidgets(context).filter { it.supportsTopShade() }
     }
 
+    val destPresetsRev by LauncherDestinationPresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val phonePresetsRev by LauncherPhonePresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val destPresets = remember(context, destPresetsRev) {
+        LauncherDestinationPresetStore.loadPresets(context)
+    }
+    val phonePresets = remember(context, phonePresetsRev) {
+        LauncherPhonePresetStore.loadPresets(context)
+    }
+    val destPresetsById = remember(destPresets) { destPresets.associateBy { it.id } }
+    val phonePresetsById = remember(phonePresets) { phonePresets.associateBy { it.id } }
+
     val categoryTabs = listOfNotNull(
         AddTopShadeModalTab.VEHICLE to stringResource(R.string.top_shade_category_vehicle),
         AddTopShadeModalTab.CLIMATE to stringResource(R.string.top_shade_category_climate),
         AddTopShadeModalTab.SYSTEM to stringResource(R.string.top_shade_category_system),
         AddTopShadeModalTab.MY_WIDGETS to stringResource(R.string.top_shade_category_my_widgets),
+        AddTopShadeModalTab.CONTACTS to stringResource(R.string.top_shade_category_contacts),
         AddTopShadeModalTab.APPS to stringResource(R.string.top_shade_category_apps),
         if (hasTbmAutomations) AddTopShadeModalTab.TBM to stringResource(R.string.top_shade_category_tbm) else null,
     )
@@ -3287,6 +3412,7 @@ private fun AddTopShadeTileModal(
             TopShadeTileSpec("opt_seat_memory_6", "Память M6", TopShadeTileType.CAR_CONTROL, "seat_memory_6", "ic_seat_memory_profile", 1, 1),
             TopShadeTileSpec("opt_seat_adjust", "Настройка сиденья", TopShadeTileType.CAR_CONTROL, "seat_adjust", "ic_seat_memory_btn", 1, 1),
             TopShadeTileSpec("opt_pass_seat_adjust", "Пасс. сиденье", TopShadeTileType.CAR_CONTROL, "passenger_seat_adjust", "ic_seat_memory_btn", 1, 1),
+            TopShadeTileSpec("opt_seat_mirror_settings", "Настройки сидений", TopShadeTileType.CAR_CONTROL, "seat_mirror_settings", "ic_settings_sliders", 1, 1),
             TopShadeTileSpec("opt_acc", "ACC Круиз", TopShadeTileType.CAR_CONTROL, "acc", "ic_launcher_cruise", 1, 1),
             TopShadeTileSpec("opt_ngp", "NGP Ассистент", TopShadeTileType.CAR_CONTROL, "ngp", "ic_adas_steering_wheel", 1, 1),
             TopShadeTileSpec("opt_adas_dist", "Дистанция ACC", TopShadeTileType.CAR_CONTROL, "adas_dist", null, 1, 1),
@@ -3443,26 +3569,27 @@ private fun AddTopShadeTileModal(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(vertical = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     categoryTabs.forEach { (tab, title) ->
                         val isTabSelected = selectedTab == tab
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(76.dp)
-                                .clip(RoundedCornerShape(38.dp))
+                                .widthIn(min = 155.dp)
+                                .height(72.dp)
+                                .clip(RoundedCornerShape(36.dp))
                                 .background(if (isTabSelected) LauncherColors.AccentBlue else if (isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.08f))
                                 .clickable { selectedTab = tab }
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = 16.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = title,
                                 color = if (isTabSelected) Color.White else textColor,
-                                fontSize = 28.sp,
-                                lineHeight = 32.sp,
+                                fontSize = 24.sp,
+                                lineHeight = 28.sp,
                                 fontWeight = FontWeight.Medium,
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
@@ -3578,11 +3705,76 @@ private fun AddTopShadeTileModal(
                     return@Column
                 }
 
+                val contactOptions = remember(destPresets, phonePresets) {
+                    destPresets.map { preset ->
+                        TopShadeTileSpec(
+                            id = "dst_${preset.id}",
+                            title = preset.title,
+                            type = TopShadeTileType.SYSTEM_TOGGLE,
+                            actionKey = destinationPresetActionKey(preset.id),
+                            iconResName = null,
+                            spanX = 1,
+                            spanY = 1,
+                        )
+                    } + phonePresets.map { preset ->
+                        TopShadeTileSpec(
+                            id = "ph_${preset.id}",
+                            title = preset.name,
+                            type = TopShadeTileType.SYSTEM_TOGGLE,
+                            actionKey = phonePresetActionKey(preset.id),
+                            iconResName = null,
+                            spanX = 1,
+                            spanY = 1,
+                        )
+                    }
+                }
+
+                if (selectedTab == AddTopShadeModalTab.CONTACTS && contactOptions.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.padding(24.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.top_shade_contacts_empty),
+                                color = textColor.copy(alpha = 0.72f),
+                                fontSize = 20.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(LauncherColors.AccentBlue)
+                                    .clickable {
+                                        onDismiss()
+                                        openContactsSettings(context)
+                                    }
+                                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.contacts_open_settings_action),
+                                    color = Color.White,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                    return@Column
+                }
+
                 // Selected Category List
                 val currentList = when (selectedTab) {
                     AddTopShadeModalTab.VEHICLE -> carOptions
                     AddTopShadeModalTab.CLIMATE -> climateOptions
                     AddTopShadeModalTab.SYSTEM -> systemOptions
+                    AddTopShadeModalTab.CONTACTS -> contactOptions
                     AddTopShadeModalTab.APPS -> appOptions
                     AddTopShadeModalTab.TBM -> tbmAutomationOptions
                     AddTopShadeModalTab.MY_WIDGETS -> emptyList()
@@ -3596,6 +3788,11 @@ private fun AddTopShadeTileModal(
                     contentPadding = PaddingValues(bottom = 12.dp),
                 ) {
                     items(currentList, key = { it.id }) { option ->
+                        val optionToAdd = if (selectedTab == AddTopShadeModalTab.CONTACTS) {
+                            option.copy(id = "${option.id}_${System.currentTimeMillis()}")
+                        } else {
+                            option
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -3603,7 +3800,7 @@ private fun AddTopShadeTileModal(
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(itemBg)
                                 .border(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
-                                .clickable { onAdd(option) }
+                                .clickable { onAdd(optionToAdd) }
                                 .padding(10.dp),
                         ) {
                             if (option.spanX > 1 || option.spanY > 1) {
@@ -3641,6 +3838,12 @@ private fun AddTopShadeTileModal(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
                             ) {
+                                val optionDestPreset = remember(option.actionKey, destPresetsById) {
+                                    destinationPresetIdFromActionKey(option.actionKey)?.let { destPresetsById[it] }
+                                }
+                                val optionPhonePreset = remember(option.actionKey, phonePresetsById) {
+                                    phonePresetIdFromActionKey(option.actionKey)?.let { phonePresetsById[it] }
+                                }
                                 val iconResId = remember(option.iconResName) {
                                     option.iconResName?.let { name ->
                                         context.resources.getIdentifier(name, "drawable", context.packageName).takeIf { it != 0 }
@@ -3771,6 +3974,20 @@ private fun AddTopShadeTileModal(
                                             fontWeight = FontWeight.Bold,
                                         )
                                     }
+                                } else if (optionDestPreset != null) {
+                                    Icon(
+                                        painter = painterResource(id = destinationIconRes(optionDestPreset.iconName)),
+                                        contentDescription = null,
+                                        tint = destinationContentColor(optionDestPreset.colorHue, isDark),
+                                        modifier = Modifier.size(46.dp),
+                                    )
+                                } else if (optionPhonePreset != null) {
+                                    Icon(
+                                        painter = painterResource(id = phoneIconRes(optionPhonePreset.iconName)),
+                                        contentDescription = null,
+                                        tint = destinationContentColor(optionPhonePreset.colorHue, isDark),
+                                        modifier = Modifier.size(46.dp),
+                                    )
                                 } else if (iconResId != null) {
                                     Image(
                                         painter = painterResource(id = iconResId),
@@ -3817,9 +4034,19 @@ private fun AddTopShadeTileModal(
                                     lineHeight = 22.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     textAlign = TextAlign.Center,
-                                    maxLines = 2,
+                                    maxLines = if (optionPhonePreset != null) 1 else 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (optionPhonePreset != null) {
+                                    Text(
+                                        text = optionPhonePreset.number,
+                                        color = textColor.copy(alpha = 0.65f),
+                                        fontSize = 13.sp,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }

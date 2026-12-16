@@ -150,6 +150,7 @@ internal fun LauncherVirtualDisplayOverlay(
     }
 
     val state by LauncherVirtualDisplayManager.uiState.collectAsStateWithLifecycle()
+    val screenOffShowing by LauncherScreenOffActivity.isShowingFlow.collectAsStateWithLifecycle()
     var hostBounds by remember { mutableStateOf<Rect?>(null) }
     val startPadding = when {
         state.mode == VirtualDisplayLayoutMode.FULL_WIDTH -> 0.dp
@@ -177,20 +178,25 @@ internal fun LauncherVirtualDisplayOverlay(
         innerBottomPx = innerBottomPx,
     )
     SideEffect {
-        LauncherVirtualDisplaySplitHandleOverlay.update(
-            context = context,
-            state = state,
-            hostBounds = displayBounds,
-            splitGapPx = splitGapPx,
-            floatingUiEnabled = floatingUiEnabled,
-            screenBounds = hostBounds,
-            floatingHalfGapPx = floatingHalfGapPx,
-        )
-        if (!state.hasAnyVisible ||
-            roundingMode != FloatingCornerRoundingMode.OVERLAY_MASK ||
-            suppressCornerMask
-        ) {
+        if (screenOffShowing) {
+            LauncherVirtualDisplaySplitHandleOverlay.hide()
             LauncherVirtualDisplayCornerMaskOverlay.hideAll()
+        } else {
+            LauncherVirtualDisplaySplitHandleOverlay.update(
+                context = context,
+                state = state,
+                hostBounds = displayBounds,
+                splitGapPx = splitGapPx,
+                floatingUiEnabled = floatingUiEnabled,
+                screenBounds = hostBounds,
+                floatingHalfGapPx = floatingHalfGapPx,
+            )
+            if (!state.hasAnyVisible ||
+                roundingMode != FloatingCornerRoundingMode.OVERLAY_MASK ||
+                suppressCornerMask
+            ) {
+                LauncherVirtualDisplayCornerMaskOverlay.hideAll()
+            }
         }
     }
     DisposableEffect(Unit) {

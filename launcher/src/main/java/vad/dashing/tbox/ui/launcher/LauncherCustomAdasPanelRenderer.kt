@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +23,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,6 +66,7 @@ import vad.dashing.tbox.mbcan.MbCanBinaryState
 import vad.dashing.tbox.mbcan.MbCanCommand
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.UniversalCanRepository
+import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 import vad.dashing.tbox.resolveDriveModeDisplayLabel
 import vad.dashing.tbox.ui.LIGHT_CONTROL_AUTO
 import vad.dashing.tbox.ui.LIGHT_CONTROL_LOW_BEAM
@@ -199,6 +202,8 @@ internal fun CustomAdasPanelPageRow(
     ) {
         cleanButtons.forEachIndexed { index, buttonIdStr ->
             val atom = AdasAtomicButtonId.find(buttonIdStr)
+            val destPresetId = destinationPresetIdFromActionKey(buttonIdStr)
+            val phonePresetId = phonePresetIdFromActionKey(buttonIdStr)
             val isSelected = previewMode && selectedSlotIndex == index
             Box(
                 modifier = Modifier
@@ -212,21 +217,164 @@ internal fun CustomAdasPanelPageRow(
                         }
                     ),
             ) {
-                if (atom != null) {
-                    AdasAtomicButtonView(
-                        atom = atom,
-                        buttonCount = buttonCount,
-                        activeGear = activeGear,
-                        canViewModel = canViewModel,
-                        adas = adas,
-                        onShowTrunkParkWarning = onShowTrunkParkWarning,
-                        previewMode = previewMode,
-                        onPreviewClick = if (previewMode) {
-                            { onSlotSelected?.invoke(index) }
-                        } else {
-                            null
-                        },
-                        modifier = Modifier.fillMaxSize(),
+                when {
+                    atom != null -> {
+                        AdasAtomicButtonView(
+                            atom = atom,
+                            buttonCount = buttonCount,
+                            activeGear = activeGear,
+                            canViewModel = canViewModel,
+                            adas = adas,
+                            onShowTrunkParkWarning = onShowTrunkParkWarning,
+                            previewMode = previewMode,
+                            onPreviewClick = if (previewMode) {
+                                { onSlotSelected?.invoke(index) }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    destPresetId != null || phonePresetId != null -> {
+                        AdasContactButtonView(
+                            destPresetId = destPresetId,
+                            phonePresetId = phonePresetId,
+                            buttonCount = buttonCount,
+                            previewMode = previewMode,
+                            onPreviewClick = if (previewMode) {
+                                { onSlotSelected?.invoke(index) }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdasContactButtonView(
+    destPresetId: String?,
+    phonePresetId: String?,
+    buttonCount: Int,
+    previewMode: Boolean,
+    onPreviewClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val cardColor = rememberLeftPanelCardColor()
+    val destRev by LauncherDestinationPresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val phoneRev by LauncherPhonePresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val destPreset = remember(context, destPresetId, destRev) {
+        destPresetId?.let { LauncherDestinationPresetStore.getPreset(context, it) }
+    }
+    val phonePreset = remember(context, phonePresetId, phoneRev) {
+        phonePresetId?.let { LauncherPhonePresetStore.getPreset(context, it) }
+    }
+    val isDark = LauncherThemeState.darkTheme
+    val contentColor = when {
+        destPreset != null -> destinationContentColor(destPreset.colorHue, isDark)
+        phonePreset != null -> destinationContentColor(phonePreset.colorHue, isDark)
+        else -> LauncherColors.LeftTextPrimary
+    }
+    val iconRes = when {
+        destPreset != null -> destinationIconRes(destPreset.iconName)
+        phonePreset != null -> phoneIconRes(phonePreset.iconName)
+        destPresetId != null -> R.drawable.ic_destination_house
+        else -> R.drawable.ic_widget_phone
+    }
+    val label = destPreset?.title ?: phonePreset?.name ?: "—"
+    val subtitle = if (phonePreset != null && phonePreset.showNumber && phonePreset.number.isNotBlank()) {
+        phonePreset.number
+    } else {
+        null
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(cardColor)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                    if (previewMode) {
+                        onPreviewClick?.invoke()
+                    } else if (destPreset != null) {
+                        launchDestinationShortcut(context, destPreset.url)
+                    } else if (phonePreset != null) {
+                        dialPhoneNumberOrRequestPermission(context, phonePreset.number)
+                    }
+                },
+            )
+            .padding(horizontal = if (buttonCount >= 4) 4.dp else 8.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (buttonCount <= 2) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    painter = painterResource(id = iconRes),
+                    contentDescription = label,
+                    tint = contentColor,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.Start,
+                ) {
+                    Text(
+                        text = label,
+                        color = contentColor,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            color = contentColor.copy(alpha = 0.78f),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        } else {
+            val compact4 = buttonCount >= 4
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    painter = painterResource(id = iconRes),
+                    contentDescription = label,
+                    tint = contentColor,
+                    modifier = Modifier.size(if (compact4) 19.dp else 22.dp),
+                )
+                Text(
+                    text = label,
+                    color = contentColor,
+                    fontSize = if (compact4) 11.sp else 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = contentColor.copy(alpha = 0.78f),
+                        fontSize = if (compact4) 9.sp else 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -1066,13 +1214,11 @@ internal fun AdasAtomicButtonView(
                         painter = painterResource(LauncherProfilesStore.iconResFor(profile.iconIndex)),
                         contentDescription = shortName,
                         modifier = Modifier.size(if (compact4) 17.dp else 22.dp),
-                        colorFilter = ColorFilter.tint(
-                            if (isActive) activeGreen else LauncherColors.LeftTextPrimary,
-                        ),
+                        colorFilter = ColorFilter.tint(LauncherColors.LeftTextPrimary),
                     )
                     Text(
                         text = shortName,
-                        color = if (isActive) activeGreen else LauncherColors.LeftTextPrimary,
+                        color = LauncherColors.LeftTextPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = if (compact4) 12.sp else 15.sp,
                         maxLines = 1,
@@ -1247,6 +1393,15 @@ internal fun CustomAdasPanelMiniature(
     spec: CustomAdasPanelSpec,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val destRev by LauncherDestinationPresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val phoneRev by LauncherPhonePresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val destPresets = remember(context, destRev) {
+        LauncherDestinationPresetStore.loadPresets(context).associateBy { it.id }
+    }
+    val phonePresets = remember(context, phoneRev) {
+        LauncherPhonePresetStore.loadPresets(context).associateBy { it.id }
+    }
     val firstPage = spec.pages.getOrNull(spec.defaultPageIndex.coerceIn(0, (spec.pages.size - 1).coerceAtLeast(0)))
         ?: spec.pages.firstOrNull()
     val buttons = firstPage?.buttons.orEmpty().take(MAX_CUSTOM_ADAS_PANEL_BUTTONS)
@@ -1259,17 +1414,26 @@ internal fun CustomAdasPanelMiniature(
     ) {
         buttons.forEach { btnId ->
             val atom = AdasAtomicButtonId.find(btnId)
-            val label = atom?.shortLabel ?: btnId
-            val accent = when (atom) {
-                AdasAtomicButtonId.ACC,
-                AdasAtomicButtonId.NGP,
-                AdasAtomicButtonId.SMART_ACC,
-                -> if (LauncherThemeState.darkTheme) Color(0xFF10B981) else Color(0xFF059669)
-                AdasAtomicButtonId.DVR_REC,
-                AdasAtomicButtonId.DVR_SOS,
-                -> NewSettingsDesign.DangerColor
-                AdasAtomicButtonId.CAM_360,
-                -> NewSettingsDesign.AccentColor
+            val destPreset = destinationPresetIdFromActionKey(btnId)?.let { destPresets[it] }
+            val phonePreset = phonePresetIdFromActionKey(btnId)?.let { phonePresets[it] }
+            val label = when {
+                atom != null -> atom.shortLabel
+                destPreset != null -> destPreset.title
+                phonePreset != null -> phonePreset.name
+                else -> btnId
+            }
+            val accent = when {
+                destPreset != null -> destinationContentColor(destPreset.colorHue, LauncherThemeState.darkTheme)
+                phonePreset != null -> destinationContentColor(phonePreset.colorHue, LauncherThemeState.darkTheme)
+                atom == AdasAtomicButtonId.ACC ||
+                    atom == AdasAtomicButtonId.NGP ||
+                    atom == AdasAtomicButtonId.SMART_ACC ->
+                    if (LauncherThemeState.darkTheme) Color(0xFF10B981) else Color(0xFF059669)
+                atom == AdasAtomicButtonId.DVR_REC ||
+                    atom == AdasAtomicButtonId.DVR_SOS ->
+                    NewSettingsDesign.DangerColor
+                atom == AdasAtomicButtonId.CAM_360 ->
+                    NewSettingsDesign.AccentColor
                 else -> NewSettingsDesign.TextPrimaryColor
             }
             Box(

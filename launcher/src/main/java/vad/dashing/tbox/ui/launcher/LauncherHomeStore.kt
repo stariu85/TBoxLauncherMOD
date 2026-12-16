@@ -33,8 +33,22 @@ sealed class LauncherHomeItem {
         val iconName: String,
         override val slotIndex: Int,
         val colorHue: Float? = null,
+        val presetId: String? = null,
     ) : LauncherHomeItem() {
-        override val key: String = "destination@$slotIndex"
+        override val key: String =
+            if (!presetId.isNullOrBlank()) "dest_preset:$presetId@$slotIndex" else "destination@$slotIndex"
+    }
+
+    data class PhoneContact(
+        val presetId: String,
+        val name: String,
+        val number: String,
+        val showNumber: Boolean = true,
+        val iconName: String = "phone",
+        override val slotIndex: Int,
+        val colorHue: Float? = null,
+    ) : LauncherHomeItem() {
+        override val key: String = "phone_dial:$presetId@$slotIndex"
     }
 
     data class CustomWidget(
@@ -53,6 +67,7 @@ sealed class LauncherHomeItem {
         is Split -> copy(presetId = presetId, slotIndex = newSlot)
         is TbmAutomation -> copy(slotIndex = newSlot)
         is Destination -> copy(slotIndex = newSlot)
+        is PhoneContact -> copy(slotIndex = newSlot)
         is CustomWidget -> copy(slotIndex = newSlot)
     }
 
@@ -71,6 +86,7 @@ sealed class LauncherHomeItem {
 internal fun homeItemSpan(item: LauncherHomeItem): Int =
     when (item) {
         is LauncherHomeItem.Destination -> 2
+        is LauncherHomeItem.PhoneContact -> 2
         is LauncherHomeItem.CustomWidget -> item.spanX.coerceAtLeast(1)
         else -> 1
     }
@@ -102,6 +118,7 @@ internal fun homeItemSpanX(item: LauncherHomeItem, gridColumns: Int): Int {
     return when (item) {
         is LauncherHomeItem.CustomWidget -> item.spanX.coerceIn(1, cols)
         is LauncherHomeItem.Destination -> 2.coerceAtMost(cols)
+        is LauncherHomeItem.PhoneContact -> 2.coerceAtMost(cols)
         else -> 1
     }
 }
@@ -416,6 +433,18 @@ internal object LauncherHomeStore {
                         .put("url", item.url)
                         .put("icon", item.iconName)
                         .put("color_hue", item.colorHue?.toDouble() ?: JSONObject.NULL)
+                        .put("presetId", item.presetId ?: JSONObject.NULL)
+                        .put("slot", item.slotIndex),
+                )
+                is LauncherHomeItem.PhoneContact -> array.put(
+                    JSONObject()
+                        .put("type", "phone_contact")
+                        .put("presetId", item.presetId)
+                        .put("name", item.name)
+                        .put("number", item.number)
+                        .put("show_number", item.showNumber)
+                        .put("icon", item.iconName)
+                        .put("color_hue", item.colorHue?.toDouble() ?: JSONObject.NULL)
                         .put("slot", item.slotIndex),
                 )
                 is LauncherHomeItem.CustomWidget -> array.put(
@@ -490,6 +519,7 @@ internal object LauncherHomeStore {
         url: String,
         iconName: String,
         colorHue: Float? = null,
+        presetId: String? = null,
         targetSlot: Int = -1,
     ) {
         val items = loadItems(context).toMutableList()
@@ -498,7 +528,57 @@ internal object LauncherHomeStore {
             targetSlot = targetSlot,
             gridColumns = LauncherAppConfigStore.gridColumns(context),
         ) ?: return
-        items.add(LauncherHomeItem.Destination(title.trim(), url.trim(), iconName, slot, colorHue))
+        items.add(
+            LauncherHomeItem.Destination(
+                title = title.trim(),
+                url = url.trim(),
+                iconName = iconName,
+                slotIndex = slot,
+                colorHue = colorHue,
+                presetId = presetId?.takeIf { it.isNotBlank() },
+            ),
+        )
+        saveItems(context, items)
+    }
+
+    fun addDestinationPreset(
+        context: Context,
+        preset: LauncherDestinationPreset,
+        targetSlot: Int = -1,
+    ) {
+        addDestination(
+            context = context,
+            title = preset.title,
+            url = preset.url,
+            iconName = preset.iconName,
+            colorHue = preset.colorHue,
+            presetId = preset.id,
+            targetSlot = targetSlot,
+        )
+    }
+
+    fun addPhoneContact(
+        context: Context,
+        preset: LauncherPhonePreset,
+        targetSlot: Int = -1,
+    ) {
+        val items = loadItems(context).toMutableList()
+        val slot = findDestinationHomeSlot(
+            items = items,
+            targetSlot = targetSlot,
+            gridColumns = LauncherAppConfigStore.gridColumns(context),
+        ) ?: return
+        items.add(
+            LauncherHomeItem.PhoneContact(
+                presetId = preset.id,
+                name = preset.name.trim(),
+                number = preset.number.trim(),
+                showNumber = preset.showNumber,
+                iconName = preset.iconName,
+                slotIndex = slot,
+                colorHue = preset.colorHue,
+            ),
+        )
         saveItems(context, items)
     }
 
@@ -580,6 +660,49 @@ internal object LauncherHomeStore {
         }
     }
 
+    fun syncDestinationPresetSnapshots(context: Context, preset: LauncherDestinationPreset) {
+        val items = loadItems(context)
+        var changed = false
+        val updated = items.map { item ->
+            if (item is LauncherHomeItem.Destination && item.presetId == preset.id) {
+                changed = true
+                item.copy(
+                    title = preset.title,
+                    url = preset.url,
+                    iconName = preset.iconName,
+                    colorHue = preset.colorHue,
+                )
+            } else {
+                item
+            }
+        }
+        if (changed) {
+            saveItems(context, updated)
+        }
+    }
+
+    fun syncPhonePresetSnapshots(context: Context, preset: LauncherPhonePreset) {
+        val items = loadItems(context)
+        var changed = false
+        val updated = items.map { item ->
+            if (item is LauncherHomeItem.PhoneContact && item.presetId == preset.id) {
+                changed = true
+                item.copy(
+                    name = preset.name,
+                    number = preset.number,
+                    showNumber = preset.showNumber,
+                    iconName = preset.iconName,
+                    colorHue = preset.colorHue,
+                )
+            } else {
+                item
+            }
+        }
+        if (changed) {
+            saveItems(context, updated)
+        }
+    }
+
     fun updateTbmAutomation(
         context: Context,
         slotIndex: Int,
@@ -633,6 +756,66 @@ internal object LauncherHomeStore {
         val filtered = items.filterNot { it is LauncherHomeItem.CustomWidget && it.widgetId == widgetId }
         if (filtered.size != items.size) {
             saveItems(context, filtered)
+        }
+    }
+
+    fun removeSplitReferences(context: Context, presetId: String) {
+        val items = loadItems(context)
+        val filtered = items.filterNot { it is LauncherHomeItem.Split && it.presetId == presetId }
+        if (filtered.size != items.size) {
+            saveItems(context, filtered)
+        }
+        val currentAutostart = autostartKey(context)
+        if (currentAutostart != null &&
+            currentAutostart.startsWith("split:") &&
+            currentAutostart.removePrefix("split:").substringBefore('@') == presetId
+        ) {
+            setAutostartKey(context, null)
+        }
+    }
+
+    fun removeDestinationPresetReferences(context: Context, presetId: String) {
+        val items = loadItems(context)
+        val filtered = items.filterNot { it is LauncherHomeItem.Destination && it.presetId == presetId }
+        if (filtered.size != items.size) {
+            saveItems(context, filtered)
+        }
+        val currentAutostart = autostartKey(context)
+        if (currentAutostart != null &&
+            currentAutostart.startsWith(DESTINATION_PRESET_ACTION_PREFIX) &&
+            currentAutostart.removePrefix(DESTINATION_PRESET_ACTION_PREFIX).substringBefore('@') == presetId
+        ) {
+            setAutostartKey(context, null)
+        }
+    }
+
+    fun removePhonePresetReferences(context: Context, presetId: String) {
+        val items = loadItems(context)
+        val filtered = items.filterNot { it is LauncherHomeItem.PhoneContact && it.presetId == presetId }
+        if (filtered.size != items.size) {
+            saveItems(context, filtered)
+        }
+        val currentAutostart = autostartKey(context)
+        if (currentAutostart != null &&
+            currentAutostart.startsWith(PHONE_DIAL_ACTION_PREFIX) &&
+            currentAutostart.removePrefix(PHONE_DIAL_ACTION_PREFIX).substringBefore('@') == presetId
+        ) {
+            setAutostartKey(context, null)
+        }
+    }
+
+    fun removeOrphanSplitReferences(context: Context, validPresetIds: Set<String>) {
+        val items = loadItems(context)
+        val filtered = items.filterNot { it is LauncherHomeItem.Split && it.presetId !in validPresetIds }
+        if (filtered.size != items.size) {
+            saveItems(context, filtered)
+        }
+        val currentAutostart = autostartKey(context)
+        if (currentAutostart != null && currentAutostart.startsWith("split:")) {
+            val splitId = currentAutostart.removePrefix("split:").substringBefore('@')
+            if (splitId !in validPresetIds) {
+                setAutostartKey(context, null)
+            }
         }
     }
 
@@ -690,7 +873,7 @@ internal object LauncherHomeStore {
         saveItems(context, updated)
     }
 
-    private fun parseItems(raw: String): List<LauncherHomeItem> =
+    internal fun parseItems(raw: String): List<LauncherHomeItem> =
         runCatching {
             val array = JSONArray(raw)
             buildList {
@@ -712,11 +895,41 @@ internal object LauncherHomeStore {
                             val title = obj.optString("title").trim()
                             val url = obj.optString("url").trim()
                             if (title.isNotBlank() && url.isNotBlank()) {
+                                val presetId = if (obj.has("presetId") && !obj.isNull("presetId")) {
+                                    obj.optString("presetId").trim().takeIf { it.isNotBlank() }
+                                } else {
+                                    null
+                                }
                                 add(
                                     LauncherHomeItem.Destination(
                                         title = title,
                                         url = url,
                                         iconName = obj.optString("icon", "house"),
+                                        slotIndex = slot,
+                                        colorHue = if (
+                                            obj.has("color_hue") && !obj.isNull("color_hue")
+                                        ) {
+                                            normalizeDestinationColorValue(obj.optDouble("color_hue").toFloat())
+                                        } else {
+                                            null
+                                        },
+                                        presetId = presetId,
+                                    ),
+                                )
+                            }
+                        }
+                        "phone_contact" -> {
+                            val presetId = obj.optString("presetId").trim()
+                            val name = obj.optString("name").trim()
+                            val number = obj.optString("number").trim()
+                            if (presetId.isNotBlank() && name.isNotBlank() && number.isNotBlank()) {
+                                add(
+                                    LauncherHomeItem.PhoneContact(
+                                        presetId = presetId,
+                                        name = name,
+                                        number = number,
+                                        showNumber = obj.optBoolean("show_number", true),
+                                        iconName = obj.optString("icon", "phone").ifBlank { "phone" },
                                         slotIndex = slot,
                                         colorHue = if (
                                             obj.has("color_hue") && !obj.isNull("color_hue")

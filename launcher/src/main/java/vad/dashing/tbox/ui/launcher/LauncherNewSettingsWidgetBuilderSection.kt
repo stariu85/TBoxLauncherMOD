@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -214,7 +215,8 @@ internal fun NewSettingsLauncherWidgetBuilderSection(
         activeInspectorTab = WidgetBuilderInspectorTab.GRID
     }
 
-    LauncherAppWidgetPickerDialog(
+    Box(modifier = modifier) {
+        LauncherAppWidgetPickerDialog(
         visible = showAppWidgetPicker,
         onDismiss = { showAppWidgetPicker = false },
         onPicked = { spec ->
@@ -353,7 +355,7 @@ internal fun NewSettingsLauncherWidgetBuilderSection(
             onDelete = { w -> deleteConfirmWidget = w },
             onAddToDesktop = addWidgetToDesktop,
             onAddToShade = addWidgetToShade,
-            modifier = modifier,
+            modifier = Modifier.fillMaxSize(),
         )
     } else {
         WidgetBuilderEditorView(
@@ -378,8 +380,9 @@ internal fun NewSettingsLauncherWidgetBuilderSection(
             },
             onSelectTab = { activeInspectorTab = it },
             onUpdateWidget = updateEditingWidget,
-            modifier = modifier,
+            modifier = Modifier.fillMaxSize(),
         )
+    }
     }
 }
 
@@ -905,6 +908,48 @@ private fun WidgetBuilderEditorView(
                                 )
                             }
                         }
+
+                        val systemDpi = LocalResources.current.displayMetrics.densityDpi
+                            .coerceAtLeast(APP_WIDGET_DPI_MIN)
+                        val sliderDpi = (
+                            if (widget.appWidgetDpi == APP_WIDGET_DPI_AUTO) systemDpi else widget.appWidgetDpi
+                            ).coerceIn(APP_WIDGET_DPI_MIN, APP_WIDGET_DPI_MAX).toFloat()
+                        val dpiValueText = if (widget.appWidgetDpi == APP_WIDGET_DPI_AUTO) {
+                            stringResource(R.string.widget_builder_app_widget_dpi_auto_value, systemDpi)
+                        } else {
+                            "${widget.appWidgetDpi} dpi"
+                        }
+                        NewSettingsSliderRow(
+                            label = stringResource(R.string.widget_builder_app_widget_dpi),
+                            value = sliderDpi,
+                            valueText = dpiValueText,
+                            valueRange = APP_WIDGET_DPI_MIN.toFloat()..APP_WIDGET_DPI_MAX.toFloat(),
+                            steps = ((APP_WIDGET_DPI_MAX - APP_WIDGET_DPI_MIN) / APP_WIDGET_DPI_STEP) - 1,
+                            onValueChange = { next ->
+                                val snapped = ((next / APP_WIDGET_DPI_STEP).roundToInt() * APP_WIDGET_DPI_STEP)
+                                onUpdateWidget(widget.copy(appWidgetDpi = clampAppWidgetDpi(snapped)))
+                            },
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            APP_WIDGET_DPI_PRESETS.forEach { preset ->
+                                val isCurrent = widget.appWidgetDpi == preset
+                                val label = if (preset == APP_WIDGET_DPI_AUTO) {
+                                    stringResource(R.string.widget_builder_app_widget_dpi_auto)
+                                } else {
+                                    "$preset"
+                                }
+                                WidgetBuilderMiniActionPill(
+                                    label = label,
+                                    primary = isCurrent,
+                                    onClick = {
+                                        onUpdateWidget(widget.copy(appWidgetDpi = clampAppWidgetDpi(preset)))
+                                    },
+                                )
+                            }
+                        }
                     }
                 } else {
                     // Inspector tabs
@@ -1325,21 +1370,26 @@ private fun WidgetBlockPickerDialog(
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableStateOf(WidgetBlockPickerTab.METRICS) }
-    var searchQuery by remember { mutableStateOf("") }
 
     val settingsManager = remember(context) { SettingsManager(context) }
     val settingsViewModel = remember(context) {
         SettingsViewModelFactory(settingsManager).create(SettingsViewModel::class.java)
     }
     val iconRevision by settingsViewModel.launcherAppIconRevision.collectAsStateWithLifecycle()
-    val rawApps = rememberLaunchableAppEntries(settingsViewModel, iconRevision)
-    val hidden by remember(context) { mutableStateOf(LauncherAppConfigStore.hiddenPackages(context)) }
-    val visibleApps = remember(rawApps, hidden) { LauncherAppConfigStore.filterVisible(rawApps, hidden) }
+    val visibleApps = rememberLaunchableAppEntries(settingsViewModel, iconRevision)
     val priority = remember(context) { LauncherOemAppSort.loadPriorityPackages(context) }
     val sortedApps = remember(visibleApps, priority) { LauncherOemAppSort.sortEntries(visibleApps, priority) }
     val splitPresets = remember(context) { LauncherSplitPresetStore.loadPresets(context) }
     val tbmRepository = remember(context) { TbmRepositoryProvider.get(context) }
     val tbmAutomations by tbmRepository.automations.collectAsStateWithLifecycle()
+    val destPresetsRev by LauncherDestinationPresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val phonePresetsRev by LauncherPhonePresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val destinationPresets = remember(context, destPresetsRev) {
+        LauncherDestinationPresetStore.loadPresets(context)
+    }
+    val phonePresets = remember(context, phonePresetsRev) {
+        LauncherPhonePresetStore.loadPresets(context)
+    }
 
     LaunchedEffect(Unit) {
         tbmRepository.refreshAutomations()
@@ -1360,7 +1410,6 @@ private fun WidgetBlockPickerDialog(
     }
 
     val newBlockId: () -> String = { "blk_${System.currentTimeMillis() % 1000000}" }
-    val query = searchQuery.trim().lowercase()
 
     LauncherDarkAlertDialog(
         onDismissRequest = onDismiss,
@@ -1401,25 +1450,8 @@ private fun WidgetBlockPickerDialog(
                     }
                 }
 
-                if (selectedTab == WidgetBlockPickerTab.METRICS || selectedTab == WidgetBlockPickerTab.CONTROLS) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        leadingIcon = {
-                            Icon(Icons.Filled.Search, contentDescription = null, tint = LauncherColors.TextMuted)
-                        },
-                        placeholder = { Text(stringResource(R.string.widget_builder_search_hint)) },
-                        colors = widgetBuilderTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-
                 when (selectedTab) {
                     WidgetBlockPickerTab.METRICS -> {
-                        val metricTitles = CustomWidgetMetricCatalog.metrics.associate { m ->
-                            m.key to (stringResource(m.titleRes) to stringResource(m.shortLabelRes))
-                        }
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1427,12 +1459,7 @@ private fun WidgetBlockPickerDialog(
                         ) {
                             CustomWidgetMetricCategory.entries.forEach { cat ->
                                 val itemsInCat = CustomWidgetMetricCatalog.metrics.filter { m ->
-                                    if (m.category != cat) return@filter false
-                                    if (query.isEmpty()) return@filter true
-                                    val (title, shortTitle) = metricTitles[m.key] ?: ("" to "")
-                                    title.lowercase().contains(query) ||
-                                        shortTitle.lowercase().contains(query) ||
-                                        m.key.contains(query)
+                                    m.category == cat
                                 }
                                 if (itemsInCat.isNotEmpty()) {
                                     item(key = "cat_${cat.name}") {
@@ -1492,9 +1519,6 @@ private fun WidgetBlockPickerDialog(
                     }
 
                     WidgetBlockPickerTab.CONTROLS -> {
-                        val controlTitles = QUICK_CONTROL_CATALOG.associate { item ->
-                            item.actionKey to stringResource(item.titleRes)
-                        }
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1502,10 +1526,7 @@ private fun WidgetBlockPickerDialog(
                         ) {
                             QuickControlCategory.entries.forEach { cat ->
                                 val ctrls = QUICK_CONTROL_CATALOG.filter { item ->
-                                    if (item.category != cat) return@filter false
-                                    if (query.isEmpty()) return@filter true
-                                    val title = (controlTitles[item.actionKey] ?: "").lowercase()
-                                    title.contains(query) || item.actionKey.contains(query)
+                                    item.category == cat
                                 }
                                 if (ctrls.isNotEmpty()) {
                                     item(key = "ccat_${cat.name}") {
@@ -1559,10 +1580,156 @@ private fun WidgetBlockPickerDialog(
                                 }
                             }
 
-                            val matchingSplits = splitPresets.filter {
-                                query.isEmpty() || it.name.lowercase().contains(query)
+                            if (destinationPresets.isNotEmpty()) {
+                                item(key = "ccat_dest_presets") {
+                                    Text(
+                                        text = stringResource(R.string.widget_builder_contacts_destinations),
+                                        color = LauncherColors.AccentCyan,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                                items(destinationPresets, key = { "dst_${it.id}" }) { preset ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(LauncherColors.CardDark)
+                                            .clickable {
+                                                onAddBlock(
+                                                    CustomWidgetBlockSpec(
+                                                        id = newBlockId(),
+                                                        type = CustomWidgetBlockType.ACTION,
+                                                        key = destinationPresetActionKey(preset.id),
+                                                    ),
+                                                )
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            painter = androidx.compose.ui.res.painterResource(
+                                                destinationIconRes(preset.iconName),
+                                            ),
+                                            contentDescription = null,
+                                            tint = destinationContentColor(preset.colorHue, LauncherThemeState.darkTheme),
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = preset.title,
+                                                color = LauncherColors.TextPrimary,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = preset.url,
+                                                color = LauncherColors.TextMuted,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
+                                    }
+                                }
                             }
-                            if (matchingSplits.isNotEmpty()) {
+
+                            if (phonePresets.isNotEmpty()) {
+                                item(key = "ccat_phone_presets") {
+                                    Text(
+                                        text = stringResource(R.string.widget_builder_contacts_phones),
+                                        color = LauncherColors.AccentCyan,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                                items(phonePresets, key = { "ph_${it.id}" }) { preset ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(LauncherColors.CardDark)
+                                            .clickable {
+                                                onAddBlock(
+                                                    CustomWidgetBlockSpec(
+                                                        id = newBlockId(),
+                                                        type = CustomWidgetBlockType.ACTION,
+                                                        key = phonePresetActionKey(preset.id),
+                                                    ),
+                                                )
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            painter = androidx.compose.ui.res.painterResource(
+                                                phoneIconRes(preset.iconName),
+                                            ),
+                                            contentDescription = null,
+                                            tint = destinationContentColor(preset.colorHue, LauncherThemeState.darkTheme),
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = preset.name,
+                                                color = LauncherColors.TextPrimary,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = preset.number,
+                                                color = LauncherColors.TextMuted,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+
+                            item(key = "ccat_contacts_link") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(LauncherColors.AccentCyan.copy(alpha = 0.14f))
+                                        .border(
+                                            1.dp,
+                                            LauncherColors.AccentCyan.copy(alpha = 0.45f),
+                                            RoundedCornerShape(10.dp),
+                                        )
+                                        .clickable {
+                                            onDismiss()
+                                            openContactsSettings(context)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (destinationPresets.isEmpty() && phonePresets.isEmpty()) {
+                                            stringResource(R.string.widget_builder_contacts_empty_hint)
+                                        } else {
+                                            stringResource(R.string.contacts_open_settings_action)
+                                        },
+                                        color = LauncherColors.AccentCyan,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+
+                            if (splitPresets.isNotEmpty()) {
                                 item(key = "ccat_splits") {
                                     Text(
                                         text = stringResource(R.string.launcher_home_add_split),
@@ -1572,7 +1739,7 @@ private fun WidgetBlockPickerDialog(
                                         modifier = Modifier.padding(top = 4.dp),
                                     )
                                 }
-                                items(matchingSplits, key = { "sp_${it.id}" }) { preset ->
+                                items(splitPresets, key = { "sp_${it.id}" }) { preset ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1603,10 +1770,7 @@ private fun WidgetBlockPickerDialog(
                                 }
                             }
 
-                            val matchingTbm = tbmAutomations.filter {
-                                query.isEmpty() || it.name.lowercase().contains(query)
-                            }
-                            if (matchingTbm.isNotEmpty()) {
+                            if (tbmAutomations.isNotEmpty()) {
                                 item(key = "ccat_tbm") {
                                     Text(
                                         text = stringResource(R.string.top_shade_category_tbm),
@@ -1616,7 +1780,7 @@ private fun WidgetBlockPickerDialog(
                                         modifier = Modifier.padding(top = 4.dp),
                                     )
                                 }
-                                items(matchingTbm, key = { "tbm_${it.id}" }) { auto ->
+                                items(tbmAutomations, key = { "tbm_${it.id}" }) { auto ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1647,12 +1811,7 @@ private fun WidgetBlockPickerDialog(
                                 }
                             }
 
-                            val matchingApps = sortedApps.filter {
-                                query.isEmpty() ||
-                                    it.label.lowercase().contains(query) ||
-                                    it.packageName.lowercase().contains(query)
-                            }
-                            if (matchingApps.isNotEmpty()) {
+                            if (sortedApps.isNotEmpty()) {
                                 item(key = "ccat_apps") {
                                     Text(
                                         text = stringResource(R.string.top_shade_category_apps),
@@ -1662,7 +1821,7 @@ private fun WidgetBlockPickerDialog(
                                         modifier = Modifier.padding(top = 4.dp),
                                     )
                                 }
-                                items(matchingApps, key = { "app_${it.packageName}" }) { app ->
+                                items(sortedApps, key = { "app_${it.packageName}" }) { app ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1859,11 +2018,15 @@ private fun MacroActionStepPickerDialog(
     onDismiss: () -> Unit,
     onPickAction: (String) -> Unit,
 ) {
-    var search by remember { mutableStateOf("") }
-    val q = search.trim().lowercase()
-    val titlesByKey = QUICK_CONTROL_CATALOG
-        .filter { !it.isSliderOrStepper }
-        .associate { it.actionKey to stringResource(it.titleRes) }
+    val context = LocalContext.current
+    val destPresetsRev by LauncherDestinationPresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val phonePresetsRev by LauncherPhonePresetStore.revisionFlow.collectAsStateWithLifecycle()
+    val destinationPresets = remember(context, destPresetsRev) {
+        LauncherDestinationPresetStore.loadPresets(context)
+    }
+    val phonePresets = remember(context, phonePresetsRev) {
+        LauncherPhonePresetStore.loadPresets(context)
+    }
 
     LauncherDarkAlertDialog(
         onDismissRequest = onDismiss,
@@ -1875,25 +2038,11 @@ private fun MacroActionStepPickerDialog(
                     .heightIn(min = 260.dp, max = 420.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.widget_builder_search_hint)) },
-                    colors = widgetBuilderTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    val items = QUICK_CONTROL_CATALOG.filter { item ->
-                        !item.isSliderOrStepper && (
-                            q.isEmpty() ||
-                                (titlesByKey[item.actionKey] ?: "").lowercase().contains(q) ||
-                                item.actionKey.contains(q)
-                            )
-                    }
+                    val items = QUICK_CONTROL_CATALOG.filter { !it.isSliderOrStepper }
                     items(items, key = { it.actionKey }) { item ->
                         Row(
                             modifier = Modifier
@@ -1912,6 +2061,68 @@ private fun MacroActionStepPickerDialog(
                                 modifier = Modifier.weight(1f),
                             )
                             Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (destinationPresets.isNotEmpty()) {
+                        item(key = "macro_cat_dest") {
+                            Text(
+                                text = stringResource(R.string.widget_builder_contacts_destinations),
+                                color = LauncherColors.AccentCyan,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        items(destinationPresets, key = { "mdst_${it.id}" }) { preset ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(LauncherColors.CardDark)
+                                    .clickable { onPickAction(destinationPresetActionKey(preset.id)) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = preset.title,
+                                    color = LauncherColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    if (phonePresets.isNotEmpty()) {
+                        item(key = "macro_cat_phone") {
+                            Text(
+                                text = stringResource(R.string.widget_builder_contacts_phones),
+                                color = LauncherColors.AccentCyan,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        items(phonePresets, key = { "mph_${it.id}" }) { preset ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(LauncherColors.CardDark)
+                                    .clickable { onPickAction(phonePresetActionKey(preset.id)) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${preset.name} (${preset.number})",
+                                    color = LauncherColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }

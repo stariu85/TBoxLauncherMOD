@@ -114,6 +114,13 @@ internal object LauncherNewSettingsNavigationState {
         _pendingNavVersion.value++
     }
 
+    fun navigateToContacts(subcategoryId: String = NEW_SETTINGS_SUBCATEGORY_CONTACTS_DESTINATIONS_ID) {
+        pendingCategoryId = NEW_SETTINGS_CATEGORY_CONTACTS_ID
+        pendingSubcategoryId = subcategoryId
+        pendingEditWidgetId = null
+        _pendingNavVersion.value++
+    }
+
     fun consumePendingNavigation(): Pair<String, String?>? {
         val cat = pendingCategoryId ?: return null
         val sub = pendingSubcategoryId
@@ -136,6 +143,17 @@ internal fun openWidgetBuilderSettings(
     LauncherNewSettingsNavigationState.navigateToWidgetBuilder(editWidgetId)
     launchVehicleSettingsWindow(context)
 }
+
+internal fun openContactsSettings(
+    context: Context,
+    subcategoryId: String = NEW_SETTINGS_SUBCATEGORY_CONTACTS_DESTINATIONS_ID,
+) {
+    LauncherNewSettingsNavigationState.navigateToContacts(subcategoryId)
+    launchVehicleSettingsWindow(context)
+}
+internal const val NEW_SETTINGS_CATEGORY_CONTACTS_ID = "contacts"
+internal const val NEW_SETTINGS_SUBCATEGORY_CONTACTS_DESTINATIONS_ID = "destinations"
+internal const val NEW_SETTINGS_SUBCATEGORY_CONTACTS_PHONES_ID = "phones"
 internal const val NEW_SETTINGS_CATEGORY_VEHICLE_ID = "vehicle"
 internal const val NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID = "general"
 internal const val NEW_SETTINGS_SUBCATEGORY_VEHICLE_SEATS_ID = "seats"
@@ -277,6 +295,25 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
                 titleRes = R.string.new_settings_sub_launcher_widgets,
                 descriptionRes = R.string.new_settings_launcher_widgets_desc,
                 headerTitleRes = R.string.new_settings_launcher_widgets_title,
+            ),
+        ),
+    ),
+    NewSettingsCategory(
+        id = NEW_SETTINGS_CATEGORY_CONTACTS_ID,
+        titleRes = R.string.new_settings_category_contacts,
+        iconRes = R.drawable.ic_widget_phone,
+        subcategories = listOf(
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_CONTACTS_DESTINATIONS_ID,
+                titleRes = R.string.new_settings_sub_contacts_destinations,
+                descriptionRes = R.string.new_settings_contacts_destinations_desc,
+                headerTitleRes = R.string.new_settings_contacts_destinations_title,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_CONTACTS_PHONES_ID,
+                titleRes = R.string.new_settings_sub_contacts_phones,
+                descriptionRes = R.string.new_settings_contacts_phones_desc,
+                headerTitleRes = R.string.new_settings_contacts_phones_title,
             ),
         ),
     ),
@@ -493,6 +530,7 @@ private fun buildPrototypeRegistry(): Map<String, PrototypeSettingDescriptor> = 
     NEW_SETTINGS_CATEGORIES.forEach { category ->
         if (category.id == NEW_SETTINGS_CATEGORY_SERVICE_ID) return@forEach
         if (category.id == NEW_SETTINGS_CATEGORY_LAUNCHER_ID) return@forEach
+        if (category.id == NEW_SETTINGS_CATEGORY_CONTACTS_ID) return@forEach
         if (category.id == NEW_SETTINGS_CATEGORY_VEHICLE_ID) return@forEach
         if (category.id == NEW_SETTINGS_CATEGORY_ADAS_ZONE_ID) return@forEach
         if (category.id == NEW_SETTINGS_CATEGORY_CAMERAS_ID) return@forEach
@@ -782,10 +820,12 @@ fun LauncherNewSettingsScreen(
 
     var showRestoreBackupDialog by remember { mutableStateOf(false) }
     var showRestoredRebootDialog by remember { mutableStateOf(false) }
+    val dialogPortalHost = remember { LauncherDialogPortalHostState() }
 
     CompositionLocalProvider(
         LocalNewSettingsFavoriteController provides favoriteController,
         LocalNewSettingsBackdropTokens provides backdropTokens,
+        LocalLauncherDialogPortalHost provides dialogPortalHost,
     ) {
         Box(modifier = modifier.fillMaxSize()) {
             Column(
@@ -1248,11 +1288,13 @@ fun LauncherNewSettingsScreen(
                         val isWidgetBuilderTab =
                             categoryId == NEW_SETTINGS_CATEGORY_LAUNCHER_ID &&
                                 activeSub?.id == NEW_SETTINGS_SUBCATEGORY_LAUNCHER_WIDGETS_ID
+                        val isContactsTab =
+                            categoryId == NEW_SETTINGS_CATEGORY_CONTACTS_ID
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(
-                                    if (isVehicleSeatsTab || isWidgetBuilderTab) {
+                                    if (isVehicleSeatsTab || isWidgetBuilderTab || isContactsTab) {
                                         Modifier
                                     } else {
                                         Modifier.verticalScroll(rememberScrollState())
@@ -1346,6 +1388,15 @@ fun LauncherNewSettingsScreen(
                                             NewSettingsLauncherGeneralSection()
                                         }
                                     }
+                                }
+                                NEW_SETTINGS_CATEGORY_CONTACTS_ID -> {
+                                    NewSettingsContactsSection(
+                                        subcategoryId = activeSub?.id
+                                            ?: NEW_SETTINGS_SUBCATEGORY_CONTACTS_DESTINATIONS_ID,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth(),
+                                    )
                                 }
                                 NEW_SETTINGS_CATEGORY_VEHICLE_ID -> {
                                     when (activeSub?.id) {
@@ -1475,6 +1526,8 @@ fun LauncherNewSettingsScreen(
                     onDismiss = { showRestoredRebootDialog = false },
                 )
             }
+
+            LauncherDialogPortalOverlay(dialogPortalHost)
         }
     }
 }

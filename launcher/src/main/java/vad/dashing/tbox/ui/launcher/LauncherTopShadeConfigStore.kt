@@ -58,6 +58,7 @@ internal fun topShadeTileTitleResource(actionKey: String): Int? = when (actionKe
     "seat_memory_6" -> R.string.top_shade_tile_seat_memory_6
     "seat_adjust" -> R.string.top_shade_tile_seat_adjust
     "passenger_seat_adjust" -> R.string.top_shade_tile_passenger_seat_adjust
+    "seat_mirror_settings" -> R.string.top_shade_tile_seat_mirror_settings
     "acc" -> R.string.top_shade_tile_acc
     "ngp" -> R.string.top_shade_tile_ngp
     "adas_dist" -> R.string.top_shade_tile_adas_dist
@@ -269,13 +270,35 @@ internal object LauncherTopShadeConfigStore {
             }
         }
         return ensureValidGridCoordinates(loaded, GRID_COLS, GRID_ROWS).map { tile ->
-            if (tile.type == TopShadeTileType.CUSTOM_WIDGET) {
-                val widgetId = LauncherCustomWidgetStore.widgetIdFromTopShadeActionKey(tile.actionKey)
-                val widgetName = widgetId?.let { LauncherCustomWidgetStore.getWidget(context, it)?.name }
-                tile.copy(title = widgetName ?: tile.title)
-            } else {
-                tile.copy(title = tile.localizedTitle(context))
+            when {
+                tile.type == TopShadeTileType.CUSTOM_WIDGET -> {
+                    val widgetId = LauncherCustomWidgetStore.widgetIdFromTopShadeActionKey(tile.actionKey)
+                    val widgetName = widgetId?.let { LauncherCustomWidgetStore.getWidget(context, it)?.name }
+                    tile.copy(title = widgetName ?: tile.title)
+                }
+                destinationPresetIdFromActionKey(tile.actionKey) != null -> {
+                    val presetId = destinationPresetIdFromActionKey(tile.actionKey)
+                    val presetTitle = presetId?.let { LauncherDestinationPresetStore.getPreset(context, it)?.title }
+                    tile.copy(title = presetTitle ?: tile.title)
+                }
+                phonePresetIdFromActionKey(tile.actionKey) != null -> {
+                    val presetId = phonePresetIdFromActionKey(tile.actionKey)
+                    val presetName = presetId?.let { LauncherPhonePresetStore.getPreset(context, it)?.name }
+                    tile.copy(title = presetName ?: tile.title)
+                }
+                else -> {
+                    tile.copy(title = tile.localizedTitle(context))
+                }
             }
+        }
+    }
+
+    fun removeActionKeyReferences(context: Context, actionKey: String) {
+        if (actionKey.isBlank()) return
+        val current = getTiles(context)
+        val filtered = current.filterNot { it.actionKey == actionKey }
+        if (filtered.size != current.size) {
+            setTiles(context, filtered)
         }
     }
 

@@ -79,10 +79,7 @@ internal object LauncherSplitPresetStore {
 
     fun deletePreset(context: Context, id: String) {
         savePresets(context, loadPresets(context).filterNot { it.id == id })
-        val autostartKey = LauncherHomeStore.autostartKey(context)
-        if (autostartKey != null && autostartKey.startsWith("split:") && autostartKey.removePrefix("split:").substringBefore('@') == id) {
-            LauncherHomeStore.setAutostartKey(context, null)
-        }
+        LauncherHomeStore.removeSplitReferences(context, id)
     }
 
     private fun prefs(context: Context) =

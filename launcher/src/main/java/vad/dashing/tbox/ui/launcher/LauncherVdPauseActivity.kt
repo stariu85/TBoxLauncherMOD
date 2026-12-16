@@ -17,6 +17,7 @@ import vad.dashing.tbox.DclLogRecorder
 internal enum class VdPauseReason {
     HIDDEN,
     AVM,
+    SCREEN_OFF,
 }
 
 /**

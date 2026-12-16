@@ -57,6 +57,7 @@ class LauncherApplication : Application() {
         }
 
         YandexNavRepository.start(this)
+        vad.dashing.tbox.phone.PhoneCallStateRepository.start(this)
 
         // Asynchronously preload heavy assets on IO so they are ready before the first Compose frame
         vad.dashing.tbox.ui.launcher.LauncherCarModelCache.preload(this)

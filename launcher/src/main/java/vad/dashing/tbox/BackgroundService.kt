@@ -49,6 +49,7 @@ class BackgroundService : Service() {
         startAsForeground()
         DclLogRecorder.log("BACKGROUND_SERVICE", "BackgroundService onCreate: startAsForeground done")
         YandexNavRepository.start(applicationContext)
+        vad.dashing.tbox.phone.PhoneCallStateRepository.start(applicationContext)
         scope.launch(Dispatchers.IO) {
             MbCanEngineFacade.ensureInitialized()
             MbCanEngineFacade.setTurnLightCallback { left, right ->

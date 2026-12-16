@@ -49,22 +49,43 @@ internal fun LauncherDestinationShortcutDialog(
     onDismiss: () -> Unit,
     onSave: (iconName: String, title: String, url: String, colorHue: Float?) -> Unit,
 ) {
+    LauncherDestinationShortcutDialog(
+        visible = visible,
+        initialTitle = initialItem?.title,
+        initialUrl = initialItem?.url,
+        initialIconName = initialItem?.iconName ?: "house",
+        initialColorHue = initialItem?.colorHue,
+        onDismiss = onDismiss,
+        onSave = onSave,
+    )
+}
+
+@Composable
+internal fun LauncherDestinationShortcutDialog(
+    visible: Boolean,
+    initialTitle: String?,
+    initialUrl: String?,
+    initialIconName: String = "house",
+    initialColorHue: Float? = null,
+    onDismiss: () -> Unit,
+    onSave: (iconName: String, title: String, url: String, colorHue: Float?) -> Unit,
+) {
     if (!visible) return
     val defaultTitle = stringResource(R.string.launcher_destination_default_name)
     @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
     var linkFocused by remember(visible) { mutableStateOf(false) }
-    var selectedIcon by remember(visible, initialItem) {
-        mutableStateOf(initialItem?.iconName ?: "house")
+    var selectedIcon by remember(visible, initialIconName) {
+        mutableStateOf(initialIconName.ifBlank { "house" })
     }
-    var colorHue by remember(visible, initialItem) {
-        mutableStateOf(initialItem?.colorHue)
+    var colorHue by remember(visible, initialColorHue) {
+        mutableStateOf(initialColorHue)
     }
-    var title by remember(visible, initialItem) {
-        mutableStateOf(initialItem?.title ?: defaultTitle)
+    var title by remember(visible, initialTitle) {
+        mutableStateOf(initialTitle ?: defaultTitle)
     }
-    var url by remember(visible, initialItem) {
-        mutableStateOf(initialItem?.url ?: "")
+    var url by remember(visible, initialUrl) {
+        mutableStateOf(initialUrl ?: "")
     }
     val normalizedUrl = normalizeDestinationLink(url)
     val canSave = title.isNotBlank() && normalizedUrl != null

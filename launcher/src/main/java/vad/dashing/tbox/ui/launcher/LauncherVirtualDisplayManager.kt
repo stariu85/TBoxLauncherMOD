@@ -2035,6 +2035,58 @@ internal object LauncherVirtualDisplayManager {
         return resumed
     }
 
+    /**
+     * Pauses currently visible virtual displays when [LauncherScreenOffActivity] covers the screen,
+     * keeping [_uiState] and the VD surface overlay intact.
+     */
+    fun pauseVisibleForScreenOff(context: Context): Int {
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        val state = _uiState.value
+        if (!state.hasAnyVisible) return 0
+        val displayIds = synchronized(lock) {
+            buildList {
+                if (state.isPrimaryVisible) {
+                    val id = slots.getValue(state.primarySlot).displayId
+                    if (id > 0) add(id)
+                }
+                if (state.isSecondaryVisible) {
+                    val id = slots.getValue(state.secondarySlot).displayId
+                    if (id > 0 && id !in this) add(id)
+                }
+            }
+        }
+        var pausedCount = 0
+        displayIds.forEach { displayId ->
+            if (LauncherVdPauseController.pauseDisplay(
+                    context = appCtx,
+                    displayId = displayId,
+                    reason = VdPauseReason.SCREEN_OFF,
+                    source = "screen_off",
+                )
+            ) {
+                pausedCount++
+            }
+        }
+        Log.w(TAG, "pauseVisibleForScreenOff mode=${state.mode} displayIds=$displayIds newlyPaused=$pausedCount")
+        DclLogRecorder.log("VD", "pauseVisibleForScreenOff mode=${state.mode} displayIds=$displayIds newlyPaused=$pausedCount")
+        return pausedCount
+    }
+
+    /**
+     * Closes [LauncherVdPauseActivity] instances created for [LauncherScreenOffActivity] on visible displays
+     * while keeping off-screen [VdPauseReason.HIDDEN] or [VdPauseReason.AVM] displays paused.
+     */
+    fun resumeVisibleAfterScreenOff(): Set<Int> {
+        val resumed = LauncherVdPauseController.resumeAllForReason(
+            reason = VdPauseReason.SCREEN_OFF,
+            source = "screen_off_closed",
+        )
+        Log.w(TAG, "resumeVisibleAfterScreenOff resumedDisplayIds=$resumed")
+        DclLogRecorder.log("VD", "resumeVisibleAfterScreenOff resumedDisplayIds=$resumed")
+        return resumed
+    }
+
     fun hideForAvm() {
         val current = _uiState.value
         stateBeforeAvm = current.takeIf { it.hasAnyVisible }
