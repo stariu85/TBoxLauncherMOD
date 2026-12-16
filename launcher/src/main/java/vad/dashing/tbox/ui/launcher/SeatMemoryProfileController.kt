@@ -57,12 +57,9 @@ internal class SeatMemoryProfileController(
 ) {
     var activeSlot by mutableStateOf<Int?>(null)
         private set
-    var activeProfileIndex by mutableStateOf<Int?>(null)
-        private set
     private var job: Job? = null
 
     fun apply(slot: Int) {
-        activeProfileIndex = null
         applyInternal(
             slot = slot,
             profileIndex = null,
@@ -75,6 +72,7 @@ internal class SeatMemoryProfileController(
             "memorySlot=${profile.memorySlot}"
         Log.i("LauncherProfiles", message)
         DclLogRecorder.log("PROFILES", message)
+        LauncherProfilesStore.setActiveProfileIndex(context, profile.index)
         applyInternal(
             slot = profile.memorySlot.takeIf {
                 it in 1..LAUNCHER_MEMORY_PRESET_COUNT
@@ -92,7 +90,6 @@ internal class SeatMemoryProfileController(
         displayName: String? = null,
     ) {
         activeSlot = slot
-        activeProfileIndex = profileIndex
         job?.cancel()
         Toast.makeText(
             context,
@@ -118,9 +115,6 @@ internal class SeatMemoryProfileController(
             delay(1500L)
             withContext(Dispatchers.Main.immediate) {
                 if (activeSlot == slot) activeSlot = null
-                if (profileIndex != null && activeProfileIndex == profileIndex) {
-                    activeProfileIndex = null
-                }
             }
         }
     }

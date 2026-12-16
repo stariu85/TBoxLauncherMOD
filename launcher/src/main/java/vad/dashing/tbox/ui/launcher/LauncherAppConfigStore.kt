@@ -742,6 +742,7 @@ internal object LauncherAppConfigStore {
         wallpaperDarkRevision.update { it + 1 }
         wallpaperRevision.update { it + 1 }
         LauncherHomeSnapshotHolder.onWallpaperChanged(isDarkWallpaper = true)
+        LauncherProfileSettingsStore.notifyWallpaperUpdated(context)
     }
 
     fun wallpaperLightUri(context: Context): String =
@@ -752,6 +753,7 @@ internal object LauncherAppConfigStore {
         wallpaperLightRevision.update { it + 1 }
         wallpaperRevision.update { it + 1 }
         LauncherHomeSnapshotHolder.onWallpaperChanged(isDarkWallpaper = false)
+        LauncherProfileSettingsStore.notifyWallpaperUpdated(context)
     }
 
     fun wallpaperScaleMode(context: Context): WallpaperScaleMode =
@@ -1243,16 +1245,6 @@ internal object LauncherAppConfigStore {
         prefs(context).edit().putString(KEY_ENABLED_ADAS_PANEL_IDS, current.joinToString(",")).apply()
         enabledAdasPanelsRevision.value++
 
-        if (isCustomAdasPanelId(panelId)) {
-            val panels = customAdasPanels(context)
-            val idx = panels.indexOfFirst { it.id == panelId }
-            if (idx >= 0 && panels[idx].enabled != enabled) {
-                val updated = panels.toMutableList()
-                updated[idx] = updated[idx].copy(enabled = enabled, updatedAtMs = System.currentTimeMillis())
-                saveCustomAdasPanels(context, updated)
-            }
-        }
-
         when (panelId) {
             "car_color" -> setCarColorPanelVisible(context, enabled)
             "drive_mode" -> setDriveModeBarVisible(context, enabled)
@@ -1357,8 +1349,8 @@ internal object LauncherAppConfigStore {
     }
 
     fun customAdasPanelPlacement(context: Context, panelId: String): CustomAdasPanelPlacement {
-        val panel = customAdasPanel(context, panelId) ?: return CustomAdasPanelPlacement.HIDDEN
-        if (!panel.enabled || !isAdasPanelEnabled(context, panelId)) {
+        customAdasPanel(context, panelId) ?: return CustomAdasPanelPlacement.HIDDEN
+        if (!isAdasPanelEnabled(context, panelId)) {
             return CustomAdasPanelPlacement.HIDDEN
         }
         if (panelId in adasTopPanels(context)) return CustomAdasPanelPlacement.TOP
@@ -1376,15 +1368,9 @@ internal object LauncherAppConfigStore {
         panelId: String,
         placement: CustomAdasPanelPlacement,
     ): Boolean {
-        val panels = customAdasPanels(context).toMutableList()
-        val idx = panels.indexOfFirst { it.id == panelId }
-        if (idx < 0) return false
+        customAdasPanel(context, panelId) ?: return false
 
         val shouldBeEnabled = placement != CustomAdasPanelPlacement.HIDDEN
-        if (panels[idx].enabled != shouldBeEnabled) {
-            panels[idx] = panels[idx].copy(enabled = shouldBeEnabled, updatedAtMs = System.currentTimeMillis())
-            saveCustomAdasPanels(context, panels)
-        }
 
         val enabledSet = enabledAdasPanels(context).toMutableSet()
         if (shouldBeEnabled) enabledSet.add(panelId) else enabledSet.remove(panelId)

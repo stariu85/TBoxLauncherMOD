@@ -2,10 +2,17 @@ package vad.dashing.tbox.ui.launcher
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LauncherProfilesPolicyTest {
+
+    @Test
+    fun primaryProfileIsFirstAndDefaultMemorySlotIsNone() {
+        assertEquals(1, LAUNCHER_PRIMARY_PROFILE_INDEX)
+        assertEquals(0, LAUNCHER_PROFILE_MEMORY_NONE)
+    }
 
     @Test
     fun shortNameIsLimitedToFourCharacters() {
@@ -89,41 +96,154 @@ class LauncherProfilesPolicyTest {
     }
 
     @Test
-    fun profileContentGroupsCoverExpectedSettings() {
+    fun profileContentGroupsCoverAllEightGroupsWithZeroOverlap() {
         assertEquals(
-            listOf("wallpapers", "bottom_bar", "top_bar", "shade", "adas_panel", "home"),
+            listOf(
+                "wallpapers",
+                "theme",
+                "bottom_bar",
+                "top_bar",
+                "shade",
+                "adas_panel",
+                "home",
+                "settings",
+            ),
             LauncherProfileContentGroup.entries.map { it.key },
         )
 
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.WALLPAPERS, "wallpaper_dark_uri"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.WALLPAPERS, "wallpaper_scale_mode"))
+        val sampleKeys = listOf(
+            "wallpaper_dark_uri",
+            "wallpaper_light_uri",
+            "wallpaper_scale_mode",
+            "exp_floating_ui",
+            "floating_ui_card_border",
+            "exp_floating_corners_overlay",
+            "exp_floating_corners_gles",
+            "floating_ui_panel_transparency_light",
+            "floating_ui_panel_transparency_dark",
+            "content_saturation_light",
+            "content_saturation_dark",
+            "wallpaper_ambilight_mode",
+            "wallpaper_ambilight_animate_live",
+            "wallpaper_ambilight_animate_live_fps",
+            "bottom_slots_unified",
+            "bottom_slots_preset_general",
+            "bottom_bar_height_dp",
+            "dock_columns",
+            "climate_controls_scale",
+            "nav_buttons_visible",
+            "top_bar_items",
+            "top_bar_height_dp",
+            "top_bar_indicators_border_enabled",
+            "adas_panel_visible",
+            "adas_top_panels",
+            "quick_settings_top_panels",
+            "sidebar_width_dp",
+            "panel_swipe_left_map",
+            "nav_bg_minimap_x_ratio",
+            "media_card_alpha",
+            "home_items_json",
+            "home_grid_columns",
+            "hidden_packages",
+            "dock_packages",
+            "autostart_item_key",
+            "car_paint_id",
+            "camd_recorder_enabled",
+            "edge_gestures_enabled",
+            "exp_virtual_display_mode",
+            "fullscreen_packages",
+            "launcher_gearbox_type",
+            "fuel_tank_capacity_liters",
+        )
 
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.BOTTOM_BAR, "bottom_slots_unified"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.BOTTOM_BAR, "bottom_slots_preset_general"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.BOTTOM_BAR, "bottom_bar_height_dp"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.BOTTOM_BAR, "dock_columns"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.BOTTOM_BAR, "climate_controls_scale"))
+        for (key in sampleKeys) {
+            val matchingGroups = LauncherProfileContentGroup.entries.filter { group ->
+                profileGroupManagesKey(group, key)
+            }
+            assertEquals("Key $key must belong to exactly one group", 1, matchingGroups.size)
+        }
+    }
 
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.TOP_BAR, "top_bar_items"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.TOP_BAR, "top_bar_height_dp"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.TOP_BAR, "top_bar_indicators_border_enabled"))
-        assertFalse(profileGroupHandlesExtraPrefs(LauncherProfileContentGroup.TOP_BAR, "launcher_top_shade_prefs"))
+    @Test
+    fun themeAndSettingsGroupsManageExpectedKeys() {
+        assertEquals(LauncherProfileContentGroup.WALLPAPERS, resolveAppConfigGroupForKey("wallpaper_dark_uri"))
+        assertEquals(LauncherProfileContentGroup.WALLPAPERS, resolveAppConfigGroupForKey("wallpaper_scale_mode"))
+
+        assertEquals(LauncherProfileContentGroup.THEME, resolveAppConfigGroupForKey("exp_floating_ui"))
+        assertEquals(LauncherProfileContentGroup.THEME, resolveAppConfigGroupForKey("floating_ui_panel_transparency_dark"))
+        assertEquals(LauncherProfileContentGroup.THEME, resolveAppConfigGroupForKey("floating_ui_panel_transparency_light"))
+        assertEquals(LauncherProfileContentGroup.THEME, resolveAppConfigGroupForKey("wallpaper_ambilight_mode"))
+        assertEquals(LauncherProfileContentGroup.THEME, resolveThemePrefsGroupForKey("dark_theme"))
+        assertEquals(LauncherProfileContentGroup.THEME, resolveThemePrefsGroupForKey("auto_theme_system_enabled"))
+        assertEquals(LauncherProfileContentGroup.THEME, resolveThemePrefsGroupForKey("auto_theme_solar_enabled"))
+        assertEquals(LauncherProfileContentGroup.THEME, resolveThemePrefsGroupForKey("theme_button_visible"))
+        assertEquals(LauncherProfileContentGroup.THEME, resolveDataStoreGroupForKey("current_theme"))
+
+        assertEquals(LauncherProfileContentGroup.HOME, resolveAppConfigGroupForKey("dock_packages"))
+        assertFalse(profileGroupManagesKey(LauncherProfileContentGroup.BOTTOM_BAR, "dock_packages"))
 
         assertTrue(profileGroupHandlesExtraPrefs(LauncherProfileContentGroup.SHADE, "launcher_top_shade_prefs"))
+        assertTrue(profileGroupHandlesExtraPrefs(LauncherProfileContentGroup.HOME, "tbox_launcher_split_presets"))
+        assertFalse(profileGroupHandlesExtraPrefs(LauncherProfileContentGroup.TOP_BAR, "launcher_top_shade_prefs"))
 
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.ADAS_PANEL, "adas_panel_visible"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.ADAS_PANEL, "adas_top_panels"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.ADAS_PANEL, "quick_settings_top_panels"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.ADAS_PANEL, "sidebar_width_dp"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.ADAS_PANEL, "panel_swipe_left_map"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.ADAS_PANEL, "nav_bg_minimap_x_ratio"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.ADAS_PANEL, "media_card_alpha"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.ADAS_PANEL, "floating_ui_panel_transparency_dark"))
-        assertFalse(profileGroupManagesKey(LauncherProfileContentGroup.ADAS_PANEL, "nav_buttons_visible"))
+        assertEquals(LauncherProfileContentGroup.SETTINGS, resolveAppConfigGroupForKey("car_paint_id"))
+        assertEquals(LauncherProfileContentGroup.SETTINGS, resolveAppConfigGroupForKey("camd_recorder_enabled"))
+        assertEquals(LauncherProfileContentGroup.SETTINGS, resolveAppConfigGroupForKey("edge_gestures_enabled"))
+        assertEquals(LauncherProfileContentGroup.SETTINGS, resolveThemePrefsGroupForKey("winter_theme_enabled"))
+        assertEquals(LauncherProfileContentGroup.SETTINGS, resolveThemePrefsGroupForKey("rain_theme_enabled"))
+        assertEquals(LauncherProfileContentGroup.SETTINGS, resolveThemePrefsGroupForKey("auto_weather_rain_snow_enabled"))
+        assertEquals(LauncherProfileContentGroup.SETTINGS, resolveDataStoreGroupForKey("ui_click_sounds_enabled"))
+        assertEquals(LauncherProfileContentGroup.SETTINGS, resolveDataStoreGroupForKey("head_unit_can_mode"))
+    }
 
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.HOME, "home_items_json"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.HOME, "home_grid_columns"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.HOME, "hidden_packages"))
-        assertTrue(profileGroupManagesKey(LauncherProfileContentGroup.HOME, "autostart_item_key"))
+    @Test
+    fun globalCustomWidgetsPanelsAndRuntimeKeysAreExcludedFromAllProfileGroups() {
+        val excludedAppConfigKeys = listOf(
+            "adas_custom_panels_json",
+            "new_settings_last_category_id",
+            "new_settings_last_subcategory_id",
+            "initial_vehicle_setup_completed",
+            "last_cruise_speed_kmh",
+            "saved_tire_pressure_fl",
+            "saved_tire_temp_rr",
+            "exp_virtual_display_enable_default_v1",
+        )
+        for (key in excludedAppConfigKeys) {
+            assertNull("Key $key must be excluded from profile groups", resolveAppConfigGroupForKey(key))
+            for (group in LauncherProfileContentGroup.entries) {
+                assertFalse(profileGroupManagesKey(group, key))
+            }
+        }
+
+        for (group in LauncherProfileContentGroup.entries) {
+            assertFalse(
+                "Custom widgets prefs must sync globally and never belong to ${group.key}",
+                profileGroupHandlesExtraPrefs(group, LauncherCustomWidgetStore.PREFS_NAME),
+            )
+        }
+
+        assertNull(resolveDataStoreGroupForKey("tbm_api_token"))
+        assertNull(resolveDataStoreGroupForKey("launcher_app_icon_revision"))
+    }
+
+    @Test
+    fun syncMutationOutcomeAndAutoThemeDarkFilterWorkAsExpected() {
+        assertEquals(
+            ProfileSyncMutationOutcome.PROPAGATE_FROM_PRIMARY,
+            resolveProfileSyncMutationOutcome(activeProfileIndex = 1, isChildGroupSynced = false),
+        )
+        assertEquals(
+            ProfileSyncMutationOutcome.DISABLE_CHILD_SYNC,
+            resolveProfileSyncMutationOutcome(activeProfileIndex = 2, isChildGroupSynced = true),
+        )
+        assertEquals(
+            ProfileSyncMutationOutcome.KEEP_CHILD_UNSYNCED,
+            resolveProfileSyncMutationOutcome(activeProfileIndex = 2, isChildGroupSynced = false),
+        )
+
+        assertTrue(shouldIgnoreAutoThemeDarkChange("dark_theme", autoThemeSystemEnabled = true, autoThemeSolarEnabled = false))
+        assertTrue(shouldIgnoreAutoThemeDarkChange("current_theme", autoThemeSystemEnabled = false, autoThemeSolarEnabled = true))
+        assertFalse(shouldIgnoreAutoThemeDarkChange("dark_theme", autoThemeSystemEnabled = false, autoThemeSolarEnabled = false))
+        assertFalse(shouldIgnoreAutoThemeDarkChange("theme_button_visible", autoThemeSystemEnabled = true, autoThemeSolarEnabled = false))
     }
 }

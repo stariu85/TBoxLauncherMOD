@@ -1878,17 +1878,24 @@
     <string name="new_settings_profile_applied_toast">Профиль «%1$s» применён</string>
     <string name="new_settings_profile_boot_picker">Добавить в выбор профилей при старте</string>
     <string name="new_settings_profile_boot_picker_desc">Показывать профиль в приветственном окне при запуске системы.</string>
+    <string name="new_settings_profile_sync_with_primary_title">Синхронизировать с основным профилем</string>
+    <string name="new_settings_profile_primary_desc">Это основной профиль в машине. Все остальные профили синхронизируются с ним в зависимости от настроек</string>
+    <string name="new_settings_profile_sync_enabled_toast">Синхронизация включена: %1$s</string>
+    <string name="new_settings_profile_sync_disabled_toast">Синхронизация выключена: %1$s</string>
+    <string name="new_settings_profile_sync_failed_toast">Не удалось обновить синхронизацию</string>
     <string name="new_settings_profile_current_params_title">Текущие параметры будут сохранены в профиль</string>
     <string name="new_settings_profile_save_to_profile">Сохранить в профиль</string>
     <string name="new_settings_profile_group_saved">Сохранено в профиль</string>
     <string name="new_settings_profile_saved_group_toast">Сохранено в профиль: %1$s</string>
     <string name="new_settings_profile_save_group_failed">Не удалось сохранить параметры в профиль</string>
     <string name="new_settings_profile_group_wallpapers">Обои</string>
+    <string name="new_settings_profile_group_theme">Тема</string>
     <string name="new_settings_profile_group_bottom_bar">Конфигурация нижней панели</string>
     <string name="new_settings_profile_group_top_bar">Конфигурация верхней панели</string>
     <string name="new_settings_profile_group_shade">Конфигурация шторки</string>
     <string name="new_settings_profile_group_adas_panel">Конфигурация левой панели (ADAS)</string>
     <string name="new_settings_profile_group_home">Рабочий стол</string>
+    <string name="new_settings_profile_group_settings">Настройки</string>
     <string name="new_settings_sub_vehicle_tires">Шины</string>
     <string name="new_settings_vehicle_tires_title">Давление в шинах</string>
     <string name="new_settings_vehicle_tires_desc">Температура и давление в шинах</string>
@@ -2234,6 +2241,7 @@
     <!-- Profiles Welcome Window -->
     <string name="launcher_profiles_welcome_greeting">Добро пожаловать в Jetour Dashing!\nВыберите профиль под водителя или настроение.\nХорошей дороги!</string>
     <string name="launcher_profiles_welcome_empty">Нет профилей, выбранных для показа при старте. Включите «Добавить в выбор профилей при старте» в разделе «Профили».</string>
+    <string name="launcher_profiles_picker_title">Выберите профиль</string>
 
     <!-- Profiles Apply Warning -->
     <string name="launcher_profiles_apply_warning_title">Профиль применён не полностью</string>

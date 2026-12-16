@@ -393,4 +393,62 @@ object LauncherThemeState {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_AUTO_WEATHER, enabled).apply()
     }
+
+    internal fun refreshThemeFromProfileApply(context: Context) {
+        val appContext = context.applicationContext
+        val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val previousDark = darkTheme
+        var nextAutoSystem = prefs.getBoolean(KEY_AUTO_SYSTEM, false)
+        var nextAutoSolar = prefs.getBoolean(KEY_AUTO_SOLAR, false)
+        if (nextAutoSystem && nextAutoSolar) {
+            nextAutoSolar = false
+        }
+        autoThemeSystemEnabled = nextAutoSystem
+        autoThemeSolarEnabled = nextAutoSolar
+        themeButtonVisible = prefs.getBoolean(KEY_THEME_BUTTON_VISIBLE, false)
+        refreshContentSaturation(appContext)
+
+        if (nextAutoSystem) {
+            HeadUnitDayNightRepository.setSystemAuto(appContext)
+            val systemDark = HeadUnitDayNightRepository.isSystemDark(appContext)
+            if (systemDark != null) {
+                darkTheme = systemDark
+                persistDarkTheme(appContext, systemDark)
+                HeadUnitDayNightRepository.setAndroidNightMode(
+                    appContext,
+                    if (systemDark) UiModeManager.MODE_NIGHT_YES else UiModeManager.MODE_NIGHT_NO,
+                )
+            }
+        } else if (nextAutoSolar) {
+            val coords = resolveBestGpsCoordinates(appContext)
+            if (coords != null) {
+                val (lat, lon) = coords
+                val targetDark = !SolarTwilightCalculator.isDaytime(latitude = lat, longitude = lon)
+                darkTheme = targetDark
+                persistDarkTheme(appContext, targetDark)
+                HeadUnitDayNightRepository.setSystemDark(appContext, targetDark)
+            }
+        } else {
+            val storedDark = prefs.getBoolean(KEY_DARK, previousDark)
+            darkTheme = storedDark
+            persistDarkTheme(appContext, storedDark)
+            HeadUnitDayNightRepository.setSystemDark(appContext, storedDark)
+        }
+
+        if (darkTheme != previousDark) {
+            LauncherHomeSnapshotHolder.onThemeChanged(darkTheme)
+        }
+    }
+
+    internal fun refreshWeatherFromProfileApply(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        winterThemeEnabled = prefs.getBoolean(KEY_WINTER_THEME, false)
+        winterThemeTempBelowZeroEnabled = prefs.getBoolean(KEY_WINTER_TEMP_ZERO, true)
+        rainThemeEnabled = prefs.getBoolean(KEY_RAIN_THEME, false)
+        weatherParticleColorPosition = prefs.getInt(
+            KEY_WEATHER_PARTICLE_COLOR,
+            WEATHER_PARTICLE_COLOR_DEFAULT,
+        ).coerceIn(WEATHER_PARTICLE_COLOR_MIN, WEATHER_PARTICLE_COLOR_MAX)
+        autoWeatherEnabled = prefs.getBoolean(KEY_AUTO_WEATHER, true)
+    }
 }

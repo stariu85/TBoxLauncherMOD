@@ -21,6 +21,7 @@ import vad.dashing.tbox.SettingsManager
 import vad.dashing.tbox.settingsDataStore
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.LauncherFirstInstallDefaults
+import vad.dashing.tbox.ui.launcher.LauncherProfileSettingsStore
 import vad.dashing.tbox.ui.launcher.LauncherThemeState
 import vad.dashing.tbox.ui.launcher.LiveWallpaperPosterCache
 import java.io.File
@@ -347,53 +348,56 @@ object LauncherBackupManager {
         backupFile: File?,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val rootJson = JSONObject(jsonText)
+            LauncherProfileSettingsStore.withSyncSuppressed {
+                val rootJson = JSONObject(jsonText)
 
-            // 1. Restore SharedPreferences
-            if (rootJson.has("shared_prefs")) {
-                val sharedPrefsJson = rootJson.getJSONObject("shared_prefs")
-                val keys = sharedPrefsJson.keys()
-                while (keys.hasNext()) {
-                    val prefName = keys.next()
-                    if (!isAllowedRestorePrefName(context, prefName)) {
-                        android.util.Log.w("LauncherBackupManager", "Skipping disallowed prefName during restore: $prefName")
-                        continue
-                    }
-                    val fileJson = sharedPrefsJson.getJSONObject(prefName)
-                    val prefs = context.getSharedPreferences(prefName, Context.MODE_PRIVATE)
-                    val editor = prefs.edit()
-                    editor.clear()
-
-                    val itemKeys = fileJson.keys()
-                    while (itemKeys.hasNext()) {
-                        val key = itemKeys.next()
-                        val item = fileJson.get(key)
-                        deserializeAndApplySharedPref(editor, prefName, key, item)
-                    }
-                    editor.commit()
-                }
-            }
-
-            // 2. Restore DataStore
-            if (rootJson.has("datastore")) {
-                val dataStoreJson = rootJson.getJSONObject("datastore")
-                context.settingsDataStore.edit { dsPrefs ->
-                    dsPrefs.clear()
-                    val keys = dataStoreJson.keys()
+                // 1. Restore SharedPreferences
+                if (rootJson.has("shared_prefs")) {
+                    val sharedPrefsJson = rootJson.getJSONObject("shared_prefs")
+                    val keys = sharedPrefsJson.keys()
                     while (keys.hasNext()) {
-                        val keyName = keys.next()
-                        val item = dataStoreJson.get(keyName)
-                        deserializeAndApplyDataStore(dsPrefs, keyName, item)
+                        val prefName = keys.next()
+                        if (!isAllowedRestorePrefName(context, prefName)) {
+                            android.util.Log.w("LauncherBackupManager", "Skipping disallowed prefName during restore: $prefName")
+                            continue
+                        }
+                        val fileJson = sharedPrefsJson.getJSONObject(prefName)
+                        val prefs = context.getSharedPreferences(prefName, Context.MODE_PRIVATE)
+                        val editor = prefs.edit()
+                        editor.clear()
+
+                        val itemKeys = fileJson.keys()
+                        while (itemKeys.hasNext()) {
+                            val key = itemKeys.next()
+                            val item = fileJson.get(key)
+                            deserializeAndApplySharedPref(editor, prefName, key, item)
+                        }
+                        editor.commit()
                     }
                 }
+
+                // 2. Restore DataStore
+                if (rootJson.has("datastore")) {
+                    val dataStoreJson = rootJson.getJSONObject("datastore")
+                    context.settingsDataStore.edit { dsPrefs ->
+                        dsPrefs.clear()
+                        val keys = dataStoreJson.keys()
+                        while (keys.hasNext()) {
+                            val keyName = keys.next()
+                            val item = dataStoreJson.get(keyName)
+                            deserializeAndApplyDataStore(dsPrefs, keyName, item)
+                        }
+                    }
+                }
+
+                // 3. Restore Wallpapers if available
+                restoreWallpapersIfNeeded(context, rootJson, backupFile)
+
+                // 4. Invalidate all in-memory config revisions so UI reloads from restored SharedPreferences
+                LauncherThemeState.refreshContentSaturation(context)
+                LauncherAppConfigStore.notifyAllRevisionsChanged()
+                LauncherProfileSettingsStore.reloadAfterBackupRestore(context)
             }
-
-            // 3. Restore Wallpapers if available
-            restoreWallpapersIfNeeded(context, rootJson, backupFile)
-
-            // 4. Invalidate all in-memory config revisions so UI reloads from restored SharedPreferences
-            LauncherThemeState.refreshContentSaturation(context)
-            LauncherAppConfigStore.notifyAllRevisionsChanged()
         }
     }
 

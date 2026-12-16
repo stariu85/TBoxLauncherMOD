@@ -97,6 +97,7 @@ internal object LauncherTopBarDescriptors {
         LauncherTopBarItemDescriptor("maintenance", "Пробег до ТО", isButton = false, iconRes = R.drawable.ic_launcher_maintenance),
         LauncherTopBarItemDescriptor("vehicle_status", "Статус авто", isButton = false, iconRes = R.drawable.ic_launcher_vehicle_status),
         LauncherTopBarItemDescriptor("camd_rec", "Видеорегистратор", isButton = false, iconRes = R.drawable.ic_camd_rec_active),
+        LauncherTopBarItemDescriptor("active_profile", "Активный профиль", isButton = false, iconRes = R.drawable.ic_seat_memory_profile),
     )
 
     val ALL_BUTTONS = listOf(

@@ -238,6 +238,7 @@ internal fun LauncherSeatMemoryPresetsPage(
     val context = LocalContext.current
     val cardColor = rememberLeftPanelCardColor()
     val activeGreen = Color(0xFF10B981)
+    val activeProfileIndex = rememberActiveLauncherProfileIndex()
     val pageProfiles = profiles.drop(pageIndex * 3).take(3)
 
     Row(
@@ -248,7 +249,7 @@ internal fun LauncherSeatMemoryPresetsPage(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         pageProfiles.forEach { profile ->
-            val isActive = memoryController.activeProfileIndex == profile.index
+            val isActive = activeProfileIndex == profile.index
             val bg = if (isActive) activeGreen.copy(alpha = 0.25f) else cardColor
             val border = if (isActive) activeGreen else Color.Transparent
             val shortName = resolveProfileShortName(profile.shortName, profile.index)

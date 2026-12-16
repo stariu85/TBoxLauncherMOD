@@ -1875,17 +1875,24 @@
     <string name="new_settings_profile_applied_toast">Profile “%1$s” applied</string>
     <string name="new_settings_profile_boot_picker">Show in the startup profile picker</string>
     <string name="new_settings_profile_boot_picker_desc">Show this profile in the welcome window when the system starts.</string>
+    <string name="new_settings_profile_sync_with_primary_title">Sync with primary profile</string>
+    <string name="new_settings_profile_primary_desc">This is the primary profile in the vehicle. All other profiles sync with it according to their settings</string>
+    <string name="new_settings_profile_sync_enabled_toast">Sync enabled: %1$s</string>
+    <string name="new_settings_profile_sync_disabled_toast">Sync disabled: %1$s</string>
+    <string name="new_settings_profile_sync_failed_toast">Failed to update sync</string>
     <string name="new_settings_profile_current_params_title">Current parameters will be saved to the profile</string>
     <string name="new_settings_profile_save_to_profile">Save to profile</string>
     <string name="new_settings_profile_group_saved">Saved to profile</string>
     <string name="new_settings_profile_saved_group_toast">Saved to profile: %1$s</string>
     <string name="new_settings_profile_save_group_failed">Failed to save parameters to the profile</string>
     <string name="new_settings_profile_group_wallpapers">Wallpapers</string>
+    <string name="new_settings_profile_group_theme">Theme</string>
     <string name="new_settings_profile_group_bottom_bar">Bottom bar configuration</string>
     <string name="new_settings_profile_group_top_bar">Top bar configuration</string>
     <string name="new_settings_profile_group_shade">Shade configuration</string>
     <string name="new_settings_profile_group_adas_panel">Left panel (ADAS) configuration</string>
     <string name="new_settings_profile_group_home">Desktop</string>
+    <string name="new_settings_profile_group_settings">Settings</string>
     <string name="new_settings_sub_vehicle_tires">Tires</string>
     <string name="new_settings_vehicle_tires_title">Tire pressure</string>
     <string name="new_settings_vehicle_tires_desc">Tire temperature and pressure</string>
@@ -2231,6 +2238,7 @@
     <!-- Profiles Welcome Window -->
     <string name="launcher_profiles_welcome_greeting">Welcome to Jetour Dashing!\nChoose a profile for the driver or your mood.\nHave a safe trip!</string>
     <string name="launcher_profiles_welcome_empty">No profiles are selected for the startup picker. Enable “Show in the startup profile picker” in the Profiles section.</string>
+    <string name="launcher_profiles_picker_title">Select profile</string>
 
     <!-- Profiles Apply Warning -->
     <string name="launcher_profiles_apply_warning_title">Profile partially applied</string>

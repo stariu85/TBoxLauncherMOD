@@ -148,7 +148,7 @@ private fun isSpacerSmall(itemId: String): Boolean = itemId == "spacer_small" ||
 private fun isTimeSignalIndicator(itemId: String): Boolean = itemId in setOf("time", "date", "connectivity")
 
 private fun isStandardIndicator(itemId: String): Boolean = itemId in setOf(
-    "temp", "inside_temp", "combined_temp", "engine_temp", "gearbox_temp", "fuel", "avg_fuel", "instant_fuel", "trip_cost", "trip_duration", "trip_distance", "air_quality", "voltage", "cpu", "ram", "gps", "maintenance", "vehicle_status", "camd_rec"
+    "temp", "inside_temp", "combined_temp", "engine_temp", "gearbox_temp", "fuel", "avg_fuel", "instant_fuel", "trip_cost", "trip_duration", "trip_distance", "air_quality", "voltage", "cpu", "ram", "gps", "maintenance", "vehicle_status", "camd_rec", "active_profile"
 )
 
 private enum class TopBarGroupType {
@@ -904,6 +904,37 @@ private fun RenderTopBarItemContent(
                 indicatorTextStyle = indicatorTextStyle,
                 modifier = Modifier.fillMaxHeight(),
             )
+        }
+        itemId == "active_profile" -> {
+            val profiles = rememberLauncherProfiles()
+            val activeProfileIndex = rememberActiveLauncherProfileIndex()
+            val activeProfile = profiles.firstOrNull { it.index == activeProfileIndex }
+            val iconRes = LauncherProfilesStore.iconResFor(activeProfile?.iconIndex ?: 0)
+            val shortName = resolveProfileShortName(
+                stored = activeProfile?.shortName.orEmpty(),
+                index = activeProfileIndex,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { LauncherProfilesWelcomeWindow.showPicker(context) },
+                ),
+            ) {
+                Image(
+                    painter = painterResource(iconRes),
+                    contentDescription = shortName,
+                    modifier = Modifier.size(indicatorIconSizeDp),
+                    colorFilter = ColorFilter.tint(IndicatorIconTint),
+                )
+                Text(
+                    text = shortName,
+                    style = indicatorTextStyle,
+                    color = LauncherColors.TextPrimary,
+                )
+            }
         }
         itemId == "temp" -> {
             val outsideTemp by canViewModel.outsideTemperature.collectAsStateWithLifecycle()

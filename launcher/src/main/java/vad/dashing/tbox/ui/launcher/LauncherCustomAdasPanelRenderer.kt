@@ -1029,6 +1029,7 @@ internal fun AdasAtomicButtonView(
                 else -> 6
             }
             val profiles = rememberLauncherProfiles()
+            val activeProfileIndex = rememberActiveLauncherProfileIndex()
             val memoryController = rememberSeatMemoryProfileController()
             val profile = profiles.firstOrNull { it.index == profileIdx }
                 ?: LauncherProfile(
@@ -1036,9 +1037,9 @@ internal fun AdasAtomicButtonView(
                     fullName = "",
                     shortName = "",
                     iconIndex = 0,
-                    memorySlot = profileIdx,
+                    memorySlot = LAUNCHER_PROFILE_MEMORY_NONE,
                 )
-            val isActive = memoryController.activeProfileIndex == profile.index
+            val isActive = activeProfileIndex == profile.index
             val bg = if (isActive) activeGreen.copy(alpha = 0.25f) else cardColor
             val shortName = resolveProfileShortName(profile.shortName, profile.index)
             val fullName = resolveProfileFullName(context, profile.fullName, profile.index)

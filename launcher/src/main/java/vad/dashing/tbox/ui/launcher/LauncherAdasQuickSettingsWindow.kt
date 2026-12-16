@@ -438,7 +438,7 @@ private fun LauncherAdasQuickSettingsContent(
                         camdControlsPanelVisible && CamdSocketClient.isInstalled(context)
                     }
                     else -> if (isCustomAdasPanelId(panelId)) {
-                        panelId in enabledPanels && customAdasPanels.any { it.id == panelId && it.enabled }
+                        panelId in enabledPanels && customAdasPanels.any { it.id == panelId }
                     } else {
                         true
                     }
@@ -488,7 +488,7 @@ private fun LauncherAdasQuickSettingsContent(
             "ngp_lka_ldw",
             "camd_cameras",
             "camd_dvr",
-        ) + customAdasPanels.filter { it.enabled }.map { it.id }
+        ) + customAdasPanels.map { it.id }
         allCandidates.filter { candidate ->
             if (candidate == "media_player") {
                 return@filter miniPlayerVisible && candidate !in directlyVisiblePanels

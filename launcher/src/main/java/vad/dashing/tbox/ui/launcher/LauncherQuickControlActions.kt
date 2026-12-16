@@ -125,7 +125,6 @@ import kotlin.math.roundToInt
 
 internal val isOperatingWindowsFlow = MutableStateFlow(false)
 internal val activeSeatMemorySlotFlow = MutableStateFlow<Int?>(null)
-internal val activeDrvProfileFlow = MutableStateFlow<Int?>(null)
 
 internal enum class QuickControlCategory(@param:StringRes val titleRes: Int) {
     VEHICLE(R.string.top_shade_category_vehicle),
@@ -317,7 +316,7 @@ internal fun applyDriverProfileQuick(context: Context, profileIndex: Int, scope:
     val profiles = LauncherProfilesStore.loadProfiles(context)
     val profile = profiles.firstOrNull { it.index == profileIndex } ?: return
     val name = resolveProfileFullName(context, profile.fullName, profileIndex)
-    activeDrvProfileFlow.value = profileIndex
+    LauncherProfilesStore.setActiveProfileIndex(context, profileIndex)
     Toast.makeText(context, context.getString(R.string.new_settings_profile_applied_toast, name), Toast.LENGTH_SHORT).show()
     scope.launch(Dispatchers.IO) {
         val failures = LauncherProfileSettingsStore.applySavedGroups(context, profileIndex)
@@ -333,10 +332,6 @@ internal fun applyDriverProfileQuick(context: Context, profileIndex: Int, scope:
         val slot = profile.memorySlot.takeIf { it in 1..LAUNCHER_MEMORY_PRESET_COUNT }
         if (slot != null) {
             applySeatMemoryProfile(slot)
-        }
-        delay(1500L)
-        if (activeDrvProfileFlow.value == profileIndex) {
-            activeDrvProfileFlow.value = null
         }
     }
 }
@@ -549,7 +544,7 @@ internal fun rememberResolvedQuickControlState(
         }
         "drv_profile_1", "drv_profile_2", "drv_profile_3",
         "drv_profile_4", "drv_profile_5", "drv_profile_6" -> {
-            val activeProfile by activeDrvProfileFlow.collectAsStateWithLifecycle()
+            val activeProfile = rememberActiveLauncherProfileIndex()
             val profileNum = actionKey.removePrefix("drv_profile_").toIntOrNull()
             ResolvedQuickControlState(isActive = activeProfile == profileNum, activeColor = Color(0xFF10B981))
         }

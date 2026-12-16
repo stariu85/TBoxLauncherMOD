@@ -31,7 +31,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +46,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,7 +62,8 @@ import vad.dashing.tbox.ui.theme.TboxAppTheme
 /**
  * Startup profile picker shown at boot in Stage 3 when at least one profile is
  * marked "Show in the startup profile picker". Also opened manually from the
- * Service → Experimental section for testing.
+ * Service → Experimental section for testing, or in all-profiles mode when
+ * tapping the active profile indicator in the top status bar.
  */
 internal object LauncherProfilesWelcomeWindow {
     private const val TAG = "ProfilesWelcomeWindow"
@@ -66,12 +71,21 @@ internal object LauncherProfilesWelcomeWindow {
     private val overlayWindow = ManagedComposeOverlayWindow(TAG)
     private val _isShowingFlow = MutableStateFlow(false)
     val isShowingFlow: StateFlow<Boolean> = _isShowingFlow.asStateFlow()
+    private var showAllProfilesState by mutableStateOf(false)
 
     fun isShowing(): Boolean = overlayWindow.isShowing
 
-    fun show(context: Context, force: Boolean = false): Boolean {
+    fun showPicker(context: Context): Boolean =
+        show(context = context, force = true, showAllProfiles = true)
+
+    fun show(
+        context: Context,
+        force: Boolean = false,
+        showAllProfiles: Boolean = false,
+    ): Boolean {
+        showAllProfilesState = showAllProfiles
         if (isShowing()) return true
-        if (!force && bootWelcomeProfiles(LauncherProfilesStore.loadProfiles(context)).isEmpty()) {
+        if (!force && !showAllProfiles && bootWelcomeProfiles(LauncherProfilesStore.loadProfiles(context)).isEmpty()) {
             return false
         }
         val activity = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity)
@@ -109,7 +123,10 @@ internal object LauncherProfilesWelcomeWindow {
         ) {
             ProvideUiClickSounds {
                 TboxAppTheme(theme = 2) {
-                    LauncherProfilesWelcomeContent(onDismiss = { hide() })
+                    LauncherProfilesWelcomeContent(
+                        showAllProfiles = showAllProfilesState,
+                        onDismiss = { hide() },
+                    )
                 }
             }
         }
@@ -124,7 +141,7 @@ internal object LauncherProfilesWelcomeWindow {
             activity,
             reason = "profiles_welcome_overlay_shown",
         )
-        Log.w(TAG, "profiles welcome overlay shown force=$force")
+        Log.w(TAG, "profiles welcome overlay shown force=$force showAllProfiles=$showAllProfiles")
         return true
     }
 
@@ -141,11 +158,15 @@ internal object LauncherProfilesWelcomeWindow {
 
 @Composable
 private fun LauncherProfilesWelcomeContent(
+    showAllProfiles: Boolean,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val profiles = rememberLauncherProfiles()
-    val welcomeProfiles = remember(profiles) { bootWelcomeProfiles(profiles) }
+    val activeProfileIndex = rememberActiveLauncherProfileIndex()
+    val displayProfiles = remember(profiles, showAllProfiles) {
+        if (showAllProfiles) profiles else bootWelcomeProfiles(profiles)
+    }
     val memoryController = rememberSeatMemoryProfileController()
     val shape = RoundedCornerShape(24.dp)
     val dismissClick = rememberWrappedOnClick(onDismiss)
@@ -176,12 +197,23 @@ private fun LauncherProfilesWelcomeContent(
             Column(
                 modifier = Modifier
                     .width(IntrinsicSize.Max)
-                    .padding(start = 32.dp, end = 32.dp, top = 56.dp, bottom = 28.dp),
+                    .padding(
+                        start = 32.dp,
+                        end = 32.dp,
+                        top = if (showAllProfiles) 44.dp else 56.dp,
+                        bottom = 28.dp,
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 Text(
-                    text = stringResource(R.string.launcher_profiles_welcome_greeting),
+                    text = stringResource(
+                        if (showAllProfiles) {
+                            R.string.launcher_profiles_picker_title
+                        } else {
+                            R.string.launcher_profiles_welcome_greeting
+                        }
+                    ),
                     color = NewSettingsDesign.TextPrimaryColor,
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
@@ -189,7 +221,7 @@ private fun LauncherProfilesWelcomeContent(
                     lineHeight = 34.sp,
                 )
 
-                if (welcomeProfiles.isEmpty()) {
+                if (displayProfiles.isEmpty()) {
                     Text(
                         text = stringResource(R.string.launcher_profiles_welcome_empty),
                         color = NewSettingsDesign.TextSecondaryColor,
@@ -197,12 +229,43 @@ private fun LauncherProfilesWelcomeContent(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(vertical = 16.dp),
                     )
+                } else if (showAllProfiles) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        displayProfiles.chunked(3).forEach { rowProfiles ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                rowProfiles.forEach { profile ->
+                                    val displayName = resolveProfileFullName(
+                                        context = context,
+                                        stored = profile.fullName,
+                                        index = profile.index,
+                                    )
+                                    WelcomeProfileButton(
+                                        profile = profile,
+                                        displayName = displayName,
+                                        isActive = activeProfileIndex == profile.index,
+                                        avatarSize = 128.dp,
+                                        iconSize = 74.dp,
+                                        onClick = {
+                                            memoryController.applyProfile(profile, displayName)
+                                            onDismiss()
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 } else {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
-                        welcomeProfiles.forEach { profile ->
+                        displayProfiles.forEach { profile ->
                             val displayName = resolveProfileFullName(
                                 context = context,
                                 stored = profile.fullName,
@@ -211,6 +274,7 @@ private fun LauncherProfilesWelcomeContent(
                             WelcomeProfileButton(
                                 profile = profile,
                                 displayName = displayName,
+                                isActive = false,
                                 onClick = {
                                     memoryController.applyProfile(profile, displayName)
                                     onDismiss()
@@ -246,9 +310,17 @@ private fun LauncherProfilesWelcomeContent(
 private fun WelcomeProfileButton(
     profile: LauncherProfile,
     displayName: String,
+    isActive: Boolean,
+    avatarSize: Dp = 144.dp,
+    iconSize: Dp = 86.dp,
     onClick: () -> Unit,
 ) {
     val wrappedOnClick = rememberWrappedOnClick(onClick)
+    val activeGreen = Color(0xFF10B981)
+    val borderColor = if (isActive) activeGreen else NewSettingsDesign.AccentColor.copy(alpha = 0.65f)
+    val bgColor = if (isActive) activeGreen.copy(alpha = 0.22f) else NewSettingsDesign.resolvedCardElevatedColor()
+    val tintColor = if (isActive) activeGreen else NewSettingsDesign.TextPrimaryColor
+
     Column(
         modifier = Modifier
             .width(200.dp)
@@ -260,10 +332,10 @@ private fun WelcomeProfileButton(
     ) {
         Box(
             modifier = Modifier
-                .size(144.dp)
+                .size(avatarSize)
                 .clip(CircleShape)
-                .background(NewSettingsDesign.resolvedCardElevatedColor())
-                .border(2.dp, NewSettingsDesign.AccentColor.copy(alpha = 0.65f), CircleShape),
+                .background(bgColor)
+                .border(if (isActive) 3.dp else 2.dp, borderColor, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Image(
@@ -271,14 +343,14 @@ private fun WelcomeProfileButton(
                     LauncherProfilesStore.iconResFor(profile.iconIndex)
                 ),
                 contentDescription = displayName,
-                modifier = Modifier.size(86.dp),
-                colorFilter = ColorFilter.tint(NewSettingsDesign.TextPrimaryColor),
+                modifier = Modifier.size(iconSize),
+                colorFilter = ColorFilter.tint(tintColor),
             )
         }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = displayName,
-            color = NewSettingsDesign.TextPrimaryColor,
+            color = if (isActive) activeGreen else NewSettingsDesign.TextPrimaryColor,
             fontSize = 20.sp,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,

@@ -980,7 +980,7 @@ fun LauncherLeftPanel(
                     if (family !in enabledPanels) {
                         false
                     } else if (isCustomAdasPanelId(panelId)) {
-                        customAdasPanels.any { it.id == panelId && it.enabled }
+                        customAdasPanels.any { it.id == panelId }
                     } else {
                         when (panelId) {
                             "drive_mode" -> driveModeBarVisible

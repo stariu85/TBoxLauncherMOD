@@ -12,12 +12,14 @@ import kotlinx.coroutines.flow.StateFlow
 import vad.dashing.tbox.R
 
 internal const val LAUNCHER_PROFILE_COUNT = 6
+internal const val LAUNCHER_PRIMARY_PROFILE_INDEX = 1
 internal const val LAUNCHER_MEMORY_PRESET_COUNT = 6
 internal const val LAUNCHER_PROFILE_MEMORY_NONE = 0
 internal const val LAUNCHER_PROFILE_SHORT_NAME_MAX_LENGTH = 4
 internal const val LAUNCHER_PROFILE_DEFAULT_SHORT_NAME_PREFIX = "DRV"
 
 private const val PROFILES_PREFS = "tbox_launcher_profiles"
+private const val KEY_ACTIVE_PROFILE_INDEX = "active_profile_index"
 private const val KEY_FULL_NAME_PREFIX = "profile_%d_full_name"
 private const val KEY_SHORT_NAME_PREFIX = "profile_%d_short_name"
 private const val KEY_ICON_PREFIX = "profile_%d_icon"
@@ -60,6 +62,12 @@ internal fun bootWelcomeProfiles(profiles: List<LauncherProfile>): List<Launcher
 internal object LauncherProfilesStore {
     private val _revision = MutableStateFlow(0)
     internal val revisionFlow: StateFlow<Int> = _revision
+
+    private val _activeProfileIndex = MutableStateFlow(LAUNCHER_PRIMARY_PROFILE_INDEX)
+    internal val activeProfileIndexFlow: StateFlow<Int> = _activeProfileIndex
+
+    @Volatile
+    private var activeProfileLoaded = false
 
     internal val profileIconResIds: List<Int> = listOf(
         R.drawable.ic_profile_icon_01,
@@ -167,7 +175,7 @@ internal object LauncherProfilesStore {
             val iconIndex = prefs.getInt(iconKey(index), defaultIconIndex(index))
                 .coerceIn(0, profileIconResIds.lastIndex)
             val memorySlot = normalizeProfileMemorySlot(
-                prefs.getInt(memorySlotKey(index), index)
+                prefs.getInt(memorySlotKey(index), LAUNCHER_PROFILE_MEMORY_NONE)
             )
             LauncherProfile(
                 index = index,
@@ -178,6 +186,27 @@ internal object LauncherProfilesStore {
                 showInBootPicker = prefs.getBoolean(bootPickerKey(index), false),
             )
         }
+    }
+
+    internal fun ensureActiveProfileLoaded(context: Context): Int {
+        if (!activeProfileLoaded) {
+            val stored = prefs(context)
+                .getInt(KEY_ACTIVE_PROFILE_INDEX, LAUNCHER_PRIMARY_PROFILE_INDEX)
+                .coerceIn(1, LAUNCHER_PROFILE_COUNT)
+            _activeProfileIndex.value = stored
+            activeProfileLoaded = true
+        }
+        return _activeProfileIndex.value
+    }
+
+    internal fun getActiveProfileIndex(context: Context): Int =
+        ensureActiveProfileLoaded(context)
+
+    internal fun setActiveProfileIndex(context: Context, index: Int) {
+        val safeIndex = index.coerceIn(1, LAUNCHER_PROFILE_COUNT)
+        prefs(context).edit().putInt(KEY_ACTIVE_PROFILE_INDEX, safeIndex).apply()
+        activeProfileLoaded = true
+        _activeProfileIndex.value = safeIndex
     }
 
     internal fun setFullName(context: Context, index: Int, value: String) {
@@ -227,4 +256,14 @@ internal fun rememberLauncherProfiles(): List<LauncherProfile> {
     return remember(context, revision) {
         LauncherProfilesStore.loadProfiles(context)
     }
+}
+
+@Composable
+internal fun rememberActiveLauncherProfileIndex(): Int {
+    val context = LocalContext.current
+    remember(context) {
+        LauncherProfilesStore.ensureActiveProfileLoaded(context)
+    }
+    val activeIndex by LauncherProfilesStore.activeProfileIndexFlow.collectAsStateWithLifecycle()
+    return activeIndex
 }

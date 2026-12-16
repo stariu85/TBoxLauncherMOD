@@ -946,6 +946,18 @@ fun LauncherNewSettingsScreen(
                                             maxLines = 1,
                                             softWrap = false,
                                         )
+                                        if (profile.index == LAUNCHER_PRIMARY_PROFILE_INDEX) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Star,
+                                                contentDescription = null,
+                                                tint = if (isTabSelected) {
+                                                    NewSettingsDesign.AccentColor
+                                                } else {
+                                                    tabTextColor
+                                                },
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
                                     }
                                 } else {
                                     Text(
