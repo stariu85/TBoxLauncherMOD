@@ -286,10 +286,14 @@ object YandexNavWindowTracker {
     internal fun checkWindowStatus(context: Context): YandexWindowStatus {
         val ownPkg = runCatching { context.packageName }.getOrNull()
 
-        // 1. Authoritative check via DclwmClient if running on head unit
+        // 1. Authoritative check via the shared rootsvc window list when available;
+        //    legacy DclwmClient remains for devices without rootsvc.
         val dclwmStatus: YandexWindowStatus? = runCatching {
-            val client = DclwmClient()
-            val tasks = client.list()
+            val tasks = if (RootSvcWmBridge.isEnabled(context)) {
+                RootSvcWmBridge.listTasks(context)
+            } else {
+                DclwmClient().list()
+            }
             if (tasks.isNotEmpty()) {
                 val isOpen = tasks.any { isYandexNavigationPackage(it.packageName) }
                 val rects = tasks.map { task ->

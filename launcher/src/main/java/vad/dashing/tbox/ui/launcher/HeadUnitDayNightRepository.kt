@@ -15,6 +15,10 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import vad.dashing.rootsvc.client.RootSvcClient
+import vad.dashing.rootsvc.client.RootSvcProtocol
+import vad.dashing.tbox.BuildConfig
 import vad.dashing.tbox.HeadUnitCanMode
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 
@@ -67,6 +71,9 @@ object HeadUnitDayNightMapping {
  */
 object HeadUnitDayNightRepository {
     private const val TAG = "HeadUnitDayNightRepo"
+
+    @Volatile
+    private var directSystemWriteBlocked = false
 
     private val _nightModeAutoState = MutableStateFlow<Int?>(null)
     val nightModeAutoState: StateFlow<Int?> = _nightModeAutoState.asStateFlow()
@@ -227,11 +234,53 @@ object HeadUnitDayNightRepository {
     }
 
     fun setSystemDayNightStatus(context: Context, status: Int): Boolean {
+        if (writeDayNightViaRootSvc(context, status)) return true
+        if (directSystemWriteBlocked) return false
+        // If rootsvc is installed but its handshake has not completed yet, wait for it
+        // instead of falling into the SettingsProvider targetSdk restriction and logging
+        // a misleading failure. Stage 2 / solar sync will retry through rootsvc.
+        if (RootSvcDclwmBridge.isPackageInstalled(context)) return false
         val resolver = context.contentResolver
         return runCatching {
             Settings.System.putInt(resolver, HeadUnitDayNightMapping.DAY_NIGHT_STATUS_KEY, status)
-        }.onFailure {
-            Log.w(TAG, "Failed to write DAY_NIGHT_STATUS=$status to Settings.System", it)
+        }.onFailure { error ->
+            if (error is IllegalArgumentException || error is SecurityException) {
+                directSystemWriteBlocked = true
+            }
+            Log.w(
+                TAG,
+                "Failed to write DAY_NIGHT_STATUS=$status to Settings.System " +
+                    "(${error.javaClass.simpleName}: ${error.message})",
+            )
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Mengbo A9 stores DAY_NIGHT_STATUS in Settings.System. A non-privileged targetSdk 36
+     * app cannot mutate arbitrary System settings (SettingsProvider throws
+     * "You cannot keep your settings in the secure settings"), so route the write through
+     * rootsvc when it is available and keep the direct call only as a best-effort fallback.
+     */
+    private fun writeDayNightViaRootSvc(context: Context, status: Int): Boolean {
+        if (!RootSvcDclwmBridge.isCompatibleCached()) return false
+        if (!RootSvcDclwmBridge.cachedCaps().contains(RootSvcProtocol.CMD_SCRIPT_RUN)) return false
+        return runCatching {
+            val body = "settings put system ${HeadUnitDayNightMapping.DAY_NIGHT_STATUS_KEY} $status\n"
+            val args = JSONObject().put("body", body).put("timeoutMs", 5_000L)
+            val result = RootSvcClient.call(
+                RootSvcProtocol.CMD_SCRIPT_RUN,
+                args,
+                5_000L,
+                context.packageName,
+                BuildConfig.VERSION_NAME,
+            )
+            if (!result.isOk) {
+                Log.w(
+                    TAG,
+                    "rootsvc settings.put system failed (kind=${result.kind} err=${result.err} msg=${result.msg})",
+                )
+            }
+            result.isOk
         }.getOrDefault(false)
     }
 
@@ -286,6 +335,11 @@ object HeadUnitDayNightRepository {
     }
 
     fun canWrite(context: Context): Boolean {
+        if (RootSvcDclwmBridge.isCompatibleCached() &&
+            RootSvcDclwmBridge.cachedCaps().contains(RootSvcProtocol.CMD_SCRIPT_RUN)
+        ) {
+            return true
+        }
         val canWriteSecure = context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) ==
             PackageManager.PERMISSION_GRANTED
         if (!canWriteSecure) return false

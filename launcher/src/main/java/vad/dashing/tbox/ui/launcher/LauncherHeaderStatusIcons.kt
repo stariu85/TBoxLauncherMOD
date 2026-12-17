@@ -797,6 +797,20 @@ private fun rememberTopBarClockText(pattern: String): String {
     return formatted
 }
 
+private val TOP_BAR_BASIC_ITEMS = setOf(
+    "time", "date", "connectivity", "modem_cellular", "camd_rec", "active_profile",
+)
+private val TOP_BAR_CLIMATE_ITEMS = setOf("temp", "inside_temp", "combined_temp", "air_quality")
+private val TOP_BAR_FUEL_ITEMS = setOf(
+    "avg_fuel", "instant_fuel", "trip_cost", "engine_temp", "gearbox_temp",
+)
+private val TOP_BAR_TRIP_ITEMS = setOf("trip_duration", "trip_distance", "fuel")
+private val TOP_BAR_SYSTEM_ITEMS = setOf("voltage", "cpu", "ram", "gps", "maintenance")
+private val TOP_BAR_VEHICLE_ITEMS = setOf(
+    "vehicle_status", "headlights", "trunk", "theme", "mirrors", "autohold",
+)
+private val TOP_BAR_CONTROL_ITEMS = setOf("pdc", "rear_fog", "hdc", "avm", "screen_off")
+
 @Composable
 private fun RenderTopBarItemContent(
     itemId: String,
@@ -847,6 +861,100 @@ private fun RenderTopBarItemContent(
                     .border(1.dp, borderColor, RoundedCornerShape(8.dp)),
             )
         }
+        itemId in TOP_BAR_BASIC_ITEMS -> RenderTopBarBasicItem(
+            itemId = itemId,
+            canViewModel = canViewModel,
+            tboxViewModel = tboxViewModel,
+            buttonDiameterDp = buttonDiameterDp,
+            indicatorFontSizeSp = indicatorFontSizeSp,
+            indicatorIconSizeDp = indicatorIconSizeDp,
+            indicatorTextStyle = indicatorTextStyle,
+            isSpacerHighlighted = isSpacerHighlighted,
+            context = context,
+        )
+        itemId in TOP_BAR_CLIMATE_ITEMS -> RenderTopBarClimateItem(
+            itemId = itemId,
+            canViewModel = canViewModel,
+            tboxViewModel = tboxViewModel,
+            buttonDiameterDp = buttonDiameterDp,
+            indicatorFontSizeSp = indicatorFontSizeSp,
+            indicatorIconSizeDp = indicatorIconSizeDp,
+            indicatorTextStyle = indicatorTextStyle,
+            isSpacerHighlighted = isSpacerHighlighted,
+            context = context,
+        )
+        itemId in TOP_BAR_FUEL_ITEMS -> RenderTopBarFuelItem(
+            itemId = itemId,
+            canViewModel = canViewModel,
+            tboxViewModel = tboxViewModel,
+            buttonDiameterDp = buttonDiameterDp,
+            indicatorFontSizeSp = indicatorFontSizeSp,
+            indicatorIconSizeDp = indicatorIconSizeDp,
+            indicatorTextStyle = indicatorTextStyle,
+            isSpacerHighlighted = isSpacerHighlighted,
+            context = context,
+        )
+        itemId in TOP_BAR_TRIP_ITEMS -> RenderTopBarTripItem(
+            itemId = itemId,
+            canViewModel = canViewModel,
+            tboxViewModel = tboxViewModel,
+            buttonDiameterDp = buttonDiameterDp,
+            indicatorFontSizeSp = indicatorFontSizeSp,
+            indicatorIconSizeDp = indicatorIconSizeDp,
+            indicatorTextStyle = indicatorTextStyle,
+            isSpacerHighlighted = isSpacerHighlighted,
+            context = context,
+        )
+        itemId in TOP_BAR_SYSTEM_ITEMS -> RenderTopBarSystemItem(
+            itemId = itemId,
+            canViewModel = canViewModel,
+            tboxViewModel = tboxViewModel,
+            buttonDiameterDp = buttonDiameterDp,
+            indicatorFontSizeSp = indicatorFontSizeSp,
+            indicatorIconSizeDp = indicatorIconSizeDp,
+            indicatorTextStyle = indicatorTextStyle,
+            isSpacerHighlighted = isSpacerHighlighted,
+            context = context,
+        )
+        itemId in TOP_BAR_VEHICLE_ITEMS -> RenderTopBarVehicleItem(
+            itemId = itemId,
+            canViewModel = canViewModel,
+            tboxViewModel = tboxViewModel,
+            buttonDiameterDp = buttonDiameterDp,
+            indicatorFontSizeSp = indicatorFontSizeSp,
+            indicatorIconSizeDp = indicatorIconSizeDp,
+            indicatorTextStyle = indicatorTextStyle,
+            isSpacerHighlighted = isSpacerHighlighted,
+            context = context,
+        )
+        itemId in TOP_BAR_CONTROL_ITEMS -> RenderTopBarControlItem(
+            itemId = itemId,
+            canViewModel = canViewModel,
+            tboxViewModel = tboxViewModel,
+            buttonDiameterDp = buttonDiameterDp,
+            indicatorFontSizeSp = indicatorFontSizeSp,
+            indicatorIconSizeDp = indicatorIconSizeDp,
+            indicatorTextStyle = indicatorTextStyle,
+            isSpacerHighlighted = isSpacerHighlighted,
+            context = context,
+        )
+    }
+}
+
+@Composable
+private fun RenderTopBarBasicItem(
+    itemId: String,
+    canViewModel: CanDataViewModel,
+    tboxViewModel: TboxViewModel?,
+    buttonDiameterDp: Int,
+    indicatorFontSizeSp: TextUnit,
+    indicatorIconSizeDp: Dp,
+    indicatorTextStyle: TextStyle,
+    isSpacerHighlighted: Boolean,
+    context: Context,
+) {
+    val isDark = LauncherThemeState.darkTheme
+    when {
         itemId == "time" -> {
             val timeText = rememberTopBarClockText("HH:mm")
             Text(
@@ -936,6 +1044,23 @@ private fun RenderTopBarItemContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun RenderTopBarClimateItem(
+    itemId: String,
+    canViewModel: CanDataViewModel,
+    tboxViewModel: TboxViewModel?,
+    buttonDiameterDp: Int,
+    indicatorFontSizeSp: TextUnit,
+    indicatorIconSizeDp: Dp,
+    indicatorTextStyle: TextStyle,
+    isSpacerHighlighted: Boolean,
+    context: Context,
+) {
+    val isDark = LauncherThemeState.darkTheme
+    when {
         itemId == "temp" -> {
             val outsideTemp by canViewModel.outsideTemperature.collectAsStateWithLifecycle()
             Row(
@@ -1018,6 +1143,23 @@ private fun RenderTopBarItemContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun RenderTopBarFuelItem(
+    itemId: String,
+    canViewModel: CanDataViewModel,
+    tboxViewModel: TboxViewModel?,
+    buttonDiameterDp: Int,
+    indicatorFontSizeSp: TextUnit,
+    indicatorIconSizeDp: Dp,
+    indicatorTextStyle: TextStyle,
+    isSpacerHighlighted: Boolean,
+    context: Context,
+) {
+    val isDark = LauncherThemeState.darkTheme
+    when {
         itemId == "avg_fuel" -> {
             val displayedAvgFuel by canViewModel.averageFuelConsumption.collectAsStateWithLifecycle()
             val avgNum = displayedAvgFuel?.let { valueToString(it, 1) } ?: "—"
@@ -1176,6 +1318,23 @@ private fun RenderTopBarItemContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun RenderTopBarTripItem(
+    itemId: String,
+    canViewModel: CanDataViewModel,
+    tboxViewModel: TboxViewModel?,
+    buttonDiameterDp: Int,
+    indicatorFontSizeSp: TextUnit,
+    indicatorIconSizeDp: Dp,
+    indicatorTextStyle: TextStyle,
+    isSpacerHighlighted: Boolean,
+    context: Context,
+) {
+    val isDark = LauncherThemeState.darkTheme
+    when {
         itemId == "trip_duration" -> {
             val tbmRepo = remember(context) { TbmRepositoryProvider.get(context) }
             val activeTripDurationSeconds by tbmRepo.activeTripDurationSeconds.collectAsStateWithLifecycle()
@@ -1321,6 +1480,23 @@ private fun RenderTopBarItemContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun RenderTopBarSystemItem(
+    itemId: String,
+    canViewModel: CanDataViewModel,
+    tboxViewModel: TboxViewModel?,
+    buttonDiameterDp: Int,
+    indicatorFontSizeSp: TextUnit,
+    indicatorIconSizeDp: Dp,
+    indicatorTextStyle: TextStyle,
+    isSpacerHighlighted: Boolean,
+    context: Context,
+) {
+    val isDark = LauncherThemeState.darkTheme
+    when {
         itemId == "voltage" -> {
             val voltage by canViewModel.voltage.collectAsStateWithLifecycle()
             val voltageValue = voltage?.takeIf { !it.isNaN() && !it.isInfinite() }
@@ -1448,6 +1624,23 @@ private fun RenderTopBarItemContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun RenderTopBarVehicleItem(
+    itemId: String,
+    canViewModel: CanDataViewModel,
+    tboxViewModel: TboxViewModel?,
+    buttonDiameterDp: Int,
+    indicatorFontSizeSp: TextUnit,
+    indicatorIconSizeDp: Dp,
+    indicatorTextStyle: TextStyle,
+    isSpacerHighlighted: Boolean,
+    context: Context,
+) {
+    val isDark = LauncherThemeState.darkTheme
+    when {
         itemId == "vehicle_status" -> {
             val status = rememberVehicleHealthStatus()
             val (labelText, statusTint) = when (status) {
@@ -1630,6 +1823,23 @@ private fun RenderTopBarItemContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun RenderTopBarControlItem(
+    itemId: String,
+    canViewModel: CanDataViewModel,
+    tboxViewModel: TboxViewModel?,
+    buttonDiameterDp: Int,
+    indicatorFontSizeSp: TextUnit,
+    indicatorIconSizeDp: Dp,
+    indicatorTextStyle: TextStyle,
+    isSpacerHighlighted: Boolean,
+    context: Context,
+) {
+    val isDark = LauncherThemeState.darkTheme
+    when {
         itemId == "pdc" -> {
             val vehicleControls = rememberLauncherVehicleControlSnapshot(enabled = true)
             val pdcActive = vehicleControls.parkingRadar == true

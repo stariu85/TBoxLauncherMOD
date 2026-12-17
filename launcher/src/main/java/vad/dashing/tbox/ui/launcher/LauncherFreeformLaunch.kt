@@ -330,8 +330,17 @@ internal fun closeAppPackage(context: Context, packageName: String) {
     }
 
     val doClose: () -> Unit = {
+        val canForceStop = isPackageSafeToForceStop(appCtx, packageName)
         if (RootSvcWmBridge.isEnabled(appCtx)) {
-            val stopRes = RootSvcWmBridge.forceStopPackage(appCtx, packageName)
+            val stopRes = if (canForceStop) {
+                RootSvcWmBridge.forceStopPackage(appCtx, packageName)
+            } else {
+                RootSvcWmResult(
+                    ok = false,
+                    backend = "protected",
+                    detail = "skipped system/shared-uid package: $packageName",
+                )
+            }
             var amFallbackOk = false
             if (!stopRes.ok && stopRes.backend != "protected") {
                 amFallbackOk = ShellExecutor.exec(listOf("am", "force-stop", packageName), timeoutMs = 2_000L).isSuccess
@@ -351,8 +360,12 @@ internal fun closeAppPackage(context: Context, packageName: String) {
                 "closeAppPackage: force-stop $packageName backend=${stopRes.backend} ok=${stopRes.ok} amFallbackOk=$amFallbackOk",
             )
         } else {
-            val res = ShellExecutor.exec(listOf("am", "force-stop", packageName), timeoutMs = 2_000L)
-            Log.w(TAG, "closeAppPackage: am force-stop $packageName ok=${res.isSuccess} exit=${res.exitCode}")
+            if (canForceStop) {
+                val res = ShellExecutor.exec(listOf("am", "force-stop", packageName), timeoutMs = 2_000L)
+                Log.w(TAG, "closeAppPackage: am force-stop $packageName ok=${res.isSuccess} exit=${res.exitCode}")
+            } else {
+                Log.w(TAG, "closeAppPackage: skipped force-stop for protected system/shared-uid package=$packageName")
+            }
         }
         val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val taskId = findTaskIdForPackage(am, packageName)
@@ -1105,6 +1118,13 @@ internal fun startDclwmStorageWatcher(context: Context) {
                 Log.i("LauncherAppLaunch", "rootsvc is compatible, legacy dclwm will not be started: ${rootSvcProbe.detail}")
                 vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Using shared rootsvc: ${rootSvcProbe.detail}")
                 LauncherVirtualDisplayManager.onDclwmAvailable()
+                // Stage 2 may have run before the handshake completed; retry the theme sync now
+                // that DAY_NIGHT_STATUS can be written through rootsvc's script.run.
+                runCatching {
+                    LauncherThemeState.syncThemeToSystem(appCtx)
+                }.onFailure { error ->
+                    Log.w("LauncherAppLaunch", "theme sync after rootsvc handshake failed", error)
+                }
                 break
             }
             if (!rootSvcProbe.allowFallback) {
@@ -1217,39 +1237,61 @@ internal fun minimizeForeignFreeformTasksViaDclwm(
     source: String = "unknown",
     isActiveCheck: () -> Boolean = { true },
 ): Boolean {
-    val client = DclwmClient()
-    val tasks = runCatching {
-        client.list()
-    }.recoverCatching { err ->
-        Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, checking rootsvc before legacy fallback")
-        ensureDclwmStartedWithCooldown(context, respectCooldown = false)
-        client.list()
-    }.getOrNull() ?: return false
+    val appCtx = context.applicationContext
+    val useRootSvc = RootSvcWmBridge.isEnabled(appCtx)
+    val client = if (useRootSvc) null else DclwmClient()
+    val tasks = if (useRootSvc) {
+        runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull() ?: return false
+    } else {
+        runCatching {
+            client!!.list()
+        }.recoverCatching { err ->
+            Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, checking rootsvc before legacy fallback")
+            ensureDclwmStartedWithCooldown(context, respectCooldown = false)
+            client!!.list()
+        }.getOrNull() ?: return false
+    }
 
-    val launcherPackage = DclwmProtocol.LAUNCHER_PACKAGE
+    val ownPackages = setOf(appCtx.packageName, DclwmProtocol.LAUNCHER_PACKAGE, RootSvcProtocol.PACKAGE)
+    val launcherStackIds = if (useRootSvc) collectLauncherStackIds(tasks, ownPackages) else emptySet()
     var minimizedCount = 0
     for (task in tasks) {
         if (!isActiveCheck()) return false
-        if (task.packageName == launcherPackage) continue
+        if (task.packageName in ownPackages) continue
         if (task.packageName in SYSTEM_PROTECTED_PACKAGES) continue
+        if (useRootSvc && task.stackId > 0 && task.stackId in launcherStackIds) continue
         if (isPackageCurrentlyLaunching(task.packageName)) {
-            Log.w("LauncherAppLaunch", "dclwm minimize: skipping launching package ${task.packageName}")
+            Log.w("LauncherAppLaunch", "minimize: skipping launching package ${task.packageName}")
             continue
         }
         if (task.left >= DclwmProtocol.OFF_LEFT || task.top >= DclwmProtocol.OFF_TOP) continue
-        runCatching {
-            client.minimize(task.id)
-            minimizedCount++
-            LauncherActiveAppTracker.recordKnownTaskId(task.packageName, task.id)
-            if (isYandexNavigationPackage(task.packageName)) {
-                YandexNavWindowTracker.onWindowMinimized(task.packageName)
+        if (useRootSvc) {
+            val res = RootSvcWmBridge.minimizeTask(appCtx, task.id)
+            if (res.ok) {
+                minimizedCount++
+                LauncherActiveAppTracker.recordKnownTaskId(task.packageName, task.id)
+                if (isYandexNavigationPackage(task.packageName)) {
+                    YandexNavWindowTracker.onWindowMinimized(task.packageName)
+                }
+                Log.w("LauncherAppLaunch", "wm minimize (${res.backend}) id=${task.id} pkg=${task.packageName}")
+            } else {
+                Log.w("LauncherAppLaunch", "wm minimize failed (${res.backend}) id=${task.id} pkg=${task.packageName}: ${res.detail}")
             }
-            Log.w("LauncherAppLaunch", "dclwm minimized task id=${task.id} pkg=${task.packageName}")
-        }.onFailure { err ->
-            Log.w("LauncherAppLaunch", "dclwm minimize failed for task id=${task.id} pkg=${task.packageName}", err)
+        } else {
+            runCatching {
+                client!!.minimize(task.id)
+                minimizedCount++
+                LauncherActiveAppTracker.recordKnownTaskId(task.packageName, task.id)
+                if (isYandexNavigationPackage(task.packageName)) {
+                    YandexNavWindowTracker.onWindowMinimized(task.packageName)
+                }
+                Log.w("LauncherAppLaunch", "dclwm minimized task id=${task.id} pkg=${task.packageName}")
+            }.onFailure { err ->
+                Log.w("LauncherAppLaunch", "dclwm minimize failed for task id=${task.id} pkg=${task.packageName}", err)
+            }
         }
     }
-    Log.w("LauncherAppLaunch", "dclwm minimize complete: minimized $minimizedCount tasks (source=$source)")
+    Log.w("LauncherAppLaunch", "minimize complete: minimized $minimizedCount tasks (source=$source, useRootSvc=$useRootSvc)")
     return true
 }
 
@@ -1352,54 +1394,85 @@ private fun switchForeignFreeformTasksToFullscreenViaDclwmDetailed(
     isActiveCheck: () -> Boolean = { true },
 ): String? {
     val startMs = SystemClock.elapsedRealtime()
-    val client = DclwmClient()
-    val tasks = runCatching {
-        client.list()
-    }.recoverCatching { err ->
-        Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, checking rootsvc before legacy fallback")
-        ensureDclwmStartedWithCooldown(context, respectCooldown = false)
-        client.list()
-    }.getOrNull() ?: return null
+    val appCtx = context.applicationContext
+    val useRootSvc = RootSvcWmBridge.isEnabled(appCtx)
+    val client = if (useRootSvc) null else DclwmClient()
+    val tasks = if (useRootSvc) {
+        runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull() ?: return null
+    } else {
+        runCatching {
+            client!!.list()
+        }.recoverCatching { err ->
+            Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, checking rootsvc before legacy fallback")
+            ensureDclwmStartedWithCooldown(context, respectCooldown = false)
+            client!!.list()
+        }.getOrNull() ?: return null
+    }
 
     if (!isActiveCheck()) return null
 
-    val launcherPackage = DclwmProtocol.LAUNCHER_PACKAGE
+    val ownPackages = setOf(appCtx.packageName, DclwmProtocol.LAUNCHER_PACKAGE, RootSvcProtocol.PACKAGE)
+    val launcherStackIds = if (useRootSvc) collectLauncherStackIds(tasks, ownPackages) else emptySet()
     for (task in tasks) {
-        if (task.packageName == launcherPackage) continue
+        if (task.packageName in ownPackages) continue
         if (task.packageName in SYSTEM_PROTECTED_PACKAGES) continue
         LauncherActiveAppTracker.recordKnownTaskId(task.packageName, task.id)
     }
 
     val targets = selectTasksToSwitchToFullscreen(
         tasks = tasks,
-        launcherPackage = launcherPackage,
+        launcherPackage = DclwmProtocol.LAUNCHER_PACKAGE,
         protectedPackages = SYSTEM_PROTECTED_PACKAGES,
         isLaunching = ::isPackageCurrentlyLaunching,
-    )
+    ).filter { task ->
+        !(useRootSvc && task.stackId > 0 && task.stackId in launcherStackIds)
+    }
     if (targets.isEmpty()) {
         val elapsedMs = SystemClock.elapsedRealtime() - startMs
-        Log.w("LauncherAppLaunch", "dclwm setWindowingMode complete: no non-fullscreen tasks (${elapsedMs}ms, source=$source)")
+        Log.w("LauncherAppLaunch", "setWindowingMode complete: no non-fullscreen tasks (${elapsedMs}ms, source=$source)")
         return "No non-fullscreen foreign tasks to switch (${elapsedMs}ms)"
     }
 
     if (!isActiveCheck()) return null
-    val targetIds = targets.map { it.id }
-    val switchedCount = runCatching {
-        // 1 = WINDOWING_MODE_FULLSCREEN (single batched socket roundtrip)
-        client.setWindowingModeBatch(targetIds, 1)
-    }.onFailure { err ->
-        Log.w("LauncherAppLaunch", "dclwm setWindowingModeBatch failed for ids=$targetIds", err)
-    }.getOrNull() ?: return null
-
-    for (task in targets) {
-        if (isYandexNavigationPackage(task.packageName)) {
-            YandexNavWindowTracker.onWindowMinimized(task.packageName)
+    val switchedCount = if (useRootSvc) {
+        var switched = 0
+        for (task in targets) {
+            if (!isActiveCheck()) return null
+            val res = RootSvcWmBridge.setWindowingMode(appCtx, task.id, 1)
+            if (res.ok) {
+                switched++
+                if (isYandexNavigationPackage(task.packageName)) {
+                    YandexNavWindowTracker.onWindowMinimized(task.packageName)
+                }
+                Log.w("LauncherAppLaunch", "wm switched task to fullscreen (${res.backend}) id=${task.id} pkg=${task.packageName}")
+            } else {
+                Log.w("LauncherAppLaunch", "wm setWindowingMode failed (${res.backend}) id=${task.id} pkg=${task.packageName}: ${res.detail}")
+            }
         }
-        Log.w("LauncherAppLaunch", "dclwm switched task to fullscreen id=${task.id} pkg=${task.packageName}")
+        if (switched == 0) return null
+        switched
+    } else {
+        val targetIds = targets.map { it.id }
+        runCatching {
+            // 1 = WINDOWING_MODE_FULLSCREEN (single batched socket roundtrip)
+            client!!.setWindowingModeBatch(targetIds, 1)
+        }.onFailure { err ->
+            Log.w("LauncherAppLaunch", "dclwm setWindowingModeBatch failed for ids=$targetIds", err)
+        }.getOrNull() ?: return null
+    }
+
+    if (!useRootSvc) {
+        for (task in targets) {
+            if (isYandexNavigationPackage(task.packageName)) {
+                YandexNavWindowTracker.onWindowMinimized(task.packageName)
+            }
+            Log.w("LauncherAppLaunch", "dclwm switched task to fullscreen id=${task.id} pkg=${task.packageName}")
+        }
     }
     val elapsedMs = SystemClock.elapsedRealtime() - startMs
-    Log.w("LauncherAppLaunch", "dclwm setWindowingMode complete: switched $switchedCount/${targets.size} tasks (${elapsedMs}ms, source=$source)")
-    return "Switched $switchedCount/${targets.size} foreign tasks to fullscreen via dclwm (${elapsedMs}ms)"
+    val backend = if (useRootSvc) "wm" else "dclwm"
+    Log.w("LauncherAppLaunch", "$backend setWindowingMode complete: switched $switchedCount/${targets.size} tasks (${elapsedMs}ms, source=$source)")
+    return "Switched $switchedCount/${targets.size} foreign tasks to fullscreen via $backend (${elapsedMs}ms)"
 }
 
 /**
@@ -1457,7 +1530,7 @@ internal fun minimizeForeignFreeformTasks(
                         action = "MOVE_TASK_TO_BACK_DCLWM",
                         source = source,
                         stateBefore = stateBefore,
-                        result = "Successfully moved foreign tasks to back via dclwm",
+                        result = "Successfully moved foreign tasks to back",
                     )
                     withContext(Dispatchers.Main) {
                         onComplete()
@@ -1477,7 +1550,7 @@ internal fun minimizeForeignFreeformTasks(
                         action = "MINIMIZE_APPS_DCLWM",
                         source = source,
                         stateBefore = stateBefore,
-                        result = "Successfully minimized foreign tasks off-screen via dclwm",
+                        result = "Successfully minimized foreign tasks off-screen",
                     )
                     withContext(Dispatchers.Main) {
                         onComplete()
@@ -1661,10 +1734,26 @@ internal fun dismissForeignFreeformTasks(
                         continue
                     }
 
-                    // Force-stop the package via bounded ShellExecutor
-                    val res = ShellExecutor.exec(listOf("am", "force-stop", pkg), timeoutMs = 2_000L)
-                    val forceStopOk = res.isSuccess
-                    Log.w("LauncherAppLaunch", "am force-stop $pkg completed ok=$forceStopOk exit=${res.exitCode} timedOut=${res.timedOut}")
+                    val forceStopOk = if (isPackageSafeToForceStop(appCtx, pkg)) {
+                        // Force-stop the package via bounded ShellExecutor
+                        val res = ShellExecutor.exec(listOf("am", "force-stop", pkg), timeoutMs = 2_000L)
+                        Log.w(
+                            "LauncherAppLaunch",
+                            "am force-stop $pkg completed ok=${res.isSuccess} exit=${res.exitCode} timedOut=${res.timedOut}",
+                        )
+                        res.isSuccess
+                    } else {
+                        LauncherNavLogger.logNavAction(
+                            action = "CLOSE_APPS",
+                            source = source,
+                            decision = "Skipped force-stop for protected system/shared-uid package: $pkg",
+                        )
+                        Log.w(
+                            "LauncherAppLaunch",
+                            "am force-stop $pkg skipped: protected system/shared-uid package",
+                        )
+                        false
+                    }
 
                     val taskId = findTaskIdForPackage(am, pkg)
                     var removedTaskOk = false
@@ -1681,7 +1770,7 @@ internal fun dismissForeignFreeformTasks(
                 }
 
                 // Shell fallback: am stack remove
-                val removedStacks = LauncherAmStackShell.dismissForeign(launcherPackage, tracked)
+                val removedStacks = LauncherAmStackShell.dismissForeign(launcherPackage, tracked + packagesToStop)
                 if (LauncherAppConfigStore.experimentalHideAppsOnHome(appCtx)) {
                     runCatching {
                         val client = DclwmClient()
@@ -1756,7 +1845,16 @@ internal fun dismissForeignFreeformTasks(
                     continue
                 }
 
-                val stopRes = RootSvcWmBridge.forceStopPackage(appCtx, pkg)
+                val canForceStop = isPackageSafeToForceStop(appCtx, pkg)
+                val stopRes = if (canForceStop) {
+                    RootSvcWmBridge.forceStopPackage(appCtx, pkg)
+                } else {
+                    RootSvcWmResult(
+                        ok = false,
+                        backend = "protected",
+                        detail = "skipped system/shared-uid package: $pkg",
+                    )
+                }
                 var amFallbackOk = false
                 if (!stopRes.ok && stopRes.backend != "protected") {
                     amFallbackOk = ShellExecutor.exec(listOf("am", "force-stop", pkg), timeoutMs = 2_000L).isSuccess
@@ -1785,9 +1883,16 @@ internal fun dismissForeignFreeformTasks(
                 val remainingLauncherStacks = collectLauncherStackIds(remainingTasks, ownPackages)
                 for (task in selectForeignTasksToDismiss(remainingTasks, ownPackages, remainingLauncherStacks)) {
                     if (task.packageName in packagesToStop || task.visible || task.displayId > 0) {
-                        val stopRes = RootSvcWmBridge.forceStopPackage(appCtx, task.packageName)
-                        if (!stopRes.ok && stopRes.backend != "protected") {
-                            ShellExecutor.exec(listOf("am", "force-stop", task.packageName), timeoutMs = 2_000L)
+                        if (isPackageSafeToForceStop(appCtx, task.packageName)) {
+                            val stopRes = RootSvcWmBridge.forceStopPackage(appCtx, task.packageName)
+                            if (!stopRes.ok && stopRes.backend != "protected") {
+                                ShellExecutor.exec(listOf("am", "force-stop", task.packageName), timeoutMs = 2_000L)
+                            }
+                        } else {
+                            Log.w(
+                                "LauncherAppLaunch",
+                                "Close All: skipped force-stop for protected system/shared-uid package=${task.packageName}",
+                            )
                         }
                         RootSvcWmBridge.dismissTask(appCtx, task.id)
                     }

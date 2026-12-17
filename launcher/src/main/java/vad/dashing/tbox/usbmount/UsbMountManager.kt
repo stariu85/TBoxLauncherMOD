@@ -12,6 +12,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import vad.dashing.rootsvc.client.RootSvcClient
+import vad.dashing.rootsvc.client.RootSvcProtocol
+import vad.dashing.tbox.BuildConfig
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.SettingsManager
 
@@ -29,6 +33,27 @@ object UsbMountManager {
 
     @Volatile
     private var isGateUnlockedThisBoot = false
+
+    private fun tryUnlockUsbViaRootSvc(context: Context): Boolean {
+        val result = runCatching {
+            RootSvcClient.call(
+                RootSvcProtocol.CMD_USB_UNLOCK,
+                null,
+                RootSvcProtocol.HELPER_TIMEOUT_MS,
+                context.packageName,
+                BuildConfig.VERSION_NAME,
+            )
+        }.getOrNull() ?: return false
+        if (result.isOk) {
+            Log.i(TAG, "unlockUsb completed via rootsvc")
+            return true
+        }
+        Log.w(
+            TAG,
+            "rootsvc usb.unlock unavailable (kind=${result.kind} err=${result.err} msg=${result.msg})",
+        )
+        return false
+    }
 
     /**
      * Checks whether the stock CarUsbHandler (android.car.usb.handler) is hidden (pm hide) or disabled.
@@ -144,6 +169,12 @@ object UsbMountManager {
 
                 if (!isActive) return@launch
 
+                if (tryUnlockUsbViaRootSvc(appCtx)) {
+                    isGateUnlockedThisBoot = true
+                    DclLogRecorder.log("USBMNT", "Stage 2: unlockUsb succeeded via rootsvc")
+                    return@launch
+                }
+
                 // Execute unlockUsb with bounded retries (max 10 attempts with backoff)
                 for (attempt in 1..MAX_REARM_ATTEMPTS) {
                     if (!isActive) break
@@ -205,6 +236,11 @@ object UsbMountManager {
                     DclLogRecorder.log("USBMNT", "Hotplug: gate already unlocked, vold handles mount")
                     return@launch
                 }
+                if (tryUnlockUsbViaRootSvc(appCtx)) {
+                    isGateUnlockedThisBoot = true
+                    DclLogRecorder.log("USBMNT", "Hotplug: unlockUsb succeeded via rootsvc")
+                    return@launch
+                }
                 DclLogRecorder.log("USBMNT", "Hotplug: gate not unlocked yet, executing unlockUsb")
                 val ok = RootOrchestrator.runUnlockUsbSync(appCtx)
                 if (ok) {
@@ -232,7 +268,8 @@ object UsbMountManager {
         if (!isUsbHandlerDisabledOrHidden(appCtx)) {
             return Result.failure(IllegalStateException("Штатный обработчик USB (android.car.usb.handler) не скрыт!"))
         }
-        val ok = RootOrchestrator.runUnlockUsb(appCtx)
+        val ok = withContext(Dispatchers.IO) { tryUnlockUsbViaRootSvc(appCtx) } ||
+            RootOrchestrator.runUnlockUsb(appCtx)
         return if (ok) {
             isGateUnlockedThisBoot = true
             Result.success(Unit)

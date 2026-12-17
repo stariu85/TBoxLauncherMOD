@@ -13,6 +13,7 @@ import android.view.Display
 import android.view.View
 import android.view.WindowManager
 import vad.dashing.tbox.DclLogRecorder
+import vad.dashing.tbox.LauncherHomeActivityHolder
 
 internal enum class VdPauseReason {
     HIDDEN,
@@ -371,6 +372,7 @@ class LauncherVdPauseActivity : Activity() {
                 "WARN pause activity landed on display 0 (requested=$requestedDisplayId) -> finishing",
             )
             finishSafely()
+            recoverHomeIfMissing()
             return
         }
 
@@ -378,6 +380,7 @@ class LauncherVdPauseActivity : Activity() {
         if (!LauncherVdPauseController.registerInstance(actualDisplayId, this)) {
             Log.i(TAG, "LauncherVdPauseActivity created after resume for displayId=$actualDisplayId -> finishing")
             finishSafely()
+            recoverHomeIfMissing()
             return
         }
 
@@ -423,6 +426,32 @@ class LauncherVdPauseActivity : Activity() {
     private fun finishSafely() {
         runCatching { finishAndRemoveTask() }.onFailure { finish() }
         overridePendingTransition(0, 0)
+    }
+
+    /**
+     * If the system restarted the launcher process just to restore a stale pause activity,
+     * the HOME task may not exist anymore. Bring the launcher back after this orphaned
+     * activity finishes instead of leaving the remaining tasks on top of the desktop.
+     */
+    private fun recoverHomeIfMissing() {
+        val home = LauncherHomeActivityHolder.instance
+        if (home != null && !home.isFinishing && !home.isDestroyed) return
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+        }
+        val options = ActivityOptions.makeBasic().apply {
+            launchDisplayId = Display.DEFAULT_DISPLAY
+        }
+        runCatching {
+            applicationContext.startActivity(homeIntent, options.toBundle())
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to recover HOME after orphan pause activity: ${err.message}")
+        }
     }
 
     companion object {

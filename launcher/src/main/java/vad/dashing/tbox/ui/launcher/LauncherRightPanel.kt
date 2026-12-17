@@ -987,207 +987,18 @@ fun LauncherRightPanel(
     }
 
     val settingsItem = if (settingsIndex >= 0) homeItems.firstOrNull { it.slotIndex == settingsIndex } as? LauncherHomeItem.App else null
-    if (settingsItem != null) {
-        var currentMode by remember(settingsItem.packageName, settingsIndex) {
-            mutableStateOf(LauncherAppConfigStore.appLaunchMode(context, settingsItem.packageName))
-        }
-        val appLabel = appsByPackage[settingsItem.packageName]?.label
-            ?: settingsItem.packageName.substringAfterLast('.')
-        LauncherDarkAlertDialog(
-            onDismissRequest = { settingsIndex = -1 },
-            title = { Text(stringResource(R.string.launcher_icon_settings_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = appLabel,
-                        color = LauncherColors.TextSecondary,
-                        fontSize = 14.sp,
-                    )
-                    Text(
-                        text = stringResource(R.string.launcher_icon_menu_mode_title),
-                        color = LauncherColors.TextMuted,
-                        fontSize = 12.sp,
-                    )
-
-                    val modes = listOf(
-                        LauncherAppLaunchMode.EMBEDDED to (
-                            stringResource(R.string.launcher_icon_menu_mode_embedded) to
-                                stringResource(R.string.launcher_icon_menu_mode_embedded_desc)
-                        ),
-                        LauncherAppLaunchMode.FULL_WIDTH to (
-                            stringResource(R.string.launcher_icon_menu_mode_full_width) to
-                                stringResource(R.string.launcher_icon_menu_mode_full_width_desc)
-                        ),
-                        LauncherAppLaunchMode.FULLSCREEN to (
-                            stringResource(R.string.launcher_icon_menu_mode_fullscreen) to
-                                stringResource(R.string.launcher_icon_menu_mode_fullscreen_desc)
-                        ),
-                    )
-
-                    modes.forEach { (mode, titles) ->
-                        val selected = currentMode == mode
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (selected) LauncherColors.AccentCyan.copy(alpha = 0.15f)
-                                    else LauncherColors.CardDark,
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (selected) LauncherColors.AccentCyan else Color.Transparent,
-                                    shape = RoundedCornerShape(10.dp),
-                                )
-                                .clickable {
-                                    currentMode = mode
-                                    LauncherAppConfigStore.setAppLaunchMode(
-                                        context,
-                                        settingsItem.packageName,
-                                        mode,
-                                    )
-                                    onConfigChanged()
-                                }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = titles.first,
-                                    color = if (selected) LauncherColors.AccentCyan else LauncherColors.TextPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                )
-                                Text(
-                                    text = titles.second,
-                                    color = LauncherColors.TextMuted,
-                                    fontSize = 11.sp,
-                                )
-                            }
-                            RadioButton(
-                                selected = selected,
-                                onClick = {
-                                    currentMode = mode
-                                    LauncherAppConfigStore.setAppLaunchMode(
-                                        context,
-                                        settingsItem.packageName,
-                                        mode,
-                                    )
-                                    onConfigChanged()
-                                },
-                                colors = RadioButtonDefaults.colors(
-                                    selectedColor = LauncherColors.AccentCyan,
-                                    unselectedColor = LauncherColors.TextMuted,
-                                ),
-                            )
-                        }
-                    }
-
-                    if (LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(context)) {
-                        val globalDpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayDpiRevisionFlow
-                            .collectAsStateWithLifecycle()
-                        val appDpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayAppDpiRevisionFlow
-                            .collectAsStateWithLifecycle()
-                        val dpiOptions = EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS
-                        val densityDpi = remember(
-                            context,
-                            settingsItem.packageName,
-                            globalDpiRevision,
-                            appDpiRevision,
-                        ) {
-                            LauncherAppConfigStore.experimentalVirtualDisplayDpi(
-                                context,
-                                settingsItem.packageName,
-                            )
-                        }
-                        var dpiPosition by remember(
-                            settingsItem.packageName,
-                            settingsIndex,
-                            globalDpiRevision,
-                            appDpiRevision,
-                        ) {
-                            mutableFloatStateOf(dpiOptions.indexOf(densityDpi).coerceAtLeast(0).toFloat())
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.launcher_icon_menu_virtual_display_dpi_title),
-                                color = LauncherColors.TextPrimary,
-                                fontSize = 14.sp,
-                            )
-                            Text(
-                                text = virtualDisplayDpiScaleWord(dpiOptions[dpiPosition.roundToInt()]),
-                                color = LauncherColors.TextSecondary,
-                                fontSize = 14.sp,
-                            )
-                        }
-                        Slider(
-                            value = dpiPosition,
-                            onValueChange = { dpiPosition = it.roundToInt().toFloat() },
-                            onValueChangeFinished = {
-                                val index = dpiPosition.roundToInt().coerceIn(dpiOptions.indices)
-                                LauncherAppConfigStore.setExperimentalVirtualDisplayDpi(
-                                    context,
-                                    settingsItem.packageName,
-                                    dpiOptions[index],
-                                )
-                            },
-                            valueRange = 0f..dpiOptions.lastIndex.toFloat(),
-                            steps = dpiOptions.size - 2,
-                            colors = SliderDefaults.colors(
-                                thumbColor = LauncherColors.AccentCyan,
-                                activeTrackColor = LauncherColors.AccentCyan,
-                                inactiveTrackColor = LauncherColors.TextMuted,
-                            ),
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            dpiOptions.forEach { optionDpi ->
-                                val isSelected = optionDpi == dpiOptions[dpiPosition.roundToInt()]
-                                Text(
-                                    text = virtualDisplayDpiScaleWord(optionDpi),
-                                    color = if (isSelected) LauncherColors.AccentCyan else LauncherColors.TextMuted,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                )
-                            }
-                        }
-                        Text(
-                            text = stringResource(R.string.launcher_icon_menu_virtual_display_dpi_desc),
-                            color = LauncherColors.TextMuted,
-                            fontSize = 11.sp,
-                        )
-                    }
-
-                    Text(
-                        text = stringResource(R.string.launcher_icon_menu_change_app),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                replaceIndex = settingsIndex
-                                settingsIndex = -1
-                            }
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
-                        color = LauncherColors.AccentCyan,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { settingsIndex = -1 }) {
-                    Text(stringResource(R.string.action_close))
-                }
-            },
-        )
-    }
+    LauncherRightPanelAppSettingsDialog(
+        settingsItem = settingsItem,
+        settingsIndex = settingsIndex,
+        appsByPackage = appsByPackage,
+        context = context,
+        onConfigChanged = onConfigChanged,
+        onDismiss = { settingsIndex = -1 },
+        onReplace = {
+            replaceIndex = settingsIndex
+            settingsIndex = -1
+        },
+    )
 
     if (vehicleStatusDialogVisible) {
         LauncherVehicleStatusDialog(
@@ -1256,239 +1067,16 @@ fun LauncherRightPanel(
                 ),
         ) {
             if (isDragMode) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(68.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(LauncherColors.CardDarkElevated.copy(alpha = 0.90f))
-                        .border(1.dp, LauncherColors.AccentCyan.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // Wallpaper and Done Buttons on the left
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            onClick = { wallpaperDialogVisible = true },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(LauncherColors.AccentCyan.copy(alpha = 0.15f))
-                                .border(1.dp, LauncherColors.AccentCyan.copy(alpha = 0.50f), RoundedCornerShape(8.dp)),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.launcher_wallpaper_button),
-                                color = LauncherColors.AccentCyan,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-
-                        TextButton(
-                            onClick = { isDragMode = false },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(LauncherColors.AccentCyan.copy(alpha = 0.15f))
-                                .border(1.dp, LauncherColors.AccentCyan.copy(alpha = 0.50f), RoundedCornerShape(8.dp)),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.launcher_app_drawer_done),
-                                color = LauncherColors.AccentCyan,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-
-                    // Column X Slider
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(bottom = 2.dp),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.launcher_grid_columns_label),
-                                style = MaterialTheme.typography.tboxCaption,
-                                color = LauncherColors.TextSecondary,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = gridColumns.toString(),
-                                color = LauncherColors.AccentCyan,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        Slider(
-                            value = gridColumns.toFloat(),
-                            onValueChange = { next ->
-                                LauncherAppConfigStore.setGridColumns(context, next.roundToInt())
-                                onConfigChanged()
-                            },
-                            valueRange = GRID_COLUMNS_MIN.toFloat()..GRID_COLUMNS_MAX.toFloat(),
-                            steps = GRID_COLUMNS_MAX - GRID_COLUMNS_MIN - 1,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(22.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = LauncherColors.AccentCyan,
-                                activeTrackColor = LauncherColors.AccentCyan,
-                                inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
-                            ),
-                        )
-                    }
-
-                    // Row Y Slider
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(bottom = 2.dp),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.launcher_grid_rows_label),
-                                style = MaterialTheme.typography.tboxCaption,
-                                color = LauncherColors.TextSecondary,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = gridRows.toString(),
-                                color = LauncherColors.AccentCyan,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        Slider(
-                            value = gridRows.toFloat(),
-                            onValueChange = { next ->
-                                LauncherAppConfigStore.setGridRows(context, next.roundToInt())
-                                onConfigChanged()
-                            },
-                            valueRange = GRID_ROWS_MIN.toFloat()..GRID_ROWS_MAX.toFloat(),
-                            steps = GRID_ROWS_MAX - GRID_ROWS_MIN - 1,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(22.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = LauncherColors.AccentCyan,
-                                activeTrackColor = LauncherColors.AccentCyan,
-                                inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
-                            ),
-                        )
-                    }
-
-                    // Row Spacing Slider
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(bottom = 2.dp),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.launcher_grid_row_spacing_label),
-                                style = MaterialTheme.typography.tboxCaption,
-                                color = LauncherColors.TextSecondary,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "${gridRowSpacingDp}dp",
-                                color = LauncherColors.AccentCyan,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        Slider(
-                            value = gridRowSpacingDp.toFloat(),
-                            onValueChange = { next ->
-                                LauncherAppConfigStore.setGridRowSpacingDp(context, next.roundToInt())
-                                onConfigChanged()
-                            },
-                            valueRange = GRID_ROW_SPACING_MIN.toFloat()..GRID_ROW_SPACING_MAX.toFloat(),
-                            steps = GRID_ROW_SPACING_MAX - GRID_ROW_SPACING_MIN - 1,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(22.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = LauncherColors.AccentCyan,
-                                activeTrackColor = LauncherColors.AccentCyan,
-                                inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
-                            ),
-                        )
-                    }
-
-                    // Icon Scale Slider
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(bottom = 2.dp),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.launcher_grid_scale_label),
-                                style = MaterialTheme.typography.tboxCaption,
-                                color = LauncherColors.TextSecondary,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "${(homeIconScale * 100).roundToInt()}%",
-                                color = LauncherColors.AccentCyan,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        Slider(
-                            value = homeIconScale,
-                            onValueChange = { next ->
-                                LauncherAppConfigStore.setHomeIconScale(context, next)
-                                onConfigChanged()
-                            },
-                            valueRange = HOME_ICON_SCALE_MIN..HOME_ICON_SCALE_MAX,
-                            steps = 23,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(22.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = LauncherColors.AccentCyan,
-                                activeTrackColor = LauncherColors.AccentCyan,
-                                inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
-                            ),
-                        )
-                    }
-                }
+                LauncherRightPanelEditToolbar(
+                    gridColumns = gridColumns,
+                    gridRows = gridRows,
+                    gridRowSpacingDp = gridRowSpacingDp,
+                    homeIconScale = homeIconScale,
+                    context = context,
+                    onOpenWallpaper = { wallpaperDialogVisible = true },
+                    onDone = { isDragMode = false },
+                    onConfigChanged = onConfigChanged,
+                )
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1792,335 +1380,839 @@ fun LauncherRightPanel(
             }
         }
 
-        if (contextMenuItemKey != null) {
-            val item = homeItems.firstOrNull { it.key == contextMenuItemKey }
-            val appLang = LocalConfiguration.current.locales[0]?.language ?: "en"
-            val copySuffix = if (appLang == "ru") " (копия)" else " (copy)"
-            LauncherDarkAlertDialog(
-                onDismissRequest = { contextMenuItemKey = null },
-                title = { Text(stringResource(R.string.launcher_icon_menu_title), color = LauncherColors.TextPrimary) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (item is LauncherHomeItem.App) {
-                            Text(
-                                text = stringResource(R.string.launcher_icon_menu_configure),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        settingsIndex = item.slotIndex
-                                        contextMenuItemKey = null
-                                    }
-                                    .padding(12.dp),
-                                color = LauncherColors.TextPrimary,
-                            )
-                        }
-                        if (item is LauncherHomeItem.Split) {
-                            Text(
-                                text = stringResource(R.string.launcher_icon_menu_configure),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        contextMenuItemKey = null
-                                        splitEditPreset = splitPresets.firstOrNull { it.id == item.presetId }
-                                        splitCreateVisible = true
-                                    }
-                                    .padding(12.dp),
-                                color = LauncherColors.TextPrimary,
-                            )
-                        }
-                        if (item is LauncherHomeItem.Destination) {
-                            Text(
-                                text = stringResource(R.string.launcher_icon_menu_configure),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        destinationEditSlot = item.slotIndex
-                                        contextMenuItemKey = null
-                                    }
-                                    .padding(12.dp),
-                                color = LauncherColors.TextPrimary,
-                            )
-                        }
-                        if (item is LauncherHomeItem.PhoneContact) {
-                            Text(
-                                text = stringResource(R.string.launcher_icon_menu_configure),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        phoneEditPreset = phonePresetsById[item.presetId]
-                                            ?: LauncherPhonePreset(
-                                                id = item.presetId,
-                                                name = item.name,
-                                                number = item.number,
-                                                showNumber = item.showNumber,
-                                                iconName = item.iconName,
-                                                colorHue = item.colorHue,
-                                            )
-                                        contextMenuItemKey = null
-                                    }
-                                    .padding(12.dp),
-                                color = LauncherColors.TextPrimary,
-                            )
-                        }
-                        if (item is LauncherHomeItem.TbmAutomation) {
-                            Text(
-                                text = stringResource(R.string.launcher_icon_menu_change_icon),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        changeIconSlotIndex = item.slotIndex
-                                        contextMenuItemKey = null
-                                        tbmIconPickerVisible = true
-                                    }
-                                    .padding(12.dp),
-                                color = LauncherColors.TextPrimary,
-                            )
-                        }
-                        if (item is LauncherHomeItem.CustomWidget) {
-                            val spec = customWidgetsById[item.widgetId]
-                            if (spec != null) {
-                                if (spec.kind == CustomWidgetKind.APP_WIDGET) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(LauncherColors.CardDarkElevated.copy(alpha = 0.7f))
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.widget_builder_app_widget_scale),
-                                                color = LauncherColors.TextPrimary,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            )
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Text(
-                                                    text = "${(spec.appWidgetScale * 100).roundToInt()}%",
-                                                    color = LauncherColors.AccentCyan,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                )
-                                                if (abs(spec.appWidgetScale - 1.0f) >= 0.01f) {
-                                                    Text(
-                                                        text = "100%",
-                                                        color = LauncherColors.AccentCyan,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(6.dp))
-                                                            .background(LauncherColors.AccentCyan.copy(alpha = 0.16f))
-                                                            .clickable {
-                                                                LauncherCustomWidgetStore.updateAppWidgetScale(
-                                                                    context = context,
-                                                                    widgetId = spec.id,
-                                                                    scale = 1.0f,
-                                                                )
-                                                            }
-                                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Slider(
-                                            value = spec.appWidgetScale,
-                                            onValueChange = { next ->
-                                                LauncherCustomWidgetStore.updateAppWidgetScale(
-                                                    context = context,
-                                                    widgetId = spec.id,
-                                                    scale = next,
-                                                )
-                                            },
-                                            valueRange = APP_WIDGET_SCALE_MIN..APP_WIDGET_SCALE_MAX,
-                                            steps = 25,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(26.dp),
-                                            colors = SliderDefaults.colors(
-                                                thumbColor = LauncherColors.AccentCyan,
-                                                activeTrackColor = LauncherColors.AccentCyan,
-                                                inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
-                                            ),
-                                        )
+        LauncherRightPanelContextMenu(
+            contextMenuItemKey = contextMenuItemKey,
+            homeItems = homeItems,
+            splitPresets = splitPresets,
+            phonePresetsById = phonePresetsById,
+            customWidgetsById = customWidgetsById,
+            autostartKey = autostartKey,
+            context = context,
+            onConfigChanged = onConfigChanged,
+            onClear = { contextMenuItemKey = null },
+            onOpenSettings = { settingsIndex = it },
+            onOpenSplitEditor = {
+                splitEditPreset = it
+                splitCreateVisible = true
+            },
+            onOpenDestinationEditor = { destinationEditSlot = it },
+            onOpenPhoneEditor = { phoneEditPreset = it },
+            onOpenTbmIconPicker = {
+                changeIconSlotIndex = it
+                tbmIconPickerVisible = true
+            },
+            onOpenWidgetBuilder = { widgetId ->
+                isDragMode = false
+                openWidgetBuilderSettings(context, widgetId)
+            },
+            onStartMove = { key ->
+                isDragMode = true
+                selectedItemKey = key
+            },
+        )
+    }
+}
 
-                                        val systemDpi = LocalResources.current.displayMetrics.densityDpi
-                                            .coerceAtLeast(APP_WIDGET_DPI_MIN)
-                                        val sliderDpi = (
-                                            if (spec.appWidgetDpi == APP_WIDGET_DPI_AUTO) systemDpi else spec.appWidgetDpi
-                                            ).coerceIn(APP_WIDGET_DPI_MIN, APP_WIDGET_DPI_MAX).toFloat()
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.widget_builder_app_widget_dpi),
-                                                color = LauncherColors.TextPrimary,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            )
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Text(
-                                                    text = if (spec.appWidgetDpi == APP_WIDGET_DPI_AUTO) {
-                                                        stringResource(R.string.widget_builder_app_widget_dpi_auto_value, systemDpi)
-                                                    } else {
-                                                        "${spec.appWidgetDpi} dpi"
-                                                    },
-                                                    color = LauncherColors.AccentCyan,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                )
-                                                if (spec.appWidgetDpi != APP_WIDGET_DPI_AUTO) {
-                                                    Text(
-                                                        text = stringResource(R.string.widget_builder_app_widget_dpi_auto),
-                                                        color = LauncherColors.AccentCyan,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(6.dp))
-                                                            .background(LauncherColors.AccentCyan.copy(alpha = 0.16f))
-                                                            .clickable {
-                                                                LauncherCustomWidgetStore.updateAppWidgetDpi(
-                                                                    context = context,
-                                                                    widgetId = spec.id,
-                                                                    dpi = APP_WIDGET_DPI_AUTO,
-                                                                )
-                                                            }
-                                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Slider(
-                                            value = sliderDpi,
-                                            onValueChange = { next ->
-                                                val snapped = ((next / APP_WIDGET_DPI_STEP).roundToInt() * APP_WIDGET_DPI_STEP)
-                                                LauncherCustomWidgetStore.updateAppWidgetDpi(
-                                                    context = context,
-                                                    widgetId = spec.id,
-                                                    dpi = snapped,
-                                                )
-                                            },
-                                            valueRange = APP_WIDGET_DPI_MIN.toFloat()..APP_WIDGET_DPI_MAX.toFloat(),
-                                            steps = ((APP_WIDGET_DPI_MAX - APP_WIDGET_DPI_MIN) / APP_WIDGET_DPI_STEP) - 1,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(26.dp),
-                                            colors = SliderDefaults.colors(
-                                                thumbColor = LauncherColors.AccentCyan,
-                                                activeTrackColor = LauncherColors.AccentCyan,
-                                                inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
-                                            ),
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = stringResource(R.string.home_widget_edit_builder),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            contextMenuItemKey = null
-                                            isDragMode = false
-                                            openWidgetBuilderSettings(context, item.widgetId)
-                                        }
-                                        .padding(12.dp),
-                                    color = LauncherColors.AccentCyan,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                if (spec.kind != CustomWidgetKind.APP_WIDGET) {
-                                    Text(
-                                        text = stringResource(R.string.home_widget_duplicate),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                val copy = LauncherCustomWidgetStore.duplicateWidget(
-                                                    context,
-                                                    item.widgetId,
-                                                    copySuffix,
-                                                )
-                                                if (copy != null) {
-                                                    LauncherHomeStore.addCustomWidget(
-                                                        context = context,
-                                                        widgetId = copy.id,
-                                                        spanX = item.spanX,
-                                                        spanY = item.spanY,
-                                                    )
-                                                    onConfigChanged()
-                                                }
-                                                contextMenuItemKey = null
-                                            }
-                                            .padding(12.dp),
-                                        color = LauncherColors.TextPrimary,
-                                    )
-                                }
-                            }
-                        }
-                        if (item != null) {
-                            Text(
-                                text = stringResource(R.string.launcher_icon_menu_drag),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        isDragMode = true
-                                        selectedItemKey = item.key
-                                        contextMenuItemKey = null
-                                    }
-                                    .padding(12.dp),
-                                color = LauncherColors.TextPrimary,
-                            )
-                            if (item !is LauncherHomeItem.CustomWidget) {
-                                val isAutostart = item.key == autostartKey
-                                Text(
-                                    text = stringResource(R.string.launcher_icon_menu_autostart) +
-                                        if (isAutostart) " ✓" else "",
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            LauncherHomeStore.setAutostartKey(
-                                                context,
-                                                if (isAutostart) null else item.key,
-                                            )
-                                            onConfigChanged()
-                                            contextMenuItemKey = null
-                                        }
-                                        .padding(12.dp),
-                                    color = LauncherColors.TextPrimary,
-                                )
-                            }
-                            Text(
-                                text = stringResource(R.string.launcher_icon_menu_remove),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        LauncherHomeStore.removeItem(context, item)
-                                        onConfigChanged()
-                                        contextMenuItemKey = null
-                                    }
-                                    .padding(12.dp),
-                                color = LauncherColors.WarningRed,
-                            )
-                        }
-                    }
+@Composable
+private fun LauncherRightPanelEditToolbar(
+    gridColumns: Int,
+    gridRows: Int,
+    gridRowSpacingDp: Int,
+    homeIconScale: Float,
+    context: Context,
+    onOpenWallpaper: () -> Unit,
+    onDone: () -> Unit,
+    onConfigChanged: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(68.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(LauncherColors.CardDarkElevated.copy(alpha = 0.90f))
+            .border(1.dp, LauncherColors.AccentCyan.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Wallpaper and Done Buttons on the left
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                onClick = { onOpenWallpaper() },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(LauncherColors.AccentCyan.copy(alpha = 0.15f))
+                    .border(1.dp, LauncherColors.AccentCyan.copy(alpha = 0.50f), RoundedCornerShape(8.dp)),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.launcher_wallpaper_button),
+                    color = LauncherColors.AccentCyan,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            TextButton(
+                onClick = { onDone() },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(LauncherColors.AccentCyan.copy(alpha = 0.15f))
+                    .border(1.dp, LauncherColors.AccentCyan.copy(alpha = 0.50f), RoundedCornerShape(8.dp)),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.launcher_app_drawer_done),
+                    color = LauncherColors.AccentCyan,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        // Column X Slider
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = 2.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.launcher_grid_columns_label),
+                    style = MaterialTheme.typography.tboxCaption,
+                    color = LauncherColors.TextSecondary,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = gridColumns.toString(),
+                    color = LauncherColors.AccentCyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Slider(
+                value = gridColumns.toFloat(),
+                onValueChange = { next ->
+                    LauncherAppConfigStore.setGridColumns(context, next.roundToInt())
+                    onConfigChanged()
                 },
-                confirmButton = {
-                    TextButton(onClick = { contextMenuItemKey = null }) {
-                        Text(stringResource(R.string.action_cancel), color = LauncherColors.TextSecondary)
-                    }
+                valueRange = GRID_COLUMNS_MIN.toFloat()..GRID_COLUMNS_MAX.toFloat(),
+                steps = GRID_COLUMNS_MAX - GRID_COLUMNS_MIN - 1,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(22.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = LauncherColors.AccentCyan,
+                    activeTrackColor = LauncherColors.AccentCyan,
+                    inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
+                ),
+            )
+        }
+
+        // Row Y Slider
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = 2.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.launcher_grid_rows_label),
+                    style = MaterialTheme.typography.tboxCaption,
+                    color = LauncherColors.TextSecondary,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = gridRows.toString(),
+                    color = LauncherColors.AccentCyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Slider(
+                value = gridRows.toFloat(),
+                onValueChange = { next ->
+                    LauncherAppConfigStore.setGridRows(context, next.roundToInt())
+                    onConfigChanged()
                 },
+                valueRange = GRID_ROWS_MIN.toFloat()..GRID_ROWS_MAX.toFloat(),
+                steps = GRID_ROWS_MAX - GRID_ROWS_MIN - 1,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(22.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = LauncherColors.AccentCyan,
+                    activeTrackColor = LauncherColors.AccentCyan,
+                    inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
+                ),
+            )
+        }
+
+        // Row Spacing Slider
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = 2.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.launcher_grid_row_spacing_label),
+                    style = MaterialTheme.typography.tboxCaption,
+                    color = LauncherColors.TextSecondary,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${gridRowSpacingDp}dp",
+                    color = LauncherColors.AccentCyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Slider(
+                value = gridRowSpacingDp.toFloat(),
+                onValueChange = { next ->
+                    LauncherAppConfigStore.setGridRowSpacingDp(context, next.roundToInt())
+                    onConfigChanged()
+                },
+                valueRange = GRID_ROW_SPACING_MIN.toFloat()..GRID_ROW_SPACING_MAX.toFloat(),
+                steps = GRID_ROW_SPACING_MAX - GRID_ROW_SPACING_MIN - 1,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(22.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = LauncherColors.AccentCyan,
+                    activeTrackColor = LauncherColors.AccentCyan,
+                    inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
+                ),
+            )
+        }
+
+        // Icon Scale Slider
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = 2.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.launcher_grid_scale_label),
+                    style = MaterialTheme.typography.tboxCaption,
+                    color = LauncherColors.TextSecondary,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${(homeIconScale * 100).roundToInt()}%",
+                    color = LauncherColors.AccentCyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Slider(
+                value = homeIconScale,
+                onValueChange = { next ->
+                    LauncherAppConfigStore.setHomeIconScale(context, next)
+                    onConfigChanged()
+                },
+                valueRange = HOME_ICON_SCALE_MIN..HOME_ICON_SCALE_MAX,
+                steps = 23,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(22.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = LauncherColors.AccentCyan,
+                    activeTrackColor = LauncherColors.AccentCyan,
+                    inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
+                ),
             )
         }
     }
+}
+
+@Composable
+private fun LauncherRightPanelAppSettingsDialog(
+    settingsItem: LauncherHomeItem.App?,
+    settingsIndex: Int,
+    appsByPackage: Map<String, LaunchableAppEntry>,
+    context: Context,
+    onConfigChanged: () -> Unit,
+    onDismiss: () -> Unit,
+    onReplace: () -> Unit,
+) {
+    if (settingsItem == null) return
+var currentMode by remember(settingsItem.packageName, settingsIndex) {
+    mutableStateOf(LauncherAppConfigStore.appLaunchMode(context, settingsItem.packageName))
+}
+val appLabel = appsByPackage[settingsItem.packageName]?.label
+    ?: settingsItem.packageName.substringAfterLast('.')
+LauncherDarkAlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.launcher_icon_settings_title)) },
+    text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = appLabel,
+                color = LauncherColors.TextSecondary,
+                fontSize = 14.sp,
+            )
+            Text(
+                text = stringResource(R.string.launcher_icon_menu_mode_title),
+                color = LauncherColors.TextMuted,
+                fontSize = 12.sp,
+            )
+
+            val modes = listOf(
+                LauncherAppLaunchMode.EMBEDDED to (
+                    stringResource(R.string.launcher_icon_menu_mode_embedded) to
+                        stringResource(R.string.launcher_icon_menu_mode_embedded_desc)
+                ),
+                LauncherAppLaunchMode.FULL_WIDTH to (
+                    stringResource(R.string.launcher_icon_menu_mode_full_width) to
+                        stringResource(R.string.launcher_icon_menu_mode_full_width_desc)
+                ),
+                LauncherAppLaunchMode.FULLSCREEN to (
+                    stringResource(R.string.launcher_icon_menu_mode_fullscreen) to
+                        stringResource(R.string.launcher_icon_menu_mode_fullscreen_desc)
+                ),
+            )
+
+            modes.forEach { (mode, titles) ->
+                val selected = currentMode == mode
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (selected) LauncherColors.AccentCyan.copy(alpha = 0.15f)
+                            else LauncherColors.CardDark,
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) LauncherColors.AccentCyan else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        .clickable {
+                            currentMode = mode
+                            LauncherAppConfigStore.setAppLaunchMode(
+                                context,
+                                settingsItem.packageName,
+                                mode,
+                            )
+                            onConfigChanged()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = titles.first,
+                            color = if (selected) LauncherColors.AccentCyan else LauncherColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                        Text(
+                            text = titles.second,
+                            color = LauncherColors.TextMuted,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    RadioButton(
+                        selected = selected,
+                        onClick = {
+                            currentMode = mode
+                            LauncherAppConfigStore.setAppLaunchMode(
+                                context,
+                                settingsItem.packageName,
+                                mode,
+                            )
+                            onConfigChanged()
+                        },
+                        colors = RadioButtonDefaults.colors(
+                            selectedColor = LauncherColors.AccentCyan,
+                            unselectedColor = LauncherColors.TextMuted,
+                        ),
+                    )
+                }
+            }
+
+            if (LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(context)) {
+                val globalDpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayDpiRevisionFlow
+                    .collectAsStateWithLifecycle()
+                val appDpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayAppDpiRevisionFlow
+                    .collectAsStateWithLifecycle()
+                val dpiOptions = EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS
+                val densityDpi = remember(
+                    context,
+                    settingsItem.packageName,
+                    globalDpiRevision,
+                    appDpiRevision,
+                ) {
+                    LauncherAppConfigStore.experimentalVirtualDisplayDpi(
+                        context,
+                        settingsItem.packageName,
+                    )
+                }
+                var dpiPosition by remember(
+                    settingsItem.packageName,
+                    settingsIndex,
+                    globalDpiRevision,
+                    appDpiRevision,
+                ) {
+                    mutableFloatStateOf(dpiOptions.indexOf(densityDpi).coerceAtLeast(0).toFloat())
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.launcher_icon_menu_virtual_display_dpi_title),
+                        color = LauncherColors.TextPrimary,
+                        fontSize = 14.sp,
+                    )
+                    Text(
+                        text = virtualDisplayDpiScaleWord(dpiOptions[dpiPosition.roundToInt()]),
+                        color = LauncherColors.TextSecondary,
+                        fontSize = 14.sp,
+                    )
+                }
+                Slider(
+                    value = dpiPosition,
+                    onValueChange = { dpiPosition = it.roundToInt().toFloat() },
+                    onValueChangeFinished = {
+                        val index = dpiPosition.roundToInt().coerceIn(dpiOptions.indices)
+                        LauncherAppConfigStore.setExperimentalVirtualDisplayDpi(
+                            context,
+                            settingsItem.packageName,
+                            dpiOptions[index],
+                        )
+                    },
+                    valueRange = 0f..dpiOptions.lastIndex.toFloat(),
+                    steps = dpiOptions.size - 2,
+                    colors = SliderDefaults.colors(
+                        thumbColor = LauncherColors.AccentCyan,
+                        activeTrackColor = LauncherColors.AccentCyan,
+                        inactiveTrackColor = LauncherColors.TextMuted,
+                    ),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    dpiOptions.forEach { optionDpi ->
+                        val isSelected = optionDpi == dpiOptions[dpiPosition.roundToInt()]
+                        Text(
+                            text = virtualDisplayDpiScaleWord(optionDpi),
+                            color = if (isSelected) LauncherColors.AccentCyan else LauncherColors.TextMuted,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.launcher_icon_menu_virtual_display_dpi_desc),
+                    color = LauncherColors.TextMuted,
+                    fontSize = 11.sp,
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.launcher_icon_menu_change_app),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        onReplace()
+                    }
+                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                color = LauncherColors.AccentCyan,
+            )
+        }
+    },
+    confirmButton = {
+        TextButton(onClick = onDismiss) {
+            Text(stringResource(R.string.action_close))
+        }
+    },
+)
+}
+
+@Composable
+private fun LauncherRightPanelContextMenu(
+    contextMenuItemKey: String?,
+    homeItems: List<LauncherHomeItem>,
+    splitPresets: List<LauncherSplitPreset>,
+    phonePresetsById: Map<String, LauncherPhonePreset>,
+    customWidgetsById: Map<String, CustomWidgetSpec>,
+    autostartKey: String?,
+    context: Context,
+    onConfigChanged: () -> Unit,
+    onClear: () -> Unit,
+    onOpenSettings: (Int) -> Unit,
+    onOpenSplitEditor: (LauncherSplitPreset?) -> Unit,
+    onOpenDestinationEditor: (Int) -> Unit,
+    onOpenPhoneEditor: (LauncherPhonePreset) -> Unit,
+    onOpenTbmIconPicker: (Int) -> Unit,
+    onOpenWidgetBuilder: (String) -> Unit,
+    onStartMove: (String) -> Unit,
+) {
+    if (contextMenuItemKey == null) return
+    val item = homeItems.firstOrNull { it.key == contextMenuItemKey }
+    val appLang = LocalConfiguration.current.locales[0]?.language ?: "en"
+    val copySuffix = if (appLang == "ru") " (копия)" else " (copy)"
+    LauncherDarkAlertDialog(
+        onDismissRequest = onClear,
+        title = { Text(stringResource(R.string.launcher_icon_menu_title), color = LauncherColors.TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (item is LauncherHomeItem.App) {
+                    Text(
+                        text = stringResource(R.string.launcher_icon_menu_configure),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onOpenSettings(item.slotIndex)
+                                onClear()
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.TextPrimary,
+                    )
+                }
+                if (item is LauncherHomeItem.Split) {
+                    Text(
+                        text = stringResource(R.string.launcher_icon_menu_configure),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onOpenSplitEditor(splitPresets.firstOrNull { it.id == item.presetId })
+                                onClear()
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.TextPrimary,
+                    )
+                }
+                if (item is LauncherHomeItem.Destination) {
+                    Text(
+                        text = stringResource(R.string.launcher_icon_menu_configure),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onOpenDestinationEditor(item.slotIndex)
+                                onClear()
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.TextPrimary,
+                    )
+                }
+                if (item is LauncherHomeItem.PhoneContact) {
+                    Text(
+                        text = stringResource(R.string.launcher_icon_menu_configure),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val preset = phonePresetsById[item.presetId]
+                                    ?: LauncherPhonePreset(
+                                        id = item.presetId,
+                                        name = item.name,
+                                        number = item.number,
+                                        showNumber = item.showNumber,
+                                        iconName = item.iconName,
+                                        colorHue = item.colorHue,
+                                    )
+                                onOpenPhoneEditor(preset)
+                                onClear()
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.TextPrimary,
+                    )
+                }
+                if (item is LauncherHomeItem.TbmAutomation) {
+                    Text(
+                        text = stringResource(R.string.launcher_icon_menu_change_icon),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onOpenTbmIconPicker(item.slotIndex)
+                                onClear()
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.TextPrimary,
+                    )
+                }
+                if (item is LauncherHomeItem.CustomWidget) {
+                    val spec = customWidgetsById[item.widgetId]
+                    if (spec != null) {
+                        if (spec.kind == CustomWidgetKind.APP_WIDGET) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(LauncherColors.CardDarkElevated.copy(alpha = 0.7f))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.widget_builder_app_widget_scale),
+                                        color = LauncherColors.TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "${(spec.appWidgetScale * 100).roundToInt()}%",
+                                            color = LauncherColors.AccentCyan,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        if (abs(spec.appWidgetScale - 1.0f) >= 0.01f) {
+                                            Text(
+                                                text = "100%",
+                                                color = LauncherColors.AccentCyan,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(LauncherColors.AccentCyan.copy(alpha = 0.16f))
+                                                    .clickable {
+                                                        LauncherCustomWidgetStore.updateAppWidgetScale(
+                                                            context = context,
+                                                            widgetId = spec.id,
+                                                            scale = 1.0f,
+                                                        )
+                                                    }
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Slider(
+                                    value = spec.appWidgetScale,
+                                    onValueChange = { next ->
+                                        LauncherCustomWidgetStore.updateAppWidgetScale(
+                                            context = context,
+                                            widgetId = spec.id,
+                                            scale = next,
+                                        )
+                                    },
+                                    valueRange = APP_WIDGET_SCALE_MIN..APP_WIDGET_SCALE_MAX,
+                                    steps = 25,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(26.dp),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = LauncherColors.AccentCyan,
+                                        activeTrackColor = LauncherColors.AccentCyan,
+                                        inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
+                                    ),
+                                )
+
+                                val systemDpi = LocalResources.current.displayMetrics.densityDpi
+                                    .coerceAtLeast(APP_WIDGET_DPI_MIN)
+                                val sliderDpi = (
+                                    if (spec.appWidgetDpi == APP_WIDGET_DPI_AUTO) systemDpi else spec.appWidgetDpi
+                                    ).coerceIn(APP_WIDGET_DPI_MIN, APP_WIDGET_DPI_MAX).toFloat()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.widget_builder_app_widget_dpi),
+                                        color = LauncherColors.TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = if (spec.appWidgetDpi == APP_WIDGET_DPI_AUTO) {
+                                                stringResource(R.string.widget_builder_app_widget_dpi_auto_value, systemDpi)
+                                            } else {
+                                                "${spec.appWidgetDpi} dpi"
+                                            },
+                                            color = LauncherColors.AccentCyan,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        if (spec.appWidgetDpi != APP_WIDGET_DPI_AUTO) {
+                                            Text(
+                                                text = stringResource(R.string.widget_builder_app_widget_dpi_auto),
+                                                color = LauncherColors.AccentCyan,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(LauncherColors.AccentCyan.copy(alpha = 0.16f))
+                                                    .clickable {
+                                                        LauncherCustomWidgetStore.updateAppWidgetDpi(
+                                                            context = context,
+                                                            widgetId = spec.id,
+                                                            dpi = APP_WIDGET_DPI_AUTO,
+                                                        )
+                                                    }
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Slider(
+                                    value = sliderDpi,
+                                    onValueChange = { next ->
+                                        val snapped = ((next / APP_WIDGET_DPI_STEP).roundToInt() * APP_WIDGET_DPI_STEP)
+                                        LauncherCustomWidgetStore.updateAppWidgetDpi(
+                                            context = context,
+                                            widgetId = spec.id,
+                                            dpi = snapped,
+                                        )
+                                    },
+                                    valueRange = APP_WIDGET_DPI_MIN.toFloat()..APP_WIDGET_DPI_MAX.toFloat(),
+                                    steps = ((APP_WIDGET_DPI_MAX - APP_WIDGET_DPI_MIN) / APP_WIDGET_DPI_STEP) - 1,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(26.dp),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = LauncherColors.AccentCyan,
+                                        activeTrackColor = LauncherColors.AccentCyan,
+                                        inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
+                                    ),
+                                )
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.home_widget_edit_builder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onOpenWidgetBuilder(item.widgetId)
+                                    onClear()
+                                }
+                                .padding(12.dp),
+                            color = LauncherColors.AccentCyan,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (spec.kind != CustomWidgetKind.APP_WIDGET) {
+                            Text(
+                                text = stringResource(R.string.home_widget_duplicate),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val copy = LauncherCustomWidgetStore.duplicateWidget(
+                                            context,
+                                            item.widgetId,
+                                            copySuffix,
+                                        )
+                                        if (copy != null) {
+                                            LauncherHomeStore.addCustomWidget(
+                                                context = context,
+                                                widgetId = copy.id,
+                                                spanX = item.spanX,
+                                                spanY = item.spanY,
+                                            )
+                                            onConfigChanged()
+                                        }
+                                        onClear()
+                                    }
+                                    .padding(12.dp),
+                                color = LauncherColors.TextPrimary,
+                            )
+                        }
+                    }
+                }
+                if (item != null) {
+                    Text(
+                        text = stringResource(R.string.launcher_icon_menu_drag),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onStartMove(item.key)
+                                onClear()
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.TextPrimary,
+                    )
+                    if (item !is LauncherHomeItem.CustomWidget) {
+                        val isAutostart = item.key == autostartKey
+                        Text(
+                            text = stringResource(R.string.launcher_icon_menu_autostart) +
+                                if (isAutostart) " ✓" else "",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    LauncherHomeStore.setAutostartKey(
+                                        context,
+                                        if (isAutostart) null else item.key,
+                                    )
+                                    onConfigChanged()
+                                    onClear()
+                                }
+                                .padding(12.dp),
+                            color = LauncherColors.TextPrimary,
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.launcher_icon_menu_remove),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                LauncherHomeStore.removeItem(context, item)
+                                onConfigChanged()
+                                onClear()
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.WarningRed,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onClear) {
+                Text(stringResource(R.string.action_cancel), color = LauncherColors.TextSecondary)
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

@@ -55,7 +55,7 @@ object LauncherSolarThemeManager {
             UniversalCanRepository.availability.collectLatest { availability ->
                 if (availability !is MbCanAvailability.Available) return@collectLatest
                 delay(CAN_READY_THEME_SYNC_DELAY_MS)
-                withContext(Dispatchers.Main) {
+                withContext(Dispatchers.IO) {
                     if (LauncherThemeState.autoThemeSolarEnabled) {
                         LauncherThemeState.syncThemeToSystem(appContext, forceSystemWrite = true)
                     }

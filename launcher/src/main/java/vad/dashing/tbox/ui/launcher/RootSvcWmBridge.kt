@@ -1,7 +1,9 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.graphics.Rect
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -43,7 +45,8 @@ internal object RootSvcWmBridge {
     private var cachedCapsHealthy: Boolean = false
 
     fun isEnabled(context: Context): Boolean =
-        LauncherAppConfigStore.experimentalAppManagementViaRootService(context)
+        LauncherAppConfigStore.experimentalAppManagementViaRootService(context) ||
+            RootSvcDclwmBridge.isCompatibleCached()
 
     fun invalidateCaps() {
         synchronized(capsLock) {
@@ -84,12 +87,11 @@ internal object RootSvcWmBridge {
             BuildConfig.VERSION_NAME,
         )
         if (result.isOk) {
-            val parsed = parseRootSvcWmListTasks(result.raw)
-            if (parsed.isNotEmpty()) {
-                return parsed
+            val json = runCatching { JSONObject(result.raw.orEmpty()) }.getOrNull()
+            if (json?.has("tasks") == true) {
+                return parseRootSvcWmListTasks(result.raw)
             }
-            Log.w(TAG, "wm.list returned empty list, falling back to dclwm list")
-            return DclwmClient().list()
+            Log.w(TAG, "wm.list response has no tasks array, falling back to dclwm list")
         }
         if (FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_LIST)) {
             Log.w(TAG, "wm.list fallback to dclwm: kind=${result.kind} err=${result.err} msg=${result.msg}")
@@ -97,6 +99,78 @@ internal object RootSvcWmBridge {
         }
         throw IllegalStateException(
             "rootsvc wm.list failed: kind=${result.kind} err=${result.err} msg=${result.msg}",
+        )
+    }
+
+    fun minimizeTask(context: Context, taskId: Int): RootSvcWmResult {
+        if (!isEnabled(context)) {
+            return runCatching {
+                DclwmClient().minimize(taskId)
+                RootSvcWmResult(ok = true, backend = "dclwm:minimize")
+            }.getOrElse { err ->
+                RootSvcWmResult(ok = false, backend = "dclwm:minimize", detail = err.message)
+            }
+        }
+        val appCtx = context.applicationContext
+        val args = JSONObject().put("taskId", taskId)
+        val result = RootSvcClient.call(
+            RootSvcProtocol.CMD_WM_MINIMIZE,
+            args,
+            RootSvcProtocol.DEFAULT_RESULT_TIMEOUT_MS,
+            appCtx.packageName,
+            BuildConfig.VERSION_NAME,
+        )
+        if (result.isOk) {
+            return RootSvcWmResult(ok = true, backend = "rootsvc:wm.minimize")
+        }
+        if (FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_MINIMIZE)) {
+            return runCatching {
+                DclwmClient().minimize(taskId)
+                RootSvcWmResult(ok = true, backend = "dclwm:minimize")
+            }.getOrElse { err ->
+                RootSvcWmResult(ok = false, backend = "dclwm:minimize", detail = err.message)
+            }
+        }
+        return RootSvcWmResult(
+            ok = false,
+            backend = "rootsvc:wm.minimize",
+            detail = result.err ?: result.reason ?: result.msg ?: result.kind.name,
+        )
+    }
+
+    fun setWindowingMode(context: Context, taskId: Int, mode: Int): RootSvcWmResult {
+        if (!isEnabled(context)) {
+            return runCatching {
+                DclwmClient().setWindowingMode(taskId, mode)
+                RootSvcWmResult(ok = true, backend = "dclwm:set_windowing_mode")
+            }.getOrElse { err ->
+                RootSvcWmResult(ok = false, backend = "dclwm:set_windowing_mode", detail = err.message)
+            }
+        }
+        val appCtx = context.applicationContext
+        val args = JSONObject().put("taskId", taskId).put("mode", mode)
+        val result = RootSvcClient.call(
+            RootSvcProtocol.CMD_WM_SET_WINDOWING_MODE,
+            args,
+            RootSvcProtocol.DEFAULT_RESULT_TIMEOUT_MS,
+            appCtx.packageName,
+            BuildConfig.VERSION_NAME,
+        )
+        if (result.isOk) {
+            return RootSvcWmResult(ok = true, backend = "rootsvc:wm.set_windowing_mode")
+        }
+        if (FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_SET_WINDOWING_MODE)) {
+            return runCatching {
+                DclwmClient().setWindowingMode(taskId, mode)
+                RootSvcWmResult(ok = true, backend = "dclwm:set_windowing_mode")
+            }.getOrElse { err ->
+                RootSvcWmResult(ok = false, backend = "dclwm:set_windowing_mode", detail = err.message)
+            }
+        }
+        return RootSvcWmResult(
+            ok = false,
+            backend = "rootsvc:wm.set_windowing_mode",
+            detail = result.err ?: result.reason ?: result.msg ?: result.kind.name,
         )
     }
 
@@ -174,11 +248,11 @@ internal object RootSvcWmBridge {
 
     fun forceStopPackage(context: Context, packageName: String): RootSvcWmResult {
         val appCtx = context.applicationContext
-        if (!isSafeRootSvcPackageName(packageName, appCtx.packageName)) {
+        if (!isPackageSafeToForceStop(appCtx, packageName)) {
             return RootSvcWmResult(
                 ok = false,
                 backend = "protected",
-                detail = "skipped protected package: $packageName",
+                detail = "skipped protected/system package: $packageName",
             )
         }
         if (!isEnabled(appCtx)) {
@@ -370,6 +444,26 @@ internal object RootSvcWmBridge {
             }
         }
     }
+}
+
+/**
+ * Force-stopping a package that runs under a shared/system UID (for example
+ * com.mengbo.acsettings / com.android.settings, UID 1000) can have vendor-AMS side effects
+ * outside the target package. Only stop ordinary user applications; system applications are
+ * closed by dismissing their task instead.
+ */
+internal fun isPackageSafeToForceStop(context: Context, packageName: String): Boolean {
+    val appCtx = context.applicationContext
+    if (!isSafeRootSvcPackageName(packageName, appCtx.packageName)) return false
+    val pm = appCtx.packageManager
+    val appInfo = runCatching { pm.getApplicationInfo(packageName, 0) }.getOrNull() ?: return false
+    if (appInfo.uid < Process.FIRST_APPLICATION_UID) return false
+    if (appInfo.uid == Process.myUid()) return false
+    if ((appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return false
+    if ((appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0) return false
+    val packageInfo = runCatching { pm.getPackageInfo(packageName, 0) }.getOrNull()
+    if (!packageInfo?.sharedUserId.isNullOrBlank()) return false
+    return true
 }
 
 internal fun parseRootSvcWmListTasks(raw: String?): List<DclwmWindowTask> {

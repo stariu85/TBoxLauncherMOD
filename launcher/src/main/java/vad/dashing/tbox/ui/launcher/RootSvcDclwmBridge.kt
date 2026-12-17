@@ -2,6 +2,11 @@ package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
 import android.os.IBinder
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import vad.dashing.dclwm.Protocol
 import vad.dashing.rootsvc.client.FallbackContract
@@ -20,8 +25,47 @@ internal object RootSvcDclwmBridge {
     private const val PROVIDER_METHOD_GET = "getVdAgent"
     private const val PROVIDER_TIMEOUT_MS = 2_000L
 
+    private val bootstrapScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val bootstrapStarted = AtomicBoolean(false)
+
+    @Volatile
+    private var compatibleCached: Boolean = false
+
+    @Volatile
+    private var capsCached: Set<String> = emptySet()
+
+    fun isCompatibleCached(): Boolean = compatibleCached
+
+    fun cachedCaps(): Set<String> = capsCached
+
+    fun clearCachedCompatibility() {
+        compatibleCached = false
+        capsCached = emptySet()
+    }
+
+    /**
+     * Starts the rootsvc handshake as soon as the HOME frame is ready, without blocking
+     * the UI thread. If the package is absent we do not spend the boot-wait window on
+     * failed PING attempts — the legacy paths remain fully usable in that case.
+     */
+    fun bootstrap(context: Context) {
+        if (!bootstrapStarted.compareAndSet(false, true)) return
+        val appCtx = context.applicationContext
+        bootstrapScope.launch {
+            if (!isPackageInstalled(appCtx)) {
+                clearCachedCompatibility()
+                return@launch
+            }
+            runCatching { probe(appCtx, waitForBoot = true) }
+        }
+    }
+
+    fun isPackageInstalled(context: Context): Boolean = runCatching {
+        context.packageManager.getApplicationInfo(RootSvcProtocol.PACKAGE, 0)
+    }.isSuccess
+
     fun probe(context: Context, waitForBoot: Boolean = false): RootSvcDclwmProbe {
-        val result = if (waitForBoot) {
+        val result = if (waitForBoot && isPackageInstalled(context)) {
             RootSvcClient.callWithBootWait(
                 RootSvcProtocol.CMD_HELLO,
                 null,
@@ -39,13 +83,18 @@ internal object RootSvcDclwmBridge {
             )
         }
         if (!result.isOk) {
+            compatibleCached = false
+            capsCached = emptySet()
             return RootSvcDclwmProbe(
                 compatible = false,
-                allowFallback = FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_VD_ENSURE_AGENT),
+                allowFallback = FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_HELLO),
                 detail = result.err ?: result.reason ?: result.msg ?: "hello failed",
             )
         }
-        return parseRootSvcDclwmHello(result.raw)
+        val probe = parseRootSvcDclwmHello(result.raw)
+        compatibleCached = probe.compatible
+        capsCached = probe.caps
+        return probe
     }
 
     fun acquireVdAgent(context: Context): IBinder {

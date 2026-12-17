@@ -51,6 +51,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "LauncherVirtualDisplay"
@@ -77,6 +78,39 @@ private val VIRTUAL_DISPLAY_NAVIGATION_PACKAGES = setOf(
     "cityguide.probki.net",
     "com.probki.cityguide",
 )
+
+/**
+ * A focus_mismatch while a launch is still in flight usually means VdAgent tried to focus the
+ * previous/empty task of the package before the new task was created. Restoring host-window
+ * focus at that moment competes with the pending launch and leaves the launcher stuck in the
+ * app-open blur state. Defer recovery until the launch flow finishes and requests focus again.
+ */
+internal fun shouldDeferFocusFailureFallback(details: String, launchPending: Boolean): Boolean =
+    launchPending && details.startsWith("focus_mismatch")
+
+/**
+ * Tasks that survived a launcher process restart are not owned by the current
+ * [LauncherVirtualDisplayManager] instance. Reusing them on a freshly-created VD can leave the
+ * Activity window drawn on the old display surface while the host shows only the app-open blur.
+ * Their task ids are used to dismiss/force-stop the package before a fresh launch.
+ */
+internal fun selectOrphanVdTasksByPackage(
+    tasks: List<DclwmWindowTask>,
+    ownPackage: String,
+    safeToForceStop: (String) -> Boolean,
+): Map<String, List<Int>> = tasks
+    .asSequence()
+    .mapNotNull { task ->
+        val packageName = task.packageName
+        if (packageName.isBlank() ||
+            packageName == ownPackage ||
+            !safeToForceStop(packageName)
+        ) {
+            return@mapNotNull null
+        }
+        packageName to task.id
+    }
+    .groupBy({ (packageName, _) -> packageName }, { (_, taskId) -> taskId })
 
 internal enum class VirtualDisplaySlot(val displayName: String) {
     PRIMARY("dcl_vd_primary"),
@@ -391,6 +425,73 @@ internal object LauncherVirtualDisplayManager {
     private var vdBinderVersion: Int = 0
 
     private val focusFallbackInFlight = ConcurrentHashMap.newKeySet<Int>()
+    private val orphanVdTaskScanStarted = AtomicBoolean(false)
+    private val orphanVdTasksByPackage = ConcurrentHashMap<String, List<Int>>()
+
+    private fun hasPendingLaunchOnDisplay(displayId: Int): Boolean = synchronized(lock) {
+        slots.values.any { holder -> holder.displayId == displayId && holder.pendingLaunch != null }
+    }
+
+    private fun scanOrphanVdTasksIfNeeded(appCtx: Context) {
+        if (!isVirtualDisplayModeEffective(appCtx)) return
+        if (!orphanVdTaskScanStarted.compareAndSet(false, true)) return
+        val tasks = runCatching { RootSvcWmBridge.listTasks(appCtx) }
+            .onFailure { err ->
+                orphanVdTaskScanStarted.set(false)
+                Log.w(TAG, "orphan VD task scan failed: ${err.message}")
+            }
+            .getOrNull() ?: return
+        if (tasks.isEmpty()) {
+            orphanVdTaskScanStarted.set(false)
+            return
+        }
+        val orphans = selectOrphanVdTasksByPackage(
+            tasks = tasks,
+            ownPackage = appCtx.packageName,
+            safeToForceStop = { pkg -> isPackageSafeToForceStop(appCtx, pkg) },
+        )
+        if (orphans.isNotEmpty()) {
+            orphanVdTasksByPackage.putAll(orphans)
+            Log.w(
+                TAG,
+                "orphan VD tasks detected packages=${orphans.keys} taskIds=${orphans.values.flatten()}",
+            )
+            DclLogRecorder.log(
+                "VD",
+                "orphanTasksDetected packages=${orphans.keys} taskIds=${orphans.values.flatten()}",
+            )
+        }
+    }
+
+    private fun cleanupOrphanVdTaskIfNeeded(appCtx: Context, packageName: String) {
+        scanOrphanVdTasksIfNeeded(appCtx)
+        val orphanTaskIds = orphanVdTasksByPackage.remove(packageName) ?: return
+        val knownInCurrentProcess = synchronized(lock) {
+            slots.values.any { holder ->
+                holder.currentPackage == packageName || holder.packages.containsKey(packageName)
+            }
+        }
+        if (knownInCurrentProcess || !isPackageSafeToForceStop(appCtx, packageName)) return
+
+        Log.w(
+            TAG,
+            "cleaning orphan VD task pkg=$packageName taskIds=$orphanTaskIds before fresh launch",
+        )
+        DclLogRecorder.log(
+            "VD",
+            "orphanTaskCleanup pkg=$packageName taskIds=$orphanTaskIds",
+        )
+        orphanTaskIds.forEach { taskId ->
+            runCatching { RootSvcWmBridge.dismissTask(appCtx, taskId) }
+        }
+        val stopRes = runCatching { RootSvcWmBridge.forceStopPackage(appCtx, packageName) }.getOrNull()
+        if (stopRes == null || !stopRes.ok) {
+            Log.w(
+                TAG,
+                "orphan VD force-stop failed pkg=$packageName backend=${stopRes?.backend} detail=${stopRes?.detail}",
+            )
+        }
+    }
 
     private val vdInputClient = VdAgentInputClient {
         vdBinder?.takeIf { it.isBinderAlive && vdBinderVersion == Protocol.VERSION }
@@ -416,7 +517,12 @@ internal object LauncherVirtualDisplayManager {
                         scope.launch {
                             try {
                                 val fallbackRes = runCatching {
-                                    DclwmClient().focusDisplay(displayId)
+                                    val appCtx = appContext
+                                    if (appCtx != null) {
+                                        RootSvcVdBridge.focusDisplay(appCtx, displayId)
+                                    } else {
+                                        DclwmClient().focusDisplay(displayId)
+                                    }
                                 }
                                 if (fallbackRes.isSuccess) {
                                     val currentTargetDisplayId = synchronized(lock) {
@@ -446,10 +552,21 @@ internal object LauncherVirtualDisplayManager {
                         }
                     }
                 } else if (displayId > 0 && !focusFallbackInFlight.contains(displayId)) {
-                    LauncherVirtualDisplayFocusController.restoreHostWindowFocusAfterVdFailure(
-                        displayId = displayId,
-                        source = "agent_result",
-                    )
+                    if (shouldDeferFocusFailureFallback(details, hasPendingLaunchOnDisplay(displayId))) {
+                        Log.w(
+                            TAG,
+                            "focusFailureDeferred displayId=$displayId details=$details reason=launch_pending",
+                        )
+                        DclLogRecorder.log(
+                            "VD_FOCUS",
+                            "focusFailureDeferred displayId=$displayId details=$details reason=launch_pending",
+                        )
+                    } else {
+                        LauncherVirtualDisplayFocusController.restoreHostWindowFocusAfterVdFailure(
+                            displayId = displayId,
+                            source = "agent_result",
+                        )
+                    }
                 }
             }
         }
@@ -1009,6 +1126,7 @@ internal object LauncherVirtualDisplayManager {
     ): Boolean {
         if (packageName.isBlank()) return false
         val appCtx = context.applicationContext
+        cleanupOrphanVdTaskIfNeeded(appCtx, packageName)
         appContext = appCtx
         stateBeforeSettings = null
         val oneAppPerDisplay = isOneAppPerDisplayEnabled(appCtx)
@@ -1187,6 +1305,7 @@ internal object LauncherVirtualDisplayManager {
     ): ExternalLaunchDisplayPrep? {
         if (packageName.isBlank()) return null
         val appCtx = context.applicationContext
+        cleanupOrphanVdTaskIfNeeded(appCtx, packageName)
         appContext = appCtx
         stateBeforeSettings = null
         val oneAppPerDisplay = isOneAppPerDisplayEnabled(appCtx)
@@ -1526,6 +1645,8 @@ internal object LauncherVirtualDisplayManager {
     ): Boolean {
         if (leftPackage.isBlank() || rightPackage.isBlank()) return false
         val appCtx = context.applicationContext
+        cleanupOrphanVdTaskIfNeeded(appCtx, leftPackage)
+        cleanupOrphanVdTaskIfNeeded(appCtx, rightPackage)
         appContext = appCtx
         stateBeforeSettings = null
         val oneAppPerDisplay = isOneAppPerDisplayEnabled(appCtx)
@@ -3249,7 +3370,8 @@ internal object LauncherVirtualDisplayManager {
                 }
                 ensureSlotDensityDpiBeforeLaunch(appCtx, request.leftSlot, request.left.packageName)
                 ensureSlotDensityDpiBeforeLaunch(appCtx, request.rightSlot, request.right.packageName)
-                DclwmClient().launchSplitOnDisplays(
+                RootSvcVdBridge.launchSplitOnDisplays(
+                    appCtx,
                     request.leftDisplayId,
                     request.left.packageName,
                     request.left.componentName,
@@ -3282,7 +3404,8 @@ internal object LauncherVirtualDisplayManager {
                     }
                     ensureSlotDensityDpiBeforeLaunch(appCtx, request.leftSlot, request.left.packageName)
                     ensureSlotDensityDpiBeforeLaunch(appCtx, request.rightSlot, request.right.packageName)
-                    DclwmClient().launchSplitOnDisplays(
+                    RootSvcVdBridge.launchSplitOnDisplays(
+                        appCtx,
                         request.leftDisplayId,
                         request.left.packageName,
                         request.left.componentName,
@@ -3411,7 +3534,7 @@ internal object LauncherVirtualDisplayManager {
         displayId: Int,
         launch: PendingLaunch,
     ) {
-        DclwmClient().launchOnDisplay(displayId, launch.packageName, launch.componentName)
+        RootSvcVdBridge.launchOnDisplay(appCtx, displayId, launch.packageName, launch.componentName)
         val viewUri = launch.viewUri ?: return
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(viewUri)).apply {
             setPackage(launch.packageName)

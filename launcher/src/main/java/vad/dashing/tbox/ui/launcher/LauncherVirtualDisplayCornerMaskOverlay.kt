@@ -128,7 +128,7 @@ internal suspend fun loadCornerMaskWallpaperBitmap(
 internal object LauncherVirtualDisplayCornerMaskOverlay {
 
     private const val ADD_VIEW_RETRY_DELAY_MS = 50L
-    private const val ADD_VIEW_MAX_RETRIES = 3
+    private const val ADD_VIEW_MAX_RETRIES = 6
 
     private class SlotMaskEntry {
         var view: CornerMaskView? = null
@@ -241,7 +241,19 @@ internal object LauncherVirtualDisplayCornerMaskOverlay {
             )
             val added = runCatching { wm.addView(created, params) }
                 .onFailure { err ->
-                    android.util.Log.w("VdCornerMask", "addView failed slot=$slot: ${err.message}", err)
+                    if (err is WindowManager.BadTokenException) {
+                        // Expected transient race while the HOME window is being re-created.
+                        android.util.Log.w(
+                            "VdCornerMask",
+                            "addView failed slot=$slot retry=$addViewRetryCount: ${err.message}",
+                        )
+                    } else {
+                        android.util.Log.w(
+                            "VdCornerMask",
+                            "addView failed slot=$slot retry=$addViewRetryCount: ${err.message}",
+                            err,
+                        )
+                    }
                     vad.dashing.tbox.DclLogRecorder.log(
                         "VD_MASK",
                         "addView failed slot=$slot retry=$addViewRetryCount: ${err.message}",

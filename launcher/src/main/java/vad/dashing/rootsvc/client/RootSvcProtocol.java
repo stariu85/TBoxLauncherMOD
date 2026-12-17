@@ -43,7 +43,14 @@ public final class RootSvcProtocol {
     public static final String CMD_SETTINGS_A11Y_ADD = "settings.a11y.add";
     public static final String CMD_SETTINGS_A11Y_REMOVE = "settings.a11y.remove";
     public static final String CMD_VD_ENSURE_AGENT = "vd.ensure_agent";
+    public static final String CMD_VD_USE = "vd.use";
+    public static final String CMD_VD_LAUNCH = "vd.launch";
+    public static final String CMD_VD_LAUNCH_SPLIT = "vd.launch_split";
     public static final String CMD_VD_MOVE_PACKAGE = "vd.move_package";
+    public static final String CMD_VD_SEND_KEY = "vd.send_key";
+    public static final String CMD_VD_FOCUS = "vd.focus";
+    public static final String CMD_VD_INPUT = "vd.input";
+    public static final String CMD_VD_ADMIN = "vd.admin";
     public static final String CMD_WM_LIST = "wm.list";
     public static final String CMD_WM_RESIZE = "wm.resize";
     public static final String CMD_WM_RESTORE_FREEFORM = "wm.restore_freeform";

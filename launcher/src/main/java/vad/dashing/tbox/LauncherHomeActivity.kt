@@ -58,6 +58,7 @@ import vad.dashing.tbox.ui.launcher.goLauncherHome
 import vad.dashing.tbox.ui.launcher.bootWelcomeProfiles
 import vad.dashing.tbox.ui.launcher.launchAutostartShortcut
 import vad.dashing.tbox.ui.launcher.minimizeForeignFreeformTasks
+import vad.dashing.tbox.ui.launcher.RootSvcDclwmBridge
 import vad.dashing.tbox.ui.launcher.startDclwmStorageWatcher
 
 /**
@@ -80,6 +81,18 @@ class LauncherHomeActivity : ComponentActivity() {
     private var firstDrawComplete = false
     private var stagedWarmupStarted = false
     private var wasWindowFocused = false
+
+    private fun isHolderOwner(): Boolean =
+        isHomeHolderOwner(LauncherHomeActivityHolder.instance, this)
+
+    private fun ensureHolderOwnership(): Boolean {
+        val current = LauncherHomeActivityHolder.instance
+        val currentAlive = current != null && !current.isFinishing && !current.isDestroyed
+        if (shouldTakeHomeHolderOwnership(current, this, currentAlive)) {
+            LauncherHomeActivityHolder.instance = this
+        }
+        return isHolderOwner()
+    }
 
     private var pendingWidgetConfigureId: Int = -1
     private var pendingWidgetConfigureCallback: ((Int?) -> Unit)? = null
@@ -265,10 +278,17 @@ class LauncherHomeActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.Main) {
             val appCtx = applicationContext
 
+            // Start the rootsvc handshake as soon as the first HOME frame is on screen.
+            // Both calls only launch IO coroutines and never block the UI thread.
+            RootSvcDclwmBridge.bootstrap(appCtx)
+            startDclwmStorageWatcher(appCtx)
+
             // --- Stage 1: Freeform policy, a11y nav back, background service, overlays ---
             vad.dashing.tbox.DclLogRecorder.log("WARMUP", "Stage 1 start: overlays, a11y, bg service")
-            ensureFreeformImmersivePolicy(this@LauncherHomeActivity)
-            val a11y = LauncherAccessibilityHelper.ensureNavBackServiceEnabled(this@LauncherHomeActivity)
+            val a11y = withContext(Dispatchers.IO) {
+                ensureFreeformImmersivePolicy(this@LauncherHomeActivity)
+                LauncherAccessibilityHelper.ensureNavBackServiceEnabled(this@LauncherHomeActivity)
+            }
             Log.w(TAG, "nav-back a11y enabled=$a11y connected=${vad.dashing.tbox.ui.launcher.LauncherNavAccessibilityService.isConnected()}")
             LauncherAppListVersion.ensurePackageChangeReceiver(appCtx)
             startBackgroundService()
@@ -285,18 +305,19 @@ class LauncherHomeActivity : ComponentActivity() {
             // --- Stage 2: Heavy subsystems, mbCAN & caches (+400ms after Stage 1) ---
             delay(400L)
             vad.dashing.tbox.DclLogRecorder.log("WARMUP", "Stage 2 start: caches, UniversalCanRepository auto-bind")
-            LauncherThemeState.syncThemeToSystem(appCtx)
-            LauncherWifiApRepository.init(appCtx)
-            vad.dashing.tbox.ui.launcher.LauncherAvmRepository.startObserving(appCtx)
-            vad.dashing.tbox.ui.launcher.LauncherAmbientDriveModeController.start(appCtx)
+            withContext(Dispatchers.IO) {
+                LauncherThemeState.syncThemeToSystem(appCtx)
+                LauncherWifiApRepository.init(appCtx)
+                vad.dashing.tbox.ui.launcher.LauncherAvmRepository.startObserving(appCtx)
+                vad.dashing.tbox.ui.launcher.LauncherAmbientDriveModeController.start(appCtx)
 
-            // Start CAN auto-bind now that desktop and UI thread are completely unblocked
-            UniversalCanRepository.triggerStartupCanAutoBind(settingsManager, UniversalCanRepository.appScope)
-            vad.dashing.tbox.ui.launcher.LauncherVehicleProfileController.scheduleBootReconciliation(appCtx)
+                // Start CAN auto-bind now that desktop and UI thread are completely unblocked
+                UniversalCanRepository.triggerStartupCanAutoBind(settingsManager, UniversalCanRepository.appScope)
+                vad.dashing.tbox.ui.launcher.LauncherVehicleProfileController.scheduleBootReconciliation(appCtx)
 
-            // Start USB Mount watcher and dclwm watcher in Stage 2 (check storage every 1s until ready, before full boot ends)
-            vad.dashing.tbox.usbmount.UsbMountManager.startStage2Watcher(appCtx)
-            startDclwmStorageWatcher(appCtx)
+                // Start USB Mount watcher (storage check every 1s until ready, before full boot ends)
+                vad.dashing.tbox.usbmount.UsbMountManager.startStage2Watcher(appCtx)
+            }
 
             // --- Stage 3: Autostart shortcut & foreign stack cleanup ---
             delay(1000L)
@@ -373,7 +394,10 @@ class LauncherHomeActivity : ComponentActivity() {
 
     override fun onRestart() {
         super.onRestart()
-        LauncherHomeActivityHolder.instance = this
+        if (!ensureHolderOwnership()) {
+            Log.w(TAG, "LauncherHomeActivity onRestart ignored: another HOME instance owns holder")
+            return
+        }
         if (safeModeActive) return
         vad.dashing.tbox.DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onRestart")
         if (firstDrawComplete) {
@@ -388,7 +412,12 @@ class LauncherHomeActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (!ensureHolderOwnership()) {
+            Log.w(TAG, "LauncherHomeActivity onStart ignored: another HOME instance owns holder")
+            return
+        }
         LauncherHomeActivityHolder.isStarted = true
+        if (firstDrawComplete) LauncherHomeActivityHolder.isFirstDrawComplete = true
         if (!safeModeActive) {
             vad.dashing.tbox.ui.launcher.LauncherAppWidgetManager.startListening(this)
             if (DclLogRecorder.isLoggingActive()) {
@@ -399,11 +428,18 @@ class LauncherHomeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        LauncherHomeActivityHolder.isResumed = true
+        val ownsHolder = ensureHolderOwnership()
+        if (ownsHolder) {
+            LauncherHomeActivityHolder.isResumed = true
+            LauncherHomeActivityHolder.isStarted = true
+            if (firstDrawComplete) LauncherHomeActivityHolder.isFirstDrawComplete = true
+        } else {
+            Log.w(TAG, "LauncherHomeActivity onResume ignored: another HOME instance owns holder")
+        }
         if (safeModeActive) return
         DclLogRecorder.attachWindow(window)
         vad.dashing.tbox.DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onResume")
-        if (firstDrawComplete) {
+        if (ownsHolder && firstDrawComplete) {
             LauncherAccessibilityHelper.ensureNavBackServiceEnabled(this)
             val topTaskPackage = getTopTaskPackage(this)
             if (vad.dashing.tbox.ui.launcher.shouldClearFullscreenOnHomeResume(
@@ -466,8 +502,10 @@ class LauncherHomeActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        LauncherHomeActivityHolder.isResumed = false
-        LauncherHomeActivityHolder.isWindowFocused = false
+        if (isHolderOwner()) {
+            LauncherHomeActivityHolder.isResumed = false
+            LauncherHomeActivityHolder.isWindowFocused = false
+        }
         DclLogRecorder.detachWindow(window)
         if (DclLogRecorder.isLoggingActive()) {
             val topTasks = getTopTasksInfo(this)
@@ -477,9 +515,13 @@ class LauncherHomeActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        LauncherHomeActivityHolder.isStarted = false
-        if (!safeModeActive) {
-            vad.dashing.tbox.ui.launcher.LauncherAppWidgetManager.stopListening(this)
+        if (isHolderOwner()) {
+            LauncherHomeActivityHolder.isStarted = false
+            if (!safeModeActive) {
+                vad.dashing.tbox.ui.launcher.LauncherAppWidgetManager.stopListening(this)
+            }
+        } else {
+            Log.w(TAG, "LauncherHomeActivity onStop ignored: another HOME instance owns holder")
         }
         if (DclLogRecorder.isLoggingActive()) {
             val topTasks = getTopTasksInfo(this)
@@ -500,6 +542,10 @@ class LauncherHomeActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!isHolderOwner()) {
+            Log.w(TAG, "LauncherHomeActivity onWindowFocusChanged ignored: another HOME instance owns holder")
+            return
+        }
         LauncherHomeActivityHolder.isWindowFocused = hasFocus
         if (safeModeActive) return
         if (hasFocus && firstDrawComplete) {
@@ -594,11 +640,13 @@ class LauncherHomeActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        val ownsHolder = isHolderOwner()
         if (safeModeActive) {
-            LauncherHomeActivityHolder.isFirstDrawComplete = false
-            LauncherHomeActivityHolder.isStarted = false
-            LauncherHomeActivityHolder.isWindowFocused = false
-            if (LauncherHomeActivityHolder.instance === this) {
+            if (ownsHolder) {
+                LauncherHomeActivityHolder.isFirstDrawComplete = false
+                LauncherHomeActivityHolder.isStarted = false
+                LauncherHomeActivityHolder.isWindowFocused = false
+                LauncherHomeActivityHolder.isResumed = false
                 LauncherHomeActivityHolder.instance = null
             }
             super.onDestroy()
@@ -607,27 +655,30 @@ class LauncherHomeActivity : ComponentActivity() {
         if (DclLogRecorder.isLoggingActive()) {
             DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onDestroy isFinishing=$isFinishing topTasks=${getTopTasksInfo(this)}")
         }
-        LauncherHomeActivityHolder.isFirstDrawComplete = false
-        LauncherHomeActivityHolder.isStarted = false
-        LauncherHomeActivityHolder.isWindowFocused = false
-        LauncherRightPanelOverlayWindow.destroy()
-        LauncherAppDrawerWindow.hide()
-        LauncherAppPickerOverlayWindow.hide()
-        LauncherVehicleSettingsOverlayWindow.hide()
-        vad.dashing.tbox.ui.launcher.clearSavedAppsBeforeSettings()
-        vad.dashing.tbox.ui.launcher.LauncherNewSettingsOverlayWindow.hide()
-        LauncherVehicleStatusOverlayWindow.hide()
-        DriverSeatOverlayWindow.hide()
-        PassengerSeatOverlayWindow.hide()
-        LauncherOverlayBar.hide()
-        LauncherEdgeGestureOverlay.hide()
-        vad.dashing.tbox.ui.launcher.LauncherVirtualDisplaySplitHandleOverlay.hide()
-        LauncherVirtualDisplayManager.releaseAll()
-        runCatching { vad.dashing.tbox.camd.CamdCameraRepository.closeAllIfOpen(this) }
-        runCatching { minimizeForeignFreeformTasks(this) }
-        LauncherOverlayElevator.reset()
-        if (LauncherHomeActivityHolder.instance === this) {
+        if (ownsHolder) {
+            LauncherHomeActivityHolder.isFirstDrawComplete = false
+            LauncherHomeActivityHolder.isStarted = false
+            LauncherHomeActivityHolder.isResumed = false
+            LauncherHomeActivityHolder.isWindowFocused = false
+            LauncherRightPanelOverlayWindow.destroy()
+            LauncherAppDrawerWindow.hide()
+            LauncherAppPickerOverlayWindow.hide()
+            LauncherVehicleSettingsOverlayWindow.hide()
+            vad.dashing.tbox.ui.launcher.clearSavedAppsBeforeSettings()
+            vad.dashing.tbox.ui.launcher.LauncherNewSettingsOverlayWindow.hide()
+            LauncherVehicleStatusOverlayWindow.hide()
+            DriverSeatOverlayWindow.hide()
+            PassengerSeatOverlayWindow.hide()
+            LauncherOverlayBar.hide()
+            LauncherEdgeGestureOverlay.hide()
+            vad.dashing.tbox.ui.launcher.LauncherVirtualDisplaySplitHandleOverlay.hide()
+            LauncherVirtualDisplayManager.releaseAll()
+            runCatching { vad.dashing.tbox.camd.CamdCameraRepository.closeAllIfOpen(this) }
+            runCatching { minimizeForeignFreeformTasks(this) }
+            LauncherOverlayElevator.reset()
             LauncherHomeActivityHolder.instance = null
+        } else {
+            Log.w(TAG, "LauncherHomeActivity onDestroy skipped global cleanup: another HOME instance owns holder")
         }
         super.onDestroy()
     }

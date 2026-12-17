@@ -48,6 +48,29 @@ object LauncherHomeActivityHolder {
         }
 }
 
+/**
+ * The launcher is declared as a singleTask HOME activity, but package replacement or a
+ * duplicate HOME launch can briefly create overlapping instances. Only the current holder
+ * may change or clear the shared HOME state; otherwise an old instance finishing late can
+ * reset isStarted/isFirstDrawComplete while the newer instance is already visible and freeze
+ * live wallpapers and the 3D car renderer.
+ */
+internal fun isHomeHolderOwner(currentOwner: Any?, candidate: Any): Boolean =
+    currentOwner === candidate
+
+/**
+ * A new Home instance may take over the holder when no live owner exists, when it is already
+ * the owner, or when the previous owner is finishing/destroyed. A different live owner must
+ * not be stolen by a stale instance.
+ */
+internal fun shouldTakeHomeHolderOwnership(
+    currentOwner: Any?,
+    candidate: Any,
+    currentOwnerAlive: Boolean,
+): Boolean = currentOwner == null ||
+    currentOwner === candidate ||
+    !currentOwnerAlive
+
 object LauncherWindowState {
     val hiddenForExternalAppFlow = MutableStateFlow(false)
 
