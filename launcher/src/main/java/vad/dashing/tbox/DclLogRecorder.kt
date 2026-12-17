@@ -57,6 +57,7 @@ object DclLogRecorder {
     private const val CAN_COUNTER_INTERVAL_MS = 10_000L // 10-second breakdown snapshots
     private const val CAN_COUNTER_MAX_TYPE_ID = 64
     private const val CAN_COUNTER_FILE_PREFIX = "can_stats_"
+    private const val RADIO_TEST_FILE_PREFIX = "TBoxRadioTest_"
 
     // Guards in-memory session state & listeners only (never held during disk I/O).
     private val stateLock = Any()
@@ -108,6 +109,13 @@ object DclLogRecorder {
 
     @Volatile
     private var isBootSession: Boolean = false
+
+    @Volatile
+    private var isRadioTestActive: Boolean = false
+
+    // I/O-thread-only writer for TBoxRadioTest_<timestamp>.txt (accessed strictly on `executor`).
+    private var radioTestWriter: BufferedWriter? = null
+    private var radioTestWriterFile: File? = null
 
     @Volatile
     private var appContextRef: WeakReference<Context>? = null
@@ -297,12 +305,14 @@ object DclLogRecorder {
         if (Thread.currentThread() === ioThreadRef || Thread.currentThread().name == "dcl-logger") {
             runCatching { activeWriter?.flush() }
             runCatching { canCounterWriter?.flush() }
+            runCatching { radioTestWriter?.flush() }
             return
         }
         runCatching {
             executor.submit {
                 runCatching { activeWriter?.flush() }
                 runCatching { canCounterWriter?.flush() }
+                runCatching { radioTestWriter?.flush() }
             }.get(timeoutMs, TimeUnit.MILLISECONDS)
         }
     }
@@ -385,12 +395,14 @@ object DclLogRecorder {
                 // Extending an active session (including an active boot session): clear boot flag
                 // so the 3-minute boot timer will not terminate the user's manual log session.
                 isBootSession = false
+                isRadioTestActive = true
                 extending = true
                 timeStamp = fileDateFormat.get()?.format(Date()) ?: System.currentTimeMillis().toString()
                 startTimeStr = logDateFormat.get()?.format(Date()) ?: System.currentTimeMillis().toString()
             } else {
                 extending = false
                 isBootSession = false
+                isRadioTestActive = true
                 isSessionActive = true
                 // Reset counters & metrics
                 canRxCounter.set(0)
@@ -415,14 +427,22 @@ object DclLogRecorder {
         if (extending) {
             val extLine = "SESSION_EXTENDED reason=$reason duration_ms=$durationMs deadline_in=${durationMs / 1000}s"
             executor.execute {
+                val logsDir = resolveLogsDir(appCtx)
                 if (activeWriter == null) {
-                    val logsDir = resolveLogsDir(appCtx)
                     rotateLogFiles(logsDir)
                     val newFile = File(logsDir, "dcl_log_$timeStamp.txt")
                     openWriterOnIo(newFile)
                     drainMemoryBufferOnIo()
                 }
                 appendOnIo(extLine + "\n", forceFlush = true)
+                ensureOrExtendRadioTestSessionOnIo(
+                    logsDir = logsDir,
+                    timeStamp = timeStamp,
+                    startTimeStr = startTimeStr,
+                    reason = reason,
+                    durationMs = durationMs,
+                    extendLine = extLine,
+                )
             }
             startCanTypeCounterIfIdle(appCtx, timeStamp, startTimeStr)
             Log.i(TAG, "DCL logging session extended (reason=$reason, durationMs=$durationMs)")
@@ -444,6 +464,13 @@ object DclLogRecorder {
             }
             openWriterOnIo(newFile)
             appendOnIo(header, forceFlush = true)
+            openNewRadioTestSessionOnIo(
+                logsDir = logsDir,
+                timeStamp = timeStamp,
+                startTimeStr = startTimeStr,
+                reason = reason,
+                durationMs = durationMs,
+            )
             Log.i(TAG, "DCL logging session started (file=${newFile.absolutePath}, reason=$reason, durationMs=$durationMs)")
         }
         startCanTypeCounterIfIdle(appCtx, timeStamp, startTimeStr)
@@ -786,6 +813,7 @@ object DclLogRecorder {
 
             wasBootSession = isBootSession
             isBootSession = false
+            isRadioTestActive = false
             appCtx = appContextRef?.get()
             activeFile = null
             endTimeStr = logDateFormat.get()?.format(Date()) ?: System.currentTimeMillis().toString()
@@ -794,6 +822,12 @@ object DclLogRecorder {
         val footer = buildString {
             append("========================================\n")
             append("DCL LOG SESSION ENDED (").append(reason).append(")\n")
+            append("Time: ").append(endTimeStr).append("\n")
+            append("========================================\n")
+        }
+        val radioFooter = buildString {
+            append("========================================\n")
+            append("TBOX RADIO TEST LOG ENDED (").append(reason).append(")\n")
             append("Time: ").append(endTimeStr).append("\n")
             append("========================================\n")
         }
@@ -818,6 +852,7 @@ object DclLogRecorder {
                 Log.i(TAG, "Boot log session ended after 3 minutes.")
             }
             closeWriterOnIo(footer)
+            closeRadioTestWriterOnIo(radioFooter)
         }
         Log.i(TAG, "DCL logging session stopped ($reason)")
     }
@@ -1115,6 +1150,11 @@ object DclLogRecorder {
     private fun rotateCanCounterFiles(dir: File) {
         if (!dir.exists()) return
         rotateFilesMatching(dir) { f -> f.isFile && f.name.startsWith(CAN_COUNTER_FILE_PREFIX) }
+    }
+
+    private fun rotateRadioTestFiles(dir: File) {
+        if (!dir.exists()) return
+        rotateFilesMatching(dir) { f -> f.isFile && f.name.startsWith(RADIO_TEST_FILE_PREFIX) }
     }
 
     private fun rotateFilesMatching(dir: File, predicate: (File) -> Boolean) {
@@ -1462,5 +1502,359 @@ object DclLogRecorder {
                 appContextRef?.get()?.let { tryFlushMemoryBuffer(it) }
             }
         }
+    }
+
+    /**
+     * Snapshot of head unit (ГУ) radio CAN telemetry used in `TBoxRadioTest_<timestamp>.txt`.
+     */
+    data class RadioTestSnapshot(
+        val audioSource: Int?,
+        val freqInfoFreq: Int?,
+        val freqInfoStatus: Int?,
+        val freqInfoValid: Int?,
+        val freqInfoLevel: Int?,
+        val freqInfoRev: Int?,
+        val progLevel: Int?,
+        val progRadioType: Int?,
+        val progNoise: Int?,
+        val progMultiPath: Int?,
+        val progFreDeviation: Int?,
+        val progRev: Int?,
+        val fmParam: Int?,
+        val fmBytesHex: String,
+        val amParam: Int?,
+        val amBytesHex: String,
+        val mode154: Int?,
+        val research155: Int?,
+        val srcMode156: Int?,
+        val freqSts161: Int?,
+    )
+
+    @JvmStatic
+    fun isRadioTestLoggingActive(): Boolean = isSessionActive && isRadioTestActive
+
+    @JvmStatic
+    fun logRadioTestAction(
+        buttonLabel: String,
+        command: String,
+        huReturn: String,
+        execDurationMs: Double,
+        mbCanAvailability: String,
+        before: RadioTestSnapshot?,
+        after: RadioTestSnapshot?,
+        telemetryError: String? = null,
+    ) {
+        if (!isSessionActive || !isRadioTestActive) return
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs >= sessionDeadlineMs) {
+            stopSession("Timeout")
+            return
+        }
+        val timestamp = logDateFormat.get()?.format(Date()) ?: System.currentTimeMillis().toString()
+        val block = formatRadioTestActionBlock(
+            timestamp = timestamp,
+            buttonLabel = buttonLabel,
+            command = command,
+            huReturn = huReturn,
+            execDurationMs = execDurationMs,
+            mbCanAvailability = mbCanAvailability,
+            before = before,
+            after = after,
+            telemetryError = telemetryError,
+        )
+        writeRadioTestBlock(block)
+    }
+
+    @JvmStatic
+    fun logRadioTestUiSelection(
+        controlLabel: String,
+        selectedValue: String,
+        previousValue: String? = null,
+    ) {
+        if (!isSessionActive || !isRadioTestActive) return
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs >= sessionDeadlineMs) {
+            stopSession("Timeout")
+            return
+        }
+        val timestamp = logDateFormat.get()?.format(Date()) ?: System.currentTimeMillis().toString()
+        val block = formatRadioTestSelectionBlock(
+            timestamp = timestamp,
+            controlLabel = controlLabel,
+            selectedValue = selectedValue,
+            previousValue = previousValue,
+        )
+        writeRadioTestBlock(block)
+    }
+
+    @JvmStatic
+    fun logRadioTestAsyncPush(
+        source: String,
+        modular: Int,
+        rev: Int,
+        item: Int,
+        itemName: String?,
+        value: Int,
+        prevValue: Int?,
+    ) {
+        if (!isSessionActive || !isRadioTestActive) return
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs >= sessionDeadlineMs) {
+            stopSession("Timeout")
+            return
+        }
+        val timestamp = logDateFormat.get()?.format(Date()) ?: System.currentTimeMillis().toString()
+        val block = formatRadioTestAsyncPushBlock(
+            timestamp = timestamp,
+            source = source,
+            modular = modular,
+            rev = rev,
+            item = item,
+            itemName = itemName,
+            value = value,
+            prevValue = prevValue,
+        )
+        writeRadioTestBlock(block)
+    }
+
+    private fun writeRadioTestBlock(block: String) {
+        executor.execute {
+            val writer = radioTestWriter ?: return@execute
+            runCatching {
+                writer.write(block)
+                if (!block.endsWith('\n')) {
+                    writer.newLine()
+                }
+                writer.flush()
+            }.onFailure {
+                Log.w(TAG, "Failed writing TBoxRadioTest log", it)
+            }
+        }
+    }
+
+    private fun openNewRadioTestSessionOnIo(
+        logsDir: File,
+        timeStamp: String,
+        startTimeStr: String,
+        reason: String,
+        durationMs: Long,
+    ) {
+        closeRadioTestWriterOnIo()
+        rotateRadioTestFiles(logsDir)
+        val file = File(logsDir, "$RADIO_TEST_FILE_PREFIX$timeStamp.txt")
+        runCatching {
+            radioTestWriter = BufferedWriter(FileWriter(file, true), WRITER_BUFFER_BYTES)
+            radioTestWriterFile = file
+            val header = buildString {
+                append("========================================\n")
+                append("TBOX RADIO TEST LOG STARTED\n")
+                append("Reason: ").append(reason).append('\n')
+                append("Duration: ").append(durationMs / 1000).append(" sec\n")
+                append("Time: ").append(startTimeStr).append('\n')
+                append("Model: ").append(Build.MODEL).append(" (").append(Build.BRAND).append(")\n")
+                append("Android: ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n")
+                append("App Version: ").append(BuildConfig.VERSION_NAME).append(" (").append(BuildConfig.VERSION_CODE).append(")\n")
+                append("File: ").append(file.absolutePath).append('\n')
+                append("========================================\n")
+            }
+            radioTestWriter?.write(header)
+            radioTestWriter?.flush()
+            Log.i(TAG, "TBoxRadioTest log started (file=${file.absolutePath})")
+        }.onFailure {
+            Log.w(TAG, "Failed to open TBoxRadioTest file ${file.absolutePath}", it)
+            closeRadioTestWriterOnIo()
+        }
+    }
+
+    private fun ensureOrExtendRadioTestSessionOnIo(
+        logsDir: File,
+        timeStamp: String,
+        startTimeStr: String,
+        reason: String,
+        durationMs: Long,
+        extendLine: String,
+    ) {
+        if (radioTestWriter == null) {
+            openNewRadioTestSessionOnIo(
+                logsDir = logsDir,
+                timeStamp = timeStamp,
+                startTimeStr = startTimeStr,
+                reason = reason,
+                durationMs = durationMs,
+            )
+            return
+        }
+        runCatching {
+            radioTestWriter?.write("$startTimeStr [SESSION] $extendLine (file=${radioTestWriterFile?.name ?: "unknown"})\n")
+            radioTestWriter?.flush()
+        }.onFailure {
+            Log.w(TAG, "Failed extending TBoxRadioTest log", it)
+        }
+    }
+
+    private fun closeRadioTestWriterOnIo(footer: String? = null) {
+        val writer = radioTestWriter
+        radioTestWriter = null
+        radioTestWriterFile = null
+        if (writer != null) {
+            runCatching {
+                if (footer != null) {
+                    writer.write(footer)
+                }
+                writer.flush()
+                writer.close()
+            }
+        }
+    }
+
+    internal fun formatRadioTestActionBlock(
+        timestamp: String,
+        buttonLabel: String,
+        command: String,
+        huReturn: String,
+        execDurationMs: Double,
+        mbCanAvailability: String,
+        before: RadioTestSnapshot?,
+        after: RadioTestSnapshot?,
+        telemetryError: String? = null,
+    ): String = buildString {
+        append("----------------------------------------\n")
+        append(timestamp).append(" [BUTTON_PRESS]\n")
+        append("Button: \"").append(buttonLabel).append("\"\n")
+        append("Command: ").append(command).append('\n')
+        append("HU Return: ").append(huReturn)
+            .append(String.format(Locale.US, " (exec=%.2f ms, mbCAN=%s)", execDurationMs, mbCanAvailability))
+            .append('\n')
+        if (telemetryError != null) {
+            append("HU Telemetry Error: ").append(telemetryError).append('\n')
+        }
+        if (before != null) {
+            append("HU Telemetry BEFORE:\n")
+            for (line in formatRadioTelemetryLines(before)) {
+                append("  ").append(line).append('\n')
+            }
+        }
+        if (after != null) {
+            append(if (before != null) "HU Telemetry AFTER (+120 ms):\n" else "HU Telemetry:\n")
+            for (line in formatRadioTelemetryLines(after)) {
+                append("  ").append(line).append('\n')
+            }
+        }
+        if (before != null && after != null) {
+            val diffs = diffRadioTelemetry(before, after)
+            append("Changes (BEFORE -> AFTER):\n")
+            if (diffs.isEmpty()) {
+                append("  (no changes detected in CAN telemetry after 120 ms)\n")
+            } else {
+                for (diff in diffs) {
+                    append("  ").append(diff).append('\n')
+                }
+            }
+        }
+    }
+
+    internal fun formatRadioTestSelectionBlock(
+        timestamp: String,
+        controlLabel: String,
+        selectedValue: String,
+        previousValue: String? = null,
+    ): String = buildString {
+        append("----------------------------------------\n")
+        append(timestamp).append(" [UI_SELECT]\n")
+        append("Control: \"").append(controlLabel).append("\"\n")
+        append("Selected value: ").append(selectedValue)
+        if (previousValue != null) {
+            append(" (was: ").append(previousValue).append(')')
+        }
+        append('\n')
+    }
+
+    internal fun formatRadioTestAsyncPushBlock(
+        timestamp: String,
+        source: String,
+        modular: Int,
+        rev: Int,
+        item: Int,
+        itemName: String?,
+        value: Int,
+        prevValue: Int?,
+    ): String = buildString {
+        append("----------------------------------------\n")
+        append(timestamp).append(" [HU_ASYNC_PUSH]\n")
+        append("Source: ").append(source)
+            .append(" modular=").append(modular)
+            .append(" rev=").append(rev)
+            .append('\n')
+        append("Property: ").append(item)
+        if (!itemName.isNullOrBlank()) {
+            append(" (").append(itemName).append(')')
+        }
+        append(" | value=").append(value)
+        if (prevValue != null) {
+            append(" (prev=").append(prevValue).append(')')
+        }
+        append('\n')
+    }
+
+    internal fun formatAudioSourceLabel(source: Int?): String = when (source) {
+        null -> "null"
+        0 -> "0 (eAUDIO_SOURCE_NULL)"
+        1 -> "1 (eAUDIO_SOURCE_MEDIA)"
+        2 -> "2 (eAUDIO_SOURCE_RADIO)"
+        3 -> "3 (eAUDIO_SOURCE_HANDSFREE)"
+        4 -> "4 (eAUDIO_SOURCE_BCALL)"
+        5 -> "5 (eAUDIO_SOURCE_VR)"
+        else -> "$source (UNKNOWN)"
+    }
+
+    internal fun formatRadioTelemetryLines(snapshot: RadioTestSnapshot): List<String> {
+        val freqStr = if (snapshot.freqInfoFreq != null) {
+            "freq=${snapshot.freqInfoFreq}, status=${snapshot.freqInfoStatus}, valid=${snapshot.freqInfoValid}, level=${snapshot.freqInfoLevel}, rev=${snapshot.freqInfoRev}"
+        } else {
+            "null"
+        }
+        val progStr = if (snapshot.progLevel != null) {
+            "level=${snapshot.progLevel}, radioType=${snapshot.progRadioType}, noise=${snapshot.progNoise}, multiPath=${snapshot.progMultiPath}, freDeviation=${snapshot.progFreDeviation}, rev=${snapshot.progRev}"
+        } else {
+            "null"
+        }
+        return listOf(
+            "AudioSource(1) = ${formatAudioSourceLabel(snapshot.audioSource)}",
+            "FreqInfo(19)   = [$freqStr]",
+            "ProgState(30)  = [$progStr]",
+            "FM(158)        = param=${snapshot.fmParam}, bytes=[${snapshot.fmBytesHex}]",
+            "AM(159)        = param=${snapshot.amParam}, bytes=[${snapshot.amBytesHex}]",
+            "Props(154/155/156/161) = 154:${snapshot.mode154}, 155:${snapshot.research155}, 156:${snapshot.srcMode156}, 161:${snapshot.freqSts161}",
+        )
+    }
+
+    internal fun diffRadioTelemetry(before: RadioTestSnapshot, after: RadioTestSnapshot): List<String> {
+        val diffs = ArrayList<String>(8)
+        fun <T> check(label: String, oldVal: T, newVal: T) {
+            if (oldVal != newVal) {
+                diffs.add("$label: $oldVal -> $newVal")
+            }
+        }
+        check("AudioSource(1)", formatAudioSourceLabel(before.audioSource), formatAudioSourceLabel(after.audioSource))
+        check("FreqInfo(19).freq", before.freqInfoFreq, after.freqInfoFreq)
+        check("FreqInfo(19).status", before.freqInfoStatus, after.freqInfoStatus)
+        check("FreqInfo(19).valid", before.freqInfoValid, after.freqInfoValid)
+        check("FreqInfo(19).level", before.freqInfoLevel, after.freqInfoLevel)
+        check("FreqInfo(19).rev", before.freqInfoRev, after.freqInfoRev)
+        check("ProgState(30).level", before.progLevel, after.progLevel)
+        check("ProgState(30).radioType", before.progRadioType, after.progRadioType)
+        check("ProgState(30).noise", before.progNoise, after.progNoise)
+        check("ProgState(30).multiPath", before.progMultiPath, after.progMultiPath)
+        check("ProgState(30).freDeviation", before.progFreDeviation, after.progFreDeviation)
+        check("ProgState(30).rev", before.progRev, after.progRev)
+        check("FM(158).param", before.fmParam, after.fmParam)
+        check("FM(158).bytes", before.fmBytesHex, after.fmBytesHex)
+        check("AM(159).param", before.amParam, after.amParam)
+        check("AM(159).bytes", before.amBytesHex, after.amBytesHex)
+        check("Prop154 (SET_RADIO_FREQUANCE_MODE)", before.mode154, after.mode154)
+        check("Prop155 (SET_RADIO_RESEARCH_STS)", before.research155, after.research155)
+        check("Prop156 (SET_RADIO_SOURCE_STATION_MODE)", before.srcMode156, after.srcMode156)
+        check("Prop161 (SET_FREQUENCY_STS)", before.freqSts161, after.freqSts161)
+        return diffs
     }
 }

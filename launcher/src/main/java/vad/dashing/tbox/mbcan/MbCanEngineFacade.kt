@@ -986,6 +986,17 @@ object MbCanEngineFacade {
                         "cfgVehiclePush modular=$modular rev=$rev item=$item value=$value"
                     )
                 }
+                if (DclLogRecorder.isRadioTestLoggingActive() && item in RADIO_TEST_VEHICLE_PROP_IDS) {
+                    DclLogRecorder.logRadioTestAsyncPush(
+                        source = "eMBCAN_CFG_VEHICLE",
+                        modular = modular,
+                        rev = rev,
+                        item = item,
+                        itemName = radioVehiclePropLabel(item),
+                        value = value,
+                        prevValue = prev,
+                    )
+                }
                 MbCanRepository.scheduleVehicleCfgPush(modular, item, value)
             }
             defaultProxyReturn(method.returnType)
@@ -1055,6 +1066,17 @@ object MbCanEngineFacade {
                         "cfgAudioPush modular=$modular rev=$rev item=$item value=$value"
                     )
                 }
+                if (DclLogRecorder.isRadioTestLoggingActive()) {
+                    DclLogRecorder.logRadioTestAsyncPush(
+                        source = "eMBCAN_CFG_AUDIO",
+                        modular = modular,
+                        rev = rev,
+                        item = item,
+                        itemName = audioPropLabel(item),
+                        value = value,
+                        prevValue = prev,
+                    )
+                }
                 MbCanRepository.scheduleAudioCfgPush(modular, item, value)
             }
             defaultProxyReturn(method.returnType)
@@ -1068,6 +1090,44 @@ object MbCanEngineFacade {
         } catch (_: Throwable) {
             audioCfgCmdListenerProxy = null
         }
+    }
+
+    private val RADIO_TEST_VEHICLE_PROP_IDS = intArrayOf(
+        MbCanKnownVehiclePropertyId.SET_RADIO_FREQUANCE_MODE,
+        MbCanKnownVehiclePropertyId.SET_RADIO_RESEARCH_STS,
+        MbCanKnownVehiclePropertyId.SET_RADIO_SOURCE_STATION_MODE,
+        157, // eVEHICLE_SET_RRM_ONSTS
+        MbCanKnownVehiclePropertyId.FMRADIO_FREQUANCE_VALUE,
+        MbCanKnownVehiclePropertyId.AMRADIO_FREQUANCE_VALUE,
+        160, // eVEHICLE_KNOB_STS
+        MbCanKnownVehiclePropertyId.SET_FREQUENCY_STS,
+    )
+
+    private fun radioVehiclePropLabel(item: Int): String? = when (item) {
+        MbCanKnownVehiclePropertyId.SET_RADIO_FREQUANCE_MODE -> "eVEHICLE_SET_RADIO_FREQUANCE_MODE"
+        MbCanKnownVehiclePropertyId.SET_RADIO_RESEARCH_STS -> "eVEHICLE_SET_RADIO_RESEARCH_STS"
+        MbCanKnownVehiclePropertyId.SET_RADIO_SOURCE_STATION_MODE -> "eVEHICLE_SET_RADIO_SOURCE_STATION_MODE"
+        157 -> "eVEHICLE_SET_RRM_ONSTS"
+        MbCanKnownVehiclePropertyId.FMRADIO_FREQUANCE_VALUE -> "eVEHICLE_FMRADIO_FREQUANCE_VALUE"
+        MbCanKnownVehiclePropertyId.AMRADIO_FREQUANCE_VALUE -> "eVEHICLE_AMRADIO_FREQUANCE_VALUE"
+        160 -> "eVEHICLE_KNOB_STS"
+        MbCanKnownVehiclePropertyId.SET_FREQUENCY_STS -> "eVEHICLE_SET_FREQUENCY_STS"
+        else -> null
+    }
+
+    private fun audioPropLabel(item: Int): String? = when (item) {
+        MbCanKnownAudioPropertyId.SOURCE -> "eAUDIO_PROPERTY_SOURCE"
+        MbCanKnownAudioPropertyId.VOLUME -> "eAUDIO_PROPERTY_VOLUME"
+        MbCanKnownAudioPropertyId.BALANCE -> "eAUDIO_PROPERTY_BALANCE_BALANCE"
+        MbCanKnownAudioPropertyId.FADER -> "eAUDIO_PROPERTY_BALANCE_FADER"
+        MbCanKnownAudioPropertyId.EQ_BAND_BASS -> "eAUDIO_PROPERTY_EQBAND_BASS"
+        MbCanKnownAudioPropertyId.EQ_BAND_MIDDLE -> "eAUDIO_PROPERTY_EQBAND_MIDDLE"
+        MbCanKnownAudioPropertyId.EQ_BAND_TREBLE -> "eAUDIO_PROPERTY_EQBAND_TREBLE"
+        MbCanKnownAudioPropertyId.EQ_MODE -> "eAUDIO_PROPERTY_EQMODE"
+        MbCanKnownAudioPropertyId.VOLUME_RADAR -> "eAUDIO_PROPERTY_VOLUME_RADAS"
+        MbCanKnownAudioPropertyId.VOLUME_SPEED -> "eAUDIO_PROPERTY_VOLUME_SPEED"
+        MbCanKnownAudioPropertyId.VOLUME_KEY -> "eAUDIO_PROPERTY_VOLUME_KEY"
+        else -> null
     }
 
     /**
