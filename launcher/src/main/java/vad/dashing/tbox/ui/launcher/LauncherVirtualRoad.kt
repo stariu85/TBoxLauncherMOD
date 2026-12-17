@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -83,6 +84,8 @@ import kotlin.math.roundToInt
 internal const val WEATHER_PARTICLE_COLOR_MIN = 0
 internal const val WEATHER_PARTICLE_COLOR_MAX = 100
 internal const val WEATHER_PARTICLE_COLOR_DEFAULT = 25
+
+private val DriveAwayRoadFadeEasing = Easing(::resolveDriveAwayRoadAlpha)
 
 internal fun resolveWeatherParticleColor(
     position: Int,
@@ -440,15 +443,29 @@ fun LauncherVirtualRoad(
     val weatherActive = effectiveIsSnow || effectiveIsRain
     val weatherPhaseState = remember { mutableFloatStateOf(0f) }
 
+    val transitionAnimRevision by LauncherAppConfigStore.backflipAnimationRevisionFlow
+        .collectAsStateWithLifecycle()
+    val carTransitionAnimMode = remember(context, transitionAnimRevision) {
+        LauncherAppConfigStore.carTransitionAnimationMode(context)
+    }
+    val startupTopViewDone by LauncherCar3DModelTrigger.startupTopViewDone
+        .collectAsStateWithLifecycle()
     val driveTarget = when {
         inDriveGear -> 1f
         steerPreview -> 1f
         else -> 0f
     }
+    val useCustomPtoDDuration = driveTarget >= 0.5f && startupTopViewDone
+    val useDriveAwayRoadFade = useCustomPtoDDuration &&
+        carTransitionAnimMode == CAR_TRANSITION_ANIM_DRIVE_AWAY
     val driveBlend by rememberSyncedFloatAsState(
         targetValue = driveTarget,
-        durationMillis = CAR_3D_VIEW_TRANSITION_DURATION_MS,
-        easing = FastOutSlowInEasing,
+        durationMillis = if (useCustomPtoDDuration) {
+            resolveCar3dPtoDTransitionDurationMs(carTransitionAnimMode)
+        } else {
+            CAR_3D_VIEW_TRANSITION_DURATION_MS
+        },
+        easing = if (useDriveAwayRoadFade) DriveAwayRoadFadeEasing else FastOutSlowInEasing,
         tickDivisor = 1,
         sharedClock = activeClock,
     )

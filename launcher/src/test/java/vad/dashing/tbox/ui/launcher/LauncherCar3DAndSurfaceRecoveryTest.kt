@@ -1,6 +1,8 @@
 package vad.dashing.tbox.ui.launcher
 
 import androidx.lifecycle.Lifecycle
+import dev.romainguy.kotlin.math.Float3
+import dev.romainguy.kotlin.math.Quaternion
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1077,5 +1079,193 @@ class LauncherCar3DAndSurfaceRecoveryTest {
         LauncherCarRenderTracker.onPostRestartTopViewCompleted(sessionId = 3, holdAfterRenderMs = 2_000L)
         val events = LauncherCarRenderTracker.state.value.recentEvents
         assertTrue(events.any { it.kind == CarRenderEventKind.POST_RESTART_TOP_VIEW_DONE && it.sessionId == 3 })
+    }
+
+    private fun rotateVector(q: Quaternion, v: Float3): Float3 {
+        val u = Float3(q.x, q.y, q.z)
+        val s = q.w
+        val dotUv = u.x * v.x + u.y * v.y + u.z * v.z
+        val dotUu = u.x * u.x + u.y * u.y + u.z * u.z
+        val cross = Float3(
+            u.y * v.z - u.z * v.y,
+            u.z * v.x - u.x * v.z,
+            u.x * v.y - u.y * v.x,
+        )
+        return Float3(
+            2f * dotUv * u.x + (s * s - dotUu) * v.x + 2f * s * cross.x,
+            2f * dotUv * u.y + (s * s - dotUu) * v.y + 2f * s * cross.y,
+            2f * dotUv * u.z + (s * s - dotUu) * v.z + 2f * s * cross.z,
+        )
+    }
+
+    @Test
+    fun resolveCarTransitionFlipTransform_classicLeavesPoseUntouched() {
+        val identity = Quaternion(0f, 0f, 0f, 1f)
+        val mid = resolveCarTransitionFlipTransform(
+            animMode = CAR_TRANSITION_ANIM_CLASSIC,
+            driveBlend = 0.5f,
+            baseQuaternion = identity,
+            modelScale = 0.378f,
+        )
+        assertEquals(identity, mid.quaternion)
+        assertEquals(0f, mid.offsetY, 0.0001f)
+        assertEquals(0f, mid.offsetZ, 0.0001f)
+    }
+
+    @Test
+    fun resolveCarTransitionFlipTransform_sideFlipRollsAroundForwardAxis() {
+        val identity = Quaternion(0f, 0f, 0f, 1f)
+        val quarter = resolveCarTransitionFlipTransform(
+            animMode = CAR_TRANSITION_ANIM_SIDE_FLIP,
+            driveBlend = 0.25f,
+            baseQuaternion = identity,
+            modelScale = 0.378f,
+        )
+        val nose = rotateVector(quarter.quaternion, Float3(0f, 0f, -1f))
+        val roof = rotateVector(quarter.quaternion, Float3(0f, 1f, 0f))
+        assertEquals(0f, nose.x, 0.001f)
+        assertEquals(0f, nose.y, 0.001f)
+        assertEquals(-1f, nose.z, 0.001f)
+        assertEquals(1f, roof.x, 0.001f)
+        assertEquals(0f, roof.y, 0.001f)
+        assertEquals(0f, roof.z, 0.001f)
+        assertEquals(0f, quarter.offsetY, 0.0001f)
+        assertEquals(0f, quarter.offsetZ, 0.0001f)
+    }
+
+    @Test
+    fun resolveCarTransitionFlipTransform_forwardFlipTumblesForwardOverRoofAndLandsCleanly() {
+        val identity = Quaternion(0f, 0f, 0f, 1f)
+        val scale = 0.378f
+        val pivotY = 0.80f * scale
+
+        // Start & end must match base pose with zero offset.
+        for (edge in listOf(0f, 1f)) {
+            val res = resolveCarTransitionFlipTransform(
+                animMode = CAR_TRANSITION_ANIM_FORWARD_FLIP,
+                driveBlend = edge,
+                baseQuaternion = identity,
+                modelScale = scale,
+            )
+            assertEquals(identity, res.quaternion)
+            assertEquals(0f, res.offsetY, 0.0001f)
+            assertEquals(0f, res.offsetZ, 0.0001f)
+        }
+
+        // At 90 deg (blend=0.25): nose pitches down (-Y), roof pitches forward (-Z), tail lifts (+Y).
+        val q90 = resolveCarTransitionFlipTransform(
+            animMode = CAR_TRANSITION_ANIM_FORWARD_FLIP,
+            driveBlend = 0.25f,
+            baseQuaternion = identity,
+            modelScale = scale,
+        )
+        val nose90 = rotateVector(q90.quaternion, Float3(0f, 0f, -1f))
+        val roof90 = rotateVector(q90.quaternion, Float3(0f, 1f, 0f))
+        assertEquals(0f, nose90.x, 0.001f)
+        assertEquals(-1f, nose90.y, 0.001f)
+        assertEquals(0f, nose90.z, 0.001f)
+        assertEquals(0f, roof90.x, 0.001f)
+        assertEquals(0f, roof90.y, 0.001f)
+        assertEquals(-1f, roof90.z, 0.001f)
+
+        // Center of body (0, pivotY, 0) stays aligned on Z=0 and lifted above pivotY throughout the flip.
+        val center90 = rotateVector(q90.quaternion, Float3(0f, pivotY, 0f))
+        assertEquals(0f, center90.z + q90.offsetZ, 0.001f)
+        assertTrue(center90.y + q90.offsetY > pivotY)
+
+        // At 180 deg (blend=0.5): upside down, roof points down (-Y), nose points back (+Z).
+        val q180 = resolveCarTransitionFlipTransform(
+            animMode = CAR_TRANSITION_ANIM_FORWARD_FLIP,
+            driveBlend = 0.5f,
+            baseQuaternion = identity,
+            modelScale = scale,
+        )
+        val nose180 = rotateVector(q180.quaternion, Float3(0f, 0f, -1f))
+        val roof180 = rotateVector(q180.quaternion, Float3(0f, 1f, 0f))
+        assertEquals(0f, nose180.y, 0.001f)
+        assertEquals(1f, nose180.z, 0.001f)
+        assertEquals(-1f, roof180.y, 0.001f)
+        val center180 = rotateVector(q180.quaternion, Float3(0f, pivotY, 0f))
+        assertEquals(0f, center180.z + q180.offsetZ, 0.001f)
+        assertTrue(center180.y + q180.offsetY > pivotY)
+
+        // At 270 deg (blend=0.75): nose points up (+Y), roof points back (+Z).
+        val q270 = resolveCarTransitionFlipTransform(
+            animMode = CAR_TRANSITION_ANIM_FORWARD_FLIP,
+            driveBlend = 0.75f,
+            baseQuaternion = identity,
+            modelScale = scale,
+        )
+        val nose270 = rotateVector(q270.quaternion, Float3(0f, 0f, -1f))
+        val roof270 = rotateVector(q270.quaternion, Float3(0f, 1f, 0f))
+        assertEquals(1f, nose270.y, 0.001f)
+        assertEquals(0f, nose270.z, 0.001f)
+        assertEquals(0f, roof270.y, 0.001f)
+        assertEquals(1f, roof270.z, 0.001f)
+        val center270 = rotateVector(q270.quaternion, Float3(0f, pivotY, 0f))
+        assertEquals(0f, center270.z + q270.offsetZ, 0.001f)
+        assertTrue(center270.y + q270.offsetY > pivotY)
+    }
+
+    @Test
+    fun resolveCarDriveAwayFrame_exitsUpwardThenAppearsFromBottomAfterRoad() {
+        val scale = 1.8f
+        val driveScale = 1.25f
+
+        // Phase 1 start: top view at home Z, road hidden.
+        val start = resolveCarDriveAwayFrame(0f, scale, driveScale)
+        assertEquals(0f, start.cameraDriveBlend, 0.0001f)
+        assertEquals(0f, start.modelZ, 0.0001f)
+        assertFalse(start.hidden)
+        assertEquals(0f, resolveDriveAwayRoadAlpha(0f), 0.0001f)
+
+        // Phase 1 mid: still in top view, moving upward (-Z), road still hidden.
+        val midExit = resolveCarDriveAwayFrame(0.20f, scale, driveScale)
+        assertEquals(0f, midExit.cameraDriveBlend, 0.0001f)
+        assertTrue(midExit.modelZ < -0.5f)
+        assertFalse(midExit.hidden)
+        assertEquals(0f, resolveDriveAwayRoadAlpha(0.20f), 0.0001f)
+
+        // Phase 1 end: completely off the top edge.
+        val endExit = resolveCarDriveAwayFrame(DRIVE_AWAY_EXIT_END, scale, driveScale)
+        assertEquals(0f, endExit.cameraDriveBlend, 0.0001f)
+        assertTrue(endExit.modelZ < -3.0f)
+        assertFalse(endExit.hidden)
+
+        // Phase 2 (cutover): car hidden while camera switches to rear view and road fades in.
+        val midCutover = resolveCarDriveAwayFrame(0.46f, scale, driveScale)
+        assertEquals(1f, midCutover.cameraDriveBlend, 0.0001f)
+        assertTrue(midCutover.hidden)
+        assertTrue(midCutover.modelZ > 3.5f)
+        val roadMidAlpha = resolveDriveAwayRoadAlpha(0.46f)
+        assertTrue(roadMidAlpha > 0.1f && roadMidAlpha < 0.9f)
+
+        // Phase 3 start: road is fully visible, car starts entering from below bottom edge (+Z).
+        assertEquals(1f, resolveDriveAwayRoadAlpha(DRIVE_AWAY_ENTER_START), 0.0001f)
+        val startEnter = resolveCarDriveAwayFrame(DRIVE_AWAY_ENTER_START, scale, driveScale)
+        assertEquals(1f, startEnter.cameraDriveBlend, 0.0001f)
+        assertFalse(startEnter.hidden)
+        assertTrue(startEnter.modelZ > 3.5f)
+
+        // Phase 3 mid: approaching drive target from +Z.
+        val midEnter = resolveCarDriveAwayFrame(0.78f, scale, driveScale)
+        assertEquals(1f, midEnter.cameraDriveBlend, 0.0001f)
+        assertFalse(midEnter.hidden)
+        assertTrue(midEnter.modelZ < startEnter.modelZ && midEnter.modelZ > -0.21f)
+
+        // Phase 3 end: settled exactly on drive view target Z (-0.21f).
+        val end = resolveCarDriveAwayFrame(1f, scale, driveScale)
+        assertEquals(1f, end.cameraDriveBlend, 0.0001f)
+        assertFalse(end.hidden)
+        assertEquals(-0.21f, end.modelZ, 0.0001f)
+        assertEquals(1f, resolveDriveAwayRoadAlpha(1f), 0.0001f)
+    }
+
+    @Test
+    fun resolveCar3dPtoDTransitionDurationMs_matchesConfiguredModes() {
+        assertEquals(1000, resolveCar3dPtoDTransitionDurationMs(CAR_TRANSITION_ANIM_CLASSIC))
+        assertEquals(1000, resolveCar3dPtoDTransitionDurationMs(CAR_TRANSITION_ANIM_SIDE_FLIP))
+        assertEquals(1500, resolveCar3dPtoDTransitionDurationMs(CAR_TRANSITION_ANIM_FORWARD_FLIP))
+        assertEquals(2000, resolveCar3dPtoDTransitionDurationMs(CAR_TRANSITION_ANIM_DRIVE_AWAY))
     }
 }

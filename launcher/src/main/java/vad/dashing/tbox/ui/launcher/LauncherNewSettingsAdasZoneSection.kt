@@ -938,20 +938,40 @@ internal fun RenderAdasZoneNewSetting(
             )
         }
 
-        // 4. Анимация перехода с переворотом
+        // 4. Анимация перехода между видами
         NEW_SETTING_ADAS_ZONE_BACKFLIP_ANIM -> {
             val rev by LauncherAppConfigStore.backflipAnimationRevisionFlow
                 .collectAsStateWithLifecycle()
-            val enabled = remember(context, rev) {
-                LauncherAppConfigStore.backflipAnimationEnabled(context)
+            val mode = remember(context, rev) {
+                LauncherAppConfigStore.carTransitionAnimationMode(context)
             }
-            NewSettingsToggleRow(
-                label = stringResource(R.string.launcher_backflip_animation_title),
+            val options = listOf(
+                NewSettingsOption(
+                    value = CAR_TRANSITION_ANIM_CLASSIC,
+                    label = stringResource(R.string.launcher_car_transition_anim_classic),
+                ),
+                NewSettingsOption(
+                    value = CAR_TRANSITION_ANIM_SIDE_FLIP,
+                    label = stringResource(R.string.launcher_car_transition_anim_side_flip),
+                ),
+                NewSettingsOption(
+                    value = CAR_TRANSITION_ANIM_FORWARD_FLIP,
+                    label = stringResource(R.string.launcher_car_transition_anim_forward_flip),
+                ),
+                NewSettingsOption(
+                    value = CAR_TRANSITION_ANIM_DRIVE_AWAY,
+                    label = stringResource(R.string.launcher_car_transition_anim_drive_away),
+                ),
+            )
+            NewSettingsOptionGroup(
+                title = stringResource(R.string.launcher_backflip_animation_title),
                 description = descWithLocation(stringResource(R.string.launcher_backflip_animation_desc)),
-                active = enabled,
+                options = options,
+                selectedValue = mode,
+                singleRowSegmented = true,
                 settingId = settingId,
-                onClick = {
-                    LauncherAppConfigStore.setBackflipAnimationEnabled(context, !enabled)
+                onSelect = { nextMode ->
+                    LauncherAppConfigStore.setCarTransitionAnimationMode(context, nextMode)
                 },
             )
         }

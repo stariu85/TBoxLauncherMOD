@@ -8,7 +8,9 @@ import android.view.Display
 import android.view.Surface
 import android.view.TextureView
 import android.view.WindowManager
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -200,6 +202,18 @@ private const val BASE_MODEL_SCALE = 0.378f
 private const val PREPARED_FRAMES_WARMUP = 15
 internal const val CAR_3D_VIEW_TRANSITION_DURATION_MS = 1000
 internal const val CAR_3D_VIEW_TRANSITION_DURATION_SEC = CAR_3D_VIEW_TRANSITION_DURATION_MS / 1000f
+internal const val CAR_3D_FORWARD_FLIP_TRANSITION_DURATION_MS = 1500
+internal const val CAR_3D_DRIVE_AWAY_TRANSITION_DURATION_MS = 2000
+internal const val DRIVE_AWAY_EXIT_END = 0.38f
+internal const val DRIVE_AWAY_ROAD_FADE_START = 0.36f
+internal const val DRIVE_AWAY_ROAD_FADE_END = 0.56f
+internal const val DRIVE_AWAY_ENTER_START = 0.56f
+
+internal fun resolveCar3dPtoDTransitionDurationMs(animMode: Int): Int = when (animMode) {
+    CAR_TRANSITION_ANIM_FORWARD_FLIP -> CAR_3D_FORWARD_FLIP_TRANSITION_DURATION_MS
+    CAR_TRANSITION_ANIM_DRIVE_AWAY -> CAR_3D_DRIVE_AWAY_TRANSITION_DURATION_MS
+    else -> CAR_3D_VIEW_TRANSITION_DURATION_MS
+}
 internal const val CAR_3D_TOP_VIEW_HOLD_MS = 2_000L
 internal const val CAR_3D_TRANSITION_TICK_DIVISOR = 1 // 30 FPS (2 VSYNC ticks at 60 Hz, synced with road)
 internal const val CAR_3D_WAKEUP_TICK_DIVISOR = 2 // 15 FPS (4 VSYNC ticks at 60 Hz, synced with PDC)
@@ -345,6 +359,118 @@ private fun multiplyQuaternions(q1: Quaternion, q2: Quaternion): Quaternion {
     )
 }
 
+private const val FORWARD_FLIP_PIVOT_Y_LOCAL = 0.80f
+private const val FORWARD_FLIP_JUMP_HEIGHT_WORLD = 0.28f
+
+internal data class CarTransitionFlipTransform(
+    val quaternion: Quaternion,
+    val offsetY: Float = 0f,
+    val offsetZ: Float = 0f,
+)
+
+internal fun resolveCarTransitionFlipTransform(
+    animMode: Int,
+    driveBlend: Float,
+    baseQuaternion: Quaternion,
+    modelScale: Float,
+): CarTransitionFlipTransform {
+    val clampedBlend = driveBlend.coerceIn(0f, 1f)
+    if (animMode == CAR_TRANSITION_ANIM_CLASSIC || clampedBlend <= 0f || clampedBlend >= 1f) {
+        return CarTransitionFlipTransform(quaternion = baseQuaternion)
+    }
+    return when (animMode) {
+        CAR_TRANSITION_ANIM_SIDE_FLIP -> {
+            val rollAngle = clampedBlend * 360f
+            val qRoll = quaternionFromAxisAngle(Float3(0f, 0f, -1f), rollAngle)
+            CarTransitionFlipTransform(
+                quaternion = multiplyQuaternions(qRoll, baseQuaternion),
+            )
+        }
+        CAR_TRANSITION_ANIM_FORWARD_FLIP -> {
+            val pitchAngle = clampedBlend * 360f
+            val pitchRad = Math.toRadians(pitchAngle.toDouble()).toFloat()
+            val qPitch = quaternionFromAxisAngle(Float3(-1f, 0f, 0f), pitchAngle)
+            val pivotY = FORWARD_FLIP_PIVOT_Y_LOCAL * modelScale
+            val pivotOffsetY = pivotY * (1f - kotlin.math.cos(pitchRad))
+            val pivotOffsetZ = pivotY * kotlin.math.sin(pitchRad)
+            val jumpOffsetY = kotlin.math.sin(clampedBlend * kotlin.math.PI).toFloat() *
+                FORWARD_FLIP_JUMP_HEIGHT_WORLD
+            CarTransitionFlipTransform(
+                quaternion = multiplyQuaternions(qPitch, baseQuaternion),
+                offsetY = pivotOffsetY + jumpOffsetY,
+                offsetZ = pivotOffsetZ,
+            )
+        }
+        else -> CarTransitionFlipTransform(quaternion = baseQuaternion)
+    }
+}
+
+private const val DRIVE_MODEL_TARGET_Z = -0.21f
+private const val DRIVE_AWAY_TOP_EXIT_SCALE_NUMERATOR = 4.8f
+private const val DRIVE_AWAY_TOP_EXIT_MARGIN_Z = 1.1f
+private const val DRIVE_AWAY_ENTER_CAMERA_MARGIN_Z = 0.15f
+private const val DRIVE_AWAY_HALF_LENGTH_LOCAL = 2.35f
+
+internal data class CarDriveAwayFrame(
+    val cameraDriveBlend: Float,
+    val modelZ: Float,
+    val hidden: Boolean,
+)
+
+internal fun resolveDriveAwayRoadAlpha(rawProgress: Float): Float {
+    val p = rawProgress.coerceIn(0f, 1f)
+    return when {
+        p <= DRIVE_AWAY_ROAD_FADE_START -> 0f
+        p >= DRIVE_AWAY_ROAD_FADE_END -> 1f
+        else -> {
+            val phase = (p - DRIVE_AWAY_ROAD_FADE_START) /
+                (DRIVE_AWAY_ROAD_FADE_END - DRIVE_AWAY_ROAD_FADE_START)
+            FastOutSlowInEasing.transform(phase.coerceIn(0f, 1f))
+        }
+    }
+}
+
+internal fun resolveCarDriveAwayFrame(
+    rawProgress: Float,
+    safeCustomScale: Float,
+    safeCustomDriveScale: Float,
+): CarDriveAwayFrame {
+    val p = rawProgress.coerceIn(0f, 1f)
+    val clampedScale = safeCustomScale.coerceAtLeast(CAR_MODEL_SCALE_MIN)
+    val clampedDriveScale = safeCustomDriveScale.coerceIn(CAR_MODEL_DRIVE_SCALE_MIN, CAR_MODEL_DRIVE_SCALE_MAX)
+    val driveHomeScale = BASE_MODEL_SCALE * clampedDriveScale
+    val enterStartZ = DRIVE_CAMERA_POS.z + DRIVE_AWAY_ENTER_CAMERA_MARGIN_Z +
+        DRIVE_AWAY_HALF_LENGTH_LOCAL * driveHomeScale
+    return when {
+        p <= DRIVE_AWAY_EXIT_END -> {
+            val phaseP = (p / DRIVE_AWAY_EXIT_END).coerceIn(0f, 1f)
+            val eased = FastOutLinearInEasing.transform(phaseP)
+            val topExitZ = -(DRIVE_AWAY_TOP_EXIT_SCALE_NUMERATOR / clampedScale + DRIVE_AWAY_TOP_EXIT_MARGIN_Z)
+            CarDriveAwayFrame(
+                cameraDriveBlend = 0f,
+                modelZ = lerp(HOME_MODEL_Z, topExitZ, eased),
+                hidden = false,
+            )
+        }
+        p < DRIVE_AWAY_ENTER_START -> {
+            CarDriveAwayFrame(
+                cameraDriveBlend = 1f,
+                modelZ = enterStartZ,
+                hidden = true,
+            )
+        }
+        else -> {
+            val phaseP = ((p - DRIVE_AWAY_ENTER_START) / (1f - DRIVE_AWAY_ENTER_START)).coerceIn(0f, 1f)
+            val eased = LinearOutSlowInEasing.transform(phaseP)
+            CarDriveAwayFrame(
+                cameraDriveBlend = 1f,
+                modelZ = lerp(enterStartZ, DRIVE_MODEL_TARGET_Z, eased),
+                hidden = false,
+            )
+        }
+    }
+}
+
 /**
  * Plain non-Compose holder for [ThrottledCarSceneView] `onFrame` loop state.
  * Mutating fields here does NOT invalidate Compose snapshot state.
@@ -359,7 +485,9 @@ private class FrameLoopState(
     var isRestartTopViewHold: Boolean = false,
 ) {
     var wasCameraSwitching: Boolean = false
-    var isRollingPtoD: Boolean = false
+    var activePtoDFlipMode: Int = CAR_TRANSITION_ANIM_CLASSIC
+    val isFlippingPtoD: Boolean
+        get() = activePtoDFlipMode != CAR_TRANSITION_ANIM_CLASSIC
     @Volatile
     var lastFrameNs: Long = 0L
     @Volatile
@@ -710,10 +838,10 @@ private fun LauncherCarFilamentContent(
     val modelReadyCallbackRef = rememberUpdatedState(onModelReadyChanged)
     val backflipAnimationRevision by LauncherAppConfigStore.backflipAnimationRevisionFlow
         .collectAsStateWithLifecycle()
-    val backflipAnimationEnabled = remember(context, backflipAnimationRevision) {
-        LauncherAppConfigStore.backflipAnimationEnabled(context)
+    val carTransitionAnimMode = remember(context, backflipAnimationRevision) {
+        LauncherAppConfigStore.carTransitionAnimationMode(context)
     }
-    val backflipAnimationEnabledRef = rememberUpdatedState(backflipAnimationEnabled)
+    val carTransitionAnimModeRef = rememberUpdatedState(carTransitionAnimMode)
     val overlayPublishHandler = remember { Handler(Looper.getMainLooper()) }
     val cameraAnimRevision by LauncherAppConfigStore.cameraAnimationRevisionFlow.collectAsStateWithLifecycle()
     val cameraAnimEnabled = remember(context, cameraAnimRevision) {
@@ -1152,7 +1280,7 @@ private fun LauncherCarFilamentContent(
                         frameState.firstRenderTimeMs = 0L
                         frameState.renderCompletedTimeMs = 0L
                         frameState.wasHoldingStartupTopView = cameraAnimEnabledRef.value
-                        frameState.isRollingPtoD = false
+                        frameState.activePtoDFlipMode = CAR_TRANSITION_ANIM_CLASSIC
                         frameState.pendingTopViewResetConfirm = false
                         modelNodeRef.get()?.isVisible = false
                         modelReady = false
@@ -1231,7 +1359,7 @@ private fun LauncherCarFilamentContent(
                         val isCameraSwitching = abs(frameState.currentDriveBlend - targetDriveBlend) > 0.001f ||
                             transitionMoving ||
                             isOrbitActive ||
-                            frameState.isRollingPtoD
+                            frameState.isFlippingPtoD
                         frameState.lastFrameTransition = transition
 
                         val transitionJustStarted = !frameState.wasCameraSwitching && isCameraSwitching
@@ -1279,19 +1407,22 @@ private fun LauncherCarFilamentContent(
                                 frameState.currentDriveBlend = targetDriveBlend
                             }
                         } else {
-                            if (backflipAnimationEnabledRef.value &&
+                            val configuredAnimMode = carTransitionAnimModeRef.value
+                            if (configuredAnimMode != CAR_TRANSITION_ANIM_CLASSIC &&
                                 !exitedStartupTopView &&
                                 !isHoldingStartupTopView &&
                                 frameState.lastTargetDriveBlend == 0f &&
                                 targetDriveBlend == 1f &&
                                 transition <= 0.02f
                             ) {
-                                frameState.isRollingPtoD = true
+                                frameState.activePtoDFlipMode = configuredAnimMode
                             }
                             frameState.lastTargetDriveBlend = targetDriveBlend
                             if (frameState.currentDriveBlend < targetDriveBlend) {
+                                val transitionDurationSec =
+                                    resolveCar3dPtoDTransitionDurationMs(frameState.activePtoDFlipMode) / 1000f
                                 frameState.currentDriveBlend =
-                                    (frameState.currentDriveBlend + dt / CAR_3D_VIEW_TRANSITION_DURATION_SEC)
+                                    (frameState.currentDriveBlend + dt / transitionDurationSec)
                                         .coerceAtMost(targetDriveBlend)
                             } else if (frameState.currentDriveBlend > targetDriveBlend) {
                                 frameState.currentDriveBlend =
@@ -1300,11 +1431,11 @@ private fun LauncherCarFilamentContent(
                             }
                             if (abs(frameState.currentDriveBlend - targetDriveBlend) < 0.001f) {
                                 frameState.currentDriveBlend = targetDriveBlend
-                                frameState.isRollingPtoD = false
+                                frameState.activePtoDFlipMode = CAR_TRANSITION_ANIM_CLASSIC
                             }
                         }
                         if (targetDriveBlend != 1f || transition > 0.02f) {
-                            frameState.isRollingPtoD = false
+                            frameState.activePtoDFlipMode = CAR_TRANSITION_ANIM_CLASSIC
                         }
 
                         val nextDriveLayout = frameState.currentDriveBlend >= 0.5f
@@ -1321,14 +1452,25 @@ private fun LauncherCarFilamentContent(
                             mountSession?.let { LauncherCarRenderTracker.onHomeFrameObserved(it.sessionId) }
                         }
 
-                        val driveBlend = if (cameraAnimEnabledRef.value) {
-                            FastOutSlowInEasing.transform(frameState.currentDriveBlend.coerceIn(0f, 1f))
-                        } else {
-                            frameState.currentDriveBlend.coerceIn(0f, 1f)
-                        }
                         val safeCustomDriveScale = customModelDriveScaleRef.value.coerceIn(CAR_MODEL_DRIVE_SCALE_MIN, CAR_MODEL_DRIVE_SCALE_MAX)
-                        val driveScale = lerp(1f, safeCustomDriveScale, driveBlend)
                         val safeCustomScale = customModelScaleRef.value.coerceIn(CAR_MODEL_SCALE_MIN, CAR_MODEL_SCALE_MAX)
+                        val isDriveAwayActive = frameState.activePtoDFlipMode == CAR_TRANSITION_ANIM_DRIVE_AWAY &&
+                            transition <= 0.02f
+                        val driveAwayFrame = if (isDriveAwayActive) {
+                            resolveCarDriveAwayFrame(
+                                rawProgress = frameState.currentDriveBlend,
+                                safeCustomScale = safeCustomScale,
+                                safeCustomDriveScale = safeCustomDriveScale,
+                            )
+                        } else {
+                            null
+                        }
+                        val driveBlend = when {
+                            driveAwayFrame != null -> driveAwayFrame.cameraDriveBlend
+                            cameraAnimEnabledRef.value -> FastOutSlowInEasing.transform(frameState.currentDriveBlend.coerceIn(0f, 1f))
+                            else -> frameState.currentDriveBlend.coerceIn(0f, 1f)
+                        }
+                        val driveScale = lerp(1f, safeCustomDriveScale, driveBlend)
 
                         val topCamPos = Float3(
                             TOP_CAMERA_POS.x,
@@ -1367,20 +1509,23 @@ private fun LauncherCarFilamentContent(
                             transition,
                         )
 
+                        val homeScale = BASE_MODEL_SCALE * driveScale
                         val qBase = quaternionFromAxisAngle(Float3(0f, 1f, 0f), modelYaw)
-                        if (frameState.isRollingPtoD) {
-                            val rollAngle = driveBlend * 360f
-                            val qRoll = quaternionFromAxisAngle(Float3(0f, 0f, -1f), rollAngle)
-                            node.quaternion = multiplyQuaternions(qRoll, qBase)
-                        } else {
-                            node.quaternion = qBase
-                        }
+                        val flipTransform = resolveCarTransitionFlipTransform(
+                            animMode = frameState.activePtoDFlipMode,
+                            driveBlend = driveBlend,
+                            baseQuaternion = qBase,
+                            modelScale = homeScale,
+                        )
+                        node.quaternion = flipTransform.quaternion
                         val targetDriveModelX = 0f
                         val driveModelX = lerp(HOME_MODEL_X, targetDriveModelX, driveBlend)
-                        val driveModelZ = lerp(HOME_MODEL_Z, -0.21f, driveBlend)
+                        val driveModelY = HOME_MODEL_Y + flipTransform.offsetY
+                        val driveModelZ = driveAwayFrame?.modelZ
+                            ?: (lerp(HOME_MODEL_Z, DRIVE_MODEL_TARGET_Z, driveBlend) + flipTransform.offsetZ)
                         node.position = Position(
                             x = lerp(driveModelX, SETTINGS_MODEL_X, transition),
-                            y = lerp(HOME_MODEL_Y, SETTINGS_MODEL_Y, transition),
+                            y = lerp(driveModelY, SETTINGS_MODEL_Y, transition),
                             z = lerp(driveModelZ, SETTINGS_MODEL_Z, transition),
                         )
 
@@ -1437,7 +1582,6 @@ private fun LauncherCarFilamentContent(
                         val widthPx = viewport?.width ?: 0
                         val heightPx = viewport?.height ?: 0
 
-                        val homeScale = BASE_MODEL_SCALE * driveScale
                         val settingsScale = SETTINGS_MODEL_SCALE * safeCustomScale
                         val baseScale = lerp(homeScale, settingsScale, transition)
                         val pinchScale = lerp(
@@ -1462,8 +1606,9 @@ private fun LauncherCarFilamentContent(
                                 mountSession?.let { LauncherCarRenderTracker.onHomeModelReady(it.sessionId) }
                             }
                         } else {
-                            node.isVisible = true
-                            if (abs(targetScale - frameState.renderedScale) < 0.0015f) {
+                            val driveAwayHidden = driveAwayFrame?.hidden == true
+                            node.isVisible = !driveAwayHidden
+                            if (driveAwayHidden || abs(targetScale - frameState.renderedScale) < 0.0015f) {
                                 frameState.renderedScale = targetScale
                             } else {
                                 val scaleResponse = 1f - exp(-dt * 12f)
@@ -1547,7 +1692,7 @@ private fun LauncherCarFilamentContent(
                         val isStillSwitching = abs(frameState.currentDriveBlend - targetDriveBlend) > 0.001f ||
                             transitionMoving ||
                             isOrbitActive ||
-                            frameState.isRollingPtoD
+                            frameState.isFlippingPtoD
                         val transitionJustFinished = frameState.wasCameraSwitching && !isStillSwitching
                         frameState.wasCameraSwitching = isStillSwitching
 

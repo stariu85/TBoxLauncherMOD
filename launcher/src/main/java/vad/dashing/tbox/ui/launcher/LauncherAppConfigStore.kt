@@ -325,7 +325,12 @@ private const val KEY_ADAS_DISTANCE_LABEL_OFFSET_PERCENT = "adas_distance_label_
 private const val KEY_ADAS_LEAD_CAR_MIN_DIST_OFFSET_PERCENT = "adas_lead_car_min_dist_offset_percent"
 private const val KEY_ADAS_LEAD_CAR_MIN_DIST_GAP_DP = "adas_lead_car_min_dist_gap_dp"
 const val DEFAULT_ADAS_LEAD_CAR_MIN_DIST_GAP_DP = 20f
+const val CAR_TRANSITION_ANIM_CLASSIC = 0
+const val CAR_TRANSITION_ANIM_SIDE_FLIP = 1
+const val CAR_TRANSITION_ANIM_FORWARD_FLIP = 2
+const val CAR_TRANSITION_ANIM_DRIVE_AWAY = 3
 private const val KEY_BACKFLIP_ANIMATION_ENABLED = "backflip_animation_enabled"
+private const val KEY_CAR_TRANSITION_ANIM_MODE = "car_model_transition_anim_mode"
 private const val KEY_ADAS_PANEL_VISIBLE = "adas_panel_visible"
 private const val KEY_ADAS_ALERTS_IN_LEFT_PANEL = "adas_alerts_in_left_panel"
 private const val KEY_ADAS_BSD_ALERT_OVERLAY = "adas_bsd_alert_overlay_enabled"
@@ -3315,12 +3320,33 @@ internal object LauncherAppConfigStore {
         cameraAnimationRevision.value++
     }
 
+    fun carTransitionAnimationMode(context: Context): Int {
+        val prefs = prefs(context)
+        if (prefs.contains(KEY_CAR_TRANSITION_ANIM_MODE)) {
+            return prefs.getInt(KEY_CAR_TRANSITION_ANIM_MODE, CAR_TRANSITION_ANIM_CLASSIC)
+                .coerceIn(CAR_TRANSITION_ANIM_CLASSIC, CAR_TRANSITION_ANIM_DRIVE_AWAY)
+        }
+        return if (prefs.getBoolean(KEY_BACKFLIP_ANIMATION_ENABLED, false)) {
+            CAR_TRANSITION_ANIM_SIDE_FLIP
+        } else {
+            CAR_TRANSITION_ANIM_CLASSIC
+        }
+    }
+
+    fun setCarTransitionAnimationMode(context: Context, mode: Int) {
+        val valid = mode.coerceIn(CAR_TRANSITION_ANIM_CLASSIC, CAR_TRANSITION_ANIM_DRIVE_AWAY)
+        prefs(context).edit().putInt(KEY_CAR_TRANSITION_ANIM_MODE, valid).apply()
+        backflipAnimationRevision.value++
+    }
+
     fun backflipAnimationEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_BACKFLIP_ANIMATION_ENABLED, false)
+        carTransitionAnimationMode(context) != CAR_TRANSITION_ANIM_CLASSIC
 
     fun setBackflipAnimationEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_BACKFLIP_ANIMATION_ENABLED, enabled).apply()
-        backflipAnimationRevision.value++
+        setCarTransitionAnimationMode(
+            context,
+            if (enabled) CAR_TRANSITION_ANIM_SIDE_FLIP else CAR_TRANSITION_ANIM_CLASSIC,
+        )
     }
 
     fun trunkLongPressEnabled(context: Context): Boolean =

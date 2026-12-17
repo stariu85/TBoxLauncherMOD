@@ -749,7 +749,14 @@ fun LauncherLeftPanel(
     LaunchedEffect(showDriveView) {
         if (showDriveView != lastSettledDriveView) {
             viewTransitionActive = true
-            delay(CAR_3D_VIEW_TRANSITION_DURATION_MS + 500L)
+            val transitionDurationMs = if (showDriveView) {
+                resolveCar3dPtoDTransitionDurationMs(
+                    LauncherAppConfigStore.carTransitionAnimationMode(context),
+                )
+            } else {
+                CAR_3D_VIEW_TRANSITION_DURATION_MS
+            }
+            delay(transitionDurationMs + 500L)
             viewTransitionActive = false
             lastSettledDriveView = showDriveView
         }
