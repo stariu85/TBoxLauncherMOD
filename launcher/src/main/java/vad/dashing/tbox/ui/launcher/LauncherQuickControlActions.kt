@@ -10,7 +10,6 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -62,7 +61,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import vad.dashing.tbox.BackgroundService
 import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.MIRROR_FOLD_SWITCH_VALUE_FOLD
@@ -971,8 +969,9 @@ internal fun executeQuickControlAction(
             LauncherScreenOffActivity.show(context)
         }
         "reboot_hu" -> {
-            onClose()
-            context.sendBroadcast(Intent(BackgroundService.ACTION_TBOX_REBOOT).setPackage(context.packageName))
+            if (performHeadUnitRebootFromQuickAction(context)) {
+                onClose()
+            }
         }
         "open_vehicle_status" -> {
             onClose()

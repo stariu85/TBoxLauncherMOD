@@ -144,7 +144,8 @@
     <string name="launcher_settings_android_btn">Настройки Android</string>
     <string name="launcher_media_no_track">Нет воспроизведения</string>
     <string name="launcher_footer_apps">Приложения</string>
-    <string name="launcher_telegram_group">Группа в Telagram</string>
+    <string name="launcher_telegram_group">Группа в Telegram</string>
+    <string name="launcher_project_support">Поддержка проекта</string>
     <string name="launcher_donate_title">Поддержать проект</string>
     <string name="launcher_donate_subtitle">Если лаунчер оказался полезен — поддержите разработку любым удобным способом. Наведите камеру телефона на QR-код.</string>
     <string name="launcher_feedback_title">Обратная связь / Инструкции</string>
@@ -251,6 +252,8 @@
     <string name="launcher_enable_media_text_animation_desc">Вращение названия плеера по кругу при простое и прокрутка длинного названия трека при воспроизведении</string>
     <string name="launcher_media_autoplay_on_start_title">Автовоспроизведение при старте</string>
     <string name="launcher_media_autoplay_on_start_desc">Запускать выбранный в виджете плеер после полной загрузки лаунчера (Android 9). Для Bluetooth ожидание подключения телефона до 2 минут</string>
+    <string name="launcher_media_radio_switch_station_on_start_title">Переключать волну при старте</string>
+    <string name="launcher_media_radio_switch_station_on_start_desc">После включения штатного радио из виджета или при автовоспроизведении сразу отправляет SEEK_UP для настройки рабочей волны</string>
     <string name="launcher_close_player_after_playback_title">Закрывать плеер после начала воспроизведения</string>
     <string name="launcher_close_player_after_playback_desc">Автоматически закрывать окно приложения плеера после запуска воспроизведения</string>
     <string name="launcher_open_player_in_adas_window_title">Открывать плеер в окне ADAS</string>
@@ -1884,6 +1887,8 @@
     <string name="new_settings_profile_busy_toast">Подождите, профиль ещё применяется или сохраняется</string>
     <string name="new_settings_profile_boot_picker">Добавить в выбор профилей при старте</string>
     <string name="new_settings_profile_boot_picker_desc">Показывать профиль в приветственном окне при запуске системы.</string>
+    <string name="new_settings_profile_apply_car_on_boot">Применять настройки машины при старте системы</string>
+    <string name="new_settings_profile_apply_car_on_boot_desc">При запуске системы сравнивать сохранённые в профиле CAN-параметры с состоянием автомобиля и отправлять отличающиеся настройки. Если выключено, CAN-настройки профиля при старте не проверяются и не отправляются.</string>
     <string name="new_settings_profile_sync_with_primary_title">Синхронизировать с основным профилем</string>
     <string name="new_settings_profile_primary_desc">Это основной профиль в машине. Все остальные профили синхронизируются с ним в зависимости от настроек</string>
     <string name="new_settings_profile_sync_enabled_toast">Синхронизация включена: %1$s</string>

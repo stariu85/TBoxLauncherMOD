@@ -102,6 +102,23 @@ class LauncherProfilesPolicyTest {
     }
 
     @Test
+    fun applyCarSettingsOnBootDefaultsToFalseAndGatesBootReconciliation() {
+        val defaultProfile = LauncherProfile(
+            index = 1,
+            fullName = "",
+            shortName = "",
+            iconIndex = 0,
+            memorySlot = 0,
+        )
+        assertFalse(defaultProfile.applyCarSettingsOnBoot)
+        assertFalse(shouldReconcileCarSettingsOnBoot(defaultProfile))
+        assertFalse(shouldReconcileCarSettingsOnBoot(null))
+
+        val enabledProfile = defaultProfile.copy(applyCarSettingsOnBoot = true)
+        assertTrue(shouldReconcileCarSettingsOnBoot(enabledProfile))
+    }
+
+    @Test
     fun profileContentGroupsCoverAllNineGroupsWithZeroOverlap() {
         assertEquals(
             listOf(
@@ -149,6 +166,7 @@ class LauncherProfilesPolicyTest {
             "panel_swipe_left_map",
             "nav_bg_minimap_x_ratio",
             "media_card_alpha",
+            "media_radio_switch_station_on_start",
             "tire_pressure_low_threshold",
             "tire_pressure_show_hundredths",
             "home_items_json",

@@ -38,6 +38,12 @@ internal enum class WidgetInterceptStrategy {
     FREEFORM,
 }
 
+internal enum class WidgetPassThroughWatch {
+    NONE,
+    ADOPT_VD,
+    ADOPT_FREEFORM,
+}
+
 internal data class WidgetInterceptPlan(
     val strategy: WidgetInterceptStrategy,
     val launchMode: LauncherAppLaunchMode,
@@ -90,7 +96,7 @@ internal fun resolveWidgetInterceptPlan(
         return WidgetInterceptPlan(
             strategy = WidgetInterceptStrategy.PASS_THROUGH,
             launchMode = launchMode,
-            fullWidth = false,
+            fullWidth = launchMode == LauncherAppLaunchMode.FULL_WIDTH,
             proactiveUi = false,
         )
     }
@@ -134,6 +140,17 @@ internal fun resolveWidgetInterceptPlan(
         fullWidth = fullWidth,
         proactiveUi = isActivity == true,
     )
+}
+
+internal fun resolveWidgetPassThroughWatch(
+    launchMode: LauncherAppLaunchMode,
+    virtualDisplayEffective: Boolean,
+    freeformEnabled: Boolean,
+): WidgetPassThroughWatch {
+    if (launchMode == LauncherAppLaunchMode.FULLSCREEN) return WidgetPassThroughWatch.NONE
+    if (virtualDisplayEffective) return WidgetPassThroughWatch.ADOPT_VD
+    if (freeformEnabled) return WidgetPassThroughWatch.ADOPT_FREEFORM
+    return WidgetPassThroughWatch.NONE
 }
 
 internal fun shouldAdoptVisibleDefaultDisplayTask(
@@ -243,8 +260,18 @@ internal object LauncherAppWidgetClickInterceptor {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeWatchJobs = ConcurrentHashMap<String, Job>()
 
-    private val VD_WATCH_DELAYS_MS = longArrayOf(80L, 120L, 180L, 250L, 350L, 450L, 550L)
+    private val VD_WATCH_DELAYS_MS = longArrayOf(
+        80L, 120L, 180L, 250L, 350L, 450L, 550L, 700L, 900L, 1200L,
+    )
     private val FREEFORM_WATCH_DELAYS_MS = longArrayOf(90L, 140L, 220L, 320L, 450L, 600L)
+    // Give an app started from a widget's broadcast callback time to finish its launch
+    // before moving the task; moving it mid-launch makes WindowManager drop the window.
+    private val PASS_THROUGH_VD_WATCH_DELAYS_MS = longArrayOf(
+        2000L, 250L, 350L, 450L, 600L, 800L, 1000L, 1300L, 1700L, 2200L,
+    )
+    private val PASS_THROUGH_FREEFORM_WATCH_DELAYS_MS = longArrayOf(
+        2000L, 250L, 350L, 450L, 600L, 800L, 1100L, 1500L, 2000L,
+    )
 
     private val cachedGetTargetMethod: Method? by lazy {
         runCatching {
@@ -336,7 +363,21 @@ internal object LauncherAppWidgetClickInterceptor {
 
         when (plan.strategy) {
             WidgetInterceptStrategy.PASS_THROUGH -> {
+                if (isActivity == false) {
+                    LauncherHiddenVdRevealGate.arm(pkg)
+                }
                 superSend(options)
+                if (isActivity == false) {
+                    launchPassThroughPostClickWatcher(
+                        appCtx = appCtx,
+                        packageName = pkg,
+                        launchMode = launchMode,
+                        fullWidth = plan.fullWidth,
+                        virtualDisplayEffective = vdEffective,
+                        freeformEnabled = freeformEnabled,
+                        onActivityLaunched = onActivityLaunched,
+                    )
+                }
             }
             WidgetInterceptStrategy.FULLSCREEN_PREPARE -> {
                 notifyLauncherOverlaysClosed(appCtx, onActivityLaunched)
@@ -444,22 +485,51 @@ internal object LauncherAppWidgetClickInterceptor {
                 packageName = pkg,
                 fullWidth = plan.fullWidth,
             )
-            val launchOptions = if (prep != null && prep.displayId > 0) {
-                ActivityOptions.makeBasic().apply {
-                    launchDisplayId = prep.displayId
-                }.toBundle()
+            if (prep != null && prep.displayId <= 0) {
+                // A freshly allocated VD gets its display id only after the Compose
+                // surface is attached. Wait for it before sending the external intent,
+                // otherwise the Activity starts on display 0 and a trampoline Activity
+                // (e.g. Yandex Navigator LaunchActivity) can launch the real screen there.
+                LauncherVirtualDisplayManager.awaitExternalLaunchDisplayId(
+                    slot = prep.slot,
+                    timeoutMs = 1_500L,
+                ) { displayId ->
+                    val resolvedPrep = prep.copy(displayId = displayId)
+                    val launchOptions = if (displayId > 0) {
+                        ActivityOptions.makeBasic().apply {
+                            launchDisplayId = displayId
+                        }.toBundle()
+                    } else {
+                        options
+                    }
+                    superSend(launchOptions)
+                    launchVdPostClickWatcher(
+                        appCtx = appCtx,
+                        packageName = pkg,
+                        fullWidth = plan.fullWidth,
+                        prep = resolvedPrep,
+                        wasKnownActivity = true,
+                        onAdopted = {},
+                    )
+                }
             } else {
-                options
+                val launchOptions = if (prep != null && prep.displayId > 0) {
+                    ActivityOptions.makeBasic().apply {
+                        launchDisplayId = prep.displayId
+                    }.toBundle()
+                } else {
+                    options
+                }
+                superSend(launchOptions)
+                launchVdPostClickWatcher(
+                    appCtx = appCtx,
+                    packageName = pkg,
+                    fullWidth = plan.fullWidth,
+                    prep = prep,
+                    wasKnownActivity = true,
+                    onAdopted = {},
+                )
             }
-            superSend(launchOptions)
-            launchVdPostClickWatcher(
-                appCtx = appCtx,
-                packageName = pkg,
-                fullWidth = plan.fullWidth,
-                prep = prep,
-                wasKnownActivity = true,
-                onAdopted = {},
-            )
         } else {
             superSend(options)
             launchVdPostClickWatcher(
@@ -651,6 +721,55 @@ internal object LauncherAppWidgetClickInterceptor {
         }
     }
 
+    /**
+     * Some widgets (for example Yandex Music/Glance) start their Activity not via an
+     * Activity PendingIntent, but from a BroadcastReceiver/Service callback. Such a click
+     * must still be delivered untouched (it may be a Play/Pause button), but if it does
+     * result in an Activity on the default display, the post-click watcher adopts that
+     * task into the VD slot or applies freeform bounds according to the app launch mode.
+     */
+    private fun launchPassThroughPostClickWatcher(
+        appCtx: Context,
+        packageName: String,
+        launchMode: LauncherAppLaunchMode,
+        fullWidth: Boolean,
+        virtualDisplayEffective: Boolean,
+        freeformEnabled: Boolean,
+        onActivityLaunched: () -> Unit,
+    ) {
+        when (resolveWidgetPassThroughWatch(launchMode, virtualDisplayEffective, freeformEnabled)) {
+            WidgetPassThroughWatch.NONE -> Unit
+            WidgetPassThroughWatch.ADOPT_VD -> {
+                launchVdPostClickWatcher(
+                    appCtx = appCtx,
+                    packageName = packageName,
+                    fullWidth = fullWidth,
+                    prep = null,
+                    wasKnownActivity = false,
+                    onAdopted = { notifyLauncherOverlaysClosed(appCtx, onActivityLaunched) },
+                    delaysMs = PASS_THROUGH_VD_WATCH_DELAYS_MS,
+                    requireHostFocusLost = true,
+                )
+            }
+            WidgetPassThroughWatch.ADOPT_FREEFORM -> {
+                val bounds = if (fullWidth) {
+                    LauncherEmbeddedBoundsState.fullWidthBounds()
+                } else {
+                    LauncherEmbeddedBoundsState.embeddedBounds()
+                } ?: return
+                launchFreeformPostClickWatcher(
+                    appCtx = appCtx,
+                    packageName = packageName,
+                    bounds = Rect(bounds),
+                    launchMode = launchMode,
+                    wasKnownActivity = false,
+                    onAdopted = { notifyLauncherOverlaysClosed(appCtx, onActivityLaunched) },
+                    delaysMs = PASS_THROUGH_FREEFORM_WATCH_DELAYS_MS,
+                )
+            }
+        }
+    }
+
     private fun launchVdPostClickWatcher(
         appCtx: Context,
         packageName: String,
@@ -658,11 +777,13 @@ internal object LauncherAppWidgetClickInterceptor {
         prep: ExternalLaunchDisplayPrep?,
         wasKnownActivity: Boolean,
         onAdopted: () -> Unit,
+        delaysMs: LongArray = VD_WATCH_DELAYS_MS,
+        requireHostFocusLost: Boolean = false,
     ) {
         lateinit var job: Job
         job = watcherScope.launch {
             try {
-                for (delayMs in VD_WATCH_DELAYS_MS) {
+                for (delayMs in delaysMs) {
                     delay(delayMs)
                     if (!isActive ||
                         !LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(appCtx) ||
@@ -670,31 +791,42 @@ internal object LauncherAppWidgetClickInterceptor {
                     ) {
                         return@launch
                     }
+                    if (requireHostFocusLost && LauncherHomeActivityHolder.isWindowFocused) {
+                        continue
+                    }
 
                     val fastTaskId = findVisibleTaskIdOnDefaultDisplayFast(packageName)
                     if (fastTaskId != null) {
-                        if (!wasKnownActivity) {
-                            onAdopted()
-                        }
-                        LauncherVirtualDisplayManager.adoptPackageFromDefaultDisplay(
+                        val adopted = LauncherVirtualDisplayManager.adoptPackageFromDefaultDisplay(
                             context = appCtx,
                             packageName = packageName,
                             fullWidth = fullWidth,
                         )
-                        return@launch
+                        if (adopted) {
+                            if (!wasKnownActivity) {
+                                onAdopted()
+                            }
+                            return@launch
+                        }
+                        // The visible task may be a short-lived trampoline Activity that
+                        // disappears before the move; keep watching for the real task.
+                        continue
                     }
 
                     val tasks = runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull() ?: continue
                     if (shouldAdoptVisibleDefaultDisplayTask(tasks, packageName)) {
-                        if (!wasKnownActivity) {
-                            onAdopted()
-                        }
-                        LauncherVirtualDisplayManager.adoptPackageFromDefaultDisplay(
+                        val adopted = LauncherVirtualDisplayManager.adoptPackageFromDefaultDisplay(
                             context = appCtx,
                             packageName = packageName,
                             fullWidth = fullWidth,
                         )
-                        return@launch
+                        if (adopted) {
+                            if (!wasKnownActivity) {
+                                onAdopted()
+                            }
+                            return@launch
+                        }
+                        continue
                     }
 
                     if (prep != null && prep.displayId > 0) {
@@ -727,6 +859,7 @@ internal object LauncherAppWidgetClickInterceptor {
         launchMode: LauncherAppLaunchMode,
         wasKnownActivity: Boolean,
         onAdopted: () -> Unit,
+        delaysMs: LongArray = FREEFORM_WATCH_DELAYS_MS,
     ) {
         lateinit var job: Job
         job = watcherScope.launch {
@@ -738,6 +871,7 @@ internal object LauncherAppWidgetClickInterceptor {
                     launchMode = launchMode,
                     wasKnownActivity = wasKnownActivity,
                     onAdopted = onAdopted,
+                    delaysMs = delaysMs,
                 )
             } finally {
                 activeWatchJobs.remove(packageName, job)
@@ -753,9 +887,10 @@ internal object LauncherAppWidgetClickInterceptor {
         launchMode: LauncherAppLaunchMode,
         wasKnownActivity: Boolean,
         onAdopted: () -> Unit,
+        delaysMs: LongArray = FREEFORM_WATCH_DELAYS_MS,
     ) {
         var overlaysNotified = wasKnownActivity
-        for (delayMs in FREEFORM_WATCH_DELAYS_MS) {
+        for (delayMs in delaysMs) {
             delay(delayMs)
             if (!isActive ||
                 LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(appCtx) ||

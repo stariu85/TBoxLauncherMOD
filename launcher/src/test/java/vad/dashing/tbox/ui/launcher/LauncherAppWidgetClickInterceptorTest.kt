@@ -94,6 +94,50 @@ class LauncherAppWidgetClickInterceptorTest {
     }
 
     @Test
+    fun passThroughWatcherAdoptsNonActivityLaunchesOnlyWhenAppTargetsWindowMode() {
+        assertEquals(
+            WidgetPassThroughWatch.ADOPT_VD,
+            resolveWidgetPassThroughWatch(
+                launchMode = LauncherAppLaunchMode.EMBEDDED,
+                virtualDisplayEffective = true,
+                freeformEnabled = true,
+            ),
+        )
+        assertEquals(
+            WidgetPassThroughWatch.ADOPT_VD,
+            resolveWidgetPassThroughWatch(
+                launchMode = LauncherAppLaunchMode.FULL_WIDTH,
+                virtualDisplayEffective = true,
+                freeformEnabled = false,
+            ),
+        )
+        assertEquals(
+            WidgetPassThroughWatch.NONE,
+            resolveWidgetPassThroughWatch(
+                launchMode = LauncherAppLaunchMode.FULLSCREEN,
+                virtualDisplayEffective = true,
+                freeformEnabled = true,
+            ),
+        )
+        assertEquals(
+            WidgetPassThroughWatch.ADOPT_FREEFORM,
+            resolveWidgetPassThroughWatch(
+                launchMode = LauncherAppLaunchMode.EMBEDDED,
+                virtualDisplayEffective = false,
+                freeformEnabled = true,
+            ),
+        )
+        assertEquals(
+            WidgetPassThroughWatch.NONE,
+            resolveWidgetPassThroughWatch(
+                launchMode = LauncherAppLaunchMode.EMBEDDED,
+                virtualDisplayEffective = false,
+                freeformEnabled = false,
+            ),
+        )
+    }
+
+    @Test
     fun activityIntentSenderHonorsAppLaunchModeInVirtualDisplayAndFreeform() {
         val vdEmbedded = resolveWidgetInterceptPlan(
             isActivity = true,

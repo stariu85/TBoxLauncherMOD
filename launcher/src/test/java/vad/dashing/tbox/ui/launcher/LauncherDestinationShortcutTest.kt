@@ -34,15 +34,25 @@ class LauncherDestinationShortcutTest {
 
     @Test
     fun destinationLink_normalizesAndValidatesCoordinatePairs() {
+        val normalized = normalizeDestinationLink("55.806361, 37.584887")
         assertEquals(
-            "geo:55.806361,37.584887",
-            normalizeDestinationLink("55.806361, 37.584887"),
+            "yandexnavi://build_route_on_map?lat_to=55.806361&lon_to=37.584887",
+            normalized,
         )
-        assertEquals("geo:0,0", normalizeDestinationLink("0, 0"))
+        assertEquals(normalized, normalizeDestinationLink(normalized!!))
         assertEquals(
-            "geo:-55.806361,-37.584887",
+            "yandexnavi://build_route_on_map?lat_to=0&lon_to=0",
+            normalizeDestinationLink("0, 0"),
+        )
+        assertEquals(
+            "yandexnavi://build_route_on_map?lat_to=-55.806361&lon_to=-37.584887",
             normalizeDestinationLink("-55.806361,-37.584887"),
         )
+        assertEquals(
+            "yandexmaps://build_route_on_map?lat_to=55.806361&lon_to=37.584887",
+            fallbackYandexMapsUrl(normalized),
+        )
+        assertNull(fallbackYandexMapsUrl("https://yandex.ru/maps/org/1"))
         assertNull(normalizeDestinationLink("90.1, 37.584887"))
         assertNull(normalizeDestinationLink("55.806361, 180.1"))
     }

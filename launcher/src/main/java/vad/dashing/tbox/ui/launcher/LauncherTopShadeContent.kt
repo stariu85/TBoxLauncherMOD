@@ -3,7 +3,6 @@ package vad.dashing.tbox.ui.launcher
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.media.AudioManager
 import android.net.wifi.WifiManager
 import android.provider.Settings
 import android.widget.Toast
@@ -98,7 +97,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import vad.dashing.tbox.BackgroundService
 import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.R
@@ -3268,8 +3266,9 @@ private fun executeTileAction(
             LauncherScreenOffActivity.show(context)
         }
         "reboot_hu" -> {
-            onClose()
-            context.sendBroadcast(Intent(BackgroundService.ACTION_TBOX_REBOOT).setPackage(context.packageName))
+            if (performHeadUnitRebootFromQuickAction(context)) {
+                onClose()
+            }
         }
         "avm_camera" -> {
             onClose()

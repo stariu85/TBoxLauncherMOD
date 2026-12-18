@@ -260,7 +260,8 @@ internal fun launchDestinationShortcut(context: Context, rawUrl: String) {
     fun attemptLaunch(index: Int): Boolean {
         val packageName = packages.getOrNull(index) ?: return false
         if (resolveLaunchIntent(context, packageName) == null) return attemptLaunch(index + 1)
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(normalizedUrl)).apply {
+        val packageUrl = resolveDestinationUrlForPackage(context, packageName, normalizedUrl)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(packageUrl)).apply {
             setPackage(packageName)
             applyHomeLauncherLaunchFlags(this)
         }
@@ -270,7 +271,7 @@ internal fun launchDestinationShortcut(context: Context, rawUrl: String) {
                 packageName = packageName,
                 componentName = null,
                 fullWidth = false,
-                viewUri = normalizedUrl,
+                viewUri = packageUrl,
             )
             if (launched) {
                 LauncherHistoryTracker.recordLaunch(
@@ -299,6 +300,24 @@ internal fun launchDestinationShortcut(context: Context, rawUrl: String) {
     if (!attemptLaunch(0)) {
         Toast.makeText(context, R.string.launcher_destination_open_failed, Toast.LENGTH_SHORT).show()
     }
+}
+
+private fun resolveDestinationUrlForPackage(
+    context: Context,
+    packageName: String,
+    normalizedUrl: String,
+): String {
+    if (packageName != "ru.yandex.yandexmaps") return normalizedUrl
+    val fallbackUrl = fallbackYandexMapsUrl(normalizedUrl) ?: return normalizedUrl
+    val pm = context.packageManager
+    val primaryResolvable = Intent(Intent.ACTION_VIEW, Uri.parse(normalizedUrl))
+        .setPackage(packageName)
+        .resolveActivity(pm) != null
+    if (primaryResolvable) return normalizedUrl
+    val fallbackResolvable = Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl))
+        .setPackage(packageName)
+        .resolveActivity(pm) != null
+    return if (fallbackResolvable) fallbackUrl else normalizedUrl
 }
 
 private fun launchWithTarget(

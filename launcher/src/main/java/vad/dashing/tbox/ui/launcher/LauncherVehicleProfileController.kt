@@ -823,6 +823,12 @@ internal object LauncherVehicleProfileController {
     ) {
         LauncherProfileSettingsStore.ensureInitializedAndMigrated(appCtx)
         val startProfileIndex = LauncherProfilesStore.getActiveProfileIndex(appCtx)
+        val startProfile = LauncherProfilesStore.loadProfiles(appCtx)
+            .firstOrNull { it.index == startProfileIndex }
+        if (!shouldReconcileCarSettingsOnBoot(startProfile)) {
+            log("Boot reconciliation skipped: applyCarSettingsOnBoot=false for profile=$startProfileIndex")
+            return
+        }
         val initialSaved = readSavedCarProfileValues(appCtx)
         if (initialSaved.isEmpty()) {
             log("Boot reconciliation skipped: no saved car_profile_* settings for profile=$startProfileIndex")
@@ -882,6 +888,10 @@ internal object LauncherVehicleProfileController {
         }
         if (LauncherProfilesStore.getActiveProfileIndex(appCtx) != startProfileIndex) {
             log("Boot reconciliation cancelled: active profile changed")
+            return true
+        }
+        if (!LauncherProfilesStore.isApplyCarSettingsOnBootEnabled(appCtx, startProfileIndex)) {
+            log("Boot reconciliation cancelled: applyCarSettingsOnBoot disabled for profile=$startProfileIndex")
             return true
         }
         if (LauncherProfileSwitchCoordinator.isBusy) {

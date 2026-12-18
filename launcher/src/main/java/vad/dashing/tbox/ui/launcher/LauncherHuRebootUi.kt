@@ -1,5 +1,8 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.content.Context
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,6 +29,42 @@ import vad.dashing.tbox.ui.rememberWrappedOnClick
 import vad.dashing.tbox.ui.requestHeadUnitReboot
 import vad.dashing.tbox.ui.theme.tboxButton
 import vad.dashing.tbox.ui.theme.tboxHeadline
+import java.util.concurrent.atomic.AtomicLong
+
+private val lastQuickRebootRequestElapsedMs = AtomicLong(0L)
+
+internal fun performHeadUnitRebootFromQuickAction(context: Context): Boolean {
+    if (UniversalCanRepository.mode.value != HeadUnitCanMode.Android9MbCan) {
+        Toast.makeText(
+            context,
+            context.getString(R.string.update_reboot_hu_unavailable),
+            Toast.LENGTH_SHORT,
+        ).show()
+        return false
+    }
+    val now = SystemClock.elapsedRealtime()
+    val prev = lastQuickRebootRequestElapsedMs.get()
+    if (prev > 0L && now - prev < 5_000L) {
+        return true
+    }
+    if (!lastQuickRebootRequestElapsedMs.compareAndSet(prev, now)) {
+        return true
+    }
+
+    val appContext = context.applicationContext
+    val versionCode = runCatching {
+        appContext.packageManager.getPackageInfo(appContext.packageName, 0).longVersionCode
+    }.getOrDefault(0L)
+    if (versionCode > 0L) {
+        UniversalCanRepository.appScope.launch {
+            runCatching {
+                SettingsManager(appContext).markHuRebootedAfterUpdate(versionCode)
+            }
+        }
+    }
+    requestHeadUnitReboot(appContext)
+    return true
+}
 
 internal data class HuRebootActionState(
     val enabled: Boolean,

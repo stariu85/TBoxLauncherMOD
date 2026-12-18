@@ -107,14 +107,33 @@ internal enum class MiniPlayerClickAction {
     PLAY_PAUSE,
 }
 
+internal fun isStockRadioSelected(
+    headUnitCanMode: HeadUnitCanMode,
+    activePackage: String,
+): Boolean =
+    headUnitCanMode == HeadUnitCanMode.Android9MbCan &&
+        activePackage == STOCK_RADIO_MEDIA_PACKAGE
+
 internal fun isStockRadioPlaying(
     headUnitCanMode: HeadUnitCanMode,
     activePackage: String,
     audioSource: Int?,
 ): Boolean =
-    headUnitCanMode == HeadUnitCanMode.Android9MbCan &&
-        activePackage == STOCK_RADIO_MEDIA_PACKAGE &&
+    isStockRadioSelected(headUnitCanMode = headUnitCanMode, activePackage = activePackage) &&
         audioSource == MBAudioSource.eAUDIO_SOURCE_RADIO.value
+
+internal fun shouldShowExpandedMiniPlayer(
+    stockRadioSelected: Boolean,
+    radioSessionExpanded: Boolean,
+    radioPlaying: Boolean,
+    title: String,
+    isPlaying: Boolean,
+    hasAlbumArt: Boolean,
+): Boolean = if (stockRadioSelected) {
+    radioPlaying || radioSessionExpanded
+} else {
+    title.isNotBlank() || isPlaying || hasAlbumArt
+}
 
 internal fun resolveMiniPlayerClickAction(
     activePackage: String,
@@ -321,10 +340,12 @@ fun LauncherMediaMiniPlayer(
     val activePkg = preferredPackage.ifBlank { activeSelectedPackages.firstOrNull().orEmpty() }
     val audioSource by UniversalCanRepository.audioSourceState.collectAsStateWithLifecycle()
     val canSourceId = remember(sourceId) { "media_mini_player_$sourceId" }
-    val watchStockRadioSource =
-        headUnitCanMode == HeadUnitCanMode.Android9MbCan && activePkg == STOCK_RADIO_MEDIA_PACKAGE
-    LaunchedEffect(watchStockRadioSource, canSourceId) {
-        if (watchStockRadioSource) {
+    val stockRadioSelected = isStockRadioSelected(
+        headUnitCanMode = headUnitCanMode,
+        activePackage = activePkg,
+    )
+    LaunchedEffect(stockRadioSelected, canSourceId) {
+        if (stockRadioSelected) {
             UniversalCanRepository.setSourceSignals(canSourceId, setOf(MbCanSignal.AudioSource))
             UniversalCanRepository.refreshSignalsNow(listOf(MbCanSignal.AudioSource))
         } else {
@@ -341,6 +362,14 @@ fun LauncherMediaMiniPlayer(
         activePackage = activePkg,
         audioSource = audioSource,
     )
+    var radioSessionExpanded by remember(activePkg) { mutableStateOf(false) }
+    LaunchedEffect(stockRadioSelected, radioPlaying) {
+        if (stockRadioSelected && radioPlaying) {
+            radioSessionExpanded = true
+        } else if (!stockRadioSelected) {
+            radioSessionExpanded = false
+        }
+    }
 
     val switchPlayer: (Boolean) -> Unit = { toNext ->
         if (activeSelectedPackages.size > 1) {
@@ -380,10 +409,10 @@ fun LauncherMediaMiniPlayer(
     val openActivePlayer: () -> Unit = {
         activePkg.takeIf { it.isNotBlank() }?.let { pkg ->
             when (pkg) {
-                STOCK_RADIO_MEDIA_PACKAGE -> if (radioPlaying) {
+                STOCK_RADIO_MEDIA_PACKAGE -> if (radioPlaying || radioSessionExpanded) {
                     launchLauncherApp(context, STOCK_RADIO_APP_PACKAGE)
                 } else {
-                    switchMbCanAudioSourceToRadio()
+                    switchMbCanAudioSourceToRadio(context)
                 }
                 BLUETOOTH_MEDIA_PACKAGE -> Unit
                 else -> launchLauncherApp(context, pkg)
@@ -490,7 +519,14 @@ fun LauncherMediaMiniPlayer(
             ?: fallbackLabel
     }
 
-    val expanded = title.isNotBlank() || isPlaying || albumArtBitmap != null
+    val expanded = shouldShowExpandedMiniPlayer(
+        stockRadioSelected = stockRadioSelected,
+        radioSessionExpanded = radioSessionExpanded,
+        radioPlaying = radioPlaying,
+        title = title,
+        isPlaying = isPlaying,
+        hasAlbumArt = albumArtBitmap != null,
+    )
     val expandedVerticalPadding = (12.dp * mediaHeightScale).coerceAtLeast(2.dp)
     val expandedItemSpacing = (10.dp * ((mediaHeightScale - 0.5f) / 0.5f)).coerceAtLeast(0.dp)
     val activePlayerHeight = expandedVerticalPadding * 2 + 52.dp + expandedItemSpacing + 50.6.dp
@@ -517,6 +553,7 @@ fun LauncherMediaMiniPlayer(
                     size = 52.dp,
                     corner = 10.dp,
                     showArt = notificationAccessGranted,
+                    stockRadioIcon = stockRadioSelected,
                     onClick = openActivePlayer,
                     clickEnabled = activePkg.isNotBlank(),
                 )
@@ -525,11 +562,26 @@ fun LauncherMediaMiniPlayer(
                         .weight(1f)
                         .width(0.dp)
                         .clickable(
-                            enabled = notificationAccessGranted && activePkg.isNotBlank(),
+                            enabled = (stockRadioSelected || notificationAccessGranted) && activePkg.isNotBlank(),
                             onClick = openActivePlayer,
                         ),
                 ) {
-                    if (!notificationAccessGranted) {
+                    if (stockRadioSelected) {
+                        val runMarquee = shouldRunMediaMarquee(animate = effectiveAnimate, isPlaying = radioPlaying)
+                        key(activePkgLabel, runMarquee) {
+                            SyncedMarqueeText(
+                                text = activePkgLabel,
+                                style = MaterialTheme.typography.tboxCaption,
+                                color = primaryTextColor,
+                                fontSize = 14.sp,
+                                enabled = runMarquee,
+                                iterations = MEDIA_MARQUEE_ITERATIONS,
+                                initialDelayMillis = MEDIA_MARQUEE_INITIAL_DELAY_MS,
+                                repeatDelayMillis = MEDIA_MARQUEE_REPEAT_DELAY_MS,
+                                tickDivisor = 1,
+                            )
+                        }
+                    } else if (!notificationAccessGranted) {
                         Text(
                             text = stringResource(R.string.widget_music_access_required),
                             style = MaterialTheme.typography.tboxCaption,
@@ -573,37 +625,54 @@ fun LauncherMediaMiniPlayer(
                 LauncherMediaMenuButton(onClick = { pickerVisible = true })
             }
             LauncherMediaTransportRow(
-                isPlaying = isPlaying,
-                enabled = notificationAccessGranted && activePkg.isNotBlank(),
+                isPlaying = if (stockRadioSelected) radioPlaying else isPlaying,
+                enabled = if (stockRadioSelected) true else (notificationAccessGranted && activePkg.isNotBlank()),
                 playEnabled = activePkg.isNotBlank(),
-                showLike = notificationAccessGranted,
+                showLike = !stockRadioSelected && notificationAccessGranted,
                 isLiked = mediaState.isLiked == true,
                 onLike = {
-                    SharedMediaControlService.toggleLike(
-                        selectedPackages = monitorPackages,
-                        preferredPackage = activePkg,
-                    )
+                    if (!stockRadioSelected) {
+                        SharedMediaControlService.toggleLike(
+                            selectedPackages = monitorPackages,
+                            preferredPackage = activePkg,
+                        )
+                    }
                 },
                 onPrev = {
-                    SharedMediaControlService.skipToPrevious(
-                        selectedPackages = monitorPackages,
-                        preferredPackage = activePkg,
-                    )
+                    if (stockRadioSelected) {
+                        view.playSoundEffect(SoundEffectConstants.CLICK)
+                        seekMbCanRadioStation(forward = false)
+                    } else {
+                        SharedMediaControlService.skipToPrevious(
+                            selectedPackages = monitorPackages,
+                            preferredPackage = activePkg,
+                        )
+                    }
                 },
                 onPlayPause = {
-                    SharedMediaControlService.playPause(
-                        context = context,
-                        selectedPackages = monitorPackages,
-                        preferredPackage = activePkg,
-                        keepPlayerForeground = false,
-                        launchAppIfNeeded = false,
-                    )
+                    if (stockRadioSelected) {
+                        view.playSoundEffect(SoundEffectConstants.CLICK)
+                        toggleMbCanRadioPlayback(currentlyPlaying = radioPlaying, context = context)
+                    } else {
+                        SharedMediaControlService.playPause(
+                            context = context,
+                            selectedPackages = monitorPackages,
+                            preferredPackage = activePkg,
+                            keepPlayerForeground = false,
+                            launchAppIfNeeded = false,
+                        )
+                    }
                 },
                 onNext = {
-                    SharedMediaControlService.skipToNext(
-                        selectedPackages = monitorPackages,
-                        preferredPackage = activePkg,
-                    )
+                    if (stockRadioSelected) {
+                        view.playSoundEffect(SoundEffectConstants.CLICK)
+                        seekMbCanRadioStation(forward = true)
+                    } else {
+                        SharedMediaControlService.skipToNext(
+                            selectedPackages = monitorPackages,
+                            preferredPackage = activePkg,
+                        )
+                    }
                 },
             )
         }
@@ -628,7 +697,7 @@ fun LauncherMediaMiniPlayer(
             when (resolveMiniPlayerClickAction(activePackage = activePkg, radioPlaying = radioPlaying)) {
                 MiniPlayerClickAction.OPEN_PICKER -> pickerVisible = true
                 MiniPlayerClickAction.OPEN_RADIO_APP -> launchLauncherApp(context, STOCK_RADIO_APP_PACKAGE)
-                MiniPlayerClickAction.SWITCH_TO_RADIO -> switchMbCanAudioSourceToRadio()
+                MiniPlayerClickAction.SWITCH_TO_RADIO -> switchMbCanAudioSourceToRadio(context)
                 MiniPlayerClickAction.PLAY_PAUSE -> SharedMediaControlService.playPause(
                     context = context,
                     selectedPackages = monitorPackages.ifEmpty { setOf(activePkg) },
@@ -703,12 +772,14 @@ private fun LauncherMediaAlbumArt(
     size: Dp,
     corner: Dp,
     showArt: Boolean,
+    stockRadioIcon: Boolean = false,
     onClick: () -> Unit,
     clickEnabled: Boolean,
 ) {
     val isDark = LauncherThemeState.darkTheme
     val placeholderBg = if (isDark) LauncherColors.LeftPanelBg else Color(0xFFF3F4F6)
     val noteColor = if (isDark) LauncherColors.LeftTextSecondary else Color(0xFF6B7280)
+    val radioTint = if (isDark) LauncherColors.LeftTextPrimary else Color(0xFF111827)
 
     Box(
         modifier = Modifier
@@ -718,7 +789,14 @@ private fun LauncherMediaAlbumArt(
             .clickable(enabled = clickEnabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        if (bitmap != null && showArt) {
+        if (stockRadioIcon) {
+            Icon(
+                painter = painterResource(R.drawable.radio_vtkb246z55e9),
+                contentDescription = null,
+                tint = radioTint,
+                modifier = Modifier.size(size * 0.65f),
+            )
+        } else if (bitmap != null && showArt) {
             Image(
                 bitmap = bitmap,
                 contentDescription = null,

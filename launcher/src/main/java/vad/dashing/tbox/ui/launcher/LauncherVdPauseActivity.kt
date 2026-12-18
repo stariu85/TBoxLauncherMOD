@@ -107,6 +107,7 @@ internal object LauncherVdPauseController {
     private val lock = Any()
     private val tracker = VdPauseStateTracker()
     private val activeInstances = HashMap<Int, MutableList<LauncherVdPauseActivity>>()
+    private val pendingFinish = HashSet<LauncherVdPauseActivity>()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun shouldStayPaused(displayId: Int): Boolean = synchronized(lock) {
@@ -138,7 +139,8 @@ internal object LauncherVdPauseController {
         val needsLaunch: Boolean
         synchronized(lock) {
             val newlyPaused = tracker.addReason(displayId, reason)
-            val hasLiveInstance = !activeInstances[displayId].isNullOrEmpty()
+            val hasLiveInstance = activeInstances[displayId]
+                ?.any { it !in pendingFinish && !it.isFinishing && !it.isDestroyed } == true
             needsLaunch = newlyPaused && !hasLiveInstance
         }
         if (!needsLaunch) {
@@ -202,7 +204,7 @@ internal object LauncherVdPauseController {
         synchronized(lock) {
             becameResumed = tracker.removeReason(displayId, reason)
             instancesToFinish = if (!tracker.shouldStayPaused(displayId)) {
-                activeInstances.remove(displayId)?.toList().orEmpty()
+                activeInstances[displayId]?.toList().orEmpty()
             } else {
                 emptyList()
             }
@@ -237,7 +239,7 @@ internal object LauncherVdPauseController {
         synchronized(lock) {
             fullyResumed = tracker.removeAllForReason(reason)
             for (displayId in fullyResumed) {
-                val list = activeInstances.remove(displayId)?.toList().orEmpty()
+                val list = activeInstances[displayId]?.toList().orEmpty()
                 if (list.isNotEmpty()) {
                     toFinish.add(displayId to list)
                 }
@@ -261,7 +263,7 @@ internal object LauncherVdPauseController {
         val instancesToFinish: List<LauncherVdPauseActivity>
         synchronized(lock) {
             tracker.clearDisplay(displayId)
-            instancesToFinish = activeInstances.remove(displayId)?.toList().orEmpty()
+            instancesToFinish = activeInstances[displayId]?.toList().orEmpty()
         }
         if (instancesToFinish.isNotEmpty()) {
             finishActivitiesOnMain(instancesToFinish, displayId, source)
@@ -277,7 +279,6 @@ internal object LauncherVdPauseController {
                     toFinish.add(displayId to list.toList())
                 }
             }
-            activeInstances.clear()
         }
         for ((displayId, list) in toFinish) {
             finishActivitiesOnMain(list, displayId, source)
@@ -299,6 +300,7 @@ internal object LauncherVdPauseController {
 
     internal fun unregisterInstance(displayId: Int, activity: LauncherVdPauseActivity) {
         synchronized(lock) {
+            pendingFinish.remove(activity)
             val list = activeInstances[displayId] ?: return
             list.remove(activity)
             if (list.isEmpty()) {
@@ -311,6 +313,7 @@ internal object LauncherVdPauseController {
         synchronized(lock) {
             tracker.clearAll()
             activeInstances.clear()
+            pendingFinish.clear()
         }
     }
 
@@ -319,6 +322,9 @@ internal object LauncherVdPauseController {
         displayId: Int,
         source: String,
     ) {
+        synchronized(lock) {
+            pendingFinish.addAll(activities)
+        }
         val task = Runnable {
             for (act in activities) {
                 if (!act.isFinishing && !act.isDestroyed) {
@@ -396,8 +402,24 @@ class LauncherVdPauseActivity : Activity() {
         super.onResume()
         overridePendingTransition(0, 0)
         val displayId = boundDisplayId
-        if (displayId <= Display.DEFAULT_DISPLAY || !LauncherVdPauseController.shouldStayPaused(displayId)) {
+        val actualDisplayId = resolveActualDisplayId()
+        if (actualDisplayId <= Display.DEFAULT_DISPLAY ||
+            displayId <= Display.DEFAULT_DISPLAY ||
+            actualDisplayId != displayId ||
+            !LauncherVdPauseController.shouldStayPaused(displayId)
+        ) {
+            Log.w(
+                TAG,
+                "LauncherVdPauseActivity resumed on display=$actualDisplayId expected=$displayId -> finishing",
+            )
+            DclLogRecorder.log(
+                "VD_PAUSE",
+                "WARN pause activity resumed on display=$actualDisplayId expected=$displayId -> finishing",
+            )
             finishSafely()
+            if (actualDisplayId <= Display.DEFAULT_DISPLAY) {
+                recoverHomeIfMissing()
+            }
         }
     }
 

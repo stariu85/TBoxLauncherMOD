@@ -25,6 +25,7 @@ private const val KEY_SHORT_NAME_PREFIX = "profile_%d_short_name"
 private const val KEY_ICON_PREFIX = "profile_%d_icon"
 private const val KEY_MEMORY_SLOT_PREFIX = "profile_%d_memory_slot"
 private const val KEY_BOOT_PICKER_PREFIX = "profile_%d_boot_picker"
+private const val KEY_APPLY_CAR_ON_BOOT_PREFIX = "profile_%d_apply_car_on_boot"
 
 internal data class LauncherProfile(
     val index: Int,
@@ -33,6 +34,7 @@ internal data class LauncherProfile(
     val iconIndex: Int,
     val memorySlot: Int,
     val showInBootPicker: Boolean = false,
+    val applyCarSettingsOnBoot: Boolean = false,
 )
 
 internal fun limitProfileShortName(value: String): String =
@@ -58,6 +60,9 @@ internal fun normalizeProfileMemorySlot(slot: Int): Int =
 
 internal fun bootWelcomeProfiles(profiles: List<LauncherProfile>): List<LauncherProfile> =
     profiles.filter { it.showInBootPicker }
+
+internal fun shouldReconcileCarSettingsOnBoot(profile: LauncherProfile?): Boolean =
+    profile?.applyCarSettingsOnBoot == true
 
 internal object LauncherProfilesStore {
     private val _revision = MutableStateFlow(0)
@@ -184,6 +189,7 @@ internal object LauncherProfilesStore {
                 iconIndex = iconIndex,
                 memorySlot = memorySlot,
                 showInBootPicker = prefs.getBoolean(bootPickerKey(index), false),
+                applyCarSettingsOnBoot = prefs.getBoolean(applyCarOnBootKey(index), false),
             )
         }
     }
@@ -238,6 +244,17 @@ internal object LauncherProfilesStore {
         notifyChanged()
     }
 
+    internal fun isApplyCarSettingsOnBootEnabled(context: Context, index: Int): Boolean {
+        val safeIndex = index.coerceIn(1, LAUNCHER_PROFILE_COUNT)
+        return prefs(context).getBoolean(applyCarOnBootKey(safeIndex), false)
+    }
+
+    internal fun setApplyCarSettingsOnBoot(context: Context, index: Int, enabled: Boolean) {
+        val safeIndex = index.coerceIn(1, LAUNCHER_PROFILE_COUNT)
+        prefs(context).edit().putBoolean(applyCarOnBootKey(safeIndex), enabled).apply()
+        notifyChanged()
+    }
+
     private fun notifyChanged() {
         _revision.value = _revision.value + 1
     }
@@ -247,6 +264,7 @@ internal object LauncherProfilesStore {
     private fun iconKey(index: Int) = KEY_ICON_PREFIX.format(index)
     private fun memorySlotKey(index: Int) = KEY_MEMORY_SLOT_PREFIX.format(index)
     private fun bootPickerKey(index: Int) = KEY_BOOT_PICKER_PREFIX.format(index)
+    private fun applyCarOnBootKey(index: Int) = KEY_APPLY_CAR_ON_BOOT_PREFIX.format(index)
 }
 
 @Composable

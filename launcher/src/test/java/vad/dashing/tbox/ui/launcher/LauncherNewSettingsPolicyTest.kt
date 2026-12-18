@@ -288,6 +288,7 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_PANELS_SELECTOR))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_PLAYER_PANEL))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_ON_START))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_MEDIA_RADIO_SWITCH_STATION_ON_START))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_SHOW_PLAYER_NAME))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_MEDIA_TEXT_ANIM))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_DISABLE_COVER_COLOR))
@@ -745,6 +746,114 @@ class LauncherNewSettingsPolicyTest {
         assertEquals(
             MiniPlayerClickAction.PLAY_PAUSE,
             resolveMiniPlayerClickAction(activePackage = BLUETOOTH_MEDIA_PACKAGE, radioPlaying = false),
+        )
+    }
+
+    @Test
+    fun radioMiniPlayerExpandsWithTransportControlsAndMapsSeekAndPauseCommands() {
+        assertFalse(
+            shouldShowExpandedMiniPlayer(
+                stockRadioSelected = true,
+                radioSessionExpanded = false,
+                radioPlaying = false,
+                title = "",
+                isPlaying = false,
+                hasAlbumArt = false,
+            ),
+        )
+        assertTrue(
+            shouldShowExpandedMiniPlayer(
+                stockRadioSelected = true,
+                radioSessionExpanded = false,
+                radioPlaying = true,
+                title = "",
+                isPlaying = false,
+                hasAlbumArt = false,
+            ),
+        )
+        assertTrue(
+            shouldShowExpandedMiniPlayer(
+                stockRadioSelected = true,
+                radioSessionExpanded = true,
+                radioPlaying = false,
+                title = "",
+                isPlaying = false,
+                hasAlbumArt = false,
+            ),
+        )
+        assertFalse(
+            shouldShowExpandedMiniPlayer(
+                stockRadioSelected = false,
+                radioSessionExpanded = true,
+                radioPlaying = false,
+                title = "",
+                isPlaying = false,
+                hasAlbumArt = false,
+            ),
+        )
+        assertEquals(vad.dashing.tbox.mbcan.MbCanKnownRadioCmdType.SEEK_UP, radioSeekCommand(forward = true))
+        assertEquals(vad.dashing.tbox.mbcan.MbCanKnownRadioCmdType.SEEK_DOWN, radioSeekCommand(forward = false))
+        assertEquals(MBAudioSource.eAUDIO_SOURCE_MEDIA.value, radioPauseTargetAudioSource())
+        assertTrue(
+            shouldSwitchRadioStationOnStart(
+                switchStationOnStart = true,
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+            ),
+        )
+        assertFalse(
+            shouldSwitchRadioStationOnStart(
+                switchStationOnStart = false,
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+            ),
+        )
+        assertFalse(
+            shouldSwitchRadioStationOnStart(
+                switchStationOnStart = true,
+                headUnitCanMode = HeadUnitCanMode.Android10Vhal,
+            ),
+        )
+    }
+
+    @Test
+    fun otherPlayerPlaybackStartStopsRadioOnlyOnNewPlayTransitions() {
+        assertTrue(vad.dashing.tbox.isStockRadioControllerPackage(STOCK_RADIO_MEDIA_PACKAGE))
+        assertTrue(vad.dashing.tbox.isStockRadioControllerPackage("com.wt.multimedia.local"))
+        assertFalse(vad.dashing.tbox.isStockRadioControllerPackage("ru.yandex.music"))
+
+        assertFalse(
+            vad.dashing.tbox.shouldStopRadioOnSessionStates(
+                previousPlayingByPackage = emptyMap(),
+                currentPlayingByPackage = mapOf("ru.yandex.music" to true),
+                notifyOnStart = false,
+            ),
+        )
+        assertTrue(
+            vad.dashing.tbox.shouldStopRadioOnSessionStates(
+                previousPlayingByPackage = mapOf("ru.yandex.music" to false),
+                currentPlayingByPackage = mapOf("ru.yandex.music" to true),
+                notifyOnStart = true,
+            ),
+        )
+        assertTrue(
+            vad.dashing.tbox.shouldStopRadioOnSessionStates(
+                previousPlayingByPackage = emptyMap(),
+                currentPlayingByPackage = mapOf(BLUETOOTH_MEDIA_PACKAGE to true),
+                notifyOnStart = true,
+            ),
+        )
+        assertFalse(
+            vad.dashing.tbox.shouldStopRadioOnSessionStates(
+                previousPlayingByPackage = mapOf("ru.yandex.music" to true),
+                currentPlayingByPackage = mapOf("ru.yandex.music" to true),
+                notifyOnStart = true,
+            ),
+        )
+        assertFalse(
+            vad.dashing.tbox.shouldStopRadioOnSessionStates(
+                previousPlayingByPackage = emptyMap(),
+                currentPlayingByPackage = mapOf("com.wt.multimedia.local" to true),
+                notifyOnStart = true,
+            ),
         )
     }
 

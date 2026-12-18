@@ -87,7 +87,7 @@ internal fun normalizeDestinationLink(raw: String): String? {
         val lat = latitude.toDouble()
         val lon = longitude.toDouble()
         return if (lat in -90.0..90.0 && lon in -180.0..180.0) {
-            "geo:$latitude,$longitude"
+            "yandexnavi://build_route_on_map?lat_to=$latitude&lon_to=$longitude"
         } else {
             null
         }
@@ -103,4 +103,9 @@ internal fun normalizeDestinationLink(raw: String): String? {
         }
         else -> null
     }
+}
+
+internal fun fallbackYandexMapsUrl(normalizedUrl: String): String? {
+    if (!normalizedUrl.startsWith("yandexnavi://", ignoreCase = true)) return null
+    return "yandexmaps://" + normalizedUrl.substring("yandexnavi://".length)
 }

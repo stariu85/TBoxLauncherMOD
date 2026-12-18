@@ -47,6 +47,7 @@ object LauncherAvmRepository {
 
     private val observerRegistered = AtomicBoolean(false)
     private val observerLock = Any()
+    private val observationTracker = AvmObservationStateTracker()
 
     @Volatile
     private var targetBeforeAvm: LaunchedTarget? = null
@@ -124,140 +125,152 @@ object LauncherAvmRepository {
     }
 
     fun startObserving(context: Context) {
+        if (observerRegistered.get()) return
         val appCtx = context.applicationContext
         val resolver = appCtx.contentResolver
 
-        fun update(isInitial: Boolean = false) {
+        fun readAvmRawAndActive(): Pair<String?, Boolean> {
             val raw = runCatching {
                 Settings.Global.getString(resolver, AVM_STATE_SETTING)
             }.getOrNull()
-            val active = parseAvmActive(raw)
-            val previous = _isAvmActive.value
-            if (previous != active) {
-                _isAvmActive.value = active
-                DiagFileLog.i(TAG, "avm_state changed raw='$raw' active=$active isInitial=$isInitial")
+            return raw to parseAvmActive(raw)
+        }
 
-                if (isInitial) {
-                    // On initial cold startup check, record baseline state without triggering actions
-                    return
+        fun update(isInitial: Boolean = false) {
+            val (raw, active) = readAvmRawAndActive()
+            val action = synchronized(observerLock) {
+                val nextAction = if (isInitial) {
+                    observationTracker.syncInitialIfNeeded(active)
+                } else {
+                    observationTracker.onObservedStateChange(active)
                 }
+                if (nextAction != AvmObservationStateTracker.TransitionAction.NONE) {
+                    _isAvmActive.value = active
+                }
+                nextAction
+            }
+            if (action == AvmObservationStateTracker.TransitionAction.NONE) return
 
-                if (active) {
-                    cancelPendingSplitRightLaunch()
-                    pendingBlankShowRunnable?.let { mainHandler.removeCallbacks(it) }
-                    pendingBlankShowRunnable = null
-                    val cameraAction = LauncherAppConfigStore.avmCameraAction(appCtx)
-                    val isOverlayFullscreenHome = LauncherAppConfigStore.experimentalHomeWindowingMode(appCtx)
-                    val virtualDisplayMode = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(appCtx) ||
-                        LauncherVirtualDisplayManager.hasVisibleDisplays()
-                    virtualDisplayAvmSession = virtualDisplayMode
-                    vad.dashing.tbox.DclLogRecorder.log("AVM", "avm_state changed raw='$raw' active=$active cameraAction=$cameraAction overlayFullscreen=$isOverlayFullscreenHome virtualDisplayMode=$virtualDisplayMode")
+            DiagFileLog.i(TAG, "avm_state changed raw='$raw' active=$active isInitial=$isInitial")
 
-                    if (virtualDisplayMode) {
-                        targetBeforeAvm = null
-                        val pausedVisibleCount = LauncherVirtualDisplayManager.pauseVisibleForAvm(appCtx)
-                        if (LauncherScreenOffActivity.isShowing()) {
-                            LauncherScreenOffActivity.hide(appCtx)
-                        }
-                        Log.w(
-                            TAG,
-                            "AVM turned ON: VirtualDisplay mode -> pausedVisibleVd=$pausedVisibleCount + showing blank activity on display 0",
-                        )
-                        vad.dashing.tbox.DclLogRecorder.log(
-                            "AVM",
-                            "AVM turned ON: VD pauseVisible=$pausedVisibleCount + LauncherAvmBlankActivity",
-                        )
-                        if (pausedVisibleCount > 0) {
-                            val showBlank = Runnable {
-                                pendingBlankShowRunnable = null
-                                if (_isAvmActive.value) {
-                                    LauncherAvmBlankActivity.show(appCtx)
-                                }
+            if (action == AvmObservationStateTracker.TransitionAction.INITIAL_SYNC_ONLY) {
+                // On initial cold startup check, record baseline state without triggering actions
+                return
+            }
+
+            if (action == AvmObservationStateTracker.TransitionAction.TURNED_ON) {
+                cancelPendingSplitRightLaunch()
+                pendingBlankShowRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingBlankShowRunnable = null
+                val cameraAction = LauncherAppConfigStore.avmCameraAction(appCtx)
+                val isOverlayFullscreenHome = LauncherAppConfigStore.experimentalHomeWindowingMode(appCtx)
+                val virtualDisplayMode = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(appCtx) ||
+                    LauncherVirtualDisplayManager.hasVisibleDisplays()
+                virtualDisplayAvmSession = virtualDisplayMode
+                vad.dashing.tbox.DclLogRecorder.log("AVM", "avm_state changed raw='$raw' active=$active cameraAction=$cameraAction overlayFullscreen=$isOverlayFullscreenHome virtualDisplayMode=$virtualDisplayMode")
+
+                if (virtualDisplayMode) {
+                    targetBeforeAvm = null
+                    val pausedVisibleCount = LauncherVirtualDisplayManager.pauseVisibleForAvm(appCtx)
+                    if (LauncherScreenOffActivity.isShowing()) {
+                        LauncherScreenOffActivity.hide(appCtx)
+                    }
+                    Log.w(
+                        TAG,
+                        "AVM turned ON: VirtualDisplay mode -> pausedVisibleVd=$pausedVisibleCount + showing blank activity on display 0",
+                    )
+                    vad.dashing.tbox.DclLogRecorder.log(
+                        "AVM",
+                        "AVM turned ON: VD pauseVisible=$pausedVisibleCount + LauncherAvmBlankActivity",
+                    )
+                    if (pausedVisibleCount > 0) {
+                        val showBlank = Runnable {
+                            pendingBlankShowRunnable = null
+                            if (_isAvmActive.value) {
+                                LauncherAvmBlankActivity.show(appCtx)
                             }
-                            pendingBlankShowRunnable = showBlank
-                            mainHandler.postDelayed(showBlank, AVM_BLANK_AFTER_VD_PAUSE_DELAY_MS)
-                        } else {
-                            LauncherAvmBlankActivity.show(appCtx)
                         }
+                        pendingBlankShowRunnable = showBlank
+                        mainHandler.postDelayed(showBlank, AVM_BLANK_AFTER_VD_PAUSE_DELAY_MS)
                     } else {
-                        if (LauncherScreenOffActivity.isShowing()) {
-                            LauncherScreenOffActivity.hide(appCtx)
-                        }
-                        when (cameraAction) {
-                            AVM_CAMERA_ACTION_DO_NOTHING -> {
-                                Log.w(TAG, "AVM turned ON: cameraAction=DO_NOTHING -> leaving active apps untouched")
-                                targetBeforeAvm = null
-                            }
-                            AVM_CAMERA_ACTION_CLOSE_APPS -> {
-                                targetBeforeAvm = captureTargetBeforeAvm(appCtx)
-                                Log.w(TAG, "AVM turned ON: cameraAction=CLOSE_APPS -> targetBeforeAvm=$targetBeforeAvm, capturing snapshot & blank activity between app and cameras")
-                                LauncherHomeSnapshotHolder.captureSnapshot(LauncherHomeActivityHolder.instance) {
-                                    if (!_isAvmActive.value) return@captureSnapshot
-                                    LauncherAvmBlankActivity.show(appCtx)
-                                    dismissForeignFreeformTasks(appCtx)
-                                    goLauncherHome(appCtx, source = "AVM:camera_on")
-                                }
-                            }
-                            else -> { // AVM_CAMERA_ACTION_MINIMIZE_APPS
-                                targetBeforeAvm = null
-                                Log.w(TAG, "AVM turned ON: cameraAction=MINIMIZE_APPS -> showing blank activity with desktop snapshot over active apps")
-                                LauncherHomeSnapshotHolder.captureSnapshot(LauncherHomeActivityHolder.instance) {
-                                    if (!_isAvmActive.value) return@captureSnapshot
-                                    LauncherAvmBlankActivity.show(appCtx)
-                                }
-                            }
-                        }
+                        LauncherAvmBlankActivity.show(appCtx)
                     }
                 } else {
-                    pendingBlankShowRunnable?.let { mainHandler.removeCallbacks(it) }
-                    pendingBlankShowRunnable = null
-                    val wasVirtualDisplaySession = virtualDisplayAvmSession
-                    virtualDisplayAvmSession = false
-                    if (wasVirtualDisplaySession) {
-                        // First close pause activities on visible virtual displays so apps resume underneath
-                        LauncherVirtualDisplayManager.resumeVisibleAfterAvm()
+                    if (LauncherScreenOffActivity.isShowing()) {
+                        LauncherScreenOffActivity.hide(appCtx)
                     }
-                    val hadBlankActivity = LauncherAvmBlankActivity.isShowing()
-                    if (hadBlankActivity) {
-                        LauncherAvmBlankActivity.hide()
-                    }
-                    LauncherHomeSnapshotHolder.onAvmClosed()
-                    if (wasVirtualDisplaySession) {
-                        // Do not force 3D model teardown/epoch++ on TextureView after clean onStop -> onStart;
-                        // the built-in frame stall watchdog still recovers if anything stalls.
-                        LauncherCarSurfaceRecovery.onAvmClosed(skipForcedEpochRecovery = true)
-                        Log.w(TAG, "AVM turned OFF: VirtualDisplay mode -> resumed visible VD & hid blank activity")
-                        vad.dashing.tbox.DclLogRecorder.log("AVM", "AVM turned OFF: VD resumed & blank activity hidden")
-                    } else {
-                        LauncherCarSurfaceRecovery.onAvmClosed(
-                            deferUntilHomeResume = hadBlankActivity && !LauncherHomeActivityHolder.isResumed,
-                        )
-                        val cameraAction = LauncherAppConfigStore.avmCameraAction(appCtx)
-                        val restoreTarget = targetBeforeAvm
-                        targetBeforeAvm = null
-                        if (cameraAction == AVM_CAMERA_ACTION_CLOSE_APPS && restoreTarget != null) {
-                            Log.w(TAG, "AVM turned OFF: cameraAction=CLOSE_APPS -> restoring targetBeforeAvm=$restoreTarget")
-                            vad.dashing.tbox.DclLogRecorder.log("AVM", "AVM turned OFF: restoring targetBeforeAvm=$restoreTarget")
-                            launchTarget(appCtx, restoreTarget)
-                        } else {
-                            Log.w(TAG, "AVM turned OFF: cameraAction=$cameraAction -> staying as is (blank activity hidden)")
+                    when (cameraAction) {
+                        AVM_CAMERA_ACTION_DO_NOTHING -> {
+                            Log.w(TAG, "AVM turned ON: cameraAction=DO_NOTHING -> leaving active apps untouched")
+                            targetBeforeAvm = null
                         }
+                        AVM_CAMERA_ACTION_CLOSE_APPS -> {
+                            targetBeforeAvm = captureTargetBeforeAvm(appCtx)
+                            Log.w(TAG, "AVM turned ON: cameraAction=CLOSE_APPS -> targetBeforeAvm=$targetBeforeAvm, capturing snapshot & blank activity between app and cameras")
+                            LauncherHomeSnapshotHolder.captureSnapshot(LauncherHomeActivityHolder.instance) {
+                                if (!_isAvmActive.value) return@captureSnapshot
+                                LauncherAvmBlankActivity.show(appCtx)
+                                dismissForeignFreeformTasks(appCtx)
+                                goLauncherHome(appCtx, source = "AVM:camera_on")
+                            }
+                        }
+                        else -> { // AVM_CAMERA_ACTION_MINIMIZE_APPS
+                            targetBeforeAvm = null
+                            Log.w(TAG, "AVM turned ON: cameraAction=MINIMIZE_APPS -> showing blank activity with desktop snapshot over active apps")
+                            LauncherHomeSnapshotHolder.captureSnapshot(LauncherHomeActivityHolder.instance) {
+                                if (!_isAvmActive.value) return@captureSnapshot
+                                LauncherAvmBlankActivity.show(appCtx)
+                            }
+                        }
+                    }
+                }
+            } else {
+                pendingBlankShowRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingBlankShowRunnable = null
+                val wasVirtualDisplaySession = virtualDisplayAvmSession
+                virtualDisplayAvmSession = false
+                if (wasVirtualDisplaySession) {
+                    // First close pause activities on visible virtual displays so apps resume underneath
+                    LauncherVirtualDisplayManager.resumeVisibleAfterAvm()
+                }
+                val hadBlankActivity = LauncherAvmBlankActivity.isShowing()
+                if (hadBlankActivity) {
+                    LauncherAvmBlankActivity.hide()
+                }
+                LauncherHomeSnapshotHolder.onAvmClosed()
+                if (wasVirtualDisplaySession) {
+                    // Do not force 3D model teardown/epoch++ on TextureView after clean onStop -> onStart;
+                    // the built-in frame stall watchdog still recovers if anything stalls.
+                    LauncherCarSurfaceRecovery.onAvmClosed(skipForcedEpochRecovery = true)
+                    Log.w(TAG, "AVM turned OFF: VirtualDisplay mode -> resumed visible VD & hid blank activity")
+                    vad.dashing.tbox.DclLogRecorder.log("AVM", "AVM turned OFF: VD resumed & blank activity hidden")
+                } else {
+                    LauncherCarSurfaceRecovery.onAvmClosed(
+                        deferUntilHomeResume = hadBlankActivity && !LauncherHomeActivityHolder.isResumed,
+                    )
+                    val cameraAction = LauncherAppConfigStore.avmCameraAction(appCtx)
+                    val restoreTarget = targetBeforeAvm
+                    targetBeforeAvm = null
+                    if (cameraAction == AVM_CAMERA_ACTION_CLOSE_APPS && restoreTarget != null) {
+                        Log.w(TAG, "AVM turned OFF: cameraAction=CLOSE_APPS -> restoring targetBeforeAvm=$restoreTarget")
+                        vad.dashing.tbox.DclLogRecorder.log("AVM", "AVM turned OFF: restoring targetBeforeAvm=$restoreTarget")
+                        launchTarget(appCtx, restoreTarget)
+                    } else {
+                        Log.w(TAG, "AVM turned OFF: cameraAction=$cameraAction -> staying as is (blank activity hidden)")
                     }
                 }
             }
         }
 
-        update(isInitial = true)
-
-        if (observerRegistered.get()) return
         synchronized(observerLock) {
             if (observerRegistered.get()) return
+            update(isInitial = true)
             val registered = runCatching {
                 val uri = Settings.Global.getUriFor(AVM_STATE_SETTING)
                 resolver.registerContentObserver(
                     uri,
                     false,
-                    object : ContentObserver(Handler(Looper.getMainLooper())) {
+                    object : ContentObserver(mainHandler) {
                         override fun onChange(selfChange: Boolean) {
                             update(isInitial = false)
                         }
@@ -265,8 +278,50 @@ object LauncherAvmRepository {
                 )
             }.isSuccess
             if (registered) {
+                observationTracker.markObserverRegistered()
                 observerRegistered.set(true)
             }
         }
+    }
+}
+
+/**
+ * Tracks cold-start baseline sync vs live `avm_state` transitions so repeated [LauncherAvmRepository.startObserving]
+ * calls can never swallow a real `false -> true` transition as `isInitial` before `ContentObserver.onChange` runs.
+ */
+internal class AvmObservationStateTracker {
+    enum class TransitionAction {
+        NONE,
+        INITIAL_SYNC_ONLY,
+        TURNED_ON,
+        TURNED_OFF,
+    }
+
+    var observerRegistered: Boolean = false
+        private set
+
+    var initialStateSynced: Boolean = false
+        private set
+
+    var isAvmActive: Boolean = false
+        private set
+
+    fun markObserverRegistered() {
+        observerRegistered = true
+    }
+
+    fun syncInitialIfNeeded(active: Boolean): TransitionAction {
+        if (observerRegistered || initialStateSynced) return TransitionAction.NONE
+        initialStateSynced = true
+        if (isAvmActive == active) return TransitionAction.NONE
+        isAvmActive = active
+        return TransitionAction.INITIAL_SYNC_ONLY
+    }
+
+    fun onObservedStateChange(active: Boolean): TransitionAction {
+        initialStateSynced = true
+        if (isAvmActive == active) return TransitionAction.NONE
+        isAvmActive = active
+        return if (active) TransitionAction.TURNED_ON else TransitionAction.TURNED_OFF
     }
 }

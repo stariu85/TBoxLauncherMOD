@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -436,26 +437,51 @@ internal fun NewSettingsSystemSection(
             )
         }
 
-        // 6. Telegram Group
+        // 6. Telegram Group & Project Support
         NewSettingsSectionCard {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = NewSettingsDesign.ControlRowPaddingVertical),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.CardContentSpacing),
+                horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.ContentSectionSpacing),
+                verticalAlignment = Alignment.Top,
             ) {
-                Image(
-                    painter = painterResource(R.drawable.group_telegram_qr),
-                    contentDescription = stringResource(R.string.launcher_telegram_group),
-                    modifier = Modifier.size(180.dp),
-                )
-                Text(
-                    text = stringResource(R.string.launcher_telegram_group),
-                    color = NewSettingsDesign.TextPrimaryColor,
-                    fontSize = NewSettingsDesign.BannerTitleSize,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.CardContentSpacing),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.group_telegram_qr),
+                        contentDescription = stringResource(R.string.launcher_telegram_group),
+                        modifier = Modifier.size(180.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.launcher_telegram_group),
+                        color = NewSettingsDesign.TextPrimaryColor,
+                        fontSize = NewSettingsDesign.BannerTitleSize,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.CardContentSpacing),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.project_support_qr),
+                        contentDescription = stringResource(R.string.launcher_project_support),
+                        modifier = Modifier.size(180.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.launcher_project_support),
+                        color = NewSettingsDesign.TextPrimaryColor,
+                        fontSize = NewSettingsDesign.BannerTitleSize,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }

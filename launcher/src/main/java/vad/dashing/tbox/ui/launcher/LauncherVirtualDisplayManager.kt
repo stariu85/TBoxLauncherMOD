@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Binder
 import android.os.Handler
@@ -1302,10 +1303,13 @@ internal object LauncherVirtualDisplayManager {
         context: Context,
         packageName: String,
         fullWidth: Boolean,
+        skipOrphanCleanup: Boolean = false,
     ): ExternalLaunchDisplayPrep? {
         if (packageName.isBlank()) return null
         val appCtx = context.applicationContext
-        cleanupOrphanVdTaskIfNeeded(appCtx, packageName)
+        if (!skipOrphanCleanup) {
+            cleanupOrphanVdTaskIfNeeded(appCtx, packageName)
+        }
         appContext = appCtx
         stateBeforeSettings = null
         val oneAppPerDisplay = isOneAppPerDisplayEnabled(appCtx)
@@ -1473,6 +1477,31 @@ internal object LauncherVirtualDisplayManager {
     }
 
     /**
+     * Polls for the display id of a freshly prepared external-launch slot. The display is
+     * created asynchronously when Compose attaches the virtual-display surface, so the
+     * caller must wait before putting `launchDisplayId` into ActivityOptions.
+     * [onReady] is always invoked on the main thread; displayId is -1 on timeout.
+     */
+    fun awaitExternalLaunchDisplayId(
+        slot: VirtualDisplaySlot,
+        timeoutMs: Long,
+        onReady: (Int) -> Unit,
+    ) {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        fun poll() {
+            val displayId = synchronized(lock) {
+                slots[slot]?.displayId ?: -1
+            }
+            if (displayId > 0 || SystemClock.elapsedRealtime() >= deadline) {
+                onReady(displayId)
+            } else {
+                mainHandler.postDelayed({ poll() }, 50L)
+            }
+        }
+        mainHandler.post { poll() }
+    }
+
+    /**
      * Moves an already-launched task of [packageName] from Display 0 into a Virtual Display
      * (via `rootsvc vd.move_package` -> `dclwm MOVE_PKG_TO_DISPLAY`) and brings the launcher host
      * back to the foreground so the app appears inside the working zone.
@@ -1496,7 +1525,14 @@ internal object LauncherVirtualDisplayManager {
         }
         if (targetSlot == null) {
             val prep = kotlinx.coroutines.withContext(Dispatchers.Main) {
-                prepareDisplayForExternalLaunch(appCtx, packageName, fullWidth)
+                // The task we are adopting is already visible on display 0; cleaning up
+                // "orphan" tasks for this package would dismiss the very task being moved.
+                prepareDisplayForExternalLaunch(
+                    context = appCtx,
+                    packageName = packageName,
+                    fullWidth = fullWidth,
+                    skipOrphanCleanup = true,
+                )
             } ?: return false
             targetSlot = prep.slot
         }
@@ -1554,6 +1590,45 @@ internal object LauncherVirtualDisplayManager {
             moveRes = RootSvcWmBridge.movePackageToDisplay(appCtx, packageName, displayId)
         }
 
+        if (moveRes.ok) {
+            val targetBounds = synchronized(lock) {
+                val holder = slots.getValue(targetSlot)
+                if (holder.width > 0 && holder.height > 0) {
+                    Rect(0, 0, holder.width, holder.height)
+                } else {
+                    null
+                }
+            }
+            if (targetBounds != null) {
+                val movedTask = runCatching { RootSvcWmBridge.listTasks(appCtx) }
+                    .getOrNull()
+                    ?.firstOrNull { it.packageName == packageName && it.displayId == displayId }
+                if (movedTask != null &&
+                    (movedTask.left >= Protocol.OFF_LEFT || movedTask.top >= Protocol.OFF_TOP)
+                ) {
+                    // A task minimized by DCLWM before the move keeps OFF-screen stack bounds
+                    // after movePackageToDisplay. Restore it to the target VD surface bounds.
+                    runCatching {
+                        RootSvcWmBridge.resizeTask(
+                            context = appCtx,
+                            taskId = movedTask.id,
+                            bounds = targetBounds,
+                        )
+                    }.onSuccess { resizeRes ->
+                        if (!resizeRes.ok) {
+                            Log.w(
+                                TAG,
+                                "adopt resize failed pkg=$packageName task=${movedTask.id} " +
+                                    "bounds=$targetBounds detail=${resizeRes.detail}",
+                            )
+                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "adopt resize failed pkg=$packageName task=${movedTask.id}", err)
+                    }
+                }
+            }
+        }
+
         if (!LauncherHomeActivityHolder.isResumed || LauncherWindowState.hiddenForExternalApp) {
             bringHostToFrontForVirtualDisplay(appCtx, reason = "adopt_default_display:$packageName")
         }
@@ -1593,6 +1668,109 @@ internal object LauncherVirtualDisplayManager {
             "adoptPackageFromDefaultDisplay pkg=$packageName slot=$targetSlot displayId=$displayId backend=${moveRes.backend} ok=${moveRes.ok} detail=${moveRes.detail}",
         )
         return moveRes.ok
+    }
+
+    /**
+     * An app hosted in an off-screen VD can be recalled by an external launch (for example a
+     * widget broadcast callback) while the VD UI is hidden. Reveal the existing slot instead of
+     * sending the app to a sleeping/hidden display where it cannot be seen.
+     */
+    fun revealHiddenDisplayForPackage(
+        context: Context,
+        packageName: String,
+    ): Boolean {
+        if (packageName.isBlank()) return false
+        val appCtx = context.applicationContext
+        if (!isVirtualDisplayModeEffective(appCtx)) return false
+        if (LauncherAvmRepository.isAvmActive.value) return false
+        if (_uiState.value.hasAnyVisible) return false
+
+        val targetSlot: VirtualDisplaySlot
+        val displayId: Int
+        synchronized(lock) {
+            val holder = slots.values.firstOrNull {
+                it.displayId > Display.DEFAULT_DISPLAY &&
+                    (it.currentPackage == packageName || it.hasPackage(packageName))
+            } ?: return false
+            targetSlot = holder.slot
+            displayId = holder.displayId
+        }
+        val launchMode = LauncherAppConfigStore.appLaunchMode(appCtx, packageName)
+        if (launchMode == LauncherAppLaunchMode.FULLSCREEN) return false
+        val fullWidth = launchMode == LauncherAppLaunchMode.FULL_WIDTH
+        val targetMode = if (fullWidth) {
+            VirtualDisplayLayoutMode.FULL_WIDTH
+        } else {
+            VirtualDisplayLayoutMode.EMBEDDED
+        }
+
+        LauncherVdPauseController.resumeDisplay(
+            displayId = displayId,
+            reason = null,
+            source = "reveal_hidden:$packageName",
+        )
+
+        val token = seqGen.incrementAndGet()
+        packagesOnVirtualDisplays += packageName
+        LauncherWindowState.hiddenForExternalApp = false
+        LastAppTracker.recordLaunch(appCtx, packageName)
+        LauncherActiveAppTracker.onAppLaunched(
+            packageName = packageName,
+            topActivityClass = null,
+            isFullscreen = false,
+            launchMode = launchMode,
+        )
+        synchronized(lock) {
+            val holder = slots.getValue(targetSlot)
+            holder.currentPackage = packageName
+            holder.packages[packageName]?.let { pkgState ->
+                pkgState.launchFinishedAtMs = SystemClock.elapsedRealtime()
+                pkgState.missingTaskPolls = 0
+                pkgState.firstMissingAtMs = 0L
+                pkgState.visibleTaskObserved = true
+            }
+            lastTouchedSlot = targetSlot
+            lastFocusedDisplayId = -1
+        }
+
+        val prev = _uiState.value
+        _uiState.value = prev.copy(
+            mode = targetMode,
+            splitPickerVisible = false,
+            splitPickerOnLeft = false,
+            primaryPackage = packageName,
+            secondaryPackage = null,
+            primarySlot = targetSlot,
+            secondarySlot = VirtualDisplaySlot.SECONDARY,
+            revision = token,
+        )
+        DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
+        if (!LauncherHomeActivityHolder.isResumed || LauncherWindowState.hiddenForExternalApp) {
+            bringHostToFrontForVirtualDisplay(appCtx, reason = "reveal_hidden:$packageName")
+        }
+        LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+            appCtx,
+            reason = "reveal_hidden:$packageName",
+        )
+        if (isOneAppPerDisplayEnabled(appCtx)) {
+            hideInactiveSurfaces(setOf(targetSlot))
+        }
+        ensureTaskMonitor(appCtx)
+        requestDisplayFocus(
+            displayId = displayId,
+            slot = targetSlot,
+            reason = "reveal_hidden:$packageName",
+        )
+
+        Log.w(
+            TAG,
+            "revealHiddenDisplayForPackage pkg=$packageName slot=$targetSlot displayId=$displayId mode=$targetMode",
+        )
+        DclLogRecorder.log(
+            "VD",
+            "revealHidden pkg=$packageName slot=$targetSlot displayId=$displayId mode=$targetMode",
+        )
+        return true
     }
 
     fun confirmExternalLaunchOnVirtualDisplay(

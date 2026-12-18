@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +58,7 @@ internal fun NewSettingsProfilesSection(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val profiles = rememberLauncherProfiles()
     val profile = profiles.firstOrNull { it.index == profileIndex } ?: return
     val memoryController = rememberSeatMemoryProfileController()
@@ -274,6 +276,18 @@ internal fun NewSettingsProfilesSection(
                     )
                 },
             )
+            NewSettingsToggleRow(
+                label = stringResource(R.string.new_settings_profile_apply_car_on_boot),
+                description = stringResource(R.string.new_settings_profile_apply_car_on_boot_desc),
+                active = profile.applyCarSettingsOnBoot,
+                onClick = {
+                    LauncherProfilesStore.setApplyCarSettingsOnBoot(
+                        context = context,
+                        index = profile.index,
+                        enabled = !profile.applyCarSettingsOnBoot,
+                    )
+                },
+            )
         }
 
         if (profile.index == LAUNCHER_PRIMARY_PROFILE_INDEX) {
@@ -323,7 +337,7 @@ internal fun NewSettingsProfilesSection(
                                 )
                                 togglingGroup = null
                                 val toastText = if (ok) {
-                                    context.getString(
+                                    resources.getString(
                                         if (nextSynced) {
                                             R.string.new_settings_profile_sync_enabled_toast
                                         } else {
@@ -332,7 +346,7 @@ internal fun NewSettingsProfilesSection(
                                         label,
                                     )
                                 } else {
-                                    context.getString(R.string.new_settings_profile_sync_failed_toast)
+                                    resources.getString(R.string.new_settings_profile_sync_failed_toast)
                                 }
                                 Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
                             }

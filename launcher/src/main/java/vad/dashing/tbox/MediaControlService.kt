@@ -28,12 +28,35 @@ import vad.dashing.tbox.ui.launcher.ExperimentalPlayerLaunchMode
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.launchLauncherApp
 import vad.dashing.tbox.ui.launcher.removeAppTaskWindow
+import vad.dashing.tbox.ui.launcher.stopMbCanRadioIfPlaying
 import vad.dashing.tbox.ui.launcher.switchMbCanAudioSourceToRadio
 import java.util.LinkedHashSet
 
 const val MUSIC_WIDGET_DATA_KEY = "musicWidget"
 internal const val BLUETOOTH_MEDIA_PACKAGE = "com.android.bluetooth"
 internal const val STOCK_RADIO_MEDIA_PACKAGE = "mbcan.stock.radio"
+internal const val STOCK_RADIO_PACKAGE_LOCAL = "com.wt.multimedia.local"
+internal const val STOCK_RADIO_PACKAGE_AUTOPAI = "com.wt.autopai.radio"
+
+internal fun isStockRadioControllerPackage(packageName: String?): Boolean {
+    val normalized = packageName?.trim()?.lowercase().orEmpty()
+    return normalized == STOCK_RADIO_MEDIA_PACKAGE ||
+        normalized == STOCK_RADIO_PACKAGE_LOCAL ||
+        normalized == STOCK_RADIO_PACKAGE_AUTOPAI
+}
+
+internal fun shouldStopRadioOnSessionStates(
+    previousPlayingByPackage: Map<String, Boolean>,
+    currentPlayingByPackage: Map<String, Boolean>,
+    notifyOnStart: Boolean,
+): Boolean {
+    if (!notifyOnStart) return false
+    return currentPlayingByPackage.any { (pkg, isPlayingNow) ->
+        isPlayingNow &&
+            !isStockRadioControllerPackage(pkg) &&
+            previousPlayingByPackage[pkg] != true
+    }
+}
 
 /** After [launchPlayerApp] from a cold start, re-send play if session still not playing (matches widget auto-play verify). */
 private const val LAUNCH_PLAYER_VERIFY_DELAY_MS = 4000L
@@ -174,6 +197,7 @@ object SharedMediaControlService {
         CoroutineScope(SupervisorJob() + Dispatchers.Default + launchPlayerVerifyExceptionHandler)
     private val callbackHandler = Handler(Looper.getMainLooper())
 
+    @Volatile
     private var appContext: Context? = null
     private var mediaSessionManager: MediaSessionManager? = null
     private var activeSessionsListenerRegistered: Boolean = false
@@ -190,6 +214,8 @@ object SharedMediaControlService {
 
     private val coldStartRetryJobs = mutableMapOf<String, Job>()
     private val lateSessionRetryJobs = mutableMapOf<String, Job>()
+    private var previousActivePlayingByPackage: Map<String, Boolean> = emptyMap()
+    private var hasInitialSessionSnapshot: Boolean = false
 
     private val _playerStates = MutableStateFlow<Map<String, MediaPlayerState>>(emptyMap())
     val playerStates: StateFlow<Map<String, MediaPlayerState>> = _playerStates.asStateFlow()
@@ -215,10 +241,19 @@ object SharedMediaControlService {
 
     private val activeSessionsListener = MediaSessionManager.OnActiveSessionsChangedListener {
             activeControllers ->
-        synchronized(this) {
+        var ctxForRadioStop: Context? = null
+        val shouldStopRadio = synchronized(this) {
             if (requestedPackages.isEmpty()) return@OnActiveSessionsChangedListener
-            syncControllersLocked(activeControllers.orEmpty())
+            val stopRadio = syncControllersLocked(
+                activeControllers = activeControllers.orEmpty(),
+                notifyOnStart = true,
+            )
             publishPlayerStatesLocked()
+            ctxForRadioStop = appContext
+            stopRadio
+        }
+        if (shouldStopRadio) {
+            stopMbCanRadioIfPlaying(ctxForRadioStop)
         }
     }
 
@@ -335,10 +370,11 @@ object SharedMediaControlService {
         launchAppIfNeeded: Boolean = true,
     ) {
         if (canonicalMediaPlayerPackage(preferredPackage) == STOCK_RADIO_MEDIA_PACKAGE) {
-            switchMbCanAudioSourceToRadio()
+            switchMbCanAudioSourceToRadio(context)
             return
         }
         var controllerHandled = false
+        var startedOtherPlayback = false
         synchronized(this) {
             syncControllersLocked()
             val controller = resolveControllerLocked(
@@ -360,9 +396,13 @@ object SharedMediaControlService {
                     controller.transportControls.pause()
                 } else {
                     controller.transportControls.play()
+                    startedOtherPlayback = !isStockRadioControllerPackage(controller.packageName)
                 }
                 controllerHandled = true
             }
+        }
+        if (startedOtherPlayback) {
+            stopMbCanRadioIfPlaying(context)
         }
         if (controllerHandled) return
 
@@ -370,6 +410,9 @@ object SharedMediaControlService {
             selectedPackages = selectedPackages,
             preferredPackage = preferredPackage
         ) ?: return
+        if (!isStockRadioControllerPackage(targetPackage)) {
+            stopMbCanRadioIfPlaying(context)
+        }
         val appContext = context.applicationContext
         sendMediaPlayKeyEvent(appContext, targetPackage)
         if (!launchAppIfNeeded) {
@@ -417,10 +460,11 @@ object SharedMediaControlService {
         keepPlayerForeground: Boolean = false // anymani: опция для отключения возврата лаунчера
     ) {
         if (canonicalMediaPlayerPackage(preferredPackage) == STOCK_RADIO_MEDIA_PACKAGE) {
-            switchMbCanAudioSourceToRadio()
+            switchMbCanAudioSourceToRadio(context)
             return
         }
         var controllerHandled = false
+        var startedOtherPlayback = false
         synchronized(this) {
             syncControllersLocked()
             val controller = resolveControllerLocked(
@@ -432,8 +476,12 @@ object SharedMediaControlService {
                 if (!controller.playbackState.isPlayingState()) {
                     controller.transportControls.play()
                 }
+                startedOtherPlayback = !isStockRadioControllerPackage(controller.packageName)
                 controllerHandled = true
             }
+        }
+        if (startedOtherPlayback) {
+            stopMbCanRadioIfPlaying(context)
         }
         if (controllerHandled) return
 
@@ -441,6 +489,9 @@ object SharedMediaControlService {
             selectedPackages = selectedPackages,
             preferredPackage = preferredPackage
         ) ?: return
+        if (!isStockRadioControllerPackage(targetPackage)) {
+            stopMbCanRadioIfPlaying(context)
+        }
         sendMediaPlayKeyEvent(context.applicationContext, targetPackage)
         launchPlayerApp(
             context.applicationContext,
@@ -594,12 +645,31 @@ object SharedMediaControlService {
         }
         albumArtByPackage.clear()
         albumArtKeyByPackage.clear()
+        previousActivePlayingByPackage = emptyMap()
+        hasInitialSessionSnapshot = false
         _playerStates.value = emptyMap()
     }
 
     private fun syncControllersLocked(
-        activeControllers: List<MediaController> = queryActiveControllersLocked()
-    ) {
+        activeControllers: List<MediaController> = queryActiveControllersLocked(),
+        notifyOnStart: Boolean = false,
+    ): Boolean {
+        val currentPlayingByPackage = LinkedHashMap<String, Boolean>()
+        activeControllers.forEach { controller ->
+            val canonical = canonicalMediaPlayerPackage(controller.packageName) ?: return@forEach
+            val playing = controller.playbackState.isPlayingState()
+            if (playing || currentPlayingByPackage[canonical] != true) {
+                currentPlayingByPackage[canonical] = playing
+            }
+        }
+        val shouldStopRadio = shouldStopRadioOnSessionStates(
+            previousPlayingByPackage = previousActivePlayingByPackage,
+            currentPlayingByPackage = currentPlayingByPackage,
+            notifyOnStart = notifyOnStart && hasInitialSessionSnapshot,
+        )
+        previousActivePlayingByPackage = currentPlayingByPackage
+        hasInitialSessionSnapshot = true
+
         val activeByPackage = activeControllers
             .mapNotNull { controller ->
                 val canonical = canonicalMediaPlayerPackage(controller.packageName)
@@ -628,6 +698,7 @@ object SharedMediaControlService {
                 registerControllerLocked(packageName, controller)
             }
         }
+        return shouldStopRadio
     }
 
     private fun selectPreferredController(candidates: List<MediaController>): MediaController {
@@ -655,19 +726,39 @@ object SharedMediaControlService {
         val callback = object : MediaController.Callback() {
             override fun onMetadataChanged(metadata: MediaMetadata?) {
                 synchronized(this@SharedMediaControlService) {
+                    if (controllers[packageName]?.sessionToken != controller.sessionToken) return
                     refreshAlbumArtLocked(packageName, metadata, force = true)
                     publishPlayerStatesLocked()
                 }
             }
 
             override fun onPlaybackStateChanged(state: PlaybackState?) {
-                synchronized(this@SharedMediaControlService) {
+                var ctxForRadioStop: Context? = null
+                val shouldStopRadio = synchronized(this@SharedMediaControlService) {
+                    if (controllers[packageName]?.sessionToken != controller.sessionToken) {
+                        return@synchronized false
+                    }
+                    val nowPlaying = state.isPlayingState()
+                    val wasPlaying = previousActivePlayingByPackage[packageName] == true
+                    val updated = previousActivePlayingByPackage.toMutableMap()
+                    updated[packageName] = nowPlaying
+                    previousActivePlayingByPackage = updated
+                    val stopRadio = hasInitialSessionSnapshot &&
+                        !isStockRadioControllerPackage(packageName) &&
+                        nowPlaying &&
+                        !wasPlaying
                     publishPlayerStatesLocked()
+                    ctxForRadioStop = appContext
+                    stopRadio
+                }
+                if (shouldStopRadio) {
+                    stopMbCanRadioIfPlaying(ctxForRadioStop)
                 }
             }
 
             override fun onSessionDestroyed() {
                 synchronized(this@SharedMediaControlService) {
+                    if (controllers[packageName]?.sessionToken != controller.sessionToken) return
                     unregisterControllerLocked(packageName)
                     syncControllersLocked()
                     publishPlayerStatesLocked()
@@ -1042,7 +1133,7 @@ private fun launchPlayerApp(
     scheduleLateSessionPlayRetry: Boolean = false
 ) {
     if (packageName == STOCK_RADIO_MEDIA_PACKAGE) {
-        switchMbCanAudioSourceToRadio()
+        switchMbCanAudioSourceToRadio(context)
         return
     }
     if (packageName == BLUETOOTH_MEDIA_PACKAGE) {

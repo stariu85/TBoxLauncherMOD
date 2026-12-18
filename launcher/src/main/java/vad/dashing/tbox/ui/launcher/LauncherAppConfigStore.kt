@@ -26,6 +26,7 @@ private const val KEY_MEDIA_CARD_ALPHA = "media_card_alpha"
 private const val KEY_MEDIA_CARD_HEIGHT_SCALE = "media_card_height_scale"
 private const val KEY_MEDIA_MINI_PLAYER_VISIBLE = "media_mini_player_visible"
 private const val KEY_MEDIA_AUTOPLAY_ON_START = "media_autoplay_on_start"
+private const val KEY_MEDIA_RADIO_SWITCH_STATION_ON_START = "media_radio_switch_station_on_start"
 private const val KEY_SHOW_PLAYER_NAME_IN_WIDGET = "show_player_name_in_widget"
 private const val KEY_ENABLE_MEDIA_TEXT_ANIMATION = "enable_media_text_animation"
 private const val KEY_EXPERIMENTAL_PLAYER_LAUNCH_MODE = "exp_player_launch_mode"
@@ -812,6 +813,9 @@ internal object LauncherAppConfigStore {
     internal val mediaMiniPlayerRevisionFlow: StateFlow<Int> = mediaMiniPlayerRevision
     private val mediaAutoPlayOnStartRevision = registeredRevisionFlow()
     internal val mediaAutoPlayOnStartRevisionFlow: StateFlow<Int> = mediaAutoPlayOnStartRevision
+    private val mediaRadioSwitchStationOnStartRevision = registeredRevisionFlow()
+    internal val mediaRadioSwitchStationOnStartRevisionFlow: StateFlow<Int> =
+        mediaRadioSwitchStationOnStartRevision
     private val showPlayerNameInWidgetRevision = registeredRevisionFlow()
     internal val showPlayerNameInWidgetRevisionFlow: StateFlow<Int> = showPlayerNameInWidgetRevision
     private val enableMediaTextAnimationRevision = registeredRevisionFlow()
@@ -1592,6 +1596,14 @@ internal object LauncherAppConfigStore {
     fun setMediaAutoPlayOnStart(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_MEDIA_AUTOPLAY_ON_START, enabled).apply()
         mediaAutoPlayOnStartRevision.value++
+    }
+
+    fun mediaRadioSwitchStationOnStart(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MEDIA_RADIO_SWITCH_STATION_ON_START, false)
+
+    fun setMediaRadioSwitchStationOnStart(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_MEDIA_RADIO_SWITCH_STATION_ON_START, enabled).apply()
+        mediaRadioSwitchStationOnStartRevision.value++
     }
 
     fun showPlayerNameInWidget(context: Context): Boolean =

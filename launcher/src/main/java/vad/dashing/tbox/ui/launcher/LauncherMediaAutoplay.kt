@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import vad.dashing.tbox.AppContextHolder
 import vad.dashing.tbox.BLUETOOTH_MEDIA_PACKAGE
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.DiagFileLog
@@ -29,9 +30,12 @@ import vad.dashing.tbox.canonicalMediaPlayerPackage
 import vad.dashing.tbox.mbcan.MbCanAvailability
 import vad.dashing.tbox.mbcan.MbCanEngineFacade
 import vad.dashing.tbox.mbcan.MbCanJobManager
+import vad.dashing.tbox.mbcan.MbCanKnownAudioPropertyId
+import vad.dashing.tbox.mbcan.MbCanKnownRadioCmdType
 import vad.dashing.tbox.mbcan.MbCanRepository
 import vad.dashing.tbox.mbcan.MbCanSignal
 import vad.dashing.tbox.normalizeMediaPlayerPackages
+import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "MediaAutoplay"
 private const val STARTUP_AUTOPLAY_SOURCE_ID = "launcher_startup_autoplay"
@@ -40,6 +44,7 @@ private const val BLUETOOTH_CONNECT_WAIT_TIMEOUT_MS = 120_000L
 private const val BLUETOOTH_CONNECT_POLL_INTERVAL_MS = 5_000L
 private const val RADIO_MBCAN_RETRY_ATTEMPTS = 5
 private const val RADIO_MBCAN_RETRY_DELAY_MS = 1_000L
+private const val RADIO_SWITCH_STATION_ON_START_DELAY_MS = 250L
 private const val AUTOPLAY_SOURCE_CLEANUP_DELAY_MS = 15_000L
 
 // Car/AOSP Bluetooth profiles used by head units acting as sink/handsfree client.
@@ -57,6 +62,8 @@ private val startupAutoplayScope = CoroutineScope(
 
 @Volatile
 private var startupAutoplayJob: Job? = null
+
+private val audioSourceOpGeneration = AtomicLong(0L)
 
 internal fun isStartupAutoplayEligible(
     safeModeActive: Boolean,
@@ -92,28 +99,162 @@ internal fun resolveSelectedWidgetPlayerPackage(context: Context): String? {
     )
 }
 
-internal fun switchMbCanAudioSourceToRadio() {
+internal const val RADIO_SEEK_CMD_VALUE = 1
+
+internal fun radioSeekCommand(forward: Boolean): Int =
+    if (forward) MbCanKnownRadioCmdType.SEEK_UP else MbCanKnownRadioCmdType.SEEK_DOWN
+
+internal fun radioPauseTargetAudioSource(): Int =
+    MBAudioSource.eAUDIO_SOURCE_MEDIA.value
+
+internal fun shouldSwitchRadioStationOnStart(
+    switchStationOnStart: Boolean,
+    headUnitCanMode: HeadUnitCanMode,
+): Boolean {
+    return switchStationOnStart && headUnitCanMode == HeadUnitCanMode.Android9MbCan
+}
+
+internal fun seekMbCanRadioStation(forward: Boolean) {
+    val cmdType = radioSeekCommand(forward)
+    startupAutoplayScope.launch(LauncherCpuAffinity.canBusDispatcher) {
+        val result = MbCanEngineFacade.canRadioSet(cmdType, RADIO_SEEK_CMD_VALUE)
+        Log.i(TAG, "canRadioSet(cmdType=$cmdType, value=$RADIO_SEEK_CMD_VALUE) result=$result")
+        DclLogRecorder.log(
+            "MEDIA_RADIO",
+            "seekMbCanRadioStation forward=$forward cmdType=$cmdType value=$RADIO_SEEK_CMD_VALUE result=$result",
+        )
+    }
+}
+
+internal fun switchMbCanAudioSourceToRadio(context: Context? = null) {
     startupAutoplayScope.launch {
-        switchMbCanAudioSourceToRadioSuspending(maxAttempts = 2)
+        switchMbCanAudioSourceToRadioSuspending(maxAttempts = 2, context = context)
+    }
+}
+
+internal fun pauseMbCanRadioAudioSource() {
+    val targetSource = radioPauseTargetAudioSource()
+    val opGeneration = audioSourceOpGeneration.incrementAndGet()
+    startupAutoplayScope.launch {
+        switchMbCanAudioSourceSuspending(
+            targetSource = targetSource,
+            sourceLabel = "MEDIA",
+            maxAttempts = 2,
+            opGeneration = opGeneration,
+        )
+    }
+}
+
+internal fun toggleMbCanRadioPlayback(
+    currentlyPlaying: Boolean,
+    context: Context? = null,
+) {
+    if (currentlyPlaying) {
+        pauseMbCanRadioAudioSource()
+    } else {
+        switchMbCanAudioSourceToRadio(context = context)
+    }
+}
+
+internal fun stopMbCanRadioIfPlaying(context: Context? = null) {
+    val appCtx = context?.applicationContext ?: AppContextHolder.appContextOrNull ?: return
+    if (LauncherAppConfigStore.headUnitCanMode(appCtx) != HeadUnitCanMode.Android9MbCan) return
+    val opGeneration = audioSourceOpGeneration.incrementAndGet()
+    startupAutoplayScope.launch(LauncherCpuAffinity.canBusDispatcher) {
+        val radioSource = MBAudioSource.eAUDIO_SOURCE_RADIO.value
+        val cachedSource = MbCanRepository.audioSourceState.value
+        val liveOrCachedSource = if (cachedSource == radioSource) {
+            cachedSource
+        } else if (MbCanEngineFacade.availability is MbCanAvailability.Available) {
+            MbCanEngineFacade.canGetAudioParam(MbCanKnownAudioPropertyId.SOURCE)
+        } else {
+            null
+        }
+        if (audioSourceOpGeneration.get() != opGeneration) return@launch
+        if (liveOrCachedSource == radioSource) {
+            Log.i(TAG, "Other player started -> stopping MbCAN radio audio stream")
+            DclLogRecorder.log("MEDIA_RADIO", "Other player started -> stopping MbCAN radio stream")
+            switchMbCanAudioSourceSuspending(
+                targetSource = radioPauseTargetAudioSource(),
+                sourceLabel = "MEDIA",
+                maxAttempts = 2,
+                opGeneration = opGeneration,
+            )
+        } else if (liveOrCachedSource != null && liveOrCachedSource != cachedSource) {
+            MbCanRepository.notifyAudioSourceChanged(liveOrCachedSource)
+        }
     }
 }
 
 internal suspend fun switchMbCanAudioSourceToRadioSuspending(
     maxAttempts: Int = RADIO_MBCAN_RETRY_ATTEMPTS,
+    context: Context? = null,
 ): Boolean {
-    return withContext(Dispatchers.IO) {
+    val opGeneration = audioSourceOpGeneration.incrementAndGet()
+    val switched = switchMbCanAudioSourceSuspending(
+        targetSource = MBAudioSource.eAUDIO_SOURCE_RADIO.value,
+        sourceLabel = "RADIO",
+        maxAttempts = maxAttempts,
+        opGeneration = opGeneration,
+    )
+    if (!switched || audioSourceOpGeneration.get() != opGeneration) return false
+
+    val appCtx = context?.applicationContext ?: AppContextHolder.appContextOrNull
+    val switchStation = appCtx != null && shouldSwitchRadioStationOnStart(
+        switchStationOnStart = LauncherAppConfigStore.mediaRadioSwitchStationOnStart(appCtx),
+        headUnitCanMode = LauncherAppConfigStore.headUnitCanMode(appCtx),
+    )
+    if (switchStation) {
+        delay(RADIO_SWITCH_STATION_ON_START_DELAY_MS)
+        withContext(LauncherCpuAffinity.canBusDispatcher) {
+            if (audioSourceOpGeneration.get() != opGeneration ||
+                MbCanRepository.audioSourceState.value != MBAudioSource.eAUDIO_SOURCE_RADIO.value
+            ) {
+                return@withContext
+            }
+            val cmdType = radioSeekCommand(forward = true)
+            val result = MbCanEngineFacade.canRadioSet(cmdType, RADIO_SEEK_CMD_VALUE)
+            Log.i(
+                TAG,
+                "Radio start station switch canRadioSet(cmdType=$cmdType, value=$RADIO_SEEK_CMD_VALUE) result=$result",
+            )
+            DclLogRecorder.log(
+                "MEDIA_RADIO",
+                "radioStartSwitchStation cmdType=$cmdType value=$RADIO_SEEK_CMD_VALUE result=$result",
+            )
+            DiagFileLog.i(
+                "MediaAutoplay",
+                "radioStartSwitchStation cmdType=$cmdType value=$RADIO_SEEK_CMD_VALUE result=$result",
+            )
+        }
+    }
+    return true
+}
+
+private suspend fun switchMbCanAudioSourceSuspending(
+    targetSource: Int,
+    sourceLabel: String,
+    maxAttempts: Int,
+    opGeneration: Long,
+): Boolean {
+    return withContext(LauncherCpuAffinity.canBusDispatcher) {
         val propId = MBAudioProperty.eAUDIO_PROPERTY_SOURCE.value
-        val sourceId = MBAudioSource.eAUDIO_SOURCE_RADIO.value
         repeat(maxAttempts.coerceAtLeast(1)) { attempt ->
-            val result = MbCanEngineFacade.canSetAudioParam(propId, sourceId)
-            Log.i(TAG, "canSetAudioParam(SOURCE, RADIO) attempt=${attempt + 1} result=$result")
+            if (audioSourceOpGeneration.get() != opGeneration) {
+                return@withContext false
+            }
+            val result = MbCanEngineFacade.canSetAudioParam(propId, targetSource)
+            Log.i(TAG, "canSetAudioParam(SOURCE, $sourceLabel) attempt=${attempt + 1} result=$result")
             DclLogRecorder.log(
                 "MEDIA_AUTOPLAY",
-                "switchMbCanAudioSourceToRadio attempt=${attempt + 1} result=$result",
+                "switchMbCanAudioSource($sourceLabel) attempt=${attempt + 1} result=$result",
             )
-            DiagFileLog.i("MediaAutoplay", "switchRadio attempt=${attempt + 1} result=$result")
+            DiagFileLog.i("MediaAutoplay", "switchAudioSource($sourceLabel) attempt=${attempt + 1} result=$result")
             if (result != null && result >= 0) {
-                MbCanRepository.notifyAudioSourceChanged(sourceId)
+                if (audioSourceOpGeneration.get() != opGeneration) {
+                    return@withContext false
+                }
+                MbCanRepository.notifyAudioSourceChanged(targetSource)
                 MbCanJobManager.requestBurst(MbCanSignal.AudioSource)
                 return@withContext true
             }
@@ -195,7 +336,10 @@ internal fun scheduleStartupMediaAutoplay(
 
         when (targetPackage) {
             STOCK_RADIO_MEDIA_PACKAGE -> {
-                switchMbCanAudioSourceToRadioSuspending(maxAttempts = RADIO_MBCAN_RETRY_ATTEMPTS)
+                switchMbCanAudioSourceToRadioSuspending(
+                    maxAttempts = RADIO_MBCAN_RETRY_ATTEMPTS,
+                    context = appContext,
+                )
             }
 
             BLUETOOTH_MEDIA_PACKAGE -> {

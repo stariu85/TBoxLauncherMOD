@@ -2220,7 +2220,9 @@ object CamdCameraRepository {
         val appCtx = context.applicationContext
         appContext = appCtx
 
-        startSideCamerasMonitor(appCtx)
+        if (sideCamerasMonitorJob?.isActive != true) {
+            startSideCamerasMonitor(appCtx)
+        }
 
         // Do not process turn signal cameras during cold startup before initial draw is finished
         if (!vad.dashing.tbox.LauncherHomeActivityHolder.isFirstDrawComplete) {

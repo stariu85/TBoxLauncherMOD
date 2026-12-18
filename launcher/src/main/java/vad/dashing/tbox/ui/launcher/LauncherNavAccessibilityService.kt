@@ -174,6 +174,11 @@ class LauncherNavAccessibilityService : AccessibilityService() {
             val previousPkg = lastWindowPackage
             lastWindowPackage = pkg
             val className = event.className?.toString()
+            LauncherHiddenVdRevealGate.onWindowStateChanged(
+                context = applicationContext,
+                packageName = pkg,
+                className = className,
+            )
             if (shouldClearFullscreenOnAccessibilityWindow(
                     windowPackage = pkg,
                     windowClassName = className,
