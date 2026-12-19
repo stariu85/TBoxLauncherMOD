@@ -89,4 +89,13 @@ class LauncherVdPauseControllerTest {
         assertTrue(tracker.isPausedForReason(3, VdPauseReason.AVM))
         assertTrue(tracker.isPausedForReason(5, VdPauseReason.HIDDEN))
     }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun pauseActivityWindowFlags_disableFocusAndTouchOnSecondaryDisplays() {
+        val flags = vdPauseActivityWindowFlags()
+        assertTrue((flags and android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0)
+        assertTrue((flags and android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0)
+        assertTrue((flags and android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0)
+    }
 }

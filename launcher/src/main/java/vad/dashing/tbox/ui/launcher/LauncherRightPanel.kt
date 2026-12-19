@@ -883,6 +883,7 @@ fun LauncherRightPanel(
                                 CustomWidgetKind.CONTROLS -> R.string.widget_builder_kind_controls
                                 CustomWidgetKind.HYBRID -> R.string.widget_builder_kind_hybrid
                                 CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
+                                CustomWidgetKind.MEDIA_PLAYER -> R.string.widget_builder_kind_media_player
                             }
                             Row(
                                 modifier = Modifier
@@ -2121,19 +2122,21 @@ private fun LauncherRightPanelContextMenu(
                                 )
                             }
                         }
-                        Text(
-                            text = stringResource(R.string.home_widget_edit_builder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onOpenWidgetBuilder(item.widgetId)
-                                    onClear()
-                                }
-                                .padding(12.dp),
-                            color = LauncherColors.AccentCyan,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        if (spec.kind != CustomWidgetKind.APP_WIDGET) {
+                        if (spec.isEditable()) {
+                            Text(
+                                text = stringResource(R.string.home_widget_edit_builder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onOpenWidgetBuilder(item.widgetId)
+                                        onClear()
+                                    }
+                                    .padding(12.dp),
+                                color = LauncherColors.AccentCyan,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        if (spec.isDuplicatable()) {
                             Text(
                                 text = stringResource(R.string.home_widget_duplicate),
                                 modifier = Modifier

@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
@@ -16,6 +17,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.LauncherHomeActivity
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.ui.MyLifecycleOwner
@@ -36,15 +38,19 @@ internal class ManagedComposeOverlayWindow(private val tag: String) {
 
     private var lifecycleOwner: MyLifecycleOwner? = null
     private var windowManager: WindowManager? = null
+    private var windowFocusListener: ViewTreeObserver.OnWindowFocusChangeListener? = null
 
     val isShowing: Boolean
         get() = composeView != null
+
+    fun hasWindowFocus(): Boolean = composeView?.hasWindowFocus() == true
 
     fun show(
         context: Context,
         params: WindowManager.LayoutParams,
         viewModelStoreOwner: ViewModelStoreOwner? = null,
         focusableBackHandler: (() -> Unit)? = null,
+        logWindowFocus: Boolean = false,
         configureView: (ComposeView.() -> Unit)? = null,
         content: @Composable () -> Unit,
     ): Boolean {
@@ -97,10 +103,23 @@ internal class ManagedComposeOverlayWindow(private val tag: String) {
             }
         }
 
+        val focusListener = if (logWindowFocus) {
+            ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+                DclLogRecorder.logUiFocus(hasFocus, "overlay=$tag")
+            }.also { listener ->
+                view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+            }
+        } else {
+            null
+        }
+
         val added = runCatching {
             wm.addView(view, params)
             true
         }.onFailure { err ->
+            if (focusListener != null && view.viewTreeObserver.isAlive) {
+                view.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
+            }
             Log.e(tag, "Failed to add overlay window", err)
             owner.destroyAndClear()
         }.getOrDefault(false)
@@ -110,6 +129,7 @@ internal class ManagedComposeOverlayWindow(private val tag: String) {
         composeView = view
         lifecycleOwner = owner
         windowManager = wm
+        windowFocusListener = focusListener
         return true
     }
 
@@ -117,10 +137,15 @@ internal class ManagedComposeOverlayWindow(private val tag: String) {
         val view = composeView
         val owner = lifecycleOwner
         val wm = windowManager
+        val focusListener = windowFocusListener
         composeView = null
         lifecycleOwner = null
         windowManager = null
+        windowFocusListener = null
 
+        if (view != null && focusListener != null && view.viewTreeObserver.isAlive) {
+            runCatching { view.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener) }
+        }
         if (view != null && wm != null) {
             runCatching { wm.removeViewImmediate(view) }
                 .onFailure { err -> Log.w(tag, "removeViewImmediate failed: ${err.message}") }

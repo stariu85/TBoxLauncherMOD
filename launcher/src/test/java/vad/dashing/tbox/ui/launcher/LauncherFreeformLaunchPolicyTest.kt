@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.content.Intent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -84,5 +85,37 @@ class LauncherFreeformLaunchPolicyTest {
         )
 
         assertEquals(listOf(16885, 16887, 16891), selected.map { it.id })
+    }
+
+    @Test
+    fun freeformIntentPolicy_doesNotAddLauncherCategoryOrResetFlagToActionView() {
+        assertTrue(shouldAddLauncherCategoryForFreeformIntent(Intent.ACTION_MAIN, hasCategories = false))
+        assertTrue(shouldAddLauncherCategoryForFreeformIntent(null, hasCategories = false))
+        assertFalse(shouldAddLauncherCategoryForFreeformIntent(Intent.ACTION_MAIN, hasCategories = true))
+        assertFalse(shouldAddLauncherCategoryForFreeformIntent(Intent.ACTION_VIEW, hasCategories = false))
+
+        assertEquals(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            resolveFreeformLaunchFlags(Intent.ACTION_VIEW, launchAdjacent = false),
+        )
+        assertEquals(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT,
+            resolveFreeformLaunchFlags(Intent.ACTION_VIEW, launchAdjacent = true),
+        )
+        assertEquals(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
+            resolveFreeformLaunchFlags(Intent.ACTION_MAIN, launchAdjacent = false),
+        )
+        assertEquals(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
+                Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT,
+            resolveFreeformLaunchFlags(Intent.ACTION_MAIN, launchAdjacent = true),
+        )
     }
 }

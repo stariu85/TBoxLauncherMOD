@@ -22,6 +22,7 @@ import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -1715,7 +1716,17 @@ private fun RenderTopBarVehicleItem(
                     .border(1.dp, buttonCircleBorder, CircleShape)
                     .pointerInput(Unit) {
                         detectTapGestures(
-                            onDoubleTap = { sendOpenCloseTrunk(context) },
+                            onDoubleTap = {
+                                if (isTrunkOpenAllowed(context)) {
+                                    sendOpenCloseTrunk(context)
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.top_shade_shift_to_p),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
                         )
                     },
                 contentAlignment = Alignment.Center,

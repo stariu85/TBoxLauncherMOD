@@ -120,8 +120,14 @@ internal fun LauncherNavSpeedOverlay(
         LauncherAppConfigStore.adasAccSpeedOffset(context)
     }
 
+    val warningSoundOffsetRevision by LauncherAppConfigStore.speedLimitWarningSoundOffsetRevisionFlow.collectAsStateWithLifecycle()
+    val warningSoundOffset = remember(context, warningSoundOffsetRevision) {
+        LauncherAppConfigStore.speedLimitWarningSoundOffset(context)
+    }
+
     val numericLimit = effectiveSpeedLimit?.filter { it.isDigit() }?.toIntOrNull()
     val isExceeded = numericLimit != null && currentSpeedKmh > (numericLimit + speedOffset)
+    val isWarningSoundExceeded = numericLimit != null && currentSpeedKmh > (numericLimit + warningSoundOffset)
 
     val warningSoundRevision by LauncherAppConfigStore.speedLimitWarningSoundRevisionFlow.collectAsStateWithLifecycle()
     val warningSoundEnabled = remember(context, warningSoundRevision) {
@@ -147,8 +153,8 @@ internal fun LauncherNavSpeedOverlay(
         tickDivisor = 1,
     )
 
-    LaunchedEffect(isExceeded, warningSoundEnabled) {
-        if (isExceeded && warningSoundEnabled) {
+    LaunchedEffect(isWarningSoundExceeded, warningSoundEnabled) {
+        if (isWarningSoundExceeded && warningSoundEnabled) {
             while (isActive) {
                 SpeedWarningAudioPlayer.play(context)
                 delay(4000L)

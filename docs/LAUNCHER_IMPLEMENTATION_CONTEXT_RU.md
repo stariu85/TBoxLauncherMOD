@@ -44,6 +44,17 @@
   дисплей и немедленно завершается, если её задача оказалась не на целевом VD
   (например, на display 0 после освобождения VirtualDisplay), чтобы чёрный
   pause-экран не перекрыл рабочий стол лаунчера.
+- Окно `LauncherVdPauseActivity` выставляет флаги
+  `FLAG_FULLSCREEN | FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE`, чтобы на
+  Android 9 (где `WindowManagerService.mCurrentFocus` глобален и вторичные
+  дисплеи проверяются раньше `DEFAULT_DISPLAY`) скрытые VD не перехватывали
+  оконный фокус и не блокировали показ системной клавиатуры (IME) в настройках
+  и диалогах на display 0. После скрытия VD (`hideAll` и отложенного pause)
+  `LauncherVirtualDisplayFocusController.restoreHostFocusAfterHiddenVdPause`
+  дополнительно возвращает AMS-фокус задачи на `LauncherHomeActivity`, если на
+  display 0 нет сторонних приложений, AVM или `ScreenOff`. Для диагностики в
+  `DCLlogs` добавлено логирование `WINDOW_FOCUS` оверлеев
+  `LauncherNewSettingsOverlayWindow` и `LauncherDarkDialogOverlayWindow`.
 
 ## Кузов и двери (Android 9 / mbCAN)
 
@@ -340,6 +351,21 @@
   `passenger_seat_adjust` справа, по `colSpan = 3`, с увеличенным весом строки
   `3.2f` против `1.0f`), а под ними — ряд из 6 кнопок памяти `M1`–`M6`
   (`seat_memory_1`..`seat_memory_6`, по `colSpan = 1`).
+- Встроенный виджет медиаплеера (`BUILTIN_MEDIA_PLAYER_WIDGET_ID`,
+  `CustomWidgetKind.MEDIA_PLAYER`) всегда присутствует в библиотеке виджетов
+  (`LauncherCustomWidgetStore.loadWidgets`), добавляется на рабочий стол и в
+  верхнюю шторку с размером по умолчанию `3×2`, но не поддерживает
+  редактирование, дублирование и удаление из библиотеки конструктора
+  (`isBuiltIn()`, `isEditable()`, `isDeletable()`, `isDuplicatable()`).
+- В `LauncherCustomWidgetView` виджет рендерит `LauncherMediaMiniPlayer` с
+  `adaptiveLayout = true`: в стандартной горизонтальной форме повторяет плеер
+  зоны ADAS, при квадратной форме (`aspectRatio` в `[0.88, 1.32]`) растягивает
+  обложку альбома на весь виджет с названием/исполнителем сверху и кнопками
+  управления снизу, а при вертикальной (`aspectRatio < 0.88`) размещает обложку
+  сверху во всю ширину с отступами `8.dp`, название/исполнителя под обложкой и
+  кнопки управления внизу. Переключение активного плеера свайпом
+  синхронизируется между экземплярами через
+  `LauncherAppConfigStore.defaultMediaPackageRevisionFlow`.
 
 ## Контакты, адреса навигатора и быстрый набор (HFP)
 

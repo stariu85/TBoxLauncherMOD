@@ -59,6 +59,7 @@ internal const val NEW_SETTING_ADAS_ZONE_CAR_MODEL_SCALE = "adas_zone_car_model_
 internal const val NEW_SETTING_ADAS_ZONE_CAR_MODEL_DRIVE_SCALE = "adas_zone_car_model_drive_scale"
 internal const val NEW_SETTING_ADAS_ZONE_CAMERA_SWITCH_MODE = "adas_zone_camera_switch_mode"
 internal const val NEW_SETTING_ADAS_ZONE_TRUNK_LONG_PRESS = "adas_zone_trunk_long_press"
+internal const val NEW_SETTING_ADAS_ZONE_TRUNK_REQUIRE_PARK = "adas_zone_trunk_require_park"
 internal const val NEW_SETTING_ADAS_ZONE_PDC_VISUAL_MODE = "adas_zone_pdc_visual_mode"
 internal const val NEW_SETTING_ADAS_ZONE_BACKFLIP_ANIM = "adas_zone_backflip_anim"
 internal const val NEW_SETTING_ADAS_ZONE_SETTINGS_DOUBLE_TAP = "adas_zone_settings_double_tap"
@@ -98,6 +99,10 @@ internal const val NEW_SETTING_ADAS_ZONE_COMPASS_WIDGET = "adas_zone_compass_wid
 internal const val NEW_SETTING_ADAS_ZONE_COMPASS_TEXT_SCALE = "adas_zone_compass_text_scale"
 internal const val NEW_SETTING_ADAS_ZONE_CLASSIC_SPEED_LIMIT_WIDGET = "adas_zone_classic_speed_limit_widget"
 internal const val NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND = "adas_zone_speed_limit_warning_sound"
+internal const val NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND_OFFSET =
+    "adas_zone_speed_limit_warning_sound_offset"
+internal const val NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND_CHANNEL =
+    "adas_zone_speed_limit_warning_sound_channel"
 
 internal const val NEW_SETTING_ADAS_ZONE_MONJARO_STUB_INSTALL = "adas_zone_monjaro_stub_install"
 internal const val NEW_SETTING_ADAS_ZONE_NAV_HIDE_WIDGETS_ON_SCREEN = "adas_zone_nav_hide_widgets_on_screen"
@@ -162,6 +167,8 @@ private val ADAS_ZONE_WIDGETS_NEW_SETTING_IDS = setOf(
     NEW_SETTING_ADAS_ZONE_COMPASS_TEXT_SCALE,
     NEW_SETTING_ADAS_ZONE_CLASSIC_SPEED_LIMIT_WIDGET,
     NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND,
+    NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND_OFFSET,
+    NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND_CHANNEL,
     NEW_SETTING_ADAS_ZONE_MONJARO_STUB_INSTALL,
     NEW_SETTING_ADAS_ZONE_NAV_HIDE_WIDGETS_ON_SCREEN,
     NEW_SETTING_ADAS_ZONE_NAV_BG_ETA,
@@ -199,6 +206,7 @@ private val ADAS_ZONE_NEW_SETTING_IDS = setOf(
     NEW_SETTING_ADAS_ZONE_CAR_MODEL_DRIVE_SCALE,
     NEW_SETTING_ADAS_ZONE_CAMERA_SWITCH_MODE,
     NEW_SETTING_ADAS_ZONE_TRUNK_LONG_PRESS,
+    NEW_SETTING_ADAS_ZONE_TRUNK_REQUIRE_PARK,
     NEW_SETTING_ADAS_ZONE_PDC_VISUAL_MODE,
     NEW_SETTING_ADAS_ZONE_BACKFLIP_ANIM,
     NEW_SETTING_ADAS_ZONE_SETTINGS_DOUBLE_TAP,
@@ -258,6 +266,10 @@ internal fun NewSettingsAdasZoneGeneralSection() {
                 )
                 RenderAdasZoneNewSetting(
                     settingId = NEW_SETTING_ADAS_ZONE_TRUNK_LONG_PRESS,
+                    showLocationContext = false,
+                )
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_TRUNK_REQUIRE_PARK,
                     showLocationContext = false,
                 )
                 RenderAdasZoneNewSetting(
@@ -493,6 +505,11 @@ internal fun NewSettingsAdasZoneWidgetsSection() {
     val compassWidgetEnabled = remember(context, compassWidgetRev) {
         LauncherAppConfigStore.adasCompassWidgetEnabled(context)
     }
+    val warningSoundRev by LauncherAppConfigStore.speedLimitWarningSoundRevisionFlow
+        .collectAsStateWithLifecycle()
+    val warningSoundEnabled = remember(context, warningSoundRev) {
+        LauncherAppConfigStore.speedLimitWarningSoundEnabled(context)
+    }
     var minimapSettingsExpanded by rememberSaveable { mutableStateOf(false) }
 
     // TSR (20), 3, 4, 5
@@ -519,6 +536,21 @@ internal fun NewSettingsAdasZoneWidgetsSection() {
             settingId = NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND,
             showLocationContext = false,
         )
+        AnimatedVisibility(visible = warningSoundEnabled) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.CardRowListSpacing),
+            ) {
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND_OFFSET,
+                    showLocationContext = false,
+                )
+                RenderAdasZoneNewSetting(
+                    settingId = NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND_CHANNEL,
+                    showLocationContext = false,
+                )
+            }
+        }
     }
 
     // Yandex Navigator widgets (MOD required): 5, 1, 3, 6, 7, 8, 10, 11, 13, [14..20]
@@ -905,6 +937,26 @@ internal fun RenderAdasZoneNewSetting(
                 settingId = settingId,
                 onClick = {
                     LauncherAppConfigStore.setTrunkLongPressEnabled(context, !enabled)
+                },
+            )
+        }
+
+        // 12. Требовать P для открытия багажника
+        NEW_SETTING_ADAS_ZONE_TRUNK_REQUIRE_PARK -> {
+            val rev by LauncherAppConfigStore.trunkRequireParkRevisionFlow
+                .collectAsStateWithLifecycle()
+            val enabled = remember(context, rev) {
+                LauncherAppConfigStore.trunkRequirePark(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_trunk_require_park_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_trunk_require_park_desc),
+                ),
+                active = enabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setTrunkRequirePark(context, !enabled)
                 },
             )
         }
@@ -1606,9 +1658,97 @@ internal fun RenderAdasZoneNewSetting(
                 active = enabled,
                 settingId = settingId,
                 onClick = {
-                    LauncherAppConfigStore.setSpeedLimitWarningSoundEnabled(context, !enabled)
+                    val next = !enabled
+                    LauncherAppConfigStore.setSpeedLimitWarningSoundEnabled(context, next)
+                    if (!next) {
+                        SpeedWarningAudioPlayer.stop()
+                    }
                 },
             )
+        }
+
+        // Виджеты 5.1. Прибавка скорости для звукового оповещения
+        NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND_OFFSET -> {
+            val rev by LauncherAppConfigStore.speedLimitWarningSoundOffsetRevisionFlow
+                .collectAsStateWithLifecycle()
+            var offsetKm by remember(context, rev) {
+                mutableFloatStateOf(
+                    LauncherAppConfigStore.speedLimitWarningSoundOffset(context).toFloat(),
+                )
+            }
+            NewSettingsSliderRow(
+                label = stringResource(R.string.launcher_speed_limit_warning_sound_offset_title),
+                value = offsetKm,
+                valueText = "+${stringResource(R.string.launcher_cruise_preset_value, offsetKm.roundToInt())}",
+                valueRange = SPEED_LIMIT_WARNING_SOUND_OFFSET_MIN.toFloat()..
+                    SPEED_LIMIT_WARNING_SOUND_OFFSET_MAX.toFloat(),
+                steps = SPEED_LIMIT_WARNING_SOUND_OFFSET_MAX - SPEED_LIMIT_WARNING_SOUND_OFFSET_MIN - 1,
+                description = descWithLocation(
+                    stringResource(R.string.launcher_speed_limit_warning_sound_offset_desc),
+                ),
+                settingId = settingId,
+                onValueChange = { next ->
+                    val snapped = LauncherAppConfigStore.clampSpeedLimitWarningSoundOffset(
+                        next.roundToInt(),
+                    )
+                    offsetKm = snapped.toFloat()
+                    LauncherAppConfigStore.setSpeedLimitWarningSoundOffset(context, snapped)
+                },
+            )
+        }
+
+        // Виджеты 5.2. Звуковой канал и тест оповещения о превышении скорости
+        NEW_SETTING_ADAS_ZONE_SPEED_LIMIT_WARNING_SOUND_CHANNEL -> {
+            val rev by LauncherAppConfigStore.speedLimitWarningSoundChannelRevisionFlow
+                .collectAsStateWithLifecycle()
+            val channel = remember(context, rev) {
+                LauncherAppConfigStore.speedLimitWarningSoundChannel(context)
+            }
+            val options = listOf(
+                NewSettingsOption(
+                    value = SPEED_LIMIT_WARNING_SOUND_CHANNEL_MEDIA,
+                    label = stringResource(R.string.launcher_speed_limit_warning_sound_channel_media),
+                ),
+                NewSettingsOption(
+                    value = SPEED_LIMIT_WARNING_SOUND_CHANNEL_NAVIGATION,
+                    label = stringResource(R.string.launcher_speed_limit_warning_sound_channel_navigation),
+                ),
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.CardRowListSpacing),
+            ) {
+                NewSettingsOptionGroup(
+                    title = stringResource(R.string.launcher_speed_limit_warning_sound_channel_title),
+                    description = descWithLocation(
+                        stringResource(R.string.launcher_speed_limit_warning_sound_channel_desc),
+                    ),
+                    options = options,
+                    selectedValue = channel,
+                    singleRowSegmented = true,
+                    settingId = settingId,
+                    onSelect = { nextChannel ->
+                        LauncherAppConfigStore.setSpeedLimitWarningSoundChannel(context, nextChannel)
+                        SpeedWarningAudioPlayer.init(context)
+                    },
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = NewSettingsDesign.ControlRowPaddingHorizontal,
+                            vertical = NewSettingsDesign.ControlRowPaddingVertical,
+                        ),
+                ) {
+                    NewSettingsActionButton(
+                        label = stringResource(R.string.launcher_speed_limit_warning_sound_test_button),
+                        style = NewSettingsButtonStyle.Secondary,
+                        onClick = {
+                            SpeedWarningAudioPlayer.play(context)
+                        },
+                    )
+                }
+            }
         }
 
         // Яндекс Навигатор (МОД) 5. Расширенная интеграция с Навигатором

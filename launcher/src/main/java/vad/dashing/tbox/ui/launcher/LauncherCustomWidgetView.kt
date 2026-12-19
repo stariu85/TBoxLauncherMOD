@@ -132,6 +132,39 @@ internal fun LauncherCustomWidgetView(
         return
     }
 
+    if (spec.kind == CustomWidgetKind.MEDIA_PLAYER) {
+        val instanceId = remember { java.util.UUID.randomUUID().toString().take(8) }
+        val mediaSourceId = remember(spec.id, surface, instanceId) {
+            "custom_widget_media_${surface.name}_${spec.id}_$instanceId"
+        }
+        val (animate, animateRotatingName) = when (surface) {
+            CustomWidgetRenderSurface.DESKTOP -> {
+                val animSnapshot = rememberRightPanelAnimationSnapshot()
+                val shouldAnimate = !isDragOrEditMode && animSnapshot.shouldAnimate
+                shouldAnimate to shouldAnimate
+            }
+            CustomWidgetRenderSurface.TOP_SHADE -> {
+                val shouldAnimate = !isDragOrEditMode
+                shouldAnimate to shouldAnimate
+            }
+            CustomWidgetRenderSurface.PREVIEW -> false to false
+        }
+        LauncherMediaMiniPlayer(
+            modifier = modifier.fillMaxSize(),
+            sourceId = mediaSourceId,
+            animate = animate,
+            animateRotatingName = animateRotatingName,
+            adaptiveLayout = true,
+            interactionEnabled = !isDragOrEditMode && surface != CustomWidgetRenderSurface.PREVIEW,
+            onAppLaunched = {
+                if (surface == CustomWidgetRenderSurface.TOP_SHADE) {
+                    onCloseShade()
+                }
+            },
+        )
+        return
+    }
+
     val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
         .collectAsStateWithLifecycle()
     val floatingUiEnabled = remember(context, floatingUiRevision) {

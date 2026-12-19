@@ -55,4 +55,27 @@ class LauncherMediaMiniPlayerAnimationTest {
         assertFalse(shouldRunMediaMarquee(animate = true, isPlaying = false))
         assertFalse(shouldRunMediaMarquee(animate = false, isPlaying = false))
     }
+
+    @Test
+    fun resolveMediaPlayerWidgetLayoutMode_mapsWideSquareAndVerticalGeometry() {
+        // Default 3x2 widget sizes on desktop/shade remain STANDARD (ADAS look)
+        assertEquals(MediaPlayerWidgetLayoutMode.STANDARD, resolveMediaPlayerWidgetLayoutMode(308f, 171f))
+        assertEquals(MediaPlayerWidgetLayoutMode.STANDARD, resolveMediaPlayerWidgetLayoutMode(248f, 171f))
+        assertEquals(MediaPlayerWidgetLayoutMode.STANDARD, resolveMediaPlayerWidgetLayoutMode(300f, 140f))
+
+        // Square or near-square shapes switch to SQUARE (full-bleed cover art)
+        assertEquals(MediaPlayerWidgetLayoutMode.SQUARE, resolveMediaPlayerWidgetLayoutMode(200f, 200f))
+        assertEquals(MediaPlayerWidgetLayoutMode.SQUARE, resolveMediaPlayerWidgetLayoutMode(204f, 171f))
+        assertEquals(MediaPlayerWidgetLayoutMode.SQUARE, resolveMediaPlayerWidgetLayoutMode(308f, 267f))
+        assertEquals(MediaPlayerWidgetLayoutMode.SQUARE, resolveMediaPlayerWidgetLayoutMode(248f, 267f))
+
+        // Tall vertical shapes switch to VERTICAL (top full-width cover with 8dp margins, text below)
+        assertEquals(MediaPlayerWidgetLayoutMode.VERTICAL, resolveMediaPlayerWidgetLayoutMode(204f, 267f))
+        assertEquals(MediaPlayerWidgetLayoutMode.VERTICAL, resolveMediaPlayerWidgetLayoutMode(308f, 363f))
+        assertEquals(MediaPlayerWidgetLayoutMode.VERTICAL, resolveMediaPlayerWidgetLayoutMode(140f, 300f))
+
+        // Degenerate dimensions safely fall back to STANDARD
+        assertEquals(MediaPlayerWidgetLayoutMode.STANDARD, resolveMediaPlayerWidgetLayoutMode(0f, 200f))
+        assertEquals(MediaPlayerWidgetLayoutMode.STANDARD, resolveMediaPlayerWidgetLayoutMode(Float.NaN, 200f))
+    }
 }

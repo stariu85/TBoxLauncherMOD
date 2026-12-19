@@ -380,6 +380,27 @@ internal fun closeAppPackage(context: Context, packageName: String) {
     }
 }
 
+internal fun shouldAddLauncherCategoryForFreeformIntent(
+    action: String?,
+    hasCategories: Boolean,
+): Boolean = (action.isNullOrBlank() || action == Intent.ACTION_MAIN) && !hasCategories
+
+internal fun resolveFreeformLaunchFlags(
+    action: String?,
+    launchAdjacent: Boolean,
+): Int {
+    val baseFlags = if (action == Intent.ACTION_VIEW) {
+        DESTINATION_VIEW_INTENT_FLAGS
+    } else {
+        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+    }
+    return if (launchAdjacent) {
+        baseFlags or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
+    } else {
+        baseFlags
+    }
+}
+
 internal fun tryLaunchIntentInBounds(
     context: Context,
     packageName: String,
@@ -418,13 +439,12 @@ internal fun tryLaunchIntentInBounds(
     ensureFreeformImmersivePolicy(context)
     val launchIntent = Intent(intent).apply {
         if (action.isNullOrBlank()) action = Intent.ACTION_MAIN
-        if (categories?.isEmpty() != false) addCategory(Intent.CATEGORY_LAUNCHER)
-        flags = 0
-        // Reuse one freeform task so resize applies to the window the user sees.
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        if (launchAdjacent) {
-            addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        if (shouldAddLauncherCategoryForFreeformIntent(action, categories?.isEmpty() == false)) {
+            addCategory(Intent.CATEGORY_LAUNCHER)
         }
+        // Reuse one freeform task so resize applies to the window the user sees,
+        // while still delivering ACTION_VIEW deep links to an already open task.
+        flags = resolveFreeformLaunchFlags(action, launchAdjacent)
     }
     val options = ActivityOptions.makeBasic().setLaunchBounds(bounds)
     applyFreeformLaunchWindowingMode(options)

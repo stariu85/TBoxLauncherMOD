@@ -261,10 +261,7 @@ internal fun launchDestinationShortcut(context: Context, rawUrl: String) {
         val packageName = packages.getOrNull(index) ?: return false
         if (resolveLaunchIntent(context, packageName) == null) return attemptLaunch(index + 1)
         val packageUrl = resolveDestinationUrlForPackage(context, packageName, normalizedUrl)
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(packageUrl)).apply {
-            setPackage(packageName)
-            applyHomeLauncherLaunchFlags(this)
-        }
+        val intent = buildDestinationViewIntent(packageName, packageUrl)
         if (LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
             val launched = LauncherVirtualDisplayManager.launchSingleApp(
                 context = context,

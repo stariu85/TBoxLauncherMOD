@@ -1955,6 +1955,17 @@ fun LauncherSpeedLimitOverlay(
     val warningSoundEnabled = remember(context, warningSoundRevision) {
         LauncherAppConfigStore.speedLimitWarningSoundEnabled(context)
     }
+    val warningSoundOffsetRevision by LauncherAppConfigStore.speedLimitWarningSoundOffsetRevisionFlow.collectAsStateWithLifecycle()
+    val warningSoundOffset = remember(context, warningSoundOffsetRevision) {
+        LauncherAppConfigStore.speedLimitWarningSoundOffset(context)
+    }
+    val isWarningSoundExceeded by remember(limit, warningSoundOffset) {
+        CanDataRepository.carSpeed
+            .map { ((it ?: 0f).roundToInt().coerceAtLeast(0)) > (limit + warningSoundOffset) }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = ((CanDataRepository.carSpeed.value ?: 0f).roundToInt().coerceAtLeast(0)) > (limit + warningSoundOffset),
+    )
 
     LaunchedEffect(Unit) {
         SpeedWarningAudioPlayer.init(context)
@@ -1975,8 +1986,8 @@ fun LauncherSpeedLimitOverlay(
         tickDivisor = 1,
     )
 
-    LaunchedEffect(isExceeded, warningSoundEnabled) {
-        if (isExceeded && warningSoundEnabled) {
+    LaunchedEffect(isWarningSoundExceeded, warningSoundEnabled) {
+        if (isWarningSoundExceeded && warningSoundEnabled) {
             while (isActive) {
                 SpeedWarningAudioPlayer.play(context)
                 delay(4000L)

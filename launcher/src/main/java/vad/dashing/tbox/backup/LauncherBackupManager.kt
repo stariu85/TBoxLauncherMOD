@@ -687,7 +687,8 @@ object LauncherBackupManager {
                 "wallpaper_light_uri", "car_paint_id", "default_media_package",
                 "edge_gesture_action_left", "edge_gesture_action_right", "edge_gesture_action_bottom",
                 "exp_player_launch_mode", "seat_mirror_launch_mode",
-                "head_unit_android_version" -> PrefType.STRING
+                "head_unit_android_version",
+                "speed_limit_warning_sound_channel" -> PrefType.STRING
 
                 "home_grid_columns", "home_grid_rows", "home_grid_row_spacing", "top_bar_height_dp",
                 "bottom_bar_height_dp", "floating_home_size_dp", "sidebar_width_dp", "camera_switch_mode",
@@ -698,7 +699,8 @@ object LauncherBackupManager {
                 "nav_bg_minimap_resolution_percent", "nav_bg_minimap_filter_quality",
                 "exp_virtual_display_dpi", "floating_ui_panel_transparency",
                 "floating_ui_panel_transparency_light", "floating_ui_panel_transparency_dark",
-                "content_saturation_light", "content_saturation_dark" -> PrefType.INT
+                "content_saturation_light", "content_saturation_dark",
+                "speed_limit_warning_sound_offset" -> PrefType.INT
 
                 "cruise_increase_interval", "cruise_decrease_interval" -> PrefType.LONG
 
@@ -733,6 +735,7 @@ object LauncherBackupManager {
                 "exp_cpu_affinity_reset_from_084_v1",
                 "nav_bg_minimap_hide_on_acc",
                 "floating_home_visible", "camera_animation_enabled", "trunk_long_press_enabled",
+                "trunk_require_park",
                 "edge_gestures_enabled", "nav_buttons_visible", "climate_controls_visible",
                 "climate_card_bg_visible", "climate_temp_color_indication", "adas_panel_visible", "adas_alerts_in_left_panel",
                 "adas_bsd_alert_overlay_enabled", "tire_pressure_on_car_enabled",

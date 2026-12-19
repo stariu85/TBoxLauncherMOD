@@ -21,6 +21,12 @@ internal enum class VdPauseReason {
     SCREEN_OFF,
 }
 
+@Suppress("DEPRECATION")
+internal fun vdPauseActivityWindowFlags(): Int =
+    WindowManager.LayoutParams.FLAG_FULLSCREEN or
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+
 /**
  * Pure state machine tracking which secondary virtual displays (`displayId > 0`) should
  * currently be covered by [LauncherVdPauseActivity] and for which [VdPauseReason]s.
@@ -390,7 +396,11 @@ class LauncherVdPauseActivity : Activity() {
             return
         }
 
-        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        // On Android 9 (API 28) window focus is global across all displays and secondary
+        // virtual displays (displayId > 0) are checked before DEFAULT_DISPLAY (0). Keep this
+        // opaque pause window non-focusable/non-touchable so it still pushes covered VD apps
+        // into onStop() without stealing global mCurrentFocus (and breaking IME) on display 0.
+        window.addFlags(vdPauseActivityWindowFlags())
         val bgView = View(this).apply {
             setBackgroundColor(Color.BLACK)
         }

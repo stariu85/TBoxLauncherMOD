@@ -49,6 +49,8 @@ internal object LauncherNewSettingsOverlayWindow {
 
     fun isShowing(): Boolean = overlayWindow.isShowing
 
+    fun hasWindowFocus(): Boolean = overlayWindow.hasWindowFocus()
+
     fun show(context: Context): Boolean {
         if (isShowing()) return true
         val activity = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity)
@@ -86,6 +88,7 @@ internal object LauncherNewSettingsOverlayWindow {
             params = params,
             viewModelStoreOwner = activity,
             focusableBackHandler = { closeVehicleSettingsOverlay(activity) },
+            logWindowFocus = true,
         ) {
             val useNewSettingsViewRevision by LauncherAppConfigStore.useNewSettingsViewRevisionFlow
                 .collectAsStateWithLifecycle()

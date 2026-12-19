@@ -136,7 +136,7 @@ internal fun NewSettingsLauncherWidgetBuilderSection(
         val requestedId = LauncherNewSettingsNavigationState.consumePendingEditWidgetId()
         if (!requestedId.isNullOrBlank()) {
             val found = savedWidgets.firstOrNull { it.id == requestedId }
-            if (found != null) {
+            if (found != null && found.isEditable()) {
                 editingWidgetId = found.id
                 previewSpanX = found.defaultSpanX.coerceIn(1, 6)
                 previewSpanY = found.defaultSpanY.coerceIn(1, 4)
@@ -333,26 +333,34 @@ internal fun NewSettingsLauncherWidgetBuilderSection(
                 activeInspectorTab = WidgetBuilderInspectorTab.BLOCKS
             },
             onEdit = { w ->
-                editingWidgetId = w.id
-                previewSpanX = w.defaultSpanX.coerceIn(1, 6)
-                previewSpanY = w.defaultSpanY.coerceIn(1, 4)
-                selectedBlockId = w.blocks.firstOrNull()?.id
-                activeInspectorTab = if (w.blocks.isNotEmpty()) {
-                    WidgetBuilderInspectorTab.BLOCKS
-                } else {
-                    WidgetBuilderInspectorTab.GRID
+                if (w.isEditable()) {
+                    editingWidgetId = w.id
+                    previewSpanX = w.defaultSpanX.coerceIn(1, 6)
+                    previewSpanY = w.defaultSpanY.coerceIn(1, 4)
+                    selectedBlockId = w.blocks.firstOrNull()?.id
+                    activeInspectorTab = if (w.blocks.isNotEmpty()) {
+                        WidgetBuilderInspectorTab.BLOCKS
+                    } else {
+                        WidgetBuilderInspectorTab.GRID
+                    }
                 }
             },
             onDuplicate = { w ->
-                val copy = LauncherCustomWidgetStore.duplicateWidget(context, w.id, copySuffix)
-                if (copy != null) {
-                    editingWidgetId = copy.id
-                    previewSpanX = copy.defaultSpanX.coerceIn(1, 6)
-                    previewSpanY = copy.defaultSpanY.coerceIn(1, 4)
-                    selectedBlockId = copy.blocks.firstOrNull()?.id
+                if (w.isDuplicatable()) {
+                    val copy = LauncherCustomWidgetStore.duplicateWidget(context, w.id, copySuffix)
+                    if (copy != null) {
+                        editingWidgetId = copy.id
+                        previewSpanX = copy.defaultSpanX.coerceIn(1, 6)
+                        previewSpanY = copy.defaultSpanY.coerceIn(1, 4)
+                        selectedBlockId = copy.blocks.firstOrNull()?.id
+                    }
                 }
             },
-            onDelete = { w -> deleteConfirmWidget = w },
+            onDelete = { w ->
+                if (w.isDeletable()) {
+                    deleteConfirmWidget = w
+                }
+            },
             onAddToDesktop = addWidgetToDesktop,
             onAddToShade = addWidgetToShade,
             modifier = Modifier.fillMaxSize(),
@@ -470,6 +478,7 @@ private fun WidgetBuilderLibraryView(
                             CustomWidgetKind.CONTROLS -> R.string.widget_builder_kind_controls
                             CustomWidgetKind.HYBRID -> R.string.widget_builder_kind_hybrid
                             CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
+                            CustomWidgetKind.MEDIA_PLAYER -> R.string.widget_builder_kind_media_player
                         }
                         val onDesktop = w.id in desktopWidgetIds
                         val inShade = w.id in shadeWidgetIds
@@ -506,7 +515,10 @@ private fun WidgetBuilderLibraryView(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    val infoText = if (w.kind == CustomWidgetKind.APP_WIDGET) {
+                                    val infoText = if (
+                                        w.kind == CustomWidgetKind.APP_WIDGET ||
+                                        w.kind == CustomWidgetKind.MEDIA_PLAYER
+                                    ) {
                                         "${stringResource(kindLabelRes)} · ${w.defaultSpanX}×${w.defaultSpanY}"
                                     } else {
                                         "${stringResource(kindLabelRes)} · ${w.defaultSpanX}×${w.defaultSpanY} · ${w.blocks.size}"
@@ -561,24 +573,28 @@ private fun WidgetBuilderLibraryView(
                                         onClick = { onAddToShade(w) },
                                     )
                                 }
-                                WidgetBuilderMiniActionPill(
-                                    label = stringResource(R.string.widget_builder_edit),
-                                    primary = false,
-                                    onClick = { onEdit(w) },
-                                )
-                                if (w.kind != CustomWidgetKind.APP_WIDGET) {
+                                if (w.isEditable()) {
+                                    WidgetBuilderMiniActionPill(
+                                        label = stringResource(R.string.widget_builder_edit),
+                                        primary = false,
+                                        onClick = { onEdit(w) },
+                                    )
+                                }
+                                if (w.isDuplicatable()) {
                                     WidgetBuilderMiniActionPill(
                                         label = stringResource(R.string.widget_builder_duplicate),
                                         primary = false,
                                         onClick = { onDuplicate(w) },
                                     )
                                 }
-                                WidgetBuilderMiniActionPill(
-                                    label = stringResource(R.string.widget_builder_delete),
-                                    primary = false,
-                                    danger = true,
-                                    onClick = { onDelete(w) },
-                                )
+                                if (w.isDeletable()) {
+                                    WidgetBuilderMiniActionPill(
+                                        label = stringResource(R.string.widget_builder_delete),
+                                        primary = false,
+                                        danger = true,
+                                        onClick = { onDelete(w) },
+                                    )
+                                }
                             }
                         }
                     }

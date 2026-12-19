@@ -1347,7 +1347,7 @@ fun LauncherLeftPanel(
                     onTrunkClick = resolveTapCallback(tapActions.onTrunkClick),
                     onTrunkLongClick = if (!racing && trunkLongPressEnabled) {
                         {
-                            if (activeGear == 'P') {
+                            if (isTrunkOpenAllowed(context, activeGear)) {
                                 sendOpenCloseTrunk(context)
                             } else {
                                 trunkParkWarningUntilMs = SystemClock.uptimeMillis() + 3000L

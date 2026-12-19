@@ -59,6 +59,8 @@ private const val KEY_CONTENT_SATURATION_DARK = "content_saturation_dark"
 private const val KEY_FLOATING_UI_CARD_BORDER = "floating_ui_card_border"
 private const val KEY_EXPERIMENTAL_FLOATING_CORNERS_OVERLAY = "exp_floating_corners_overlay"
 private const val KEY_EXPERIMENTAL_FLOATING_CORNERS_GLES = "exp_floating_corners_gles"
+private const val KEY_SCREEN_OFF_DATE_FORMAT_MODE = "screen_off_date_format_mode"
+private const val KEY_SCREEN_OFF_CLOCK_STYLE = "screen_off_clock_style"
 internal const val DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = 160
 internal val EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS = listOf(120, 160, 200, 240)
 
@@ -225,6 +227,8 @@ private const val KEY_SIDEBAR_WIDTH = "sidebar_width_dp"
 private const val KEY_CAMERA_SWITCH_MODE = "camera_switch_mode"
 private const val KEY_CAMERA_ANIMATION_ENABLED = "camera_animation_enabled"
 private const val KEY_TRUNK_LONG_PRESS_ENABLED = "trunk_long_press_enabled"
+private const val KEY_TRUNK_REQUIRE_PARK = "trunk_require_park"
+internal const val DEFAULT_TRUNK_REQUIRE_PARK = true
 private const val KEY_AVM_CAMERA_ACTION = "avm_camera_action"
 private const val KEY_CAMD_USE_STOCK_AVM = "camd_use_stock_avm"
 internal const val DEFAULT_CAMD_USE_STOCK_AVM = true
@@ -580,6 +584,12 @@ internal const val ADAS_ICON_SCALE_MAX = 200
 internal const val ADAS_ACC_SPEED_OFFSET_DEFAULT = 20
 internal const val ADAS_ACC_SPEED_OFFSET_MIN = 0
 internal const val ADAS_ACC_SPEED_OFFSET_MAX = 20
+internal const val SPEED_LIMIT_WARNING_SOUND_OFFSET_DEFAULT = 20
+internal const val SPEED_LIMIT_WARNING_SOUND_OFFSET_MIN = 0
+internal const val SPEED_LIMIT_WARNING_SOUND_OFFSET_MAX = 30
+internal const val SPEED_LIMIT_WARNING_SOUND_CHANNEL_MEDIA = "media"
+internal const val SPEED_LIMIT_WARNING_SOUND_CHANNEL_NAVIGATION = "navigation"
+internal const val SPEED_LIMIT_WARNING_SOUND_CHANNEL_DEFAULT = SPEED_LIMIT_WARNING_SOUND_CHANNEL_MEDIA
 internal const val ADAS_DISTANCE_LABEL_OFFSET_DEFAULT = 0.50f
 internal const val ADAS_DISTANCE_LABEL_OFFSET_MIN = 0.00f
 internal const val ADAS_DISTANCE_LABEL_OFFSET_MAX = 1.00f
@@ -614,6 +624,8 @@ private const val KEY_CAMD_CONTROLS_PANEL_VISIBLE = "camd_controls_panel_visible
 private const val KEY_CAR_COLOR_PANEL_VISIBLE = "car_color_panel_visible"
 private const val KEY_CLASSIC_SPEED_LIMIT_VISIBLE = "classic_speed_limit_visible"
 private const val KEY_SPEED_LIMIT_WARNING_SOUND_ENABLED = "speed_limit_warning_sound_enabled"
+private const val KEY_SPEED_LIMIT_WARNING_SOUND_OFFSET = "speed_limit_warning_sound_offset"
+private const val KEY_SPEED_LIMIT_WARNING_SOUND_CHANNEL = "speed_limit_warning_sound_channel"
 private const val KEY_TSR_SYSTEM_ENABLED = "tsr_system_enabled"
 private const val KEY_NAV_MANEUVER_VISIBLE = "nav_maneuver_visible"
 private const val KEY_NAV_STREET_VISIBLE = "nav_street_visible"
@@ -822,6 +834,8 @@ internal object LauncherAppConfigStore {
     internal val enableMediaTextAnimationRevisionFlow: StateFlow<Int> = enableMediaTextAnimationRevision
     private val selectedMediaPackagesRevision = registeredRevisionFlow()
     internal val selectedMediaPackagesRevisionFlow: StateFlow<Int> = selectedMediaPackagesRevision
+    private val defaultMediaPackageRevision = registeredRevisionFlow()
+    internal val defaultMediaPackageRevisionFlow: StateFlow<Int> = defaultMediaPackageRevision
     private val experimentalPlayerLaunchModeRevision = registeredRevisionFlow()
     internal val experimentalPlayerLaunchModeRevisionFlow: StateFlow<Int> = experimentalPlayerLaunchModeRevision
     private val experimentalHideAppsOnHomeRevision = registeredRevisionFlow()
@@ -942,6 +956,8 @@ internal object LauncherAppConfigStore {
     internal val cameraAnimationRevisionFlow: StateFlow<Int> = cameraAnimationRevision
     private val trunkLongPressRevision = registeredRevisionFlow()
     internal val trunkLongPressRevisionFlow: StateFlow<Int> = trunkLongPressRevision
+    private val trunkRequireParkRevision = registeredRevisionFlow()
+    internal val trunkRequireParkRevisionFlow: StateFlow<Int> = trunkRequireParkRevision
     private val avmCameraActionRevision = registeredRevisionFlow()
     internal val avmCameraActionRevisionFlow: StateFlow<Int> = avmCameraActionRevision
     private val camdConfigRevision = registeredRevisionFlow()
@@ -1026,6 +1042,12 @@ internal object LauncherAppConfigStore {
     internal val classicSpeedLimitRevisionFlow: StateFlow<Int> = classicSpeedLimitRevision
     private val speedLimitWarningSoundRevision = registeredRevisionFlow()
     internal val speedLimitWarningSoundRevisionFlow: StateFlow<Int> = speedLimitWarningSoundRevision
+    private val speedLimitWarningSoundOffsetRevision = registeredRevisionFlow()
+    internal val speedLimitWarningSoundOffsetRevisionFlow: StateFlow<Int> =
+        speedLimitWarningSoundOffsetRevision
+    private val speedLimitWarningSoundChannelRevision = registeredRevisionFlow()
+    internal val speedLimitWarningSoundChannelRevisionFlow: StateFlow<Int> =
+        speedLimitWarningSoundChannelRevision
     private val tsrSystemRevision = registeredRevisionFlow()
     internal val tsrSystemRevisionFlow: StateFlow<Int> = tsrSystemRevision
     private val navManeuverRevision = registeredRevisionFlow()
@@ -1540,6 +1562,7 @@ internal object LauncherAppConfigStore {
 
     fun setDefaultMediaPackage(context: Context, packageName: String) {
         prefs(context).edit().putString(KEY_DEFAULT_MEDIA, packageName).apply()
+        defaultMediaPackageRevision.value++
     }
 
     fun selectedMediaPackages(context: Context): Set<String> {
@@ -3369,6 +3392,14 @@ internal object LauncherAppConfigStore {
         trunkLongPressRevision.value++
     }
 
+    fun trunkRequirePark(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_TRUNK_REQUIRE_PARK, DEFAULT_TRUNK_REQUIRE_PARK)
+
+    fun setTrunkRequirePark(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_TRUNK_REQUIRE_PARK, enabled).apply()
+        trunkRequireParkRevision.value++
+    }
+
     fun avmCameraAction(context: Context): Int =
         prefs(context).getInt(KEY_AVM_CAMERA_ACTION, AVM_CAMERA_ACTION_DEFAULT)
             .coerceIn(0, 2)
@@ -3821,6 +3852,44 @@ internal object LauncherAppConfigStore {
     fun setSpeedLimitWarningSoundEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_SPEED_LIMIT_WARNING_SOUND_ENABLED, enabled).apply()
         speedLimitWarningSoundRevision.value++
+    }
+
+    internal fun clampSpeedLimitWarningSoundOffset(offset: Int): Int =
+        offset.coerceIn(SPEED_LIMIT_WARNING_SOUND_OFFSET_MIN, SPEED_LIMIT_WARNING_SOUND_OFFSET_MAX)
+
+    fun speedLimitWarningSoundOffset(context: Context): Int =
+        clampSpeedLimitWarningSoundOffset(
+            prefs(context).getInt(
+                KEY_SPEED_LIMIT_WARNING_SOUND_OFFSET,
+                SPEED_LIMIT_WARNING_SOUND_OFFSET_DEFAULT,
+            ),
+        )
+
+    fun setSpeedLimitWarningSoundOffset(context: Context, offset: Int) {
+        val next = clampSpeedLimitWarningSoundOffset(offset)
+        prefs(context).edit().putInt(KEY_SPEED_LIMIT_WARNING_SOUND_OFFSET, next).apply()
+        speedLimitWarningSoundOffsetRevision.value++
+    }
+
+    internal fun normalizeSpeedLimitWarningSoundChannel(raw: String?): String =
+        when (raw) {
+            SPEED_LIMIT_WARNING_SOUND_CHANNEL_NAVIGATION ->
+                SPEED_LIMIT_WARNING_SOUND_CHANNEL_NAVIGATION
+            else -> SPEED_LIMIT_WARNING_SOUND_CHANNEL_MEDIA
+        }
+
+    fun speedLimitWarningSoundChannel(context: Context): String =
+        normalizeSpeedLimitWarningSoundChannel(
+            prefs(context).getString(
+                KEY_SPEED_LIMIT_WARNING_SOUND_CHANNEL,
+                SPEED_LIMIT_WARNING_SOUND_CHANNEL_DEFAULT,
+            ),
+        )
+
+    fun setSpeedLimitWarningSoundChannel(context: Context, channel: String) {
+        val next = normalizeSpeedLimitWarningSoundChannel(channel)
+        prefs(context).edit().putString(KEY_SPEED_LIMIT_WARNING_SOUND_CHANNEL, next).apply()
+        speedLimitWarningSoundChannelRevision.value++
     }
 
     fun tsrSystemEnabled(context: Context): Boolean =
@@ -4425,4 +4494,41 @@ internal object LauncherAppConfigStore {
         prefs(context).edit().putString(KEY_PANEL_SWIPE_RIGHT_MAP, list.joinToString(",")).apply()
         adasPanelsRevision.value++
     }
+
+    internal fun screenOffDateFormatMode(context: Context): ScreenOffDateFormatMode =
+        ScreenOffDateFormatMode.fromCode(
+            prefs(context).getInt(KEY_SCREEN_OFF_DATE_FORMAT_MODE, ScreenOffDateFormatMode.WEEKDAY_DATE_WORDS.code),
+        )
+
+    internal fun setScreenOffDateFormatMode(context: Context, mode: ScreenOffDateFormatMode) {
+        prefs(context).edit().putInt(KEY_SCREEN_OFF_DATE_FORMAT_MODE, mode.code).apply()
+    }
+
+    internal fun screenOffClockStyle(context: Context): ScreenOffClockStyle =
+        ScreenOffClockStyle.fromCode(
+            prefs(context).getInt(KEY_SCREEN_OFF_CLOCK_STYLE, ScreenOffClockStyle.DIGITAL_CLASSIC.code),
+        )
+
+    internal fun setScreenOffClockStyle(context: Context, style: ScreenOffClockStyle) {
+        prefs(context).edit().putInt(KEY_SCREEN_OFF_CLOCK_STYLE, style.code).apply()
+    }
+}
+
+internal fun isTrunkOpenAllowed(activeGear: Char?, requirePark: Boolean): Boolean =
+    !requirePark || activeGear == 'P'
+
+internal fun isTrunkOpenAllowed(context: Context, activeGear: Char?): Boolean =
+    isTrunkOpenAllowed(
+        activeGear = activeGear,
+        requirePark = LauncherAppConfigStore.trunkRequirePark(context),
+    )
+
+internal fun isTrunkOpenAllowed(context: Context): Boolean {
+    if (!LauncherAppConfigStore.trunkRequirePark(context)) return true
+    val activeGear = LauncherDevVehicleState.gearSlotOverride
+        ?: resolveActiveGearSlot(
+            CanDataRepository.gearBoxMode.value,
+            CanDataRepository.gearBoxCurrentGear.value,
+        )
+    return isTrunkOpenAllowed(activeGear = activeGear, requirePark = true)
 }

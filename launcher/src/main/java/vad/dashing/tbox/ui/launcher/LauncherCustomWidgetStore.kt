@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import vad.dashing.tbox.R
 import java.util.UUID
 
 internal object LauncherCustomWidgetStore {
@@ -24,17 +25,30 @@ internal object LauncherCustomWidgetStore {
 
     fun newId(): String = "cw_${UUID.randomUUID().toString().take(8)}"
 
+    private fun builtinWidgets(context: Context): List<CustomWidgetSpec> = listOf(
+        buildBuiltinMediaPlayerWidgetSpec(
+            localizedName = context.getString(R.string.widget_builder_builtin_media_player_name),
+        ),
+    )
+
     fun loadWidgets(context: Context): List<CustomWidgetSpec> {
-        val raw = prefs(context).getString(KEY_WIDGETS_JSON, null) ?: return emptyList()
-        if (raw.isBlank()) return emptyList()
-        return parseWidgetsJson(raw)
+        val builtins = builtinWidgets(context)
+        val raw = prefs(context).getString(KEY_WIDGETS_JSON, null)
+        val userWidgets = if (raw.isNullOrBlank()) {
+            emptyList()
+        } else {
+            parseWidgetsJson(raw).filterNot { it.isBuiltIn() }
+        }
+        return builtins + userWidgets
     }
 
     fun getWidget(context: Context, widgetId: String): CustomWidgetSpec? =
         loadWidgets(context).firstOrNull { it.id == widgetId }
 
     fun saveWidgets(context: Context, widgets: List<CustomWidgetSpec>) {
-        val normalized = widgets.map(::normalizeCustomWidgetSpec)
+        val normalized = widgets
+            .filterNot { it.isBuiltIn() }
+            .map(::normalizeCustomWidgetSpec)
         val array = JSONArray()
         normalized.forEach { w -> array.put(encodeWidget(w)) }
         prefs(context).edit().putString(KEY_WIDGETS_JSON, array.toString()).apply()
@@ -42,6 +56,9 @@ internal object LauncherCustomWidgetStore {
     }
 
     fun upsertWidget(context: Context, spec: CustomWidgetSpec): CustomWidgetSpec {
+        if (spec.isBuiltIn()) {
+            return getWidget(context, spec.id) ?: spec
+        }
         val now = System.currentTimeMillis()
         val clean = normalizeCustomWidgetSpec(
             spec.copy(
@@ -49,7 +66,7 @@ internal object LauncherCustomWidgetStore {
                 updatedAtMs = now,
             ),
         )
-        val current = loadWidgets(context).toMutableList()
+        val current = loadWidgets(context).filterNot { it.isBuiltIn() }.toMutableList()
         val idx = current.indexOfFirst { it.id == clean.id }
         if (idx >= 0) {
             current[idx] = clean
@@ -78,8 +95,8 @@ internal object LauncherCustomWidgetStore {
 
     fun duplicateWidget(context: Context, widgetId: String, copySuffix: String = " (copy)"): CustomWidgetSpec? {
         val existing = getWidget(context, widgetId) ?: return null
-        if (existing.kind == CustomWidgetKind.APP_WIDGET) {
-            // AppWidget instances have unique system appWidgetIds, so duplication shouldn't share ID.
+        if (!existing.isDuplicatable()) {
+            // AppWidget instances have unique system appWidgetIds and built-in widgets cannot be duplicated.
             return null
         }
         val now = System.currentTimeMillis()
@@ -96,6 +113,7 @@ internal object LauncherCustomWidgetStore {
     fun deleteWidget(context: Context, widgetId: String) {
         val current = loadWidgets(context).toMutableList()
         val target = current.firstOrNull { it.id == widgetId } ?: return
+        if (!target.isDeletable()) return
         if (target.kind == CustomWidgetKind.APP_WIDGET && target.appWidgetId > 0) {
             LauncherAppWidgetManager.deleteAppWidgetId(context, target.appWidgetId)
         }

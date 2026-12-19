@@ -14,11 +14,14 @@ internal const val APP_WIDGET_DPI_MAX = 480
 internal const val APP_WIDGET_DPI_STEP = 20
 internal val APP_WIDGET_DPI_PRESETS = listOf(APP_WIDGET_DPI_AUTO, 160, 200, 240, 280, 320, 400, 480)
 
+internal const val BUILTIN_MEDIA_PLAYER_WIDGET_ID = "builtin_media_player"
+
 internal enum class CustomWidgetKind {
     TELEMETRY,
     CONTROLS,
     HYBRID,
     APP_WIDGET,
+    MEDIA_PLAYER,
 }
 
 internal enum class CustomWidgetBlockType {
@@ -89,7 +92,32 @@ internal data class CustomWidgetSpec(
     val updatedAtMs: Long = 0L,
 ) {
     fun supportsTopShade(): Boolean = kind != CustomWidgetKind.APP_WIDGET
+
+    fun isBuiltIn(): Boolean =
+        kind == CustomWidgetKind.MEDIA_PLAYER || id == BUILTIN_MEDIA_PLAYER_WIDGET_ID
+
+    fun isEditable(): Boolean = !isBuiltIn()
+
+    fun isDeletable(): Boolean = !isBuiltIn()
+
+    fun isDuplicatable(): Boolean = kind != CustomWidgetKind.APP_WIDGET && !isBuiltIn()
 }
+
+internal fun buildBuiltinMediaPlayerWidgetSpec(localizedName: String): CustomWidgetSpec =
+    CustomWidgetSpec(
+        id = BUILTIN_MEDIA_PLAYER_WIDGET_ID,
+        name = localizedName,
+        kind = CustomWidgetKind.MEDIA_PLAYER,
+        defaultSpanX = 3,
+        defaultSpanY = 2,
+        internalCols = 1,
+        internalRows = 1,
+        showHeader = false,
+        bgMode = CustomWidgetBgMode.THEME_GLASS,
+        cornerRadiusDp = 16,
+        paddingDp = 8,
+        showBorder = false,
+    )
 
 internal data class CustomWidgetMetricDef(
     val key: String,
@@ -402,7 +430,9 @@ internal fun isSeatAdjustBlock(block: CustomWidgetBlockSpec): Boolean =
     block.type == CustomWidgetBlockType.ACTION && isSeatAdjustActionKey(block.key)
 
 internal fun collectRequiredCanSignalsForWidget(spec: CustomWidgetSpec): Set<MbCanSignal> {
-    if (spec.kind == CustomWidgetKind.APP_WIDGET) return emptySet()
+    if (spec.kind == CustomWidgetKind.APP_WIDGET || spec.kind == CustomWidgetKind.MEDIA_PLAYER) {
+        return emptySet()
+    }
     val signals = mutableSetOf<MbCanSignal>()
     spec.blocks.forEach { block ->
         when (block.type) {

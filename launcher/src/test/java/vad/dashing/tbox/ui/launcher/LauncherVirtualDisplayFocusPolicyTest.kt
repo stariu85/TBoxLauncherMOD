@@ -34,4 +34,82 @@ class LauncherVirtualDisplayFocusPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun restoreHostTaskFocusAfterHiddenVdPause_allowsWhenHomeResumedAndNoVdOrBlockers() {
+        assertTrue(
+            shouldRestoreHostTaskFocusAfterHiddenVdPause(
+                hasVisibleVirtualDisplays = false,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndResumed = true,
+                isAvmBlankShowing = false,
+                isScreenOffShowing = false,
+            ),
+        )
+    }
+
+    @Test
+    fun restoreHostTaskFocusAfterHiddenVdPause_blocksWhenVdVisibleOrOverlayBlockerActive() {
+        assertFalse(
+            shouldRestoreHostTaskFocusAfterHiddenVdPause(
+                hasVisibleVirtualDisplays = true,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndResumed = true,
+                isAvmBlankShowing = false,
+                isScreenOffShowing = false,
+            ),
+        )
+        assertFalse(
+            shouldRestoreHostTaskFocusAfterHiddenVdPause(
+                hasVisibleVirtualDisplays = false,
+                hiddenForExternalApp = true,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndResumed = true,
+                isAvmBlankShowing = false,
+                isScreenOffShowing = false,
+            ),
+        )
+        assertFalse(
+            shouldRestoreHostTaskFocusAfterHiddenVdPause(
+                hasVisibleVirtualDisplays = false,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = true,
+                isHomeAliveAndResumed = true,
+                isAvmBlankShowing = false,
+                isScreenOffShowing = false,
+            ),
+        )
+        assertFalse(
+            shouldRestoreHostTaskFocusAfterHiddenVdPause(
+                hasVisibleVirtualDisplays = false,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndResumed = false,
+                isAvmBlankShowing = false,
+                isScreenOffShowing = false,
+            ),
+        )
+        assertFalse(
+            shouldRestoreHostTaskFocusAfterHiddenVdPause(
+                hasVisibleVirtualDisplays = false,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndResumed = true,
+                isAvmBlankShowing = true,
+                isScreenOffShowing = false,
+            ),
+        )
+        assertFalse(
+            shouldRestoreHostTaskFocusAfterHiddenVdPause(
+                hasVisibleVirtualDisplays = false,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndResumed = true,
+                isAvmBlankShowing = false,
+                isScreenOffShowing = true,
+            ),
+        )
+    }
 }

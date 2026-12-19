@@ -1077,12 +1077,12 @@ private fun LauncherTrunkAndWindowsBar(
                 .background(cardColor)
                 .combinedClickable(
                     onClick = {
-                        if (activeGear != 'P') {
+                        if (!isTrunkOpenAllowed(context, activeGear)) {
                             onShowTrunkParkWarning()
                         }
                     },
                     onLongClick = {
-                        if (activeGear == 'P') {
+                        if (isTrunkOpenAllowed(context, activeGear)) {
                             sendOpenCloseTrunk(context)
                         } else {
                             onShowTrunkParkWarning()

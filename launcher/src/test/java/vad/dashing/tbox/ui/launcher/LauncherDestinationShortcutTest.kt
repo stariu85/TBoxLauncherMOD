@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.content.Intent
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -55,6 +56,16 @@ class LauncherDestinationShortcutTest {
         assertNull(fallbackYandexMapsUrl("https://yandex.ru/maps/org/1"))
         assertNull(normalizeDestinationLink("90.1, 37.584887"))
         assertNull(normalizeDestinationLink("55.806361, 180.1"))
+    }
+
+    @Test
+    fun destinationViewIntentFlags_deliverDeepLinkToAlreadyRunningTask() {
+        assertEquals(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            DESTINATION_VIEW_INTENT_FLAGS,
+        )
     }
 
     @Test

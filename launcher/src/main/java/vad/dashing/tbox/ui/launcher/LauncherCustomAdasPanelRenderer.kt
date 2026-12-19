@@ -999,14 +999,14 @@ internal fun AdasAtomicButtonView(
                         onClick = {
                             if (previewMode) {
                                 onPreviewClick?.invoke()
-                            } else if (activeGear != 'P') {
+                            } else if (!isTrunkOpenAllowed(context, activeGear)) {
                                 onShowTrunkParkWarning()
                             }
                         },
                         onLongClick = {
                             if (previewMode) {
                                 onPreviewClick?.invoke()
-                            } else if (activeGear == 'P') {
+                            } else if (isTrunkOpenAllowed(context, activeGear)) {
                                 sendOpenCloseTrunk(context)
                             } else {
                                 onShowTrunkParkWarning()

@@ -101,6 +101,8 @@ internal object LauncherDarkDialogOverlayWindow {
 
     fun isShowing(): Boolean = overlayWindow.isShowing
 
+    fun hasWindowFocus(): Boolean = overlayWindow.hasWindowFocus()
+
     fun add(context: Context, entry: LauncherDarkDialogOverlayEntry): Boolean {
         if (entry !in entries) {
             entries.add(entry)
@@ -155,6 +157,7 @@ internal object LauncherDarkDialogOverlayWindow {
                     top.onDismissRequest()
                 }
             },
+            logWindowFocus = true,
         ) {
             LauncherDevScaleProvider {
                 ProvideUiClickSounds {

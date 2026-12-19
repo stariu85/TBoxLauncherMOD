@@ -1,7 +1,9 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.media.AudioAttributes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import vad.dashing.tbox.HeadUnitCanMode
 
@@ -41,6 +43,38 @@ class LauncherDefaultConfigTest {
         assertEquals(8, GRID_ROWS_DEFAULT)
         assertEquals(21, GRID_ROW_SPACING_DEFAULT)
         assertEquals(20, ADAS_ACC_SPEED_OFFSET_DEFAULT)
+        assertEquals(20, SPEED_LIMIT_WARNING_SOUND_OFFSET_DEFAULT)
+        assertEquals(0, SPEED_LIMIT_WARNING_SOUND_OFFSET_MIN)
+        assertEquals(30, SPEED_LIMIT_WARNING_SOUND_OFFSET_MAX)
+        assertEquals(0, LauncherAppConfigStore.clampSpeedLimitWarningSoundOffset(-5))
+        assertEquals(15, LauncherAppConfigStore.clampSpeedLimitWarningSoundOffset(15))
+        assertEquals(30, LauncherAppConfigStore.clampSpeedLimitWarningSoundOffset(45))
+        assertEquals(
+            SPEED_LIMIT_WARNING_SOUND_CHANNEL_MEDIA,
+            SPEED_LIMIT_WARNING_SOUND_CHANNEL_DEFAULT,
+        )
+        assertEquals(
+            SPEED_LIMIT_WARNING_SOUND_CHANNEL_MEDIA,
+            LauncherAppConfigStore.normalizeSpeedLimitWarningSoundChannel(null),
+        )
+        assertEquals(
+            SPEED_LIMIT_WARNING_SOUND_CHANNEL_MEDIA,
+            LauncherAppConfigStore.normalizeSpeedLimitWarningSoundChannel("unknown"),
+        )
+        assertEquals(
+            SPEED_LIMIT_WARNING_SOUND_CHANNEL_NAVIGATION,
+            LauncherAppConfigStore.normalizeSpeedLimitWarningSoundChannel(
+                SPEED_LIMIT_WARNING_SOUND_CHANNEL_NAVIGATION,
+            ),
+        )
+        assertEquals(
+            AudioAttributes.USAGE_MEDIA,
+            resolveSpeedWarningAudioUsage(SPEED_LIMIT_WARNING_SOUND_CHANNEL_MEDIA),
+        )
+        assertEquals(
+            AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE,
+            resolveSpeedWarningAudioUsage(SPEED_LIMIT_WARNING_SOUND_CHANNEL_NAVIGATION),
+        )
     }
 
     @Test
@@ -160,5 +194,22 @@ class LauncherDefaultConfigTest {
         assertEquals(false, DEFAULT_CAMD_SIDE_CAMERAS_RECT_CORNERS)
         assertEquals(0, DEFAULT_CAMD_SIDE_CAMERAS_SIZE_ADJUSTMENT)
         assertEquals(false, DEFAULT_CAMD_LOW_SPEED_SIDE_CAMERAS)
+    }
+
+    @Test
+    fun verifyTrunkRequireParkDefaultAndPolicy() {
+        assertTrue(DEFAULT_TRUNK_REQUIRE_PARK)
+
+        assertTrue(isTrunkOpenAllowed(activeGear = 'P', requirePark = true))
+        assertFalse(isTrunkOpenAllowed(activeGear = 'D', requirePark = true))
+        assertFalse(isTrunkOpenAllowed(activeGear = 'N', requirePark = true))
+        assertFalse(isTrunkOpenAllowed(activeGear = 'R', requirePark = true))
+        assertFalse(isTrunkOpenAllowed(activeGear = null, requirePark = true))
+
+        assertTrue(isTrunkOpenAllowed(activeGear = 'P', requirePark = false))
+        assertTrue(isTrunkOpenAllowed(activeGear = 'D', requirePark = false))
+        assertTrue(isTrunkOpenAllowed(activeGear = 'N', requirePark = false))
+        assertTrue(isTrunkOpenAllowed(activeGear = 'R', requirePark = false))
+        assertTrue(isTrunkOpenAllowed(activeGear = null, requirePark = false))
     }
 }

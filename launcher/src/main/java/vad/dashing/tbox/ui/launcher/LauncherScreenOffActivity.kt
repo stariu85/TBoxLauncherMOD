@@ -17,11 +17,16 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -46,22 +52,15 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.text.SimpleDateFormat
-import java.util.Date
+import kotlinx.coroutines.isActive
+import vad.dashing.tbox.R
+import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
-
-internal fun formatScreenOffClockTime(
-    timeMillis: Long,
-    is24Hour: Boolean,
-    locale: Locale = Locale.getDefault(),
-): String {
-    val pattern = if (is24Hour) "HH:mm" else "h:mm"
-    return SimpleDateFormat(pattern, locale).format(Date(timeMillis))
-}
 
 /**
  * Fullscreen pure-black activity shown when the user triggers "Screen off".
@@ -69,8 +68,9 @@ internal fun formatScreenOffClockTime(
  * Launching an opaque Activity on top of [vad.dashing.tbox.LauncherHomeActivity] (or any
  * active app) lets Android transition underlying activities to `onStop()` so background
  * rendering stops, while visible virtual displays are paused via [VdPauseReason.SCREEN_OFF].
- * Displays a centered digital clock (180dp digit height, without seconds) and closes
- * immediately on tap or Back press.
+ * Displays selectable clock faces (tapping the clock cycles designs) together with weekday and
+ * date (tapping the date cycles numeric/month-word format and weekday/date order without
+ * dismissing). Closes immediately on tap elsewhere or Back press.
  */
 @Suppress("DEPRECATION")
 class LauncherScreenOffActivity : ComponentActivity() {
@@ -262,8 +262,18 @@ private fun ScreenOffClockScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val dateLocale = Locale.forLanguageTag(stringResource(R.string.top_shade_date_locale))
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var is24Hour by remember(context) { mutableStateOf(DateFormat.is24HourFormat(context)) }
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    var dateFormatMode by remember(context) {
+        mutableStateOf(LauncherAppConfigStore.screenOffDateFormatMode(context))
+    }
+    var clockStyle by remember(context) {
+        mutableStateOf(LauncherAppConfigStore.screenOffClockStyle(context))
+    }
 
     DisposableEffect(context, lifecycleOwner) {
         val receiver = object : BroadcastReceiver() {
@@ -274,6 +284,7 @@ private fun ScreenOffClockScreen(
         }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_DATE_CHANGED)
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
@@ -282,9 +293,20 @@ private fun ScreenOffClockScreen(
         }
 
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                nowMs = System.currentTimeMillis()
-                is24Hour = DateFormat.is24HourFormat(context)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isResumed = true
+                    nowMs = System.currentTimeMillis()
+                    is24Hour = DateFormat.is24HourFormat(context)
+                    dateFormatMode = LauncherAppConfigStore.screenOffDateFormatMode(context)
+                    clockStyle = LauncherAppConfigStore.screenOffClockStyle(context)
+                }
+
+                Lifecycle.Event.ON_PAUSE -> {
+                    isResumed = false
+                }
+
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -295,6 +317,16 @@ private fun ScreenOffClockScreen(
         }
     }
 
+    LaunchedEffect(clockStyle.hasSeconds, isResumed) {
+        if (!clockStyle.hasSeconds || !isResumed) return@LaunchedEffect
+        while (isActive) {
+            val current = System.currentTimeMillis()
+            nowMs = current
+            val delayToNextSecond = (1_000L - (current % 1_000L)).coerceIn(50L, 1_000L)
+            delay(delayToNextSecond)
+        }
+    }
+
     val timeText = remember(nowMs, is24Hour) {
         formatScreenOffClockTime(
             timeMillis = nowMs,
@@ -302,15 +334,58 @@ private fun ScreenOffClockScreen(
         )
     }
 
+    val dateText = remember(nowMs, dateFormatMode, dateLocale) {
+        formatScreenOffClockDate(
+            timeMillis = nowMs,
+            mode = dateFormatMode,
+            locale = dateLocale,
+        )
+    }
+
+    val dateLines = remember(nowMs, dateFormatMode, dateLocale) {
+        formatScreenOffClockDateLines(
+            timeMillis = nowMs,
+            mode = dateFormatMode,
+            locale = dateLocale,
+        )
+    }
+
+    val angles = remember(nowMs) {
+        calculateScreenOffClockAngles(timeMillis = nowMs)
+    }
+
     ScreenOffClockContent(
+        clockStyle = clockStyle,
         timeText = timeText,
+        dateText = dateText,
+        dateLineTop = dateLines.first,
+        dateLineBottom = dateLines.second,
+        angles = angles,
+        onClockClick = {
+            val nextStyle = clockStyle.next()
+            clockStyle = nextStyle
+            nowMs = System.currentTimeMillis()
+            LauncherAppConfigStore.setScreenOffClockStyle(context, nextStyle)
+        },
+        onDateClick = {
+            val nextMode = dateFormatMode.next()
+            dateFormatMode = nextMode
+            LauncherAppConfigStore.setScreenOffDateFormatMode(context, nextMode)
+        },
         onDismiss = onDismiss,
     )
 }
 
 @Composable
 private fun ScreenOffClockContent(
+    clockStyle: ScreenOffClockStyle,
     timeText: String,
+    dateText: String,
+    dateLineTop: String,
+    dateLineBottom: String,
+    angles: ScreenOffClockAngles,
+    onClockClick: () -> Unit,
+    onDateClick: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -318,8 +393,11 @@ private fun ScreenOffClockContent(
     val clockFontSizeSp = remember(density) {
         with(density) { 246.dp.toSp() }
     }
+    val dateFontSizeSp = remember(density) {
+        with(density) { 42.dp.toSp() }
+    }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
@@ -330,34 +408,285 @@ private fun ScreenOffClockContent(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = timeText,
-            color = Color(0xFFE5E7EB),
-            style = TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Light,
-                fontSize = clockFontSizeSp,
-                lineHeight = clockFontSizeSp,
-                fontFeatureSettings = "tnum",
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                lineHeightStyle = LineHeightStyle(
-                    alignment = LineHeightStyle.Alignment.Center,
-                    trim = LineHeightStyle.Trim.Both,
-                ),
-            ),
-            maxLines = 1,
-        )
+        val analogClockSize = minOf(430.dp, maxHeight * 0.62f, maxWidth * 0.48f)
+        val ringClockSize = minOf(450.dp, maxHeight * 0.68f, maxWidth * 0.44f)
+        // 2x taller than classic digital clock's ~180dp visible digit height
+        val tallGlassDigitHeight = minOf(360.dp, maxHeight * 0.72f)
+
+        when (clockStyle) {
+            ScreenOffClockStyle.DIGITAL_CLASSIC -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = timeText,
+                        color = Color(0xFFE5E7EB),
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Light,
+                            fontSize = clockFontSizeSp,
+                            lineHeight = clockFontSizeSp,
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            lineHeightStyle = LineHeightStyle(
+                                alignment = LineHeightStyle.Alignment.Center,
+                                trim = LineHeightStyle.Trim.Both,
+                            ),
+                        ),
+                        maxLines = 1,
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClockClick,
+                        ),
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    ScreenOffDateUnderClockText(
+                        dateText = dateText,
+                        dateFontSizeSp = dateFontSizeSp,
+                        onDateClick = onDateClick,
+                    )
+                }
+            }
+
+            ScreenOffClockStyle.DIGITAL_TALL_GLASS -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    ScreenOffTallGlassDigitalClock(
+                        timeText = timeText,
+                        digitHeight = tallGlassDigitHeight,
+                        onClockClick = onClockClick,
+                    )
+                    Spacer(modifier = Modifier.height(20.dp))
+                    ScreenOffDateUnderClockText(
+                        dateText = dateText,
+                        dateFontSizeSp = dateFontSizeSp,
+                        onDateClick = onDateClick,
+                    )
+                }
+            }
+
+            ScreenOffClockStyle.ANALOG_CONCENTRIC_NEON -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    ScreenOffConcentricNeonClock(
+                        angles = angles,
+                        clockSize = analogClockSize,
+                        onClockClick = onClockClick,
+                    )
+                    Spacer(modifier = Modifier.height(24.dp))
+                    ScreenOffDateUnderClockText(
+                        dateText = dateText,
+                        dateFontSizeSp = dateFontSizeSp,
+                        onDateClick = onDateClick,
+                    )
+                }
+            }
+
+            ScreenOffClockStyle.ANALOG_MINIMAL_WHITE -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    ScreenOffMinimalWhiteClock(
+                        angles = angles,
+                        clockSize = analogClockSize,
+                        onClockClick = onClockClick,
+                    )
+                    Spacer(modifier = Modifier.height(24.dp))
+                    ScreenOffDateUnderClockText(
+                        dateText = dateText,
+                        dateFontSizeSp = dateFontSizeSp,
+                        onDateClick = onDateClick,
+                    )
+                }
+            }
+
+            ScreenOffClockStyle.ANALOG_STATION_WHITE -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    ScreenOffStationWhiteClock(
+                        angles = angles,
+                        clockSize = analogClockSize,
+                        onClockClick = onClockClick,
+                    )
+                    Spacer(modifier = Modifier.height(24.dp))
+                    ScreenOffDateUnderClockText(
+                        dateText = dateText,
+                        dateFontSizeSp = dateFontSizeSp,
+                        onDateClick = onDateClick,
+                    )
+                }
+            }
+
+            ScreenOffClockStyle.DIGITAL_RING_CYAN -> {
+                ScreenOffCyanRingClockLayout(
+                    timeText = timeText,
+                    dateLineTop = dateLineTop,
+                    dateLineBottom = dateLineBottom,
+                    angles = angles,
+                    ringSize = ringClockSize,
+                    onClockClick = onClockClick,
+                    onDateClick = onDateClick,
+                )
+            }
+        }
     }
 }
 
+@Composable
+private fun ScreenOffDateUnderClockText(
+    dateText: String,
+    dateFontSizeSp: androidx.compose.ui.unit.TextUnit,
+    onDateClick: () -> Unit,
+) {
+    Text(
+        text = dateText,
+        color = Color(0xFF9CA3AF),
+        style = TextStyle(
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Light,
+            fontSize = dateFontSizeSp,
+            lineHeight = dateFontSizeSp,
+            fontFeatureSettings = "tnum",
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+            lineHeightStyle = LineHeightStyle(
+                alignment = LineHeightStyle.Alignment.Center,
+                trim = LineHeightStyle.Trim.Both,
+            ),
+        ),
+        maxLines = 1,
+        modifier = Modifier
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDateClick,
+            )
+            .padding(horizontal = 28.dp, vertical = 14.dp),
+    )
+}
+
+private fun previewAngles(hour: Int, minute: Int, second: Int): ScreenOffClockAngles {
+    val cal = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, hour)
+        set(Calendar.MINUTE, minute)
+        set(Calendar.SECOND, second)
+    }
+    return calculateScreenOffClockAngles(cal.timeInMillis)
+}
+
 @Preview(
-    name = "Screen Off Clock",
+    name = "Screen Off - Classic Digital",
     device = "spec:width=1280dp,height=720dp,dpi=240",
 )
 @Composable
 private fun ScreenOffClockPreview() {
     ScreenOffClockContent(
+        clockStyle = ScreenOffClockStyle.DIGITAL_CLASSIC,
         timeText = "14:35",
+        dateText = "Суббота, 19 декабря",
+        dateLineTop = "Суббота",
+        dateLineBottom = "19 декабря",
+        angles = previewAngles(14, 35, 25),
+        onClockClick = {},
+        onDateClick = {},
+        onDismiss = {},
+    )
+}
+
+@Preview(
+    name = "Screen Off - Tall Glass Digital",
+    device = "spec:width=1280dp,height=720dp,dpi=240",
+)
+@Composable
+private fun ScreenOffClockTallGlassPreview() {
+    ScreenOffClockContent(
+        clockStyle = ScreenOffClockStyle.DIGITAL_TALL_GLASS,
+        timeText = "18:07",
+        dateText = "Суббота, 19 декабря",
+        dateLineTop = "Суббота",
+        dateLineBottom = "19 декабря",
+        angles = previewAngles(18, 7, 0),
+        onClockClick = {},
+        onDateClick = {},
+        onDismiss = {},
+    )
+}
+
+@Preview(
+    name = "Screen Off - Concentric Neon",
+    device = "spec:width=1280dp,height=720dp,dpi=240",
+)
+@Composable
+private fun ScreenOffClockConcentricNeonPreview() {
+    ScreenOffClockContent(
+        clockStyle = ScreenOffClockStyle.ANALOG_CONCENTRIC_NEON,
+        timeText = "03:38",
+        dateText = "Суббота, 19 декабря",
+        dateLineTop = "Суббота",
+        dateLineBottom = "19 декабря",
+        angles = previewAngles(3, 38, 32),
+        onClockClick = {},
+        onDateClick = {},
+        onDismiss = {},
+    )
+}
+
+@Preview(
+    name = "Screen Off - Minimal White",
+    device = "spec:width=1280dp,height=720dp,dpi=240",
+)
+@Composable
+private fun ScreenOffClockMinimalWhitePreview() {
+    ScreenOffClockContent(
+        clockStyle = ScreenOffClockStyle.ANALOG_MINIMAL_WHITE,
+        timeText = "10:10",
+        dateText = "Суббота, 19 декабря",
+        dateLineTop = "Суббота",
+        dateLineBottom = "19 декабря",
+        angles = previewAngles(10, 10, 27),
+        onClockClick = {},
+        onDateClick = {},
+        onDismiss = {},
+    )
+}
+
+@Preview(
+    name = "Screen Off - Station White",
+    device = "spec:width=1280dp,height=720dp,dpi=240",
+)
+@Composable
+private fun ScreenOffClockStationWhitePreview() {
+    ScreenOffClockContent(
+        clockStyle = ScreenOffClockStyle.ANALOG_STATION_WHITE,
+        timeText = "10:10",
+        dateText = "Суббота, 19 декабря",
+        dateLineTop = "Суббота",
+        dateLineBottom = "19 декабря",
+        angles = previewAngles(10, 10, 0),
+        onClockClick = {},
+        onDateClick = {},
+        onDismiss = {},
+    )
+}
+
+@Preview(
+    name = "Screen Off - Cyan Ring",
+    device = "spec:width=1280dp,height=720dp,dpi=240",
+)
+@Composable
+private fun ScreenOffClockCyanRingPreview() {
+    ScreenOffClockContent(
+        clockStyle = ScreenOffClockStyle.DIGITAL_RING_CYAN,
+        timeText = "2:54",
+        dateText = "Пятница, 22 декабря",
+        dateLineTop = "Пятница",
+        dateLineBottom = "22 декабря",
+        angles = previewAngles(2, 54, 0),
+        onClockClick = {},
+        onDateClick = {},
         onDismiss = {},
     )
 }

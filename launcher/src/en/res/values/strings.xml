@@ -77,6 +77,8 @@
     <string name="launcher_camera_animation_desc">Smooth transition between top view and rear view. If disabled, view switches instantly with a render restart</string>
     <string name="launcher_trunk_long_press_enabled_title">Long tap on trunk opens trunk</string>
     <string name="launcher_trunk_long_press_enabled_desc">Open tailgate when long pressing on the car model\'s trunk area</string>
+    <string name="launcher_trunk_require_park_title">Require P to open trunk</string>
+    <string name="launcher_trunk_require_park_desc">When disabled, the Park-only restriction for opening the trunk is lifted across the entire launcher</string>
     <string name="launcher_camera_switch_mode_pas">Smart (PAS &amp; Park)</string>
     <string name="launcher_camera_switch_mode_drive">D gear &amp; Park</string>
     <string name="launcher_camera_switch_mode_motion">After moving</string>
@@ -98,6 +100,13 @@
     <string name="launcher_classic_speed_limit_desc">Show detected speed limit sign as a separate classic overlay over the 3D model. When disabled, sign is shown inside the speed widget</string>
     <string name="launcher_speed_limit_warning_sound_title">Speed limit warning sound</string>
     <string name="launcher_speed_limit_warning_sound_desc">Play audio warning when vehicle speed exceeds the speed limit plus offset</string>
+    <string name="launcher_speed_limit_warning_sound_offset_title">Speed warning offset</string>
+    <string name="launcher_speed_limit_warning_sound_offset_desc">Offset (km/h) added to the speed limit to trigger the audio warning (0 to 30 km/h)</string>
+    <string name="launcher_speed_limit_warning_sound_channel_title">Warning sound audio channel</string>
+    <string name="launcher_speed_limit_warning_sound_channel_desc">Choose which audio channel plays the speed limit warning sound</string>
+    <string name="launcher_speed_limit_warning_sound_channel_media">Media</string>
+    <string name="launcher_speed_limit_warning_sound_channel_navigation">Navigation</string>
+    <string name="launcher_speed_limit_warning_sound_test_button">Test sound</string>
     <string name="launcher_tsr_system_title">Enable TSR sign recognition</string>
     <string name="launcher_tsr_system_desc">Enable or disable TSR traffic sign recognition system processing</string>
     <string name="launcher_nav_traffic_light_title">Next traffic light</string>
@@ -2381,6 +2390,8 @@
     <string name="widget_builder_kind_controls">Quick controls</string>
     <string name="widget_builder_kind_hybrid">Hybrid</string>
     <string name="widget_builder_kind_app_widget">Android AppWidget</string>
+    <string name="widget_builder_kind_media_player">Built-in player</string>
+    <string name="widget_builder_builtin_media_player_name">Media player</string>
     <string name="widget_builder_create_telemetry">+ Statistics</string>
     <string name="widget_builder_create_controls">+ Controls</string>
     <string name="widget_builder_create_hybrid">+ Hybrid</string>

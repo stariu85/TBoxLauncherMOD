@@ -284,6 +284,8 @@
     <string name="launcher_sidebar_width_desc">Изменяет ширину панели с машиной и зону Freeform</string>
     <string name="launcher_trunk_long_press_enabled_title">Длинный тап по багажнику открывает багажник</string>
     <string name="launcher_trunk_long_press_enabled_desc">Зажмите багажник модельки чтобы открыть багажник</string>
+    <string name="launcher_trunk_require_park_title">Требовать P для открытия багажника</string>
+    <string name="launcher_trunk_require_park_desc">Если выключено, ограничение на открытие багажника только на паркинге снимается во всём лаунчере</string>
     <string name="launcher_about_app_short">О программе</string>
     <string name="launcher_update_available_short">Обновление!</string>
     <string name="launcher_camera_switch_mode_title">Режим переключения камеры 3D-модели</string>
@@ -316,6 +318,13 @@
     <string name="launcher_classic_speed_limit_desc">Отображать знак ограничения скорости отдельно в классическом виджете над 3D-моделью. Если выключено — знак отображается в совмещенном виджете скорости</string>
     <string name="launcher_speed_limit_warning_sound_title">Звук при превышении скорости</string>
     <string name="launcher_speed_limit_warning_sound_desc">Воспроизводить звуковое предупреждение при превышении ограничения скорости с учетом выставленной прибавки</string>
+    <string name="launcher_speed_limit_warning_sound_offset_title">Прибавка скорости для звукового оповещения</string>
+    <string name="launcher_speed_limit_warning_sound_offset_desc">Значение (км/ч), добавляемое к ограничению скорости для срабатывания звукового оповещения (от 0 до 30 км/ч)</string>
+    <string name="launcher_speed_limit_warning_sound_channel_title">Звуковой канал оповещения</string>
+    <string name="launcher_speed_limit_warning_sound_channel_desc">Выберите канал вывода звука предупреждения о превышении скорости</string>
+    <string name="launcher_speed_limit_warning_sound_channel_media">Медиа</string>
+    <string name="launcher_speed_limit_warning_sound_channel_navigation">Навигатор</string>
+    <string name="launcher_speed_limit_warning_sound_test_button">Тест звука</string>
     <string name="launcher_tsr_system_title">Включение распознавания знаков TSR</string>
     <string name="launcher_tsr_system_desc">Включение или выключение обработки данных системы распознавания дорожных знаков TSR</string>
     <string name="launcher_nav_traffic_light_title">Следующий светофор</string>
@@ -2384,6 +2393,8 @@
     <string name="widget_builder_kind_controls">Быстрые настройки</string>
     <string name="widget_builder_kind_hybrid">Комбинированный</string>
     <string name="widget_builder_kind_app_widget">Android-виджет</string>
+    <string name="widget_builder_kind_media_player">Встроенный плеер</string>
+    <string name="widget_builder_builtin_media_player_name">Медиаплеер</string>
     <string name="widget_builder_create_telemetry">+ Статистика</string>
     <string name="widget_builder_create_controls">+ Настройки</string>
     <string name="widget_builder_create_hybrid">+ Комбинированный</string>

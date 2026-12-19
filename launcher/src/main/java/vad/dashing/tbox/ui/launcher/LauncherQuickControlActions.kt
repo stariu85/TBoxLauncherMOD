@@ -781,10 +781,7 @@ internal fun executeQuickControlAction(
             sendCycleHeadlightsSwitch(context, currentRaw)
         }
         "trunk_door" -> {
-            val gearBoxMode = CanDataRepository.gearBoxMode.value
-            val gearBoxCurrentGear = CanDataRepository.gearBoxCurrentGear.value
-            val activeGear = LauncherDevVehicleState.gearSlotOverride ?: resolveActiveGearSlot(gearBoxMode, gearBoxCurrentGear)
-            if (activeGear == 'P') {
+            if (isTrunkOpenAllowed(context)) {
                 sendOpenCloseTrunk(context)
             } else {
                 Toast.makeText(context, context.getString(R.string.top_shade_shift_to_p), Toast.LENGTH_SHORT).show()

@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Rect
-import android.net.Uri
 import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
@@ -2083,12 +2082,29 @@ internal object LauncherVirtualDisplayManager {
                 mainHandler.postDelayed(
                     {
                         val visibleIds = visibleDisplayIdsSnapshot()
+                        var launchedDeferredPause = false
                         deferredIds.filter { it !in visibleIds }.forEach { displayId ->
-                            LauncherVdPauseController.pauseDisplay(
-                                context = appCtx,
-                                displayId = displayId,
-                                reason = VdPauseReason.HIDDEN,
-                                source = "hide_all_deferred:$source",
+                            if (LauncherVdPauseController.pauseDisplay(
+                                    context = appCtx,
+                                    displayId = displayId,
+                                    reason = VdPauseReason.HIDDEN,
+                                    source = "hide_all_deferred:$source",
+                                )
+                            ) {
+                                launchedDeferredPause = true
+                            }
+                        }
+                        if (launchedDeferredPause) {
+                            mainHandler.postDelayed(
+                                {
+                                    if (!_uiState.value.hasAnyVisible) {
+                                        LauncherVirtualDisplayFocusController.restoreHostFocusAfterHiddenVdPause(
+                                            appCtx,
+                                            reason = "hide_all_deferred_post_pause:$source",
+                                        )
+                                    }
+                                },
+                                VD_PAUSE_DETACH_DELAY_MS,
                             )
                         }
                     },
@@ -2127,7 +2143,7 @@ internal object LauncherVirtualDisplayManager {
                 afterDetach = if (launchedAnyPause && appCtx != null) {
                     {
                         if (!_uiState.value.hasAnyVisible) {
-                            LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+                            LauncherVirtualDisplayFocusController.restoreHostFocusAfterHiddenVdPause(
                                 appCtx,
                                 reason = "hide_all_post_pause:$source",
                             )
@@ -2136,6 +2152,18 @@ internal object LauncherVirtualDisplayManager {
                 } else {
                     null
                 },
+            )
+        } else if (launchedAnyPause && appCtx != null) {
+            mainHandler.postDelayed(
+                {
+                    if (!_uiState.value.hasAnyVisible) {
+                        LauncherVirtualDisplayFocusController.restoreHostFocusAfterHiddenVdPause(
+                            appCtx,
+                            reason = "hide_all_post_pause:$source",
+                        )
+                    }
+                },
+                VD_PAUSE_DETACH_DELAY_MS,
             )
         }
         val pauseInfo = "paused=${if (pauseDisplays) displayIdsToPause.size else 0} pauseDisplays=$pauseDisplays deferPauseMs=$deferPauseMs"
@@ -3714,10 +3742,7 @@ internal object LauncherVirtualDisplayManager {
     ) {
         RootSvcVdBridge.launchOnDisplay(appCtx, displayId, launch.packageName, launch.componentName)
         val viewUri = launch.viewUri ?: return
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(viewUri)).apply {
-            setPackage(launch.packageName)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        }
+        val intent = buildDestinationViewIntent(launch.packageName, viewUri)
         val options = ActivityOptions.makeBasic()
             .setLaunchDisplayId(displayId)
             .toBundle()

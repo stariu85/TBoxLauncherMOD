@@ -1250,8 +1250,11 @@ private fun TopShadeTileCanvasItemView(
     val renderYPx = if (isDragging) yPx + dragOffsetY else yPx
 
     val isCustomWidget = spec.type == TopShadeTileType.CUSTOM_WIDGET
+    val isBuiltInMediaWidget = isCustomWidget && customWidgetSpec?.kind == CustomWidgetKind.MEDIA_PLAYER
     val containerBg = if (isDragging) {
         LauncherColors.AccentBlue.copy(alpha = 0.65f)
+    } else if (isBuiltInMediaWidget) {
+        Color.Transparent
     } else if (isCustomWidget) {
         if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.90f)
     } else if (isActive) {
@@ -3079,10 +3082,7 @@ private fun executeTileAction(
 
         // ADAS & Vehicle actions
         "trunk_door" -> {
-            val gearBoxMode = CanDataRepository.gearBoxMode.value
-            val gearBoxCurrentGear = CanDataRepository.gearBoxCurrentGear.value
-            val activeGear = LauncherDevVehicleState.gearSlotOverride ?: resolveActiveGearSlot(gearBoxMode, gearBoxCurrentGear)
-            if (activeGear == 'P') {
+            if (isTrunkOpenAllowed(context)) {
                 sendOpenCloseTrunk(context)
             } else {
                 Toast.makeText(context, context.getString(R.string.top_shade_shift_to_p), Toast.LENGTH_SHORT).show()
@@ -3628,6 +3628,7 @@ private fun AddTopShadeTileModal(
                                     CustomWidgetKind.CONTROLS -> R.string.widget_builder_kind_controls
                                     CustomWidgetKind.HYBRID -> R.string.widget_builder_kind_hybrid
                                     CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
+                                    CustomWidgetKind.MEDIA_PLAYER -> R.string.widget_builder_kind_media_player
                                 }
                                 Box(
                                     modifier = Modifier
@@ -3689,8 +3690,13 @@ private fun AddTopShadeTileModal(
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                        val subtitle = if (widget.kind == CustomWidgetKind.MEDIA_PLAYER) {
+                                            stringResource(kindLabelRes)
+                                        } else {
+                                            "${stringResource(kindLabelRes)} · ${widget.blocks.size}"
+                                        }
                                         Text(
-                                            text = "${stringResource(kindLabelRes)} · ${widget.blocks.size}",
+                                            text = subtitle,
                                             color = textColor.copy(alpha = 0.65f),
                                             fontSize = 13.sp,
                                             maxLines = 1,

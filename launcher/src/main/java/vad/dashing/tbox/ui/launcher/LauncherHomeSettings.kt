@@ -58,6 +58,8 @@ internal fun LauncherHomeSettingsContent() {
     NavSpeedWidgetToggle()
     ClassicSpeedLimitWidgetToggle()
     SpeedLimitWarningSoundToggle()
+    SpeedLimitWarningSoundOffsetSlider()
+    SpeedLimitWarningSoundChannelSelector()
     NavTrafficLightWidgetToggle()
     NavTrafficLightScaleSlider()
     AdasDistanceTextSizeSlider()
@@ -638,13 +640,143 @@ private fun SpeedLimitWarningSoundToggle() {
             label = stringResource(R.string.launcher_speed_limit_warning_sound_title),
             active = enabled,
             onClick = {
-                LauncherAppConfigStore.setSpeedLimitWarningSoundEnabled(context, !enabled)
+                val next = !enabled
+                LauncherAppConfigStore.setSpeedLimitWarningSoundEnabled(context, next)
+                if (!next) {
+                    SpeedWarningAudioPlayer.stop()
+                }
             },
         )
         Text(
             text = stringResource(R.string.launcher_speed_limit_warning_sound_desc),
             color = LauncherColors.TextMuted,
             fontSize = 12.sp,
+        )
+    }
+}
+
+@Composable
+private fun SpeedLimitWarningSoundOffsetSlider() {
+    val context = LocalContext.current
+    val enabledRevision by LauncherAppConfigStore.speedLimitWarningSoundRevisionFlow
+        .collectAsStateWithLifecycle()
+    val warningSoundEnabled = remember(context, enabledRevision) {
+        LauncherAppConfigStore.speedLimitWarningSoundEnabled(context)
+    }
+    if (!warningSoundEnabled) return
+
+    val revision by LauncherAppConfigStore.speedLimitWarningSoundOffsetRevisionFlow
+        .collectAsStateWithLifecycle()
+    var offsetKm by remember(context, revision) {
+        mutableFloatStateOf(
+            LauncherAppConfigStore.speedLimitWarningSoundOffset(context).toFloat(),
+        )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.launcher_speed_limit_warning_sound_offset_title),
+                color = LauncherColors.TextPrimary,
+                fontSize = 16.sp,
+            )
+            Text(
+                text = "+${stringResource(R.string.launcher_cruise_preset_value, offsetKm.roundToInt())}",
+                color = LauncherColors.TextSecondary,
+                fontSize = 16.sp,
+            )
+        }
+        Text(
+            text = stringResource(R.string.launcher_speed_limit_warning_sound_offset_desc),
+            color = LauncherColors.TextMuted,
+            fontSize = 12.sp,
+        )
+        Slider(
+            value = offsetKm,
+            onValueChange = { next ->
+                val snapped = LauncherAppConfigStore.clampSpeedLimitWarningSoundOffset(
+                    next.roundToInt(),
+                )
+                offsetKm = snapped.toFloat()
+                LauncherAppConfigStore.setSpeedLimitWarningSoundOffset(context, snapped)
+            },
+            valueRange = SPEED_LIMIT_WARNING_SOUND_OFFSET_MIN.toFloat()..
+                SPEED_LIMIT_WARNING_SOUND_OFFSET_MAX.toFloat(),
+            steps = SPEED_LIMIT_WARNING_SOUND_OFFSET_MAX - SPEED_LIMIT_WARNING_SOUND_OFFSET_MIN - 1,
+            colors = SliderDefaults.colors(
+                thumbColor = LauncherColors.AccentCyan,
+                activeTrackColor = LauncherColors.AccentCyan,
+                inactiveTrackColor = LauncherColors.TextMuted,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun SpeedLimitWarningSoundChannelSelector() {
+    val context = LocalContext.current
+    val enabledRevision by LauncherAppConfigStore.speedLimitWarningSoundRevisionFlow
+        .collectAsStateWithLifecycle()
+    val warningSoundEnabled = remember(context, enabledRevision) {
+        LauncherAppConfigStore.speedLimitWarningSoundEnabled(context)
+    }
+    if (!warningSoundEnabled) return
+
+    val channelRevision by LauncherAppConfigStore.speedLimitWarningSoundChannelRevisionFlow
+        .collectAsStateWithLifecycle()
+    val channel = remember(context, channelRevision) {
+        LauncherAppConfigStore.speedLimitWarningSoundChannel(context)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = stringResource(R.string.launcher_speed_limit_warning_sound_channel_title),
+            color = LauncherColors.TextPrimary,
+            fontSize = 16.sp,
+        )
+        Text(
+            text = stringResource(R.string.launcher_speed_limit_warning_sound_channel_desc),
+            color = LauncherColors.TextMuted,
+            fontSize = 12.sp,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LauncherSettingsOptionButton(
+                text = stringResource(R.string.launcher_speed_limit_warning_sound_channel_media),
+                selected = channel == SPEED_LIMIT_WARNING_SOUND_CHANNEL_MEDIA,
+                onClick = {
+                    LauncherAppConfigStore.setSpeedLimitWarningSoundChannel(
+                        context,
+                        SPEED_LIMIT_WARNING_SOUND_CHANNEL_MEDIA,
+                    )
+                    SpeedWarningAudioPlayer.init(context)
+                },
+                modifier = Modifier.weight(1f),
+            )
+            LauncherSettingsOptionButton(
+                text = stringResource(R.string.launcher_speed_limit_warning_sound_channel_navigation),
+                selected = channel == SPEED_LIMIT_WARNING_SOUND_CHANNEL_NAVIGATION,
+                onClick = {
+                    LauncherAppConfigStore.setSpeedLimitWarningSoundChannel(
+                        context,
+                        SPEED_LIMIT_WARNING_SOUND_CHANNEL_NAVIGATION,
+                    )
+                    SpeedWarningAudioPlayer.init(context)
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        LauncherSettingsOptionButton(
+            text = stringResource(R.string.launcher_speed_limit_warning_sound_test_button),
+            selected = false,
+            onClick = {
+                SpeedWarningAudioPlayer.play(context)
+            },
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }

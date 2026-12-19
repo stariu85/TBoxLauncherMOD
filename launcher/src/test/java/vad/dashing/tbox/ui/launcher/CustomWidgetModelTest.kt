@@ -27,6 +27,28 @@ class CustomWidgetModelTest {
     }
 
     @Test
+    fun builtinMediaPlayerWidgetIsReadOnlyUndeletable3x2AndSupportsTopShade() {
+        val media = buildBuiltinMediaPlayerWidgetSpec("Media player")
+
+        assertEquals(BUILTIN_MEDIA_PLAYER_WIDGET_ID, media.id)
+        assertEquals(CustomWidgetKind.MEDIA_PLAYER, media.kind)
+        assertEquals(3, media.defaultSpanX)
+        assertEquals(2, media.defaultSpanY)
+        assertTrue(media.isBuiltIn())
+        assertFalse(media.isEditable())
+        assertFalse(media.isDeletable())
+        assertFalse(media.isDuplicatable())
+        assertTrue(media.supportsTopShade())
+        assertTrue(collectRequiredCanSignalsForWidget(media).isEmpty())
+
+        val normal = CustomWidgetSpec(id = "cw_1", name = "Trip", kind = CustomWidgetKind.TELEMETRY)
+        assertFalse(normal.isBuiltIn())
+        assertTrue(normal.isEditable())
+        assertTrue(normal.isDeletable())
+        assertTrue(normal.isDuplicatable())
+    }
+
+    @Test
     fun metricCatalogKeysAreUniqueAndCoverAllCategories() {
         val metrics = CustomWidgetMetricCatalog.metrics
         assertEquals(metrics.size, metrics.map { it.key }.toSet().size)

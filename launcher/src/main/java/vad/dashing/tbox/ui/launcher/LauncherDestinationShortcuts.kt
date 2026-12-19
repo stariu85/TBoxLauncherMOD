@@ -1,5 +1,7 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.content.Intent
+import android.net.Uri
 import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.Color
 import vad.dashing.tbox.R
@@ -109,3 +111,19 @@ internal fun fallbackYandexMapsUrl(normalizedUrl: String): String? {
     if (!normalizedUrl.startsWith("yandexnavi://", ignoreCase = true)) return null
     return "yandexmaps://" + normalizedUrl.substring("yandexnavi://".length)
 }
+
+/**
+ * Flags for delivering ACTION_VIEW deep links (e.g. yandexnavi://build_route_on_map)
+ * to both cold-started and already running navigation tasks without resetting the task
+ * or silently bringing the existing task to front without delivering the new URI.
+ */
+internal const val DESTINATION_VIEW_INTENT_FLAGS =
+    Intent.FLAG_ACTIVITY_NEW_TASK or
+        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+        Intent.FLAG_ACTIVITY_SINGLE_TOP
+
+internal fun buildDestinationViewIntent(packageName: String, url: String): Intent =
+    Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        setPackage(packageName)
+        addFlags(DESTINATION_VIEW_INTENT_FLAGS)
+    }

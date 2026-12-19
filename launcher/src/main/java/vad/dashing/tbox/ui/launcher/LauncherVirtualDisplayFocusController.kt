@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +12,7 @@ import vad.dashing.tbox.LauncherForegroundHandoff
 import vad.dashing.tbox.LauncherHomeActivity
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherVehicleSettingsActivity
+import vad.dashing.tbox.LauncherWindowState
 
 internal data class LauncherWindowFocusInput(
     val inAppViewOnDefaultDisplay: Boolean,
@@ -53,6 +55,21 @@ internal fun shouldReFocusVdOnHostWindowSync(
     return unfocusImeEnabled && vdVisible && desiredNotFocusable &&
         (!wasNotFocusable || reason == "home_on_resume")
 }
+
+internal fun shouldRestoreHostTaskFocusAfterHiddenVdPause(
+    hasVisibleVirtualDisplays: Boolean,
+    hiddenForExternalApp: Boolean,
+    hasForeignAppOnDefaultDisplay: Boolean,
+    isHomeAliveAndResumed: Boolean,
+    isAvmBlankShowing: Boolean,
+    isScreenOffShowing: Boolean,
+): Boolean =
+    !hasVisibleVirtualDisplays &&
+        !hiddenForExternalApp &&
+        !hasForeignAppOnDefaultDisplay &&
+        isHomeAliveAndResumed &&
+        !isAvmBlankShowing &&
+        !isScreenOffShowing
 
 internal object LauncherVirtualDisplayFocusController {
     private const val TAG = "VdFocusCtrl"
@@ -240,6 +257,46 @@ internal object LauncherVirtualDisplayFocusController {
                 reason = "host_unfocused:$reason",
                 retryOnNextTouch = wasNotFocusable && reason == "home_on_resume",
             )
+        }
+    }
+
+    fun restoreHostFocusAfterHiddenVdPause(context: Context? = null, reason: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { restoreHostFocusAfterHiddenVdPause(context, reason) }
+            return
+        }
+        val home = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity)
+        if (home == null || home.isFinishing || home.isDestroyed) return
+
+        syncHostWindowFocus(home, reason = reason)
+
+        val foreign = findForeignAppTask(home)
+        val shouldRestoreTask = shouldRestoreHostTaskFocusAfterHiddenVdPause(
+            hasVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays(),
+            hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
+            hasForeignAppOnDefaultDisplay = foreign != null,
+            isHomeAliveAndResumed = LauncherHomeActivityHolder.isResumed,
+            isAvmBlankShowing = LauncherAvmBlankActivity.isShowing(),
+            isScreenOffShowing = LauncherScreenOffActivity.isShowing(),
+        )
+        if (!shouldRestoreTask) return
+        if (home.hasWindowFocus() ||
+            LauncherNewSettingsOverlayWindow.hasWindowFocus() ||
+            LauncherDarkDialogOverlayWindow.hasWindowFocus()
+        ) {
+            return
+        }
+
+        runCatching {
+            val am = home.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            am.moveTaskToFront(home.taskId, 0)
+            Log.i(TAG, "restoreHostFocusAfterHiddenVdPause reason=$reason task=${home.taskId}")
+            DclLogRecorder.log(
+                "VD_FOCUS",
+                "restoreHostFocusAfterHiddenVdPause reason=$reason task=${home.taskId}",
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "restoreHostFocusAfterHiddenVdPause failed reason=$reason: ${err.message}")
         }
     }
 
