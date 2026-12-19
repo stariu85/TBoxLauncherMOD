@@ -677,6 +677,7 @@ private fun WidgetBuilderEditorView(
     modifier: Modifier = Modifier,
 ) {
     val isAppWidget = widget.kind == CustomWidgetKind.APP_WIDGET
+    val isMediaPlayerWidget = widget.kind == CustomWidgetKind.MEDIA_PLAYER
     val previewPresets = listOf(1 to 1, 2 to 1, 2 to 2, 3 to 2, 4 to 2, 4 to 3, 4 to 4)
 
     Column(
@@ -721,7 +722,13 @@ private fun WidgetBuilderEditorView(
                     .weight(1f)
                     .clip(RoundedCornerShape(10.dp))
                     .background(NewSettingsDesign.resolvedSurfaceColor())
-                    .clickable(onClick = rememberWrappedOnClick(onRenameClick))
+                    .then(
+                        if (!isMediaPlayerWidget) {
+                            Modifier.clickable(onClick = rememberWrappedOnClick(onRenameClick))
+                        } else {
+                            Modifier
+                        },
+                    )
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -735,12 +742,14 @@ private fun WidgetBuilderEditorView(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Icon(
-                    imageVector = Icons.Filled.Edit,
-                    contentDescription = stringResource(R.string.widget_builder_rename),
-                    tint = NewSettingsDesign.AccentColor,
-                    modifier = Modifier.size(16.dp),
-                )
+                if (!isMediaPlayerWidget) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = stringResource(R.string.widget_builder_rename),
+                        tint = NewSettingsDesign.AccentColor,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
 
             Row(
@@ -849,7 +858,7 @@ private fun WidgetBuilderEditorView(
                     )
                 }
 
-                if (!isAppWidget) {
+                if (!isAppWidget && !isMediaPlayerWidget) {
                     NewSettingsActionButton(
                         label = stringResource(R.string.widget_builder_add_block),
                         style = NewSettingsButtonStyle.Primary,
@@ -868,7 +877,44 @@ private fun WidgetBuilderEditorView(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (isAppWidget) {
+                if (isMediaPlayerWidget) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        NewSettingsGroupTitle(title = stringResource(R.string.widget_builder_kind_media_player))
+                        val textSizePercent = mediaPlayerScaleToPercent(widget.fontScale)
+                        NewSettingsSliderRow(
+                            label = stringResource(R.string.widget_builder_media_text_size),
+                            value = textSizePercent.toFloat(),
+                            valueText = "$textSizePercent%",
+                            valueRange = 0f..100f,
+                            steps = 19,
+                            onValueChange = { next ->
+                                val percent = next.roundToInt().coerceIn(0, 100)
+                                onUpdateWidget(
+                                    widget.copy(fontScale = mediaPlayerPercentToScale(percent)),
+                                )
+                            },
+                        )
+                        val controlsSizePercent = mediaPlayerScaleToPercent(widget.iconScale)
+                        NewSettingsSliderRow(
+                            label = stringResource(R.string.widget_builder_media_controls_size),
+                            value = controlsSizePercent.toFloat(),
+                            valueText = "$controlsSizePercent%",
+                            valueRange = 0f..100f,
+                            steps = 19,
+                            onValueChange = { next ->
+                                val percent = next.roundToInt().coerceIn(0, 100)
+                                onUpdateWidget(
+                                    widget.copy(iconScale = mediaPlayerPercentToScale(percent)),
+                                )
+                            },
+                        )
+                    }
+                } else if (isAppWidget) {
                     Column(
                         modifier = Modifier
                             .weight(1f)

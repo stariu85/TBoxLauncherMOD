@@ -6,8 +6,10 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +22,7 @@ import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.PlatformAudioDomain
 import vad.dashing.tbox.mbcan.MbCanEngineFacade
 import vad.dashing.tbox.mbcan.MbCanKnownAudioPropertyId
+import vad.dashing.tbox.mbcan.UniversalCanRepository
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
@@ -87,10 +90,21 @@ internal object PlatformAudioRepository {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pollScope = CoroutineScope(SupervisorJob() + LauncherCpuAffinity.lightPollersDispatcher)
+    private val canMediaVolumeRequests = Channel<Int>(Channel.CONFLATED)
+    private val canMediaVolumeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var pollJob: Job? = null
     @Volatile private var isObserving = false
     @Volatile private var appContext: Context? = null
     private var observeRefCount = 0
+
+    init {
+        canMediaVolumeScope.launch {
+            for (target in canMediaVolumeRequests) {
+                runCatching { UniversalCanRepository.setAudioVolume(target) }
+                    .onFailure { Log.w(TAG, "Failed to set CAN media volume to $target", it) }
+            }
+        }
+    }
 
     @Synchronized
     fun startObserving(context: Context) {
@@ -155,6 +169,12 @@ internal object PlatformAudioRepository {
         val written = callOnMain(false) { writeChannelVolume(channel, target) }
         if (written) {
             publishChannelVolume(channel, target)
+            if (channel == PlatformVolumeChannel.Media) {
+                // The stock radio/mixer volume on Android 9 is driven through the CAN
+                // audio volume as well as the Android media stream. Without this sync the
+                // slider changes STREAM_MUSIC but the radio keeps its old volume.
+                canMediaVolumeRequests.trySend(target)
+            }
             return
         }
         Log.w(TAG, "Failed to set volume for channel ${channel.name} to $target; re-reading actual value")

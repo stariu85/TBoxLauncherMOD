@@ -15,6 +15,8 @@ internal const val APP_WIDGET_DPI_STEP = 20
 internal val APP_WIDGET_DPI_PRESETS = listOf(APP_WIDGET_DPI_AUTO, 160, 200, 240, 280, 320, 400, 480)
 
 internal const val BUILTIN_MEDIA_PLAYER_WIDGET_ID = "builtin_media_player"
+internal const val MEDIA_PLAYER_WIDGET_SCALE_MIN = 1.0f
+internal const val MEDIA_PLAYER_WIDGET_SCALE_MAX = 2.0f
 
 internal enum class CustomWidgetKind {
     TELEMETRY,
@@ -96,14 +98,30 @@ internal data class CustomWidgetSpec(
     fun isBuiltIn(): Boolean =
         kind == CustomWidgetKind.MEDIA_PLAYER || id == BUILTIN_MEDIA_PLAYER_WIDGET_ID
 
-    fun isEditable(): Boolean = !isBuiltIn()
+    fun isEditable(): Boolean = true
 
     fun isDeletable(): Boolean = !isBuiltIn()
 
     fun isDuplicatable(): Boolean = kind != CustomWidgetKind.APP_WIDGET && !isBuiltIn()
 }
 
-internal fun buildBuiltinMediaPlayerWidgetSpec(localizedName: String): CustomWidgetSpec =
+internal fun clampMediaPlayerWidgetScale(scale: Float): Float {
+    val finite = if (scale.isFinite()) scale else MEDIA_PLAYER_WIDGET_SCALE_MIN
+    val clamped = finite.coerceIn(MEDIA_PLAYER_WIDGET_SCALE_MIN, MEDIA_PLAYER_WIDGET_SCALE_MAX)
+    return (clamped * 100f).roundToInt() / 100f
+}
+
+internal fun mediaPlayerPercentToScale(percent: Int): Float =
+    clampMediaPlayerWidgetScale(1.0f + percent.coerceIn(0, 100) / 100f)
+
+internal fun mediaPlayerScaleToPercent(scale: Float): Int =
+    ((clampMediaPlayerWidgetScale(scale) - 1.0f) * 100f).roundToInt().coerceIn(0, 100)
+
+internal fun buildBuiltinMediaPlayerWidgetSpec(
+    localizedName: String,
+    textScale: Float = MEDIA_PLAYER_WIDGET_SCALE_MIN,
+    controlsScale: Float = MEDIA_PLAYER_WIDGET_SCALE_MIN,
+): CustomWidgetSpec =
     CustomWidgetSpec(
         id = BUILTIN_MEDIA_PLAYER_WIDGET_ID,
         name = localizedName,
@@ -116,7 +134,9 @@ internal fun buildBuiltinMediaPlayerWidgetSpec(localizedName: String): CustomWid
         bgMode = CustomWidgetBgMode.THEME_GLASS,
         cornerRadiusDp = 16,
         paddingDp = 8,
-        showBorder = false,
+        fontScale = clampMediaPlayerWidgetScale(textScale),
+        iconScale = clampMediaPlayerWidgetScale(controlsScale),
+        showBorder = true,
     )
 
 internal data class CustomWidgetMetricDef(
@@ -514,6 +534,7 @@ internal fun normalizeCustomWidgetSpec(spec: CustomWidgetSpec): CustomWidgetSpec
     val normalizedBlocks = spec.blocks.map { block ->
         block.copy(colSpan = block.colSpan.coerceIn(1, cols))
     }
+    val isMediaPlayer = spec.kind == CustomWidgetKind.MEDIA_PLAYER
     return spec.copy(
         defaultSpanX = spanX,
         defaultSpanY = spanY,
@@ -521,8 +542,16 @@ internal fun normalizeCustomWidgetSpec(spec: CustomWidgetSpec): CustomWidgetSpec
         internalRows = rows,
         cornerRadiusDp = spec.cornerRadiusDp.coerceIn(0, 32),
         paddingDp = spec.paddingDp.coerceIn(2, 20),
-        fontScale = spec.fontScale.coerceIn(0.6f, 1.8f),
-        iconScale = spec.iconScale.coerceIn(0.6f, 1.8f),
+        fontScale = if (isMediaPlayer) {
+            clampMediaPlayerWidgetScale(spec.fontScale)
+        } else {
+            spec.fontScale.coerceIn(0.6f, 1.8f)
+        },
+        iconScale = if (isMediaPlayer) {
+            clampMediaPlayerWidgetScale(spec.iconScale)
+        } else {
+            spec.iconScale.coerceIn(0.6f, 1.8f)
+        },
         appWidgetScale = clampAppWidgetScale(spec.appWidgetScale),
         appWidgetDpi = clampAppWidgetDpi(spec.appWidgetDpi),
         blocks = normalizedBlocks,

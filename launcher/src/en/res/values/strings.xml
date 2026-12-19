@@ -2392,6 +2392,8 @@
     <string name="widget_builder_kind_app_widget">Android AppWidget</string>
     <string name="widget_builder_kind_media_player">Built-in player</string>
     <string name="widget_builder_builtin_media_player_name">Media player</string>
+    <string name="widget_builder_media_text_size">Text size</string>
+    <string name="widget_builder_media_controls_size">Controls size</string>
     <string name="widget_builder_create_telemetry">+ Statistics</string>
     <string name="widget_builder_create_controls">+ Controls</string>
     <string name="widget_builder_create_hybrid">+ Hybrid</string>

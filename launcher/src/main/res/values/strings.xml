@@ -2395,6 +2395,8 @@
     <string name="widget_builder_kind_app_widget">Android-виджет</string>
     <string name="widget_builder_kind_media_player">Встроенный плеер</string>
     <string name="widget_builder_builtin_media_player_name">Медиаплеер</string>
+    <string name="widget_builder_media_text_size">Размер текста</string>
+    <string name="widget_builder_media_controls_size">Размер элементов управления</string>
     <string name="widget_builder_create_telemetry">+ Статистика</string>
     <string name="widget_builder_create_controls">+ Настройки</string>
     <string name="widget_builder_create_hybrid">+ Комбинированный</string>

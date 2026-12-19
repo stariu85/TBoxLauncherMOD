@@ -195,9 +195,14 @@ fun LauncherMediaMiniPlayer(
     animate: Boolean = true,
     animateRotatingName: Boolean = animate,
     adaptiveLayout: Boolean = false,
+    useExternalCardSurface: Boolean = false,
+    textScale: Float = 1.0f,
+    controlsScale: Float = 1.0f,
     interactionEnabled: Boolean = true,
     onAppLaunched: () -> Unit = {},
 ) {
+    val safeTextScale = clampMediaPlayerWidgetScale(textScale)
+    val safeControlsScale = clampMediaPlayerWidgetScale(controlsScale)
     val context = LocalContext.current
     val view = LocalView.current
     val res = LocalResources.current
@@ -484,9 +489,9 @@ fun LauncherMediaMiniPlayer(
         initialValue = baseCardColor,
         key1 = albumArtBitmap,
         key2 = isDark,
-        key3 = disableCoverColor,
+        key3 = disableCoverColor || useExternalCardSurface,
     ) {
-        if (disableCoverColor || albumArtBitmap == null) {
+        if (useExternalCardSurface || disableCoverColor || albumArtBitmap == null) {
             value = baseCardColor
             return@produceState
         }
@@ -503,11 +508,12 @@ fun LauncherMediaMiniPlayer(
             }.getOrNull() ?: baseCardColor
         }
     }
-    val mediaCardColor by rememberSyncedColorAsState(
+    val animatedMediaCardColor by rememberSyncedColorAsState(
         targetValue = mediaCardTarget.copy(alpha = mediaCardTarget.alpha * mediaCardAlpha),
         durationMillis = 300,
         tickDivisor = PDC_CLOCK_TICK_DIVISOR,
     )
+    val mediaCardColor = if (useExternalCardSurface) Color.Transparent else animatedMediaCardColor
 
     val primaryTextColor = if (isDark) LauncherColors.LeftTextPrimary else Color(0xFF111827)
     val secondaryTextColor = if (isDark) LauncherColors.LeftTextSecondary else Color(0xFF4B5563)
@@ -665,6 +671,9 @@ fun LauncherMediaMiniPlayer(
                 primaryTextColor = primaryTextColor,
                 secondaryTextColor = secondaryTextColor,
                 warningTextColor = warningTextColor,
+                useExternalCardSurface = useExternalCardSurface,
+                textScale = safeTextScale,
+                controlsScale = safeControlsScale,
                 interactionEnabled = interactionEnabled,
                 onOpenActivePlayer = openActivePlayer,
                 onOpenNotificationSettings = openNotificationSettings,
@@ -787,9 +796,13 @@ fun LauncherMediaMiniPlayer(
                 contentAlignment = Alignment.Center,
             ) {
                 val minDim = minOf(maxWidth, maxHeight)
-                val playButtonSize = (minDim * 0.52f).coerceIn(36.dp, 112.dp)
+                val basePlaySize = (minDim * 0.52f).coerceIn(36.dp, 112.dp)
+                val playButtonSize = (basePlaySize * safeControlsScale)
+                    .coerceAtMost((minDim - 12.dp).coerceAtLeast(36.dp))
                 val radioPlayingIconSize = (playButtonSize + 36.dp)
                     .coerceAtMost((minDim - 8.dp).coerceAtLeast(playButtonSize))
+                val menuSize = (36.dp * safeControlsScale).coerceAtMost(56.dp)
+                val menuIconSize = (20.dp * safeControlsScale).coerceAtMost(36.dp)
                 if (radioPlaying) {
                     Icon(
                         painter = painterResource(R.drawable.radio_vtkb246z55e9),
@@ -804,6 +817,7 @@ fun LauncherMediaMiniPlayer(
                             playButtonSize = playButtonSize,
                             textColor = secondaryTextColor,
                             animate = effectiveRotateAnimate,
+                            textScale = safeTextScale,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -830,6 +844,8 @@ fun LauncherMediaMiniPlayer(
                 ) {
                     LauncherMediaMenuButton(
                         onClick = { pickerVisible = true },
+                        buttonSize = menuSize,
+                        iconSize = menuIconSize,
                         enabled = interactionEnabled,
                     )
                 }
@@ -916,6 +932,9 @@ private fun AdaptiveExpandedMediaPlayerWidget(
     primaryTextColor: Color,
     secondaryTextColor: Color,
     warningTextColor: Color,
+    useExternalCardSurface: Boolean,
+    textScale: Float,
+    controlsScale: Float,
     interactionEnabled: Boolean,
     onOpenActivePlayer: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
@@ -927,12 +946,20 @@ private fun AdaptiveExpandedMediaPlayerWidget(
     modifier: Modifier = Modifier,
 ) {
     val isDark = LauncherThemeState.darkTheme
-    val placeholderBg = if (isDark) LauncherColors.LeftPanelBg else Color(0xFFF3F4F6)
+    val placeholderBg = when {
+        useExternalCardSurface && isDark -> Color.White.copy(alpha = 0.08f)
+        useExternalCardSurface -> Color.Black.copy(alpha = 0.06f)
+        isDark -> LauncherColors.LeftPanelBg
+        else -> Color(0xFFF3F4F6)
+    }
     val noteColor = if (isDark) LauncherColors.LeftTextSecondary else Color(0xFF6B7280)
     val transportPlaying = if (stockRadioSelected) radioPlaying else isPlaying
     val transportEnabled = if (stockRadioSelected) true else (notificationAccessGranted && activePkg.isNotBlank())
     val showLike = !stockRadioSelected && notificationAccessGranted
     val trackClickEnabled = interactionEnabled && (stockRadioSelected || notificationAccessGranted) && activePkg.isNotBlank()
+    val scaledTitleFontSize = 14.sp * textScale
+    val scaledArtistFontSize = 12.sp * textScale
+    val scaledWarningFontSize = 11.sp * textScale
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -942,16 +969,18 @@ private fun AdaptiveExpandedMediaPlayerWidget(
             heightDp = maxHeight.value,
         )
         val widthScale = ((maxWidth.value - 8f) / 192f).coerceIn(0.55f, 1.0f)
+        val transportBaseWidthDp = if (showLike) 188.6f else 142.6f
+        val maxWidthFitScale = ((maxWidth.value - 8f) / transportBaseWidthDp).coerceAtLeast(0.55f)
 
         when (layoutMode) {
             MediaPlayerWidgetLayoutMode.STANDARD -> {
                 val heightScale = ((maxHeight.value - 12f) / 106f).coerceIn(0.62f, 1.0f)
-                val buttonScale = minOf(widthScale, heightScale)
+                val buttonScale = (minOf(widthScale, heightScale) * controlsScale).coerceAtMost(maxWidthFitScale)
                 val artSize = (52.dp * heightScale).coerceIn(30.dp, 52.dp)
                 val vertPad = expandedVerticalPadding
                     .coerceAtMost(((maxHeight - (artSize + 50.6.dp * buttonScale)) / 3f).coerceAtLeast(4.dp))
-                val menuSize = if (heightScale < 0.85f) 28.dp else 36.dp
-                val menuIconSize = if (heightScale < 0.85f) 17.dp else 20.dp
+                val menuSize = ((if (heightScale < 0.85f) 28.dp else 36.dp) * controlsScale).coerceAtMost(56.dp)
+                val menuIconSize = ((if (heightScale < 0.85f) 17.dp else 20.dp) * controlsScale).coerceAtMost(36.dp)
 
                 Column(
                     modifier = Modifier
@@ -972,6 +1001,7 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                             corner = 10.dp,
                             showArt = notificationAccessGranted,
                             stockRadioIcon = stockRadioSelected,
+                            placeholderBgOverride = placeholderBg,
                             onClick = onOpenActivePlayer,
                             clickEnabled = interactionEnabled && activePkg.isNotBlank(),
                         )
@@ -990,6 +1020,9 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                             onOpenNotificationSettings = onOpenNotificationSettings,
                             onOpenActivePlayer = onOpenActivePlayer,
                             clickEnabled = trackClickEnabled,
+                            titleFontSize = scaledTitleFontSize,
+                            artistFontSize = scaledArtistFontSize,
+                            warningFontSize = scaledWarningFontSize,
                             modifier = Modifier
                                 .weight(1f)
                                 .width(0.dp),
@@ -1024,8 +1057,9 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                 val overlaySecondary = if (hasFullBleedArt) Color.White.copy(alpha = 0.84f) else secondaryTextColor
                 val overlayWarning = if (hasFullBleedArt) Color(0xFF7DD3FC) else warningTextColor
                 val overlayIconTint = if (hasFullBleedArt) Color.White else null
-                val menuSize = if (maxWidth < 160.dp) 28.dp else 36.dp
-                val menuIconSize = if (maxWidth < 160.dp) 17.dp else 20.dp
+                val menuSize = ((if (maxWidth < 160.dp) 28.dp else 36.dp) * controlsScale).coerceAtMost(56.dp)
+                val menuIconSize = ((if (maxWidth < 160.dp) 17.dp else 20.dp) * controlsScale).coerceAtMost(36.dp)
+                val squareButtonScale = (widthScale * controlsScale).coerceAtMost(maxWidthFitScale)
                 val radioIconSize = (minOf(maxWidth, maxHeight) * 0.34f).coerceIn(32.dp, 88.dp)
 
                 Box(
@@ -1127,6 +1161,9 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                             onOpenNotificationSettings = onOpenNotificationSettings,
                             onOpenActivePlayer = onOpenActivePlayer,
                             clickEnabled = trackClickEnabled,
+                            titleFontSize = scaledTitleFontSize,
+                            artistFontSize = scaledArtistFontSize,
+                            warningFontSize = scaledWarningFontSize,
                             modifier = Modifier
                                 .weight(1f)
                                 .width(0.dp),
@@ -1147,7 +1184,7 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                         showLike = showLike,
                         isLiked = isLiked,
                         contentColorOverride = overlayIconTint,
-                        scale = widthScale,
+                        scale = squareButtonScale,
                         interactionEnabled = interactionEnabled,
                         onLike = onLike,
                         onPrev = onPrev,
@@ -1161,9 +1198,12 @@ private fun AdaptiveExpandedMediaPlayerWidget(
             }
 
             MediaPlayerWidgetLayoutMode.VERTICAL -> {
+                val verticalButtonScale = (widthScale * controlsScale).coerceAtMost(maxWidthFitScale)
+                val verticalMenuSize = (36.dp * controlsScale).coerceAtMost(56.dp)
+                val verticalMenuIconSize = (20.dp * controlsScale).coerceAtMost(36.dp)
                 val artWidthDp = (maxWidth - 16.dp).coerceAtLeast(48.dp)
-                val controlsReserveDp = (50.6f * widthScale + 14f).dp
-                val textReserveDp = 50.dp
+                val controlsReserveDp = (50.6f * verticalButtonScale + 14f).dp
+                val textReserveDp = (50f * textScale).dp
                 val maxArtHeightDp = (maxHeight - 8.dp - textReserveDp - controlsReserveDp).coerceAtLeast(48.dp)
                 val artHeightDp = minOf(artWidthDp, maxArtHeightDp)
                 val narrowWidth = maxWidth < 155.dp
@@ -1256,6 +1296,9 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                             onOpenNotificationSettings = onOpenNotificationSettings,
                             onOpenActivePlayer = onOpenActivePlayer,
                             clickEnabled = trackClickEnabled,
+                            titleFontSize = scaledTitleFontSize,
+                            artistFontSize = scaledArtistFontSize,
+                            warningFontSize = scaledWarningFontSize,
                             modifier = Modifier
                                 .weight(1f)
                                 .width(0.dp),
@@ -1263,6 +1306,8 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                         if (!narrowWidth) {
                             LauncherMediaMenuButton(
                                 onClick = onOpenPicker,
+                                buttonSize = verticalMenuSize,
+                                iconSize = verticalMenuIconSize,
                                 enabled = interactionEnabled,
                             )
                         }
@@ -1276,7 +1321,7 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                         playEnabled = activePkg.isNotBlank(),
                         showLike = showLike,
                         isLiked = isLiked,
-                        scale = widthScale,
+                        scale = verticalButtonScale,
                         interactionEnabled = interactionEnabled,
                         onLike = onLike,
                         onPrev = onPrev,
@@ -1308,6 +1353,7 @@ private fun LauncherMediaTrackInfo(
     clickEnabled: Boolean,
     titleFontSize: TextUnit = 14.sp,
     artistFontSize: TextUnit = 12.sp,
+    warningFontSize: TextUnit = 11.sp,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -1336,7 +1382,7 @@ private fun LauncherMediaTrackInfo(
                 text = stringResource(R.string.widget_music_access_required),
                 style = MaterialTheme.typography.tboxCaption,
                 color = warningTextColor,
-                fontSize = 11.sp,
+                fontSize = warningFontSize,
                 maxLines = 2,
                 modifier = Modifier.clickable(onClick = onOpenNotificationSettings),
             )
@@ -1381,11 +1427,13 @@ private fun LauncherMediaAlbumArt(
     corner: Dp,
     showArt: Boolean,
     stockRadioIcon: Boolean = false,
+    placeholderBgOverride: Color? = null,
     onClick: () -> Unit,
     clickEnabled: Boolean,
 ) {
     val isDark = LauncherThemeState.darkTheme
-    val placeholderBg = if (isDark) LauncherColors.LeftPanelBg else Color(0xFFF3F4F6)
+    val placeholderBg = placeholderBgOverride
+        ?: if (isDark) LauncherColors.LeftPanelBg else Color(0xFFF3F4F6)
     val noteColor = if (isDark) LauncherColors.LeftTextSecondary else Color(0xFF6B7280)
     val radioTint = if (isDark) LauncherColors.LeftTextPrimary else Color(0xFF111827)
 
@@ -1563,10 +1611,11 @@ private fun RotatingPlayerNameText(
     playButtonSize: Dp,
     textColor: Color,
     animate: Boolean,
+    textScale: Float = 1.0f,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val fontSizePx = with(density) { 10.dp.toPx() }
+    val fontSizePx = with(density) { (10.dp * textScale).toPx() }
     val playButtonRadiusPx = with(density) { playButtonSize.toPx() / 2f }
     val pathRadiusPx = playButtonRadiusPx + with(density) { 10.dp.toPx() }
 

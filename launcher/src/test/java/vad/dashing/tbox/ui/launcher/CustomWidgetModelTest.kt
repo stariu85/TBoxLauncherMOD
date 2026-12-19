@@ -35,11 +35,27 @@ class CustomWidgetModelTest {
         assertEquals(3, media.defaultSpanX)
         assertEquals(2, media.defaultSpanY)
         assertTrue(media.isBuiltIn())
-        assertFalse(media.isEditable())
+        assertTrue(media.isEditable())
         assertFalse(media.isDeletable())
         assertFalse(media.isDuplicatable())
         assertTrue(media.supportsTopShade())
         assertTrue(collectRequiredCanSignalsForWidget(media).isEmpty())
+
+        assertEquals(1.0f, mediaPlayerPercentToScale(0), 0.001f)
+        assertEquals(1.5f, mediaPlayerPercentToScale(50), 0.001f)
+        assertEquals(2.0f, mediaPlayerPercentToScale(100), 0.001f)
+        assertEquals(2.0f, mediaPlayerPercentToScale(150), 0.001f)
+        assertEquals(1.0f, mediaPlayerPercentToScale(-20), 0.001f)
+        assertEquals(0, mediaPlayerScaleToPercent(1.0f))
+        assertEquals(50, mediaPlayerScaleToPercent(1.5f))
+        assertEquals(100, mediaPlayerScaleToPercent(2.0f))
+        assertEquals(0, mediaPlayerScaleToPercent(Float.NaN))
+
+        val normalizedMedia = normalizeCustomWidgetSpec(
+            buildBuiltinMediaPlayerWidgetSpec("Media player", textScale = 2.0f, controlsScale = 2.0f),
+        )
+        assertEquals(2.0f, normalizedMedia.fontScale, 0.001f)
+        assertEquals(2.0f, normalizedMedia.iconScale, 0.001f)
 
         val normal = CustomWidgetSpec(id = "cw_1", name = "Trip", kind = CustomWidgetKind.TELEMETRY)
         assertFalse(normal.isBuiltIn())

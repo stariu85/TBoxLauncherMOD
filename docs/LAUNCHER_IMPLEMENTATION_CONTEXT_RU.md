@@ -354,18 +354,32 @@
 - Встроенный виджет медиаплеера (`BUILTIN_MEDIA_PLAYER_WIDGET_ID`,
   `CustomWidgetKind.MEDIA_PLAYER`) всегда присутствует в библиотеке виджетов
   (`LauncherCustomWidgetStore.loadWidgets`), добавляется на рабочий стол и в
-  верхнюю шторку с размером по умолчанию `3×2`, но не поддерживает
-  редактирование, дублирование и удаление из библиотеки конструктора
-  (`isBuiltIn()`, `isEditable()`, `isDeletable()`, `isDuplicatable()`).
+  верхнюю шторку с размером по умолчанию `3×2`. Он не поддерживает дублирование
+  и удаление из библиотеки конструктора (`isBuiltIn()`, `isDeletable()`,
+  `isDuplicatable()`), но доступен для редактирования (`isEditable() == true`):
+  редактор показывает только два ползунка — размер текста (`fontScale`) и
+  размер элементов управления (`iconScale`) в диапазоне `0%..100%`, где `0%`
+  соответствует текущему базовому размеру (`1.0f`), а `100%` — увеличению в
+  2 раза (`2.0f`). Масштабы сохраняются в `tbox_launcher_custom_widgets` под
+  ключами `builtin_media_player_text_scale` и
+  `builtin_media_player_controls_scale` через
+  `LauncherCustomWidgetStore.updateBuiltinMediaPlayerScales` (также
+  вызывается из `upsertWidget`).
 - В `LauncherCustomWidgetView` виджет рендерит `LauncherMediaMiniPlayer` с
-  `adaptiveLayout = true`: в стандартной горизонтальной форме повторяет плеер
-  зоны ADAS, при квадратной форме (`aspectRatio` в `[0.88, 1.32]`) растягивает
-  обложку альбома на весь виджет с названием/исполнителем сверху и кнопками
-  управления снизу, а при вертикальной (`aspectRatio < 0.88`) размещает обложку
-  сверху во всю ширину с отступами `8.dp`, название/исполнителя под обложкой и
-  кнопки управления внизу. Переключение активного плеера свайпом
+  `adaptiveLayout = true`, `textScale = spec.fontScale` и
+  `controlsScale = spec.iconScale`: в стандартной горизонтальной форме повторяет
+  плеер зоны ADAS, при квадратной форме (`aspectRatio` в `[0.88, 1.32]`)
+  растягивает обложку альбома на весь виджет с названием/исполнителем сверху и
+  кнопками управления снизу, а при вертикальной (`aspectRatio < 0.88`) размещает
+  обложку сверху во всю ширину с отступами `8.dp`, название/исполнителя под
+  обложкой и кнопки управления внизу. Переключение активного плеера свайпом
   синхронизируется между экземплярами через
-  `LauncherAppConfigStore.defaultMediaPackageRevisionFlow`.
+  `LauncherAppConfigStore.defaultMediaPackageRevisionFlow`. На рабочем столе
+  (`CustomWidgetRenderSurface.DESKTOP`) подложка виджета использует общую
+  матовую поверхность `floatingDesktopCardSurface` с `useExternalCardSurface = true`
+  и управляется настройками прозрачности панелей
+  (`floatingUiPanelTransparency`), а также флагом рамки карточек
+  (`showBorder = true` в `buildBuiltinMediaPlayerWidgetSpec`).
 
 ## Контакты, адреса навигатора и быстрый набор (HFP)
 

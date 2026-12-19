@@ -12,6 +12,8 @@ import java.util.UUID
 internal object LauncherCustomWidgetStore {
     internal const val PREFS_NAME = "tbox_launcher_custom_widgets"
     private const val KEY_WIDGETS_JSON = "custom_widgets_json"
+    private const val KEY_BUILTIN_MEDIA_TEXT_SCALE = "builtin_media_player_text_scale"
+    private const val KEY_BUILTIN_MEDIA_CONTROLS_SCALE = "builtin_media_player_controls_scale"
 
     private val _revision = MutableStateFlow(0)
     internal val revisionFlow: StateFlow<Int> = _revision
@@ -25,11 +27,41 @@ internal object LauncherCustomWidgetStore {
 
     fun newId(): String = "cw_${UUID.randomUUID().toString().take(8)}"
 
-    private fun builtinWidgets(context: Context): List<CustomWidgetSpec> = listOf(
-        buildBuiltinMediaPlayerWidgetSpec(
+    private fun builtinWidgets(context: Context): List<CustomWidgetSpec> {
+        val sp = prefs(context)
+        val textScale = clampMediaPlayerWidgetScale(
+            sp.getFloat(KEY_BUILTIN_MEDIA_TEXT_SCALE, MEDIA_PLAYER_WIDGET_SCALE_MIN),
+        )
+        val controlsScale = clampMediaPlayerWidgetScale(
+            sp.getFloat(KEY_BUILTIN_MEDIA_CONTROLS_SCALE, MEDIA_PLAYER_WIDGET_SCALE_MIN),
+        )
+        return listOf(
+            buildBuiltinMediaPlayerWidgetSpec(
+                localizedName = context.getString(R.string.widget_builder_builtin_media_player_name),
+                textScale = textScale,
+                controlsScale = controlsScale,
+            ),
+        )
+    }
+
+    fun updateBuiltinMediaPlayerScales(
+        context: Context,
+        textScale: Float,
+        controlsScale: Float,
+    ): CustomWidgetSpec {
+        val cleanText = clampMediaPlayerWidgetScale(textScale)
+        val cleanControls = clampMediaPlayerWidgetScale(controlsScale)
+        prefs(context).edit()
+            .putFloat(KEY_BUILTIN_MEDIA_TEXT_SCALE, cleanText)
+            .putFloat(KEY_BUILTIN_MEDIA_CONTROLS_SCALE, cleanControls)
+            .apply()
+        notifyChanged()
+        return buildBuiltinMediaPlayerWidgetSpec(
             localizedName = context.getString(R.string.widget_builder_builtin_media_player_name),
-        ),
-    )
+            textScale = cleanText,
+            controlsScale = cleanControls,
+        )
+    }
 
     fun loadWidgets(context: Context): List<CustomWidgetSpec> {
         val builtins = builtinWidgets(context)
@@ -57,7 +89,15 @@ internal object LauncherCustomWidgetStore {
 
     fun upsertWidget(context: Context, spec: CustomWidgetSpec): CustomWidgetSpec {
         if (spec.isBuiltIn()) {
-            return getWidget(context, spec.id) ?: spec
+            return if (spec.kind == CustomWidgetKind.MEDIA_PLAYER) {
+                updateBuiltinMediaPlayerScales(
+                    context = context,
+                    textScale = spec.fontScale,
+                    controlsScale = spec.iconScale,
+                )
+            } else {
+                getWidget(context, spec.id) ?: spec
+            }
         }
         val now = System.currentTimeMillis()
         val clean = normalizeCustomWidgetSpec(
