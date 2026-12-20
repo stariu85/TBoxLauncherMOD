@@ -1,6 +1,7 @@
 package vad.dashing.tbox.ui.launcher
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -160,5 +161,33 @@ class LauncherFloatingUiShadowTest {
         assertEquals(0.20f, tokens80.menuBackdropAlpha, 1e-4f)
         assertEquals(0.20f, tokens80.iconBackdropAlpha, 1e-4f)
         assertEquals(0.68f, tokens80.buttonAlpha, 1e-4f)
+    }
+
+    @Test
+    fun resolveFloatingInnerCornerRadiusOffsetDp_scalesHalfUpAndOneToOneDownOnlyInModernUi() {
+        assertEquals(0f, resolveFloatingInnerCornerRadiusOffsetDp(floatingUiEnabled = false, windowCornerRadiusDp = 30), 1e-4f)
+        assertEquals(0f, resolveFloatingInnerCornerRadiusOffsetDp(floatingUiEnabled = false, windowCornerRadiusDp = 4), 1e-4f)
+
+        assertEquals(0f, resolveFloatingInnerCornerRadiusOffsetDp(floatingUiEnabled = true, windowCornerRadiusDp = 16), 1e-4f)
+        assertEquals(1f, resolveFloatingInnerCornerRadiusOffsetDp(floatingUiEnabled = true, windowCornerRadiusDp = 18), 1e-4f)
+        assertEquals(2f, resolveFloatingInnerCornerRadiusOffsetDp(floatingUiEnabled = true, windowCornerRadiusDp = 20), 1e-4f)
+        assertEquals(7f, resolveFloatingInnerCornerRadiusOffsetDp(floatingUiEnabled = true, windowCornerRadiusDp = 30), 1e-4f)
+        assertEquals(-2f, resolveFloatingInnerCornerRadiusOffsetDp(floatingUiEnabled = true, windowCornerRadiusDp = 14), 1e-4f)
+        assertEquals(-12f, resolveFloatingInnerCornerRadiusOffsetDp(floatingUiEnabled = true, windowCornerRadiusDp = 4), 1e-4f)
+
+        // Clamps to supported window corner range 4..30 dp
+        assertEquals(7f, resolveFloatingInnerCornerRadiusOffsetDp(floatingUiEnabled = true, windowCornerRadiusDp = 60), 1e-4f)
+        assertEquals(-12f, resolveFloatingInnerCornerRadiusOffsetDp(floatingUiEnabled = true, windowCornerRadiusDp = 0), 1e-4f)
+    }
+
+    @Test
+    fun applyFloatingInnerCornerRadiusOffset_addsOffsetAndClampsAtZero() {
+        assertEquals(14.dp, applyFloatingInnerCornerRadiusOffset(14.dp, 0f))
+        assertEquals(15.dp, applyFloatingInnerCornerRadiusOffset(14.dp, 1f))
+        assertEquals(21.dp, applyFloatingInnerCornerRadiusOffset(14.dp, 7f))
+        assertEquals(2.dp, applyFloatingInnerCornerRadiusOffset(14.dp, -12f))
+        assertEquals(17.dp, applyFloatingInnerCornerRadiusOffset(16.dp, 1f))
+        assertEquals(4.dp, applyFloatingInnerCornerRadiusOffset(16.dp, -12f))
+        assertEquals(0.dp, applyFloatingInnerCornerRadiusOffset(11.dp, -12f))
     }
 }

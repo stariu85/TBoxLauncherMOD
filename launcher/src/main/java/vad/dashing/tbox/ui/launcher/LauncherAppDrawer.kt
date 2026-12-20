@@ -85,6 +85,11 @@ internal fun LauncherAppDrawer(
     val cardBorderEnabled = remember(context, cardBorderRevision) {
         LauncherAppConfigStore.floatingUiCardBorder(context)
     }
+    val floatingCornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow
+        .collectAsStateWithLifecycle()
+    val floatingCornerRadiusDp = remember(context, floatingCornerRadiusRevision) {
+        LauncherAppConfigStore.floatingUiCornerRadiusDp(context).dp
+    }
     val transparencyRevision by LauncherAppConfigStore.floatingUiPanelTransparencyRevisionFlow
         .collectAsStateWithLifecycle()
     val panelTransparencyPercent = remember(context, isDark, transparencyRevision) {
@@ -178,9 +183,9 @@ internal fun LauncherAppDrawer(
                     isDarkTheme = isDark,
                     cardBackgroundColor = Color.Transparent,
                     borderEnabled = cardBorderEnabled,
-                    cornerRadius = FLOATING_CARD_CORNER_RADIUS,
+                    cornerRadius = floatingCornerRadiusDp,
                 )
-                .clip(RoundedCornerShape(FLOATING_CARD_CORNER_RADIUS))
+                .clip(RoundedCornerShape(floatingCornerRadiusDp))
                 .drawBehind {
                     drawFloatingFrostedGlassBackground(
                         blurBitmap = ambilightState.fullScreenBlurBitmapState.value,

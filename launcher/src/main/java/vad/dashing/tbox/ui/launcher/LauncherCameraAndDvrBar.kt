@@ -197,16 +197,17 @@ fun LauncherCamdDvrPage(
             vad.dashing.tbox.camd.CamdRecIndicatorState.OFF -> LauncherColors.LeftTextPrimary
         }
 
+        val recShape = RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp))
         Box(
             modifier = Modifier
                 .weight(1f)
                 .height(AdasPanelButtonHeight)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(recShape)
                 .background(recBgColor)
                 .border(
                     width = if (isRecorderOn) 1.5.dp else 0.dp,
                     color = recBorderColor,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = recShape,
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -252,16 +253,17 @@ fun LauncherCamdDvrPage(
             tickDivisor = PDC_CLOCK_TICK_DIVISOR,
         )
 
+        val sosShape = RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp))
         Box(
             modifier = Modifier
                 .weight(1f)
                 .height(AdasPanelButtonHeight)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(sosShape)
                 .background(sosBgColor)
                 .border(
                     width = if (showSosActive) 1.5.dp else 0.dp,
                     color = sosBorderColor,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = sosShape,
                 )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -321,15 +323,16 @@ private fun CamdControlButton(
         tickDivisor = PDC_CLOCK_TICK_DIVISOR,
     )
 
+    val buttonShape = RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp))
     Box(
         modifier = modifier
             .height(AdasPanelButtonHeight)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(buttonShape)
             .background(bgColor)
             .border(
                 width = if (isActive) 1.5.dp else 0.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(16.dp),
+                shape = buttonShape,
             )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

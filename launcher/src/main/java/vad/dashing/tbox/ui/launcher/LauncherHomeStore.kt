@@ -124,7 +124,7 @@ internal fun homeItemSpanX(item: LauncherHomeItem, gridColumns: Int): Int {
 }
 
 internal fun homeItemSpanY(item: LauncherHomeItem): Int =
-    if (item is LauncherHomeItem.CustomWidget) item.spanY.coerceIn(1, 12) else 1
+    if (item is LauncherHomeItem.CustomWidget) item.spanY.coerceIn(1, GRID_ROWS_MAX) else 1
 
 internal fun homeItemOccupiedCells2D(
     item: LauncherHomeItem,
@@ -305,13 +305,35 @@ internal fun resizeHomeItem2D(
     newSpanY: Int,
     gridColumns: Int,
     maxRows: Int = 50,
+    spec: CustomWidgetSpec? = null,
 ): List<LauncherHomeItem> {
     if (item !is LauncherHomeItem.CustomWidget) return items
     val cols = gridColumns.coerceAtLeast(1)
     val col = homeItemCol(item, cols)
     val row = homeItemRow(item, cols)
-    val sx = newSpanX.coerceIn(1, (cols - col).coerceAtLeast(1))
-    val sy = newSpanY.coerceIn(1, (maxRows - row).coerceIn(1, 12))
+    val maxAvailX = (cols - col).coerceAtLeast(1)
+    val maxAvailY = (maxRows - row).coerceIn(1, GRID_ROWS_MAX)
+    val constraint = spec?.sizeConstraint()
+    val sx: Int
+    val sy: Int
+    if (constraint != null) {
+        val resolved = resolveConstrainedWidgetResizeSpan(
+            spec = spec,
+            currentSpanX = item.spanX,
+            currentSpanY = item.spanY,
+            desiredSpanX = newSpanX,
+            desiredSpanY = newSpanY,
+            maxAvailableSpanX = maxAvailX,
+            maxAvailableSpanY = maxAvailY,
+            axis = WidgetResizeAxis.BOTH,
+        )
+        sx = resolved.first
+        sy = resolved.second
+        if (!constraint.isAllowed(sx, sy)) return items
+    } else {
+        sx = newSpanX.coerceIn(1, maxAvailX)
+        sy = newSpanY.coerceIn(1, maxAvailY)
+    }
     if (sx == item.spanX && sy == item.spanY) return items
     if (!canPlaceHomeItem2D(col, row, sx, sy, cols, items, excluded = setOf(item), maxRows = maxRows)) {
         return items
@@ -327,6 +349,68 @@ internal fun resizeHomeItem2D(
             )
         } else {
             cur
+        }
+    }
+}
+
+internal fun buildDefaultTopWidgetsForGrid(gridColumns: Int): List<LauncherHomeItem.CustomWidget> {
+    val cols = gridColumns.coerceAtLeast(GRID_COLUMNS_MIN)
+    return when {
+        cols >= 13 -> listOf(
+            LauncherHomeItem.CustomWidget(BUILTIN_VEHICLE_STATUS_WIDGET_ID, col = 0, row = 0, spanX = 1, spanY = 1, slotIndex = 0),
+            LauncherHomeItem.CustomWidget(BUILTIN_ODOMETER_WIDGET_ID, col = 1, row = 0, spanX = 3, spanY = 1, slotIndex = 1),
+            LauncherHomeItem.CustomWidget(BUILTIN_FUEL_WIDGET_ID, col = 4, row = 0, spanX = 3, spanY = 1, slotIndex = 4),
+            LauncherHomeItem.CustomWidget(BUILTIN_TEMPERATURE_WIDGET_ID, col = 7, row = 0, spanX = 3, spanY = 1, slotIndex = 7),
+            LauncherHomeItem.CustomWidget(BUILTIN_SETTINGS_WIDGET_ID, col = 10, row = 0, spanX = 3, spanY = 1, slotIndex = 10),
+        )
+        cols == 12 -> listOf(
+            LauncherHomeItem.CustomWidget(BUILTIN_VEHICLE_STATUS_WIDGET_ID, col = 0, row = 0, spanX = 1, spanY = 1, slotIndex = 0),
+            LauncherHomeItem.CustomWidget(BUILTIN_ODOMETER_WIDGET_ID, col = 1, row = 0, spanX = 3, spanY = 1, slotIndex = 1),
+            LauncherHomeItem.CustomWidget(BUILTIN_FUEL_WIDGET_ID, col = 4, row = 0, spanX = 3, spanY = 1, slotIndex = 4),
+            LauncherHomeItem.CustomWidget(BUILTIN_TEMPERATURE_WIDGET_ID, col = 7, row = 0, spanX = 2, spanY = 1, slotIndex = 7),
+            LauncherHomeItem.CustomWidget(BUILTIN_SETTINGS_WIDGET_ID, col = 9, row = 0, spanX = 3, spanY = 1, slotIndex = 9),
+        )
+        cols == 11 -> listOf(
+            LauncherHomeItem.CustomWidget(BUILTIN_VEHICLE_STATUS_WIDGET_ID, col = 0, row = 0, spanX = 1, spanY = 1, slotIndex = 0),
+            LauncherHomeItem.CustomWidget(BUILTIN_ODOMETER_WIDGET_ID, col = 1, row = 0, spanX = 3, spanY = 1, slotIndex = 1),
+            LauncherHomeItem.CustomWidget(BUILTIN_FUEL_WIDGET_ID, col = 4, row = 0, spanX = 2, spanY = 1, slotIndex = 4),
+            LauncherHomeItem.CustomWidget(BUILTIN_TEMPERATURE_WIDGET_ID, col = 6, row = 0, spanX = 2, spanY = 1, slotIndex = 6),
+            LauncherHomeItem.CustomWidget(BUILTIN_SETTINGS_WIDGET_ID, col = 8, row = 0, spanX = 3, spanY = 1, slotIndex = 8),
+        )
+        cols == 10 -> listOf(
+            LauncherHomeItem.CustomWidget(BUILTIN_VEHICLE_STATUS_WIDGET_ID, col = 0, row = 0, spanX = 1, spanY = 1, slotIndex = 0),
+            LauncherHomeItem.CustomWidget(BUILTIN_ODOMETER_WIDGET_ID, col = 1, row = 0, spanX = 2, spanY = 1, slotIndex = 1),
+            LauncherHomeItem.CustomWidget(BUILTIN_FUEL_WIDGET_ID, col = 3, row = 0, spanX = 2, spanY = 1, slotIndex = 3),
+            LauncherHomeItem.CustomWidget(BUILTIN_TEMPERATURE_WIDGET_ID, col = 5, row = 0, spanX = 2, spanY = 1, slotIndex = 5),
+            LauncherHomeItem.CustomWidget(BUILTIN_SETTINGS_WIDGET_ID, col = 7, row = 0, spanX = 3, spanY = 1, slotIndex = 7),
+        )
+        else -> {
+            val specs = listOf(
+                BUILTIN_VEHICLE_STATUS_WIDGET_ID to (1 to 1),
+                BUILTIN_ODOMETER_WIDGET_ID to (2 to 1),
+                BUILTIN_FUEL_WIDGET_ID to (2 to 1),
+                BUILTIN_TEMPERATURE_WIDGET_ID to (2 to 1),
+                BUILTIN_SETTINGS_WIDGET_ID to (3.coerceAtMost(cols) to 1),
+            )
+            val placed = mutableListOf<LauncherHomeItem.CustomWidget>()
+            for ((widgetId, spans) in specs) {
+                val pos = findAvailableArea2D(
+                    items = placed,
+                    spanX = spans.first,
+                    spanY = spans.second,
+                    gridColumns = cols,
+                    maxRows = GRID_ROWS_MAX,
+                ) ?: continue
+                placed += LauncherHomeItem.CustomWidget(
+                    widgetId = widgetId,
+                    col = pos.first,
+                    row = pos.second,
+                    spanX = spans.first,
+                    spanY = spans.second,
+                    slotIndex = pos.second * cols + pos.first,
+                )
+            }
+            placed
         }
     }
 }
@@ -393,7 +477,13 @@ internal object LauncherHomeStore {
         notifyChanged()
     }
 
-    const val DEFAULT_HOME_ITEMS_RAW = "[{\"type\":\"app\",\"package\":\"ru.yandex.yandexnavi\",\"slot\":0}]"
+    const val DEFAULT_HOME_ITEMS_RAW =
+        "[{\"type\":\"custom_widget\",\"widgetId\":\"builtin_vehicle_status\",\"col\":0,\"row\":0,\"spanX\":1,\"spanY\":1,\"slot\":0}," +
+            "{\"type\":\"custom_widget\",\"widgetId\":\"builtin_odometer\",\"col\":1,\"row\":0,\"spanX\":3,\"spanY\":1,\"slot\":1}," +
+            "{\"type\":\"custom_widget\",\"widgetId\":\"builtin_fuel\",\"col\":4,\"row\":0,\"spanX\":3,\"spanY\":1,\"slot\":4}," +
+            "{\"type\":\"custom_widget\",\"widgetId\":\"builtin_temperature\",\"col\":7,\"row\":0,\"spanX\":3,\"spanY\":1,\"slot\":7}," +
+            "{\"type\":\"custom_widget\",\"widgetId\":\"builtin_settings\",\"col\":10,\"row\":0,\"spanX\":3,\"spanY\":1,\"slot\":10}," +
+            "{\"type\":\"app\",\"package\":\"ru.yandex.yandexnavi\",\"slot\":13}]"
 
     fun loadItems(context: Context): List<LauncherHomeItem> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -408,7 +498,7 @@ internal object LauncherHomeStore {
         return parseItems(DEFAULT_HOME_ITEMS_RAW).also { saveItems(context, it) }
     }
 
-    fun saveItems(context: Context, items: List<LauncherHomeItem>) {
+    internal fun encodeItems(items: List<LauncherHomeItem>): String {
         val array = JSONArray()
         items.forEach { item ->
             when (item) {
@@ -459,9 +549,13 @@ internal object LauncherHomeStore {
                 )
             }
         }
+        return array.toString()
+    }
+
+    fun saveItems(context: Context, items: List<LauncherHomeItem>) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_HOME, array.toString())
+            .putString(KEY_HOME, encodeItems(items))
             .apply()
         notifyChanged()
     }
@@ -591,46 +685,59 @@ internal object LauncherHomeStore {
     ): Boolean {
         val items = loadItems(context).toMutableList()
         val cols = LauncherAppConfigStore.gridColumns(context).coerceAtLeast(1)
+        val rows = LauncherAppConfigStore.gridRows(context).coerceAtLeast(1)
+        val spec = LauncherCustomWidgetStore.getWidget(context, widgetId)
+        val constraint = spec?.sizeConstraint()
         val clampedSpanX = spanX.coerceIn(1, cols)
-        val clampedSpanY = spanY.coerceIn(1, 12)
+        val clampedSpanY = spanY.coerceIn(1, GRID_ROWS_MAX)
         val prefCol = if (targetSlot >= 0) targetSlot % cols else -1
         val prefRow = if (targetSlot >= 0) targetSlot / cols else -1
-        val area = findAvailableArea2D(
-            items = items,
-            spanX = clampedSpanX,
-            spanY = clampedSpanY,
-            gridColumns = cols,
-            preferredCol = prefCol,
-            preferredRow = prefRow,
-            maxRows = 50,
-        ) ?: findAvailableArea2D(
-            items = items,
-            spanX = 1,
-            spanY = 1,
-            gridColumns = cols,
-            preferredCol = prefCol,
-            preferredRow = prefRow,
-            maxRows = 50,
-        ) ?: return false
 
-        val finalSpanX = if (canPlaceHomeItem2D(area.first, area.second, clampedSpanX, clampedSpanY, cols, items)) {
-            clampedSpanX
-        } else {
-            1
+        val candidateSizes = buildList {
+            add(clampedSpanX to clampedSpanY)
+            if (constraint?.allowedSizes != null) {
+                constraint.allowedSizes.forEach { (ax, ay) ->
+                    if (ax <= cols && ay <= GRID_ROWS_MAX && (ax to ay) !in this) {
+                        add(ax to ay)
+                    }
+                }
+            } else if (constraint != null) {
+                val minPair = constraint.minSpanX.coerceAtMost(cols) to constraint.minSpanY.coerceAtMost(GRID_ROWS_MAX)
+                if (minPair !in this) add(minPair)
+            } else {
+                if ((1 to 1) !in this) add(1 to 1)
+            }
         }
-        val finalSpanY = if (canPlaceHomeItem2D(area.first, area.second, finalSpanX, clampedSpanY, cols, items)) {
-            clampedSpanY
-        } else {
-            1
+
+        val maxSearchRows = maxOf(rows, 50)
+        var placedPos: Pair<Int, Int>? = null
+        var placedSpan: Pair<Int, Int>? = null
+        for (candidate in candidateSizes) {
+            val found = findAvailableArea2D(
+                items = items,
+                spanX = candidate.first,
+                spanY = candidate.second,
+                gridColumns = cols,
+                preferredCol = prefCol,
+                preferredRow = prefRow,
+                maxRows = maxSearchRows,
+            )
+            if (found != null) {
+                placedPos = found
+                placedSpan = candidate
+                break
+            }
         }
+        val area = placedPos ?: return false
+        val finalSpan = placedSpan ?: return false
         val slot = area.second * cols + area.first
         items.add(
             LauncherHomeItem.CustomWidget(
                 widgetId = widgetId,
                 col = area.first,
                 row = area.second,
-                spanX = finalSpanX,
-                spanY = finalSpanY,
+                spanX = finalSpan.first,
+                spanY = finalSpan.second,
                 slotIndex = slot,
             ),
         )
@@ -868,7 +975,18 @@ internal object LauncherHomeStore {
     ) {
         val items = loadItems(context)
         val cols = LauncherAppConfigStore.gridColumns(context).coerceAtLeast(1)
-        val updated = resizeHomeItem2D(items, item, newSpanX, newSpanY, cols, maxRows = maxRows)
+        val spec = (item as? LauncherHomeItem.CustomWidget)?.let {
+            LauncherCustomWidgetStore.getWidget(context, it.widgetId)
+        }
+        val updated = resizeHomeItem2D(
+            items = items,
+            item = item,
+            newSpanX = newSpanX,
+            newSpanY = newSpanY,
+            gridColumns = cols,
+            maxRows = maxRows,
+            spec = spec,
+        )
         if (updated == items) return
         saveItems(context, updated)
     }
@@ -947,8 +1065,8 @@ internal object LauncherHomeStore {
                             if (widgetId.isNotBlank()) {
                                 val col = obj.optInt("col", 0).coerceAtLeast(0)
                                 val row = obj.optInt("row", 0).coerceAtLeast(0)
-                                val spanX = obj.optInt("spanX", 2).coerceIn(1, 12)
-                                val spanY = obj.optInt("spanY", 2).coerceIn(1, 12)
+                                val spanX = obj.optInt("spanX", 2).coerceIn(1, GRID_COLUMNS_MAX)
+                                val spanY = obj.optInt("spanY", 2).coerceIn(1, GRID_ROWS_MAX)
                                 add(
                                     LauncherHomeItem.CustomWidget(
                                         widgetId = widgetId,

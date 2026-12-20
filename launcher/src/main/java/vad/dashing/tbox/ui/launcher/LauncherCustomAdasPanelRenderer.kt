@@ -212,7 +212,11 @@ internal fun CustomAdasPanelPageRow(
                     .height(CustomAdasPanelHeight)
                     .then(
                         if (isSelected) {
-                            Modifier.border(2.dp, NewSettingsDesign.AccentColor, RoundedCornerShape(16.dp))
+                            Modifier.border(
+                                2.dp,
+                                NewSettingsDesign.AccentColor,
+                                RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp)),
+                            )
                         } else {
                             Modifier
                         }
@@ -296,7 +300,7 @@ private fun AdasContactButtonView(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp)))
             .background(cardColor)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -399,6 +403,8 @@ internal fun AdasAtomicButtonView(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val cardColor = rememberLeftPanelCardColor()
+    val buttonCornerRadius = rememberFloatingScaledCornerRadius(16.dp)
+    val buttonShape = RoundedCornerShape(buttonCornerRadius)
     val activeGreen = Color(0xFF10B981)
 
     val wrapAction: (() -> Unit) -> () -> Unit = { action ->
@@ -484,7 +490,7 @@ internal fun AdasAtomicButtonView(
                 SmartAccSpeedLimitButton(
                     adas = adas,
                     modifier = modifier,
-                    cornerRadius = 16.dp,
+                    cornerRadius = buttonCornerRadius,
                 )
             } else {
                 val offsetRev by LauncherAppConfigStore.adasAccSpeedOffsetRevisionFlow.collectAsStateWithLifecycle()
@@ -545,7 +551,7 @@ internal fun AdasAtomicButtonView(
             } else {
                 Box(
                     modifier = modifier
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(buttonShape)
                         .background(cardColor)
                         .clickable(onClick = onDistClick),
                     contentAlignment = Alignment.Center,
@@ -993,7 +999,7 @@ internal fun AdasAtomicButtonView(
         AdasAtomicButtonId.TRUNK -> {
             Box(
                 modifier = modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(buttonShape)
                     .background(cardColor)
                     .combinedClickable(
                         onClick = {
@@ -1041,11 +1047,11 @@ internal fun AdasAtomicButtonView(
             val windowsBg = if (isOperatingWindows) activeGreen.copy(alpha = 0.25f) else cardColor
             Box(
                 modifier = modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(buttonShape)
                     .background(windowsBg)
                     .then(
                         if (isOperatingWindows) {
-                            Modifier.border(1.5.dp, activeGreen, RoundedCornerShape(16.dp))
+                            Modifier.border(1.5.dp, activeGreen, buttonShape)
                         } else {
                             Modifier
                         }
@@ -1086,11 +1092,11 @@ internal fun AdasAtomicButtonView(
             val mirrorBg = if (isMirrorFolded) activeGreen.copy(alpha = 0.25f) else cardColor
             Box(
                 modifier = modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(buttonShape)
                     .background(mirrorBg)
                     .then(
                         if (isMirrorFolded) {
-                            Modifier.border(1.5.dp, activeGreen, RoundedCornerShape(16.dp))
+                            Modifier.border(1.5.dp, activeGreen, buttonShape)
                         } else {
                             Modifier
                         }
@@ -1112,7 +1118,7 @@ internal fun AdasAtomicButtonView(
         AdasAtomicButtonId.SEAT_DRIVER -> {
             Box(
                 modifier = modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(buttonShape)
                     .background(cardColor)
                     .clickable(onClick = wrapAction { DriverSeatOverlayWindow.show(context) }),
                 contentAlignment = Alignment.Center,
@@ -1131,7 +1137,7 @@ internal fun AdasAtomicButtonView(
         AdasAtomicButtonId.SEAT_PASSENGER -> {
             Box(
                 modifier = modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(buttonShape)
                     .background(cardColor)
                     .clickable(onClick = wrapAction { PassengerSeatOverlayWindow.show(context) }),
                 contentAlignment = Alignment.Center,
@@ -1148,7 +1154,7 @@ internal fun AdasAtomicButtonView(
         AdasAtomicButtonId.SEAT_SETTINGS -> {
             Box(
                 modifier = modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(buttonShape)
                     .background(cardColor)
                     .clickable(onClick = wrapAction { launchMirrorAdjustSettingsEmbedded(context) }),
                 contentAlignment = Alignment.Center,
@@ -1196,11 +1202,11 @@ internal fun AdasAtomicButtonView(
             Box(
                 modifier = modifier
                     .alpha(if (isProfileBusy) 0.55f else 1f)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(buttonShape)
                     .background(bg)
                     .then(
                         if (isActive) {
-                            Modifier.border(1.5.dp, activeGreen, RoundedCornerShape(16.dp))
+                            Modifier.border(1.5.dp, activeGreen, buttonShape)
                         } else {
                             Modifier
                         }
@@ -1251,12 +1257,12 @@ internal fun AdasAtomicButtonView(
             val tintColor = if (isActive) Color(0xFF38BDF8) else LauncherColors.LeftTextPrimary
             Box(
                 modifier = modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(buttonShape)
                     .background(bgColor)
                     .border(
                         width = if (isActive) 1.5.dp else 0.dp,
                         color = borderColor,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = buttonShape,
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -1299,12 +1305,12 @@ internal fun AdasAtomicButtonView(
             }
             Box(
                 modifier = modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(buttonShape)
                     .background(recBg)
                     .border(
                         width = if (isRecorderOn) 1.5.dp else 0.dp,
                         color = recAccentColor,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = buttonShape,
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -1346,12 +1352,12 @@ internal fun AdasAtomicButtonView(
             val sosIconTint = if (showSosActive) Color(0xFFEF4444) else LauncherColors.LeftTextPrimary
             Box(
                 modifier = modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(buttonShape)
                     .background(sosBg)
                     .border(
                         width = if (showSosActive) 1.5.dp else 0.dp,
                         color = sosBorder,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = buttonShape,
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

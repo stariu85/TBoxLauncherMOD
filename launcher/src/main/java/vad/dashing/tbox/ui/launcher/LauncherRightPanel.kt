@@ -37,7 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -55,12 +55,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
@@ -84,14 +82,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
-import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.R
 import vad.dashing.tbox.SettingsViewModel
 import vad.dashing.tbox.TboxViewModel
-import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
-import vad.dashing.tbox.resolveDriveModeDisplayLabel
 import vad.dashing.tbox.tbm.TbmAutomationItem
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
 import vad.dashing.tbox.ui.LaunchableAppEntry
@@ -99,43 +94,22 @@ import vad.dashing.tbox.ui.clickableWithSound
 import vad.dashing.tbox.ui.combinedClickableWithSound
 import vad.dashing.tbox.ui.rememberLaunchableAppEntries
 import vad.dashing.tbox.ui.theme.tboxCaption
-import vad.dashing.tbox.valueToString
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LauncherRightPanel(
     canViewModel: CanDataViewModel,
     settingsViewModel: SettingsViewModel,
-    tboxViewModel: TboxViewModel,
+    @Suppress("UNUSED_PARAMETER") tboxViewModel: TboxViewModel,
     @Suppress("UNUSED_PARAMETER") onOpenApps: () -> Unit = {},
     configRevision: Int = 0,
     onConfigChanged: () -> Unit = {},
+    isDragMode: Boolean = false,
+    onSetDragMode: (Boolean) -> Unit = {},
     renderWallpaper: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val odometer by canViewModel.odometer.collectAsStateWithLifecycle()
-    val outsideTemp by canViewModel.outsideTemperature.collectAsStateWithLifecycle()
-    val insideTemp by canViewModel.insideTemperature.collectAsStateWithLifecycle()
-    val distanceToFuelEmpty by canViewModel.distanceToFuelEmpty.collectAsStateWithLifecycle()
-    val driveModeRaw by UniversalCanRepository.carSettingsDriveMode.collectAsStateWithLifecycle()
-    val driveModeWetRaw by UniversalCanRepository.carSettingsDriveMode6dctWet.collectAsStateWithLifecycle()
-    val gearBoxDriveMode by canViewModel.gearBoxDriveMode.collectAsStateWithLifecycle()
-    val is6Dct by canViewModel.is6DctGearbox.collectAsStateWithLifecycle()
-
-    LaunchedEffect(Unit) {
-        UniversalCanRepository.setSourceSignals(
-            "launcher_right_panel",
-            setOf(vad.dashing.tbox.mbcan.MbCanSignal.CarSettingsVehicleParams),
-        )
-    }
-
-    val driveLabel = resolveDriveModeDisplayLabel(
-        driveModeRaw = driveModeRaw,
-        driveModeWetRaw = driveModeWetRaw,
-        gearBoxDriveMode = gearBoxDriveMode,
-        is6DCT = is6Dct,
-    )
     val iconRevision by settingsViewModel.launcherAppIconRevision.collectAsStateWithLifecycle()
     val rawApps = rememberLaunchableAppEntries(settingsViewModel, iconRevision)
     val priority = remember(context) { LauncherOemAppSort.loadPriorityPackages(context) }
@@ -167,26 +141,6 @@ fun LauncherRightPanel(
     val scope = rememberCoroutineScope()
     val tbmRepository = remember(context) { TbmRepositoryProvider.get(context) }
     val tbmAutomations by tbmRepository.automations.collectAsStateWithLifecycle()
-    val activeTripDistanceKm by tbmRepository.activeTripDistanceKm.collectAsStateWithLifecycle()
-    val localTripDistanceKm by canViewModel.localTripDistanceKm.collectAsStateWithLifecycle()
-    val displayTripDistanceKm = activeTripDistanceKm ?: localTripDistanceKm
-    val fuelLiters by tbmRepository.fuelLiters.collectAsStateWithLifecycle()
-    val fuelLevelCalibratedLitersActual by canViewModel.fuelLevelCalibratedLitersActual.collectAsStateWithLifecycle()
-    val fuelLevelCalibratedLiters by canViewModel.fuelLevelCalibratedLiters.collectAsStateWithLifecycle()
-    val fuelPctFiltered by canViewModel.fuelLevelPercentageFiltered.collectAsStateWithLifecycle()
-    val fuelPctRaw by canViewModel.fuelLevelPercentage.collectAsStateWithLifecycle()
-
-    val cruisePresetsRevision by LauncherAppConfigStore.cruisePresetsRevisionFlow.collectAsStateWithLifecycle()
-    val tankCapacityLiters = remember(context, cruisePresetsRevision) {
-        LauncherAppConfigStore.fuelTankCapacityLiters(context)
-    }
-
-    val usedFuelLiters = fuelLiters
-        ?: fuelLevelCalibratedLitersActual
-        ?: fuelLevelCalibratedLiters
-        ?: (fuelPctFiltered ?: fuelPctRaw)?.let { tankCapacityLiters * (it.toFloat() / 100.0f) }
-
-    val freeTankLiters = usedFuelLiters?.let { (tankCapacityLiters - it).coerceIn(0.0f, tankCapacityLiters) }
 
     val customWidgetRevision by LauncherCustomWidgetStore.revisionFlow.collectAsStateWithLifecycle()
     val customWidgets = remember(context, configRevision, customWidgetRevision, homeStoreRevision) {
@@ -226,7 +180,6 @@ fun LauncherRightPanel(
     var selectedItemKey by remember { mutableStateOf<String?>(null) }
     var replaceIndex by remember { mutableIntStateOf(-1) }
     var settingsIndex by remember { mutableIntStateOf(-1) }
-    var isDragMode by remember { mutableStateOf(false) }
     LaunchedEffect(isDragMode) {
         if (!isDragMode) selectedItemKey = null
     }
@@ -243,12 +196,13 @@ fun LauncherRightPanel(
     val gridColumns = remember(context, gridColumnsRevision) { LauncherAppConfigStore.gridColumns(context) }
     val gridRowsRevision by LauncherAppConfigStore.gridRowsRevisionFlow.collectAsStateWithLifecycle()
     val gridRows = remember(context, gridRowsRevision) { LauncherAppConfigStore.gridRows(context) }
-    val gridRowSpacingRevision by LauncherAppConfigStore.gridRowSpacingRevisionFlow.collectAsStateWithLifecycle()
-    val gridRowSpacingDp = remember(context, gridRowSpacingRevision) { LauncherAppConfigStore.gridRowSpacingDp(context) }
+    val gridCellSpacingRevision by LauncherAppConfigStore.gridCellSpacingRevisionFlow.collectAsStateWithLifecycle()
+    val gridCellSpacingDp = remember(context, gridCellSpacingRevision) { LauncherAppConfigStore.gridCellSpacingDp(context) }
+    val floatingCornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow.collectAsStateWithLifecycle()
+    val desktopCornerRadiusDp = remember(context, floatingCornerRadiusRevision) { LauncherAppConfigStore.floatingUiCornerRadiusDp(context) }
     val homeIconScaleRevision by LauncherAppConfigStore.homeIconScaleRevisionFlow.collectAsStateWithLifecycle()
     val homeIconScale = remember(context, homeIconScaleRevision) { LauncherAppConfigStore.homeIconScale(context) }
 
-    var wallpaperDialogVisible by rememberSaveable { mutableStateOf(false) }
     val wallpaperRevision by LauncherAppConfigStore.wallpaperRevisionFlow.collectAsStateWithLifecycle()
     val wallpaperDarkRevision by LauncherAppConfigStore.wallpaperDarkRevisionFlow.collectAsStateWithLifecycle()
     val wallpaperLightRevision by LauncherAppConfigStore.wallpaperLightRevisionFlow.collectAsStateWithLifecycle()
@@ -268,7 +222,7 @@ fun LauncherRightPanel(
     val anyLocalDialog = addMenuVisible || appPickerVisible || widgetPickerVisible || appWidgetPickerVisible ||
         splitCreateVisible || destinationPickerVisible || destinationDialogVisible || destinationEditSlot >= 0 ||
         phonePickerVisible || phoneCreateDialogVisible || phoneEditPreset != null ||
-        vehicleStatusDialogVisible || wallpaperDialogVisible ||
+        vehicleStatusDialogVisible ||
         tbmAutomationPickerVisible || tbmIconPickerVisible ||
         contextMenuItemKey != null || replaceIndex >= 0 || settingsIndex >= 0
     LaunchedEffect(anyLocalDialog) {
@@ -670,7 +624,7 @@ fun LauncherRightPanel(
                             .clickable {
                                 destinationPickerVisible = false
                                 pickerSlotIndex = -1
-                                isDragMode = false
+                                onSetDragMode(false)
                                 openContactsSettings(
                                     context = context,
                                     subcategoryId = NEW_SETTINGS_SUBCATEGORY_CONTACTS_DESTINATIONS_ID,
@@ -796,7 +750,7 @@ fun LauncherRightPanel(
                             .clickable {
                                 phonePickerVisible = false
                                 pickerSlotIndex = -1
-                                isDragMode = false
+                                onSetDragMode(false)
                                 openContactsSettings(
                                     context = context,
                                     subcategoryId = NEW_SETTINGS_SUBCATEGORY_CONTACTS_PHONES_ID,
@@ -848,7 +802,7 @@ fun LauncherRightPanel(
                             .clickable {
                                 widgetPickerVisible = false
                                 pickerSlotIndex = -1
-                                isDragMode = false
+                                onSetDragMode(false)
                                 openWidgetBuilderSettings(context)
                             }
                             .padding(12.dp),
@@ -884,6 +838,12 @@ fun LauncherRightPanel(
                                 CustomWidgetKind.HYBRID -> R.string.widget_builder_kind_hybrid
                                 CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
                                 CustomWidgetKind.MEDIA_PLAYER -> R.string.widget_builder_kind_media_player
+                                CustomWidgetKind.VEHICLE_STATUS,
+                                CustomWidgetKind.ODOMETER,
+                                CustomWidgetKind.FUEL,
+                                CustomWidgetKind.TEMPERATURE,
+                                CustomWidgetKind.SETTINGS,
+                                -> R.string.widget_builder_kind_standard
                             }
                             Row(
                                 modifier = Modifier
@@ -1007,11 +967,6 @@ fun LauncherRightPanel(
         )
     }
 
-    LauncherWallpaperDialog(
-        visible = wallpaperDialogVisible,
-        onDismissRequest = { wallpaperDialogVisible = false },
-    )
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -1064,71 +1019,17 @@ fun LauncherRightPanel(
                     start = 10.dp,
                     end = if (floatingUiEnabled) FLOATING_CARD_OUTER_MARGIN else 10.dp,
                     top = if (floatingUiEnabled) FLOATING_CARD_OUTER_MARGIN else 10.dp,
-                    bottom = 10.dp,
+                    bottom = if (floatingUiEnabled) FLOATING_CARD_OUTER_MARGIN else 10.dp,
                 ),
         ) {
-            if (isDragMode) {
-                LauncherRightPanelEditToolbar(
-                    gridColumns = gridColumns,
-                    gridRows = gridRows,
-                    gridRowSpacingDp = gridRowSpacingDp,
-                    homeIconScale = homeIconScale,
-                    context = context,
-                    onOpenWallpaper = { wallpaperDialogVisible = true },
-                    onDone = { isDragMode = false },
-                    onConfigChanged = onConfigChanged,
-                )
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    LauncherVehicleStatusSquareCard(
-                        onClick = { LauncherVehicleStatusDialogState.show(context) },
-                        borderEnabled = desktopCardBorderEnabled,
-                    )
-                    LauncherOdometerMetricCard(
-                        odometerValue = odometer?.let { "${valueToString(it, 0)} ${stringResource(R.string.unit_km)}" } ?: "—",
-                        tripValue = displayTripDistanceKm?.let { "${valueToString(it, 1)} ${stringResource(R.string.unit_km)}" } ?: "—",
-                        modifier = Modifier.weight(1f),
-                        borderEnabled = desktopCardBorderEnabled,
-                    )
-                    LauncherRangeMetricCard(
-                        rangeValue = distanceToFuelEmpty?.let { "${valueToString(it, 0)} ${stringResource(R.string.unit_km)}" } ?: "—",
-                        freeTankValue = freeTankLiters?.let { "${valueToString(it, 1)} ${stringResource(R.string.unit_liter)}" } ?: "—",
-                        modifier = Modifier.weight(1f),
-                        borderEnabled = desktopCardBorderEnabled,
-                    )
-                    LauncherTempMetricCard(
-                        cabinTemp = insideTemp?.let { "${valueToString(it, 1)}°" } ?: "—",
-                        outsideTemp = outsideTemp?.let { "${valueToString(it, 1)}°" } ?: "—",
-                        modifier = Modifier.weight(1f),
-                        borderEnabled = desktopCardBorderEnabled,
-                    )
-                    LauncherVehicleSettingsButtonsCard(
-                        modifier = Modifier.weight(1f),
-                        borderEnabled = desktopCardBorderEnabled,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(if (floatingUiEnabled) 2.dp else 10.dp))
-
             val hasShortcuts = activeHomeItems.isNotEmpty()
             val density = LocalDensity.current
-            val topPadDp = if (floatingUiEnabled) 12.dp else 4.dp
-            val bottomPadDp = if (floatingUiEnabled) 6.dp else 4.dp
-            val horizPadDp = 2.dp
-            val colGapDp = 4.dp
-            val rowGapDp = gridRowSpacingDp.dp
-            val cellHeightDp = (60f * homeIconScale).dp
+            val colGapDp = gridCellSpacingDp.dp
+            val rowGapDp = gridCellSpacingDp.dp
 
-            val totalRows = remember(activeHomeItems, gridColumns, gridRows) {
-                val maxOccupiedRow = activeHomeItems.maxOfOrNull { homeItemRow(it, gridColumns) + homeItemSpanY(it) } ?: 0
-                maxOf(gridRows, maxOccupiedRow).coerceAtLeast(1)
+            val maxOccupiedRowEnd = remember(activeHomeItems, gridColumns) {
+                activeHomeItems.maxOfOrNull { homeItemRow(it, gridColumns) + homeItemSpanY(it) } ?: 0
             }
-            val canvasHeightDp = topPadDp + cellHeightDp * totalRows +
-                rowGapDp * (totalRows - 1).coerceAtLeast(0) + bottomPadDp
 
             BoxWithConstraints(
                 modifier = Modifier
@@ -1140,14 +1041,25 @@ fun LauncherRightPanel(
                     },
             ) {
                 val viewportMinHeightDp = maxHeight
-                val horizPadPx = with(density) { horizPadDp.toPx() }
-                val topPadPx = with(density) { topPadDp.toPx() }
                 val colGapPx = with(density) { colGapDp.toPx() }
                 val rowGapPx = with(density) { rowGapDp.toPx() }
-                val cellHeightPx = with(density) { cellHeightDp.toPx() }.coerceAtLeast(1f)
                 val maxWidthPx = with(density) { maxWidth.toPx() }
-                val cellWidthPx = ((maxWidthPx - horizPadPx * 2f - colGapPx * (gridColumns - 1)) / gridColumns)
-                    .coerceAtLeast(1f)
+                val maxHeightPx = with(density) { maxHeight.toPx() }
+                val geometry = computeDesktopGridGeometry(
+                    availWidthPx = maxWidthPx,
+                    availHeightPx = maxHeightPx,
+                    gridColumns = gridColumns,
+                    gridRows = gridRows,
+                    maxOccupiedRowEnd = maxOccupiedRowEnd,
+                    colGapPx = colGapPx,
+                    rowGapPx = rowGapPx,
+                )
+                val cellWidthPx = geometry.cellWidthPx
+                val cellHeightPx = geometry.cellHeightPx
+                val cellWidthDp = with(density) { cellWidthPx.toDp() }
+                val cellHeightDp = with(density) { cellHeightPx.toDp() }
+                val totalRows = geometry.totalRows
+                val canvasHeightDp = with(density) { geometry.canvasHeightPx.toDp() }
 
                 Box(
                     modifier = Modifier
@@ -1162,29 +1074,30 @@ fun LauncherRightPanel(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = { if (isDragMode) selectedItemKey = null },
-                                onLongClick = { isDragMode = true },
+                                onLongClick = { onSetDragMode(true) },
                             ),
                     ) {
                         if (isDragMode) {
                             val occupiedCells = remember(activeHomeItems, gridColumns) {
                                 activeHomeItems.flatMap { homeItemOccupiedCells2D(it, gridColumns) }.toSet()
                             }
+                            val addIconSizeDp = minOf(
+                                (22f * homeIconScale).dp,
+                                minOf(cellWidthDp, cellHeightDp) * 0.55f,
+                            ).coerceAtLeast(12.dp)
                             for (r in 0 until totalRows) {
                                 for (c in 0 until gridColumns) {
-                                    val cellXPx = horizPadPx + c * (cellWidthPx + colGapPx)
-                                    val cellYPx = topPadPx + r * (cellHeightPx + rowGapPx)
+                                    val cellXPx = c * (cellWidthPx + colGapPx)
+                                    val cellYPx = r * (cellHeightPx + rowGapPx)
                                     val isOccupied = (c to r) in occupiedCells
                                     Box(
                                         modifier = Modifier
                                             .offset { IntOffset(cellXPx.roundToInt(), cellYPx.roundToInt()) }
-                                            .size(
-                                                width = with(density) { cellWidthPx.toDp() },
-                                                height = cellHeightDp,
-                                            )
+                                            .size(width = cellWidthDp, height = cellHeightDp)
                                             .border(
                                                 width = 0.8.dp,
                                                 color = if (isOccupied) Color.Transparent else Color.White.copy(alpha = 0.14f),
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = RoundedCornerShape(desktopCornerRadiusDp.dp),
                                             )
                                             .then(
                                                 if (!isOccupied) {
@@ -1204,7 +1117,7 @@ fun LauncherRightPanel(
                                                 imageVector = Icons.Filled.Add,
                                                 contentDescription = "Добавить иконку",
                                                 tint = LauncherColors.AccentCyan.copy(alpha = 0.8f),
-                                                modifier = Modifier.size((22 * homeIconScale).dp),
+                                                modifier = Modifier.size(addIconSizeDp),
                                             )
                                         }
                                     }
@@ -1218,8 +1131,8 @@ fun LauncherRightPanel(
                                 val row = homeItemRow(item, gridColumns)
                                 val sx = homeItemSpanX(item, gridColumns)
                                 val sy = homeItemSpanY(item)
-                                val baseXPx = horizPadPx + col * (cellWidthPx + colGapPx)
-                                val baseYPx = topPadPx + row * (cellHeightPx + rowGapPx)
+                                val baseXPx = col * (cellWidthPx + colGapPx)
+                                val baseYPx = row * (cellHeightPx + rowGapPx)
                                 val baseWPx = sx * cellWidthPx + (sx - 1) * colGapPx
                                 val baseHPx = sy * cellHeightPx + (sy - 1) * rowGapPx
 
@@ -1239,13 +1152,12 @@ fun LauncherRightPanel(
                                     baseYPx = baseYPx,
                                     baseWPx = baseWPx,
                                     baseHPx = baseHPx,
-                                    horizPadPx = horizPadPx,
-                                    topPadPx = topPadPx,
                                     cellWidthPx = cellWidthPx,
                                     cellHeightPx = cellHeightPx,
                                     colGapPx = colGapPx,
                                     rowGapPx = rowGapPx,
                                     gridColumns = gridColumns,
+                                    totalRows = totalRows,
                                     homeItems = activeHomeItems,
                                     autostartKey = autostartKey,
                                     appsByPackage = appsByPackage,
@@ -1258,10 +1170,11 @@ fun LauncherRightPanel(
                                     isDragMode = isDragMode,
                                     isSelected = selectedItemKey == item.key,
                                     iconScale = homeIconScale,
+                                    cornerRadiusDp = desktopCornerRadiusDp,
                                     borderEnabled = desktopCardBorderEnabled,
                                     context = context,
                                     onEnableDragMode = {
-                                        isDragMode = true
+                                        onSetDragMode(true)
                                         selectedItemKey = item.key
                                     },
                                     onSelect = { selectedItemKey = item.key },
@@ -1323,6 +1236,7 @@ fun LauncherRightPanel(
         if (LauncherThemeState.themeButtonVisible) {
             val isDark = LauncherThemeState.darkTheme
             val latestIsDark by rememberUpdatedState(isDark)
+            val latestOnSetDragMode by rememberUpdatedState(onSetDragMode)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -1362,7 +1276,7 @@ fun LauncherRightPanel(
                         } else {
                             detectTapGestures(
                                 onTap = { LauncherThemeState.setDarkTheme(context, !latestIsDark) },
-                                onLongPress = { isDragMode = true },
+                                onLongPress = { latestOnSetDragMode(true) },
                             )
                         }
                     },
@@ -1403,260 +1317,283 @@ fun LauncherRightPanel(
                 tbmIconPickerVisible = true
             },
             onOpenWidgetBuilder = { widgetId ->
-                isDragMode = false
+                onSetDragMode(false)
                 openWidgetBuilderSettings(context, widgetId)
             },
             onStartMove = { key ->
-                isDragMode = true
+                onSetDragMode(true)
                 selectedItemKey = key
             },
         )
     }
 }
 
-@Composable
-private fun LauncherRightPanelEditToolbar(
+internal data class DesktopGridGeometry(
+    val cellWidthPx: Float,
+    val cellHeightPx: Float,
+    val colGapPx: Float,
+    val rowGapPx: Float,
+    val totalRows: Int,
+    val canvasHeightPx: Float,
+)
+
+internal fun computeDesktopGridGeometry(
+    availWidthPx: Float,
+    availHeightPx: Float,
     gridColumns: Int,
     gridRows: Int,
-    gridRowSpacingDp: Int,
-    homeIconScale: Float,
-    context: Context,
+    maxOccupiedRowEnd: Int,
+    colGapPx: Float,
+    rowGapPx: Float,
+): DesktopGridGeometry {
+    val safeCols = gridColumns.coerceAtLeast(1)
+    val safeRows = gridRows.coerceAtLeast(1)
+    val safeWidth = availWidthPx.coerceAtLeast(1f)
+    val safeHeight = availHeightPx.coerceAtLeast(1f)
+    val safeColGap = colGapPx.coerceAtLeast(0f)
+    val safeRowGap = rowGapPx.coerceAtLeast(0f)
+
+    val cellWidthPx = ((safeWidth - safeColGap * (safeCols - 1)) / safeCols).coerceAtLeast(1f)
+    val cellHeightPx = ((safeHeight - safeRowGap * (safeRows - 1)) / safeRows).coerceAtLeast(1f)
+    val totalRows = maxOf(safeRows, maxOccupiedRowEnd).coerceAtLeast(1)
+    val canvasHeightPx = if (totalRows == safeRows) {
+        safeHeight
+    } else {
+        totalRows * cellHeightPx + (totalRows - 1) * safeRowGap
+    }
+    return DesktopGridGeometry(
+        cellWidthPx = cellWidthPx,
+        cellHeightPx = cellHeightPx,
+        colGapPx = safeColGap,
+        rowGapPx = safeRowGap,
+        totalRows = totalRows,
+        canvasHeightPx = canvasHeightPx,
+    )
+}
+
+@Composable
+internal fun LauncherDesktopEditPanel(
+    floatingUiEnabled: Boolean,
+    borderEnabled: Boolean,
     onOpenWallpaper: () -> Unit,
     onDone: () -> Unit,
     onConfigChanged: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(68.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(LauncherColors.CardDarkElevated.copy(alpha = 0.90f))
-            .border(1.dp, LauncherColors.AccentCyan.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val context = LocalContext.current
+    val isDark = LauncherThemeState.darkTheme
+    val ambilightState = LocalLauncherAmbilightState.current
+    val gridColumnsRevision by LauncherAppConfigStore.gridColumnsRevisionFlow.collectAsStateWithLifecycle()
+    val gridColumns = remember(context, gridColumnsRevision) { LauncherAppConfigStore.gridColumns(context) }
+    val gridRowsRevision by LauncherAppConfigStore.gridRowsRevisionFlow.collectAsStateWithLifecycle()
+    val gridRows = remember(context, gridRowsRevision) { LauncherAppConfigStore.gridRows(context) }
+    val gridCellSpacingRevision by LauncherAppConfigStore.gridCellSpacingRevisionFlow.collectAsStateWithLifecycle()
+    val gridCellSpacingDp = remember(context, gridCellSpacingRevision) { LauncherAppConfigStore.gridCellSpacingDp(context) }
+    val homeIconScaleRevision by LauncherAppConfigStore.homeIconScaleRevisionFlow.collectAsStateWithLifecycle()
+    val homeIconScale = remember(context, homeIconScaleRevision) { LauncherAppConfigStore.homeIconScale(context) }
+    val floatingCornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow
+        .collectAsStateWithLifecycle()
+    val panelCornerRadius = remember(context, floatingUiEnabled, floatingCornerRadiusRevision) {
+        if (floatingUiEnabled) LauncherAppConfigStore.floatingUiCornerRadiusDp(context).dp else 18.dp
+    }
+
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val outerModifier = if (floatingUiEnabled) {
+        modifier.padding(
+            start = FLOATING_CARD_OUTER_MARGIN,
+            top = FLOATING_CARD_OUTER_MARGIN,
+            end = FLOATING_CARD_HALF_GAP,
+            bottom = FLOATING_CARD_OUTER_MARGIN,
+        )
+    } else {
+        modifier.padding(10.dp)
+    }
+    val classicBg = if (isDark) {
+        LauncherColors.CardDarkElevated.copy(alpha = 0.94f)
+    } else {
+        Color.White.copy(alpha = 0.92f)
+    }
+    val classicBorder = LauncherColors.AccentCyan.copy(alpha = 0.45f)
+
+    Box(
+        modifier = outerModifier
+            .onGloballyPositioned { coordinates ->
+                cardBounds = coordinates.boundsInWindow()
+            }
+            .floatingDesktopCardSurface(
+                floatingUiEnabled = floatingUiEnabled,
+                isDarkTheme = isDark,
+                ambilightState = ambilightState,
+                cardBoundsProvider = { cardBounds },
+                cornerRadius = panelCornerRadius,
+                borderEnabled = borderEnabled,
+                classicBackgroundColor = classicBg,
+                classicBorderColor = classicBorder,
+            ),
     ) {
-        // Wallpaper and Done Buttons on the left
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(
-                onClick = { onOpenWallpaper() },
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(LauncherColors.AccentCyan.copy(alpha = 0.15f))
-                    .border(1.dp, LauncherColors.AccentCyan.copy(alpha = 0.50f), RoundedCornerShape(8.dp)),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.launcher_wallpaper_button),
-                    color = LauncherColors.AccentCyan,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-
-            TextButton(
-                onClick = { onDone() },
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(LauncherColors.AccentCyan.copy(alpha = 0.15f))
-                    .border(1.dp, LauncherColors.AccentCyan.copy(alpha = 0.50f), RoundedCornerShape(8.dp)),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.launcher_app_drawer_done),
-                    color = LauncherColors.AccentCyan,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        }
-
-        // Column X Slider
         Column(
             modifier = Modifier
-                .weight(1f)
-                .padding(bottom = 2.dp),
-            verticalArrangement = Arrangement.Center,
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // Top action buttons: Wallpaper & Done
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(R.string.launcher_grid_columns_label),
-                    style = MaterialTheme.typography.tboxCaption,
-                    color = LauncherColors.TextSecondary,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = gridColumns.toString(),
-                    color = LauncherColors.AccentCyan,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                )
+                TextButton(
+                    onClick = onOpenWallpaper,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(LauncherColors.AccentCyan.copy(alpha = 0.14f))
+                        .border(1.dp, LauncherColors.AccentCyan.copy(alpha = 0.48f), RoundedCornerShape(12.dp)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.launcher_wallpaper_button),
+                        color = LauncherColors.AccentCyan,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                TextButton(
+                    onClick = onDone,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(LauncherColors.AccentCyan.copy(alpha = 0.24f))
+                        .border(1.dp, LauncherColors.AccentCyan.copy(alpha = 0.80f), RoundedCornerShape(12.dp)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.launcher_app_drawer_done),
+                        color = LauncherColors.AccentCyan,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Slider(
+
+            HorizontalDivider(color = LauncherColors.TextMuted.copy(alpha = 0.22f))
+
+            Text(
+                text = stringResource(R.string.launcher_grid_edit_on),
+                color = LauncherColors.LeftTextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            // Columns slider (6..16)
+            LauncherDesktopEditSliderItem(
+                label = stringResource(R.string.launcher_grid_columns_label),
+                valueText = gridColumns.toString(),
                 value = gridColumns.toFloat(),
+                valueRange = GRID_COLUMNS_MIN.toFloat()..GRID_COLUMNS_MAX.toFloat(),
+                steps = GRID_COLUMNS_MAX - GRID_COLUMNS_MIN - 1,
                 onValueChange = { next ->
                     LauncherAppConfigStore.setGridColumns(context, next.roundToInt())
                     onConfigChanged()
                 },
-                valueRange = GRID_COLUMNS_MIN.toFloat()..GRID_COLUMNS_MAX.toFloat(),
-                steps = GRID_COLUMNS_MAX - GRID_COLUMNS_MIN - 1,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(22.dp),
-                colors = SliderDefaults.colors(
-                    thumbColor = LauncherColors.AccentCyan,
-                    activeTrackColor = LauncherColors.AccentCyan,
-                    inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
-                ),
             )
-        }
 
-        // Row Y Slider
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(bottom = 2.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.launcher_grid_rows_label),
-                    style = MaterialTheme.typography.tboxCaption,
-                    color = LauncherColors.TextSecondary,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = gridRows.toString(),
-                    color = LauncherColors.AccentCyan,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Slider(
+            // Rows slider (4..14)
+            LauncherDesktopEditSliderItem(
+                label = stringResource(R.string.launcher_grid_rows_label),
+                valueText = gridRows.toString(),
                 value = gridRows.toFloat(),
+                valueRange = GRID_ROWS_MIN.toFloat()..GRID_ROWS_MAX.toFloat(),
+                steps = GRID_ROWS_MAX - GRID_ROWS_MIN - 1,
                 onValueChange = { next ->
                     LauncherAppConfigStore.setGridRows(context, next.roundToInt())
                     onConfigChanged()
                 },
-                valueRange = GRID_ROWS_MIN.toFloat()..GRID_ROWS_MAX.toFloat(),
-                steps = GRID_ROWS_MAX - GRID_ROWS_MIN - 1,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(22.dp),
-                colors = SliderDefaults.colors(
-                    thumbColor = LauncherColors.AccentCyan,
-                    activeTrackColor = LauncherColors.AccentCyan,
-                    inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
-                ),
             )
-        }
 
-        // Row Spacing Slider
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(bottom = 2.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.launcher_grid_row_spacing_label),
-                    style = MaterialTheme.typography.tboxCaption,
-                    color = LauncherColors.TextSecondary,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${gridRowSpacingDp}dp",
-                    color = LauncherColors.AccentCyan,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Slider(
-                value = gridRowSpacingDp.toFloat(),
+            // Cell spacing slider (8..60 dp)
+            LauncherDesktopEditSliderItem(
+                label = stringResource(R.string.launcher_grid_cell_spacing_label),
+                valueText = "${gridCellSpacingDp}dp",
+                value = gridCellSpacingDp.toFloat(),
+                valueRange = GRID_CELL_SPACING_MIN.toFloat()..GRID_CELL_SPACING_MAX.toFloat(),
+                steps = GRID_CELL_SPACING_MAX - GRID_CELL_SPACING_MIN - 1,
                 onValueChange = { next ->
-                    LauncherAppConfigStore.setGridRowSpacingDp(context, next.roundToInt())
+                    LauncherAppConfigStore.setGridCellSpacingDp(context, next.roundToInt())
                     onConfigChanged()
                 },
-                valueRange = GRID_ROW_SPACING_MIN.toFloat()..GRID_ROW_SPACING_MAX.toFloat(),
-                steps = GRID_ROW_SPACING_MAX - GRID_ROW_SPACING_MIN - 1,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(22.dp),
-                colors = SliderDefaults.colors(
-                    thumbColor = LauncherColors.AccentCyan,
-                    activeTrackColor = LauncherColors.AccentCyan,
-                    inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
-                ),
             )
-        }
 
-        // Icon Scale Slider
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(bottom = 2.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.launcher_grid_scale_label),
-                    style = MaterialTheme.typography.tboxCaption,
-                    color = LauncherColors.TextSecondary,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${(homeIconScale * 100).roundToInt()}%",
-                    color = LauncherColors.AccentCyan,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Slider(
+            // Icon size slider
+            LauncherDesktopEditSliderItem(
+                label = stringResource(R.string.launcher_grid_scale_label),
+                valueText = "${(homeIconScale * 100).roundToInt()}%",
                 value = homeIconScale,
+                valueRange = HOME_ICON_SCALE_MIN..HOME_ICON_SCALE_MAX,
+                steps = 23,
                 onValueChange = { next ->
                     LauncherAppConfigStore.setHomeIconScale(context, next)
                     onConfigChanged()
                 },
-                valueRange = HOME_ICON_SCALE_MIN..HOME_ICON_SCALE_MAX,
-                steps = 23,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(22.dp),
-                colors = SliderDefaults.colors(
-                    thumbColor = LauncherColors.AccentCyan,
-                    activeTrackColor = LauncherColors.AccentCyan,
-                    inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
-                ),
             )
         }
+    }
+}
+
+@Composable
+private fun LauncherDesktopEditSliderItem(
+    label: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onValueChange: (Float) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.tboxCaption,
+                color = LauncherColors.LeftTextSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = valueText,
+                color = LauncherColors.AccentCyan,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            steps = steps,
+            modifier = Modifier.fillMaxWidth(),
+            colors = SliderDefaults.colors(
+                thumbColor = LauncherColors.AccentCyan,
+                activeTrackColor = LauncherColors.AccentCyan,
+                inactiveTrackColor = LauncherColors.TextMuted.copy(alpha = 0.4f),
+            ),
+        )
     }
 }
 
@@ -2230,13 +2167,12 @@ private fun LauncherDesktopGridItemView(
     baseYPx: Float,
     baseWPx: Float,
     baseHPx: Float,
-    horizPadPx: Float,
-    topPadPx: Float,
     cellWidthPx: Float,
     cellHeightPx: Float,
     colGapPx: Float,
     rowGapPx: Float,
     gridColumns: Int,
+    totalRows: Int,
     homeItems: List<LauncherHomeItem>,
     autostartKey: String?,
     appsByPackage: Map<String, LaunchableAppEntry>,
@@ -2249,6 +2185,7 @@ private fun LauncherDesktopGridItemView(
     isDragMode: Boolean,
     isSelected: Boolean,
     iconScale: Float,
+    cornerRadiusDp: Int,
     borderEnabled: Boolean,
     context: Context,
     onEnableDragMode: () -> Unit,
@@ -2266,12 +2203,16 @@ private fun LauncherDesktopGridItemView(
     var moveOffsetY by remember { mutableFloatStateOf(0f) }
 
     var isResizing by remember { mutableStateOf(false) }
+    var resizeAxis by remember { mutableStateOf(WidgetResizeAxis.BOTH) }
     var resizeDragX by remember { mutableFloatStateOf(0f) }
     var resizeDragY by remember { mutableFloatStateOf(0f) }
 
     val latestOnSelect by rememberUpdatedState(onSelect)
     val latestOnMoveItem2D by rememberUpdatedState(onMoveItem2D)
+    val latestOnResizeItem2D by rememberUpdatedState(onResizeItem2D)
     val latestOnRemoveItem by rememberUpdatedState(onRemoveItem)
+    val latestHomeItems by rememberUpdatedState(homeItems)
+    val latestCustomSpec by rememberUpdatedState(customSpec)
 
     fun resolveMoveTarget(offsetX: Float, offsetY: Float): Triple<Int, Int, Boolean> {
         val colShift = (offsetX / (cellWidthPx + colGapPx)).roundToInt()
@@ -2287,12 +2228,30 @@ private fun LauncherDesktopGridItemView(
     val isDraggedAboveGrid = isDraggingMove && rawDraggedAboveGrid
     val canDropMove = !isDraggedAboveGrid && canMoveHomeItem2D(homeItems, item, targetCol, targetRow, gridColumns)
 
-    val maxSpanX = (gridColumns - col).coerceAtLeast(1)
-    val maxSpanY = 12
-    val snappedSpanX = (((baseWPx + resizeDragX + colGapPx) / (cellWidthPx + colGapPx)).roundToInt())
-        .coerceIn(1, maxSpanX)
-    val snappedSpanY = (((baseHPx + resizeDragY + rowGapPx) / (cellHeightPx + rowGapPx)).roundToInt())
-        .coerceIn(1, maxSpanY)
+    val sizeConstraint = customSpec?.sizeConstraint() ?: CustomWidgetSizeConstraint()
+    val maxSpanX = (gridColumns - col).coerceAtLeast(1).coerceAtMost(GRID_COLUMNS_MAX)
+    val maxSpanY = (totalRows - row).coerceAtLeast(1).coerceAtMost(GRID_ROWS_MAX)
+    val latestMaxSpanX by rememberUpdatedState(maxSpanX)
+    val latestMaxSpanY by rememberUpdatedState(maxSpanY)
+
+    fun computeResizeSpan(dragX: Float, dragY: Float, axis: WidgetResizeAxis): Pair<Int, Int> {
+        val desiredX = (((baseWPx + dragX + colGapPx) / (cellWidthPx + colGapPx)).roundToInt())
+            .coerceIn(1, latestMaxSpanX)
+        val desiredY = (((baseHPx + dragY + rowGapPx) / (cellHeightPx + rowGapPx)).roundToInt())
+            .coerceIn(1, latestMaxSpanY)
+        return resolveConstrainedWidgetResizeSpan(
+            spec = latestCustomSpec,
+            currentSpanX = spanX,
+            currentSpanY = spanY,
+            desiredSpanX = desiredX,
+            desiredSpanY = desiredY,
+            maxAvailableSpanX = latestMaxSpanX,
+            maxAvailableSpanY = latestMaxSpanY,
+            axis = axis,
+        )
+    }
+
+    val (snappedSpanX, snappedSpanY) = computeResizeSpan(resizeDragX, resizeDragY, resizeAxis)
     val canCommitResize = canPlaceHomeItem2D(
         col = col,
         row = row,
@@ -2306,19 +2265,32 @@ private fun LauncherDesktopGridItemView(
     val baseWDp = with(density) { baseWPx.toDp() }
     val baseHDp = with(density) { baseHPx.toDp() }
     val isCustomWidget = item is LauncherHomeItem.CustomWidget
+    val isBuiltInWidget = customSpec?.isBuiltIn() == true
+    val itemCornerRadiusDp = if (isCustomWidget && !isBuiltInWidget) {
+        customSpec?.cornerRadiusDp ?: cornerRadiusDp
+    } else {
+        cornerRadiusDp
+    }
+
+    val baseIconSizePx = with(density) { 60.dp.toPx() }.coerceAtLeast(1f)
+    val desiredIconPx = with(density) { (60f * iconScale).dp.toPx() }
+    val clampedSquareIconPx = minOf(desiredIconPx, minOf(cellWidthPx, cellHeightPx)).coerceAtLeast(1f)
+    val effectiveSquareIconScale = clampedSquareIconPx / baseIconSizePx
+    val clampedTileHeightPx = minOf(desiredIconPx, cellHeightPx).coerceAtLeast(1f)
+    val effectiveTileIconScale = clampedTileHeightPx / baseIconSizePx
 
     // 1) Snap-to-grid move target ghost
     if (isDraggingMove) {
-        val ghostXPx = if (isDraggedAboveGrid) baseXPx else horizPadPx + targetCol * (cellWidthPx + colGapPx)
-        val ghostYPx = if (isDraggedAboveGrid) baseYPx else topPadPx + targetRow * (cellHeightPx + rowGapPx)
+        val ghostXPx = if (isDraggedAboveGrid) baseXPx else targetCol * (cellWidthPx + colGapPx)
+        val ghostYPx = if (isDraggedAboveGrid) baseYPx else targetRow * (cellHeightPx + rowGapPx)
         val ghostColor = if (canDropMove) LauncherColors.AccentCyan else LauncherColors.WarningRed
         Box(
             modifier = Modifier
                 .offset { IntOffset(ghostXPx.roundToInt(), ghostYPx.roundToInt()) }
                 .size(baseWDp, baseHDp)
                 .zIndex(900f)
-                .border(2.dp, ghostColor, RoundedCornerShape(14.dp))
-                .background(ghostColor.copy(alpha = 0.22f), RoundedCornerShape(14.dp)),
+                .border(2.dp, ghostColor, RoundedCornerShape(itemCornerRadiusDp.dp))
+                .background(ghostColor.copy(alpha = 0.22f), RoundedCornerShape(itemCornerRadiusDp.dp)),
             contentAlignment = Alignment.Center,
         ) {
             if (isDraggedAboveGrid) {
@@ -2342,7 +2314,7 @@ private fun LauncherDesktopGridItemView(
         val ghostWDp = with(density) { ghostWPx.toDp() }
         val ghostHDp = with(density) { ghostHPx.toDp() }
         val ghostColor = if (canCommitResize) LauncherColors.AccentCyan else LauncherColors.WarningRed
-        val ghostShape = RoundedCornerShape((customSpec?.cornerRadiusDp ?: 16).dp)
+        val ghostShape = RoundedCornerShape(itemCornerRadiusDp.dp)
         Box(
             modifier = Modifier
                 .offset { IntOffset(baseXPx.roundToInt(), baseYPx.roundToInt()) }
@@ -2382,7 +2354,7 @@ private fun LauncherDesktopGridItemView(
                         } else {
                             LauncherColors.AccentCyan.copy(alpha = 0.45f)
                         },
-                        shape = RoundedCornerShape(if (isCustomWidget) (customSpec?.cornerRadiusDp ?: 16).dp else 12.dp),
+                        shape = RoundedCornerShape(itemCornerRadiusDp.dp),
                     )
                 } else {
                     Modifier
@@ -2458,7 +2430,8 @@ private fun LauncherDesktopGridItemView(
                     LauncherAppDockIcon(
                         app = app,
                         autostart = item.key == autostartKey,
-                        iconScale = iconScale,
+                        iconScale = effectiveSquareIconScale,
+                        cornerRadiusDp = cornerRadiusDp,
                         isDragMode = isDragMode,
                         borderEnabled = borderEnabled,
                         onClick = {
@@ -2474,7 +2447,7 @@ private fun LauncherDesktopGridItemView(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(cornerRadiusDp.dp))
                             .background(LauncherColors.CardDark.copy(alpha = 0.78f))
                             .clickableWithSound { onOpenContextMenu() }
                             .padding(4.dp),
@@ -2514,7 +2487,8 @@ private fun LauncherDesktopGridItemView(
                         leftApp = appsByPackage[preset.leftPackage],
                         rightApp = appsByPackage[preset.rightPackage],
                         autostart = item.key == autostartKey,
-                        iconScale = iconScale,
+                        iconScale = effectiveSquareIconScale,
+                        cornerRadiusDp = cornerRadiusDp,
                         isDragMode = isDragMode,
                         borderEnabled = borderEnabled,
                         onClick = {
@@ -2534,7 +2508,8 @@ private fun LauncherDesktopGridItemView(
                     name = item.automationName,
                     iconName = item.iconName,
                     autostart = item.key == autostartKey,
-                    iconScale = iconScale,
+                    iconScale = effectiveSquareIconScale,
+                    cornerRadiusDp = cornerRadiusDp,
                     isDragMode = isDragMode,
                     borderEnabled = borderEnabled,
                     onClick = {
@@ -2572,7 +2547,8 @@ private fun LauncherDesktopGridItemView(
                 LauncherDestinationDockIcon(
                     item = resolvedItem,
                     autostart = item.key == autostartKey,
-                    iconScale = iconScale,
+                    iconScale = effectiveTileIconScale,
+                    cornerRadiusDp = cornerRadiusDp,
                     isDragMode = isDragMode,
                     borderEnabled = borderEnabled,
                     onClick = {
@@ -2600,7 +2576,8 @@ private fun LauncherDesktopGridItemView(
                     iconName = resolvedIcon,
                     colorHue = resolvedColorHue,
                     autostart = item.key == autostartKey,
-                    iconScale = iconScale,
+                    iconScale = effectiveTileIconScale,
+                    cornerRadiusDp = cornerRadiusDp,
                     isDragMode = isDragMode,
                     borderEnabled = borderEnabled,
                     onClick = {
@@ -2636,15 +2613,18 @@ private fun LauncherDesktopGridItemView(
                             spec = customSpec,
                             surface = CustomWidgetRenderSurface.DESKTOP,
                             canViewModel = canViewModel,
+                            spanX = spanX,
+                            spanY = spanY,
                             isDragOrEditMode = isDragMode,
                             borderEnabled = borderEnabled,
+                            cornerRadiusOverrideDp = if (isBuiltInWidget) cornerRadiusDp else null,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(cornerRadiusDp.dp))
                                 .background(LauncherColors.CardDark.copy(alpha = 0.7f)),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -2775,165 +2755,184 @@ private fun LauncherDesktopGridItemView(
 
         // Direct grid-snapping corner and edge resize handles for CustomWidget on the Desktop grid
         if (isDragMode && isCustomWidget) {
+            val allowHorizontal = sizeConstraint.canResizeHorizontal()
+            val allowVertical = sizeConstraint.canResizeVertical()
+
             // Right edge handle -> width (spanX)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(width = 18.dp, height = 36.dp)
-                    .pointerInput(item.key, col, spanX, spanY, cellWidthPx, colGapPx, gridColumns) {
-                        detectDragGestures(
-                            onDragStart = {
-                                onSelect()
-                                isResizing = true
-                                resizeDragX = 0f
-                                resizeDragY = 0f
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                resizeDragX += dragAmount.x
-                            },
-                            onDragEnd = {
-                                val nextX = (((baseWPx + resizeDragX + colGapPx) / (cellWidthPx + colGapPx)).roundToInt())
-                                    .coerceIn(1, maxSpanX)
-                                val ok = canPlaceHomeItem2D(
-                                    col = col,
-                                    row = row,
-                                    spanX = nextX,
-                                    spanY = spanY,
-                                    gridColumns = gridColumns,
-                                    items = homeItems,
-                                    excluded = setOf(item),
-                                )
-                                isResizing = false
-                                resizeDragX = 0f
-                                resizeDragY = 0f
-                                if (ok && nextX != spanX) {
-                                    onResizeItem2D(nextX, spanY)
-                                }
-                            },
-                            onDragCancel = {
-                                isResizing = false
-                                resizeDragX = 0f
-                                resizeDragY = 0f
-                            },
-                        )
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
+            if (allowHorizontal) {
                 Box(
                     modifier = Modifier
-                        .size(width = 4.dp, height = 22.dp)
-                        .background(LauncherColors.AccentCyan, CircleShape),
-                )
+                        .align(Alignment.CenterEnd)
+                        .size(width = 18.dp, height = 36.dp)
+                        .pointerInput(item.key, col, row, spanX, spanY, cellWidthPx, colGapPx, gridColumns, totalRows) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    latestOnSelect()
+                                    resizeAxis = WidgetResizeAxis.HORIZONTAL
+                                    isResizing = true
+                                    resizeDragX = 0f
+                                    resizeDragY = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    resizeDragX += dragAmount.x
+                                },
+                                onDragEnd = {
+                                    val (nextX, nextY) = computeResizeSpan(resizeDragX, 0f, WidgetResizeAxis.HORIZONTAL)
+                                    val ok = canPlaceHomeItem2D(
+                                        col = col,
+                                        row = row,
+                                        spanX = nextX,
+                                        spanY = nextY,
+                                        gridColumns = gridColumns,
+                                        items = latestHomeItems,
+                                        excluded = setOf(item),
+                                    )
+                                    isResizing = false
+                                    resizeDragX = 0f
+                                    resizeDragY = 0f
+                                    if (ok && (nextX != spanX || nextY != spanY)) {
+                                        latestOnResizeItem2D(nextX, nextY)
+                                    }
+                                },
+                                onDragCancel = {
+                                    isResizing = false
+                                    resizeDragX = 0f
+                                    resizeDragY = 0f
+                                },
+                            )
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 4.dp, height = 22.dp)
+                            .background(LauncherColors.AccentCyan, CircleShape),
+                    )
+                }
             }
 
             // Bottom edge handle -> height (spanY)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .size(width = 36.dp, height = 18.dp)
-                    .pointerInput(item.key, row, spanX, spanY, cellHeightPx, rowGapPx) {
-                        detectDragGestures(
-                            onDragStart = {
-                                onSelect()
-                                isResizing = true
-                                resizeDragX = 0f
-                                resizeDragY = 0f
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                resizeDragY += dragAmount.y
-                            },
-                            onDragEnd = {
-                                val nextY = (((baseHPx + resizeDragY + rowGapPx) / (cellHeightPx + rowGapPx)).roundToInt())
-                                    .coerceIn(1, maxSpanY)
-                                val ok = canPlaceHomeItem2D(
-                                    col = col,
-                                    row = row,
-                                    spanX = spanX,
-                                    spanY = nextY,
-                                    gridColumns = gridColumns,
-                                    items = homeItems,
-                                    excluded = setOf(item),
-                                )
-                                isResizing = false
-                                resizeDragX = 0f
-                                resizeDragY = 0f
-                                if (ok && nextY != spanY) {
-                                    onResizeItem2D(spanX, nextY)
-                                }
-                            },
-                            onDragCancel = {
-                                isResizing = false
-                                resizeDragX = 0f
-                                resizeDragY = 0f
-                            },
-                        )
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
+            if (allowVertical) {
                 Box(
                     modifier = Modifier
-                        .size(width = 22.dp, height = 4.dp)
-                        .background(LauncherColors.AccentCyan, CircleShape),
-                )
+                        .align(Alignment.BottomCenter)
+                        .size(width = 36.dp, height = 18.dp)
+                        .pointerInput(item.key, col, row, spanX, spanY, cellHeightPx, rowGapPx, gridColumns, totalRows) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    latestOnSelect()
+                                    resizeAxis = WidgetResizeAxis.VERTICAL
+                                    isResizing = true
+                                    resizeDragX = 0f
+                                    resizeDragY = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    resizeDragY += dragAmount.y
+                                },
+                                onDragEnd = {
+                                    val (nextX, nextY) = computeResizeSpan(0f, resizeDragY, WidgetResizeAxis.VERTICAL)
+                                    val ok = canPlaceHomeItem2D(
+                                        col = col,
+                                        row = row,
+                                        spanX = nextX,
+                                        spanY = nextY,
+                                        gridColumns = gridColumns,
+                                        items = latestHomeItems,
+                                        excluded = setOf(item),
+                                    )
+                                    isResizing = false
+                                    resizeDragX = 0f
+                                    resizeDragY = 0f
+                                    if (ok && (nextX != spanX || nextY != spanY)) {
+                                        latestOnResizeItem2D(nextX, nextY)
+                                    }
+                                },
+                                onDragCancel = {
+                                    isResizing = false
+                                    resizeDragX = 0f
+                                    resizeDragY = 0f
+                                },
+                            )
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 22.dp, height = 4.dp)
+                            .background(LauncherColors.AccentCyan, CircleShape),
+                    )
+                }
             }
 
             // Bottom-right corner handle -> both spanX & spanY
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(26.dp)
-                    .pointerInput(item.key, col, row, spanX, spanY, cellWidthPx, cellHeightPx, colGapPx, rowGapPx, gridColumns) {
-                        detectDragGestures(
-                            onDragStart = {
-                                onSelect()
-                                isResizing = true
-                                resizeDragX = 0f
-                                resizeDragY = 0f
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                resizeDragX += dragAmount.x
-                                resizeDragY += dragAmount.y
-                            },
-                            onDragEnd = {
-                                val nextX = (((baseWPx + resizeDragX + colGapPx) / (cellWidthPx + colGapPx)).roundToInt())
-                                    .coerceIn(1, maxSpanX)
-                                val nextY = (((baseHPx + resizeDragY + rowGapPx) / (cellHeightPx + rowGapPx)).roundToInt())
-                                    .coerceIn(1, maxSpanY)
-                                val ok = canPlaceHomeItem2D(
-                                    col = col,
-                                    row = row,
-                                    spanX = nextX,
-                                    spanY = nextY,
-                                    gridColumns = gridColumns,
-                                    items = homeItems,
-                                    excluded = setOf(item),
-                                )
-                                isResizing = false
-                                resizeDragX = 0f
-                                resizeDragY = 0f
-                                if (ok && (nextX != spanX || nextY != spanY)) {
-                                    onResizeItem2D(nextX, nextY)
-                                }
-                            },
-                            onDragCancel = {
-                                isResizing = false
-                                resizeDragX = 0f
-                                resizeDragY = 0f
-                            },
-                        )
-                    },
-                contentAlignment = Alignment.BottomEnd,
-            ) {
+            if (allowHorizontal && allowVertical) {
                 Box(
                     modifier = Modifier
-                        .padding(3.dp)
-                        .size(14.dp)
-                        .background(LauncherColors.AccentCyan, CircleShape)
-                        .border(2.dp, Color.White, CircleShape),
-                )
+                        .align(Alignment.BottomEnd)
+                        .size(26.dp)
+                        .pointerInput(
+                            item.key,
+                            col,
+                            row,
+                            spanX,
+                            spanY,
+                            cellWidthPx,
+                            cellHeightPx,
+                            colGapPx,
+                            rowGapPx,
+                            gridColumns,
+                            totalRows,
+                        ) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    latestOnSelect()
+                                    resizeAxis = WidgetResizeAxis.BOTH
+                                    isResizing = true
+                                    resizeDragX = 0f
+                                    resizeDragY = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    resizeDragX += dragAmount.x
+                                    resizeDragY += dragAmount.y
+                                },
+                                onDragEnd = {
+                                    val (nextX, nextY) = computeResizeSpan(resizeDragX, resizeDragY, WidgetResizeAxis.BOTH)
+                                    val ok = canPlaceHomeItem2D(
+                                        col = col,
+                                        row = row,
+                                        spanX = nextX,
+                                        spanY = nextY,
+                                        gridColumns = gridColumns,
+                                        items = latestHomeItems,
+                                        excluded = setOf(item),
+                                    )
+                                    isResizing = false
+                                    resizeDragX = 0f
+                                    resizeDragY = 0f
+                                    if (ok && (nextX != spanX || nextY != spanY)) {
+                                        latestOnResizeItem2D(nextX, nextY)
+                                    }
+                                },
+                                onDragCancel = {
+                                    isResizing = false
+                                    resizeDragX = 0f
+                                    resizeDragY = 0f
+                                },
+                            )
+                        },
+                    contentAlignment = Alignment.BottomEnd,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(3.dp)
+                            .size(14.dp)
+                            .background(LauncherColors.AccentCyan, CircleShape)
+                            .border(2.dp, Color.White, CircleShape),
+                    )
+                }
             }
         }
     }
@@ -2945,6 +2944,7 @@ private fun LauncherDestinationDockIcon(
     item: LauncherHomeItem.Destination,
     autostart: Boolean = false,
     iconScale: Float = 1f,
+    cornerRadiusDp: Int = FLOATING_CARD_CORNER_RADIUS_DEFAULT,
     isDragMode: Boolean = false,
     borderEnabled: Boolean = true,
     onClick: () -> Unit,
@@ -2955,7 +2955,7 @@ private fun LauncherDestinationDockIcon(
     val contentColor = destinationContentColor(item.colorHue, isDark)
     val ambilightState = LocalLauncherAmbilightState.current
     val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
-    val cornerRadius = (16 * iconScale).dp
+    val cornerRadius = cornerRadiusDp.dp
     val cardBg = if (isDark) {
         LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
     } else {
@@ -3040,6 +3040,7 @@ private fun LauncherPhoneDockIcon(
     colorHue: Float?,
     autostart: Boolean = false,
     iconScale: Float = 1f,
+    cornerRadiusDp: Int = FLOATING_CARD_CORNER_RADIUS_DEFAULT,
     isDragMode: Boolean = false,
     borderEnabled: Boolean = true,
     onClick: () -> Unit,
@@ -3050,7 +3051,7 @@ private fun LauncherPhoneDockIcon(
     val contentColor = destinationContentColor(colorHue, isDark)
     val ambilightState = LocalLauncherAmbilightState.current
     val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
-    val cornerRadius = (16 * iconScale).dp
+    val cornerRadius = cornerRadiusDp.dp
     val cardBg = if (isDark) {
         LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
     } else {
@@ -3147,6 +3148,7 @@ private fun LauncherTbmAutoDockIcon(
     iconName: String,
     autostart: Boolean = false,
     iconScale: Float = 1f,
+    cornerRadiusDp: Int = FLOATING_CARD_CORNER_RADIUS_DEFAULT,
     isDragMode: Boolean = false,
     borderEnabled: Boolean = true,
     onClick: () -> Unit,
@@ -3155,7 +3157,7 @@ private fun LauncherTbmAutoDockIcon(
     val isDark = LauncherThemeState.darkTheme
     val ambilightState = LocalLauncherAmbilightState.current
     val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
-    val cornerRadius = (16 * iconScale).dp
+    val cornerRadius = cornerRadiusDp.dp
     val cardBg = if (isDark) {
         LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
     } else {
@@ -3238,6 +3240,7 @@ private fun LauncherAppDockIcon(
     app: LaunchableAppEntry,
     autostart: Boolean = false,
     iconScale: Float = 1f,
+    cornerRadiusDp: Int = FLOATING_CARD_CORNER_RADIUS_DEFAULT,
     isDragMode: Boolean = false,
     borderEnabled: Boolean = true,
     onClick: () -> Unit,
@@ -3246,7 +3249,7 @@ private fun LauncherAppDockIcon(
     val isDark = LauncherThemeState.darkTheme
     val ambilightState = LocalLauncherAmbilightState.current
     val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
-    val cornerRadius = (16 * iconScale).dp
+    val cornerRadius = cornerRadiusDp.dp
     val cardBg = if (isDark) {
         LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
     } else {
@@ -3340,6 +3343,7 @@ private fun LauncherSplitDockIcon(
     rightApp: LaunchableAppEntry?,
     autostart: Boolean = false,
     iconScale: Float = 1f,
+    cornerRadiusDp: Int = FLOATING_CARD_CORNER_RADIUS_DEFAULT,
     isDragMode: Boolean = false,
     borderEnabled: Boolean = true,
     onClick: () -> Unit,
@@ -3348,7 +3352,7 @@ private fun LauncherSplitDockIcon(
     val isDark = LauncherThemeState.darkTheme
     val ambilightState = LocalLauncherAmbilightState.current
     val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
-    val cornerRadius = (16 * iconScale).dp
+    val cornerRadius = cornerRadiusDp.dp
     val cardBg = if (isDark) {
         LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
     } else {
@@ -3441,585 +3445,5 @@ internal fun LauncherMiniIcon(app: LaunchableAppEntry?, fallback: String, iconSc
             fontSize = (12 * iconScale).sp,
             fontWeight = FontWeight.Bold,
         )
-    }
-}
-
-@Composable
-private fun LauncherOdometerMetricCard(
-    odometerValue: String,
-    tripValue: String,
-    modifier: Modifier = Modifier,
-    borderEnabled: Boolean = true,
-    onResetTrip: () -> Unit = { CanDataRepository.resetLocalTripDistance() },
-) {
-    val isDark = LauncherThemeState.darkTheme
-    val ambilightState = LocalLauncherAmbilightState.current
-    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
-    val cardBg = resolveRightPanelTopWidgetBgColor(
-        floatingUiEnabled = false,
-        isDarkTheme = isDark,
-        surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue,
-    )
-    val cardBorder = if (isDark) {
-        LauncherColors.TextMuted.copy(alpha = 0.25f)
-    } else {
-        Color.Black.copy(alpha = 0.15f)
-    }
-    val labelColor = LauncherColors.LeftTextSecondary
-    val valueColor = LauncherColors.LeftTextPrimary
-    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-
-    Row(
-        modifier = modifier
-            .height(60.dp)
-            .onGloballyPositioned { coordinates ->
-                cardBounds = coordinates.boundsInWindow()
-            }
-            .floatingDesktopCardSurface(
-                floatingUiEnabled = floatingUiEnabled,
-                isDarkTheme = isDark,
-                ambilightState = ambilightState,
-                cardBoundsProvider = { cardBounds },
-                cornerRadius = 16.dp,
-                borderEnabled = borderEnabled,
-                classicBackgroundColor = cardBg,
-                classicBorderColor = cardBorder,
-            )
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        onResetTrip()
-                    }
-                )
-            }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.Start,
-        ) {
-            Text(
-                text = stringResource(R.string.launcher_metric_total_distance),
-                style = MaterialTheme.typography.tboxCaption,
-                color = labelColor,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = odometerValue,
-                color = valueColor,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.End,
-        ) {
-            Text(
-                text = stringResource(R.string.launcher_metric_trip_distance),
-                style = MaterialTheme.typography.tboxCaption,
-                color = labelColor,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-            )
-            Text(
-                text = tripValue,
-                color = valueColor,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-            )
-        }
-    }
-}
-
-@Composable
-private fun LauncherRangeMetricCard(
-    rangeValue: String,
-    freeTankValue: String,
-    modifier: Modifier = Modifier,
-    borderEnabled: Boolean = true,
-) {
-    val isDark = LauncherThemeState.darkTheme
-    val ambilightState = LocalLauncherAmbilightState.current
-    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
-    val cardBg = resolveRightPanelTopWidgetBgColor(
-        floatingUiEnabled = false,
-        isDarkTheme = isDark,
-        surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue,
-    )
-    val cardBorder = if (isDark) {
-        LauncherColors.TextMuted.copy(alpha = 0.25f)
-    } else {
-        Color.Black.copy(alpha = 0.15f)
-    }
-    val labelColor = LauncherColors.LeftTextSecondary
-    val valueColor = LauncherColors.LeftTextPrimary
-    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-
-    Row(
-        modifier = modifier
-            .height(60.dp)
-            .onGloballyPositioned { coordinates ->
-                cardBounds = coordinates.boundsInWindow()
-            }
-            .floatingDesktopCardSurface(
-                floatingUiEnabled = floatingUiEnabled,
-                isDarkTheme = isDark,
-                ambilightState = ambilightState,
-                cardBoundsProvider = { cardBounds },
-                cornerRadius = 16.dp,
-                borderEnabled = borderEnabled,
-                classicBackgroundColor = cardBg,
-                classicBorderColor = cardBorder,
-            )
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.Start,
-        ) {
-            Text(
-                text = stringResource(R.string.launcher_metric_range),
-                style = MaterialTheme.typography.tboxCaption,
-                color = labelColor,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = rangeValue,
-                color = valueColor,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.End,
-        ) {
-            Text(
-                text = stringResource(R.string.launcher_metric_free_tank),
-                style = MaterialTheme.typography.tboxCaption,
-                color = labelColor,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-            )
-            Text(
-                text = freeTankValue,
-                color = valueColor,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-            )
-        }
-    }
-}
-
-@Composable
-private fun LauncherTempMetricCard(
-    cabinTemp: String,
-    outsideTemp: String,
-    modifier: Modifier = Modifier,
-    borderEnabled: Boolean = true,
-) {
-    val isDark = LauncherThemeState.darkTheme
-    val ambilightState = LocalLauncherAmbilightState.current
-    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
-    val cardBg = resolveRightPanelTopWidgetBgColor(
-        floatingUiEnabled = false,
-        isDarkTheme = isDark,
-        surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue,
-    )
-    val cardBorder = if (isDark) {
-        LauncherColors.TextMuted.copy(alpha = 0.25f)
-    } else {
-        Color.Black.copy(alpha = 0.15f)
-    }
-    val labelColor = LauncherColors.LeftTextSecondary
-    val valueColor = LauncherColors.LeftTextPrimary
-    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-
-    Row(
-        modifier = modifier
-            .height(60.dp)
-            .onGloballyPositioned { coordinates ->
-                cardBounds = coordinates.boundsInWindow()
-            }
-            .floatingDesktopCardSurface(
-                floatingUiEnabled = floatingUiEnabled,
-                isDarkTheme = isDark,
-                ambilightState = ambilightState,
-                cardBoundsProvider = { cardBounds },
-                cornerRadius = 16.dp,
-                borderEnabled = borderEnabled,
-                classicBackgroundColor = cardBg,
-                classicBorderColor = cardBorder,
-            )
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.Start,
-        ) {
-            Text(
-                text = stringResource(R.string.launcher_metric_cabin),
-                style = MaterialTheme.typography.tboxCaption,
-                color = labelColor,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = cabinTemp,
-                color = valueColor,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.End,
-        ) {
-            Text(
-                text = stringResource(R.string.launcher_metric_outside),
-                style = MaterialTheme.typography.tboxCaption,
-                color = labelColor,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-            )
-            Text(
-                text = outsideTemp,
-                color = valueColor,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-            )
-        }
-    }
-}
-
-@Suppress("UNUSED")
-@Composable
-private fun LauncherMetricCard(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    borderEnabled: Boolean = true,
-) {
-    val isDark = LauncherThemeState.darkTheme
-    val ambilightState = LocalLauncherAmbilightState.current
-    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
-    val cardBg = resolveRightPanelTopWidgetBgColor(
-        floatingUiEnabled = false,
-        isDarkTheme = isDark,
-        surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue,
-    )
-    val cardBorder = if (isDark) {
-        LauncherColors.TextMuted.copy(alpha = 0.25f)
-    } else {
-        Color.Black.copy(alpha = 0.15f)
-    }
-    val labelColor = LauncherColors.LeftTextSecondary
-    val valueColor = LauncherColors.LeftTextPrimary
-    val stoppedToast = stringResource(R.string.launcher_dcl_logs_stopped_toast)
-    val startedToast = stringResource(R.string.launcher_dcl_logs_started_toast)
-    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-
-    Column(
-        modifier = modifier
-            .height(60.dp)
-            .onGloballyPositioned { coordinates ->
-                cardBounds = coordinates.boundsInWindow()
-            }
-            .floatingDesktopCardSurface(
-                floatingUiEnabled = floatingUiEnabled,
-                isDarkTheme = isDark,
-                ambilightState = ambilightState,
-                cardBoundsProvider = { cardBounds },
-                cornerRadius = 16.dp,
-                borderEnabled = borderEnabled,
-                classicBackgroundColor = cardBg,
-                classicBorderColor = cardBorder,
-            )
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.tboxCaption,
-            color = labelColor,
-            fontSize = 10.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = value,
-            color = valueColor,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Suppress("UNUSED")
-@Composable
-private fun LauncherFooterIconPill(
-    onClick: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(LauncherColors.CardDark)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
-    }
-}
-
-
-
-@Composable
-private fun LauncherVehicleStatusSquareCard(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    borderEnabled: Boolean = true,
-) {
-    val status = rememberVehicleHealthStatus()
-    val isDark = LauncherThemeState.darkTheme
-    val ambilightState = LocalLauncherAmbilightState.current
-    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
-    val cardBg = resolveRightPanelTopWidgetBgColor(
-        floatingUiEnabled = false,
-        isDarkTheme = isDark,
-        surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue,
-    )
-    val cardBorder = if (isDark) {
-        LauncherColors.TextMuted.copy(alpha = 0.25f)
-    } else {
-        Color.Black.copy(alpha = 0.15f)
-    }
-    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-
-    Box(
-        modifier = modifier
-            .size(60.dp)
-            .onGloballyPositioned { coordinates ->
-                cardBounds = coordinates.boundsInWindow()
-            }
-            .floatingDesktopCardSurface(
-                floatingUiEnabled = floatingUiEnabled,
-                isDarkTheme = isDark,
-                ambilightState = ambilightState,
-                cardBoundsProvider = { cardBounds },
-                cornerRadius = 16.dp,
-                borderEnabled = borderEnabled,
-                classicBackgroundColor = cardBg,
-                classicBorderColor = cardBorder,
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        when (status) {
-            LauncherVehicleHealthStatus.Ok -> {
-                Icon(
-                    painter = painterResource(R.drawable.ic_status_checked),
-                    contentDescription = "Good",
-                    modifier = Modifier.size(28.dp),
-                    tint = Color(0xFF22C55E),
-                )
-            }
-            LauncherVehicleHealthStatus.Warning -> {
-                Icon(
-                    painter = painterResource(R.drawable.ic_status_warning),
-                    contentDescription = "Warning",
-                    modifier = Modifier.size(28.dp),
-                    tint = Color.Unspecified,
-                )
-            }
-            LauncherVehicleHealthStatus.Error -> {
-                Icon(
-                    painter = painterResource(R.drawable.ic_status_error),
-                    contentDescription = "Error",
-                    modifier = Modifier.size(28.dp),
-                    tint = Color.Unspecified,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LauncherVehicleSettingsButtonsCard(
-    modifier: Modifier = Modifier,
-    borderEnabled: Boolean = true,
-) {
-    val context = LocalContext.current
-    val isDark = LauncherThemeState.darkTheme
-    val ambilightState = LocalLauncherAmbilightState.current
-    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
-    val surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue
-    val cardBg = resolveRightPanelTopWidgetBgColor(
-        floatingUiEnabled = false,
-        isDarkTheme = isDark,
-        surfaceAlpha = surfaceAlpha,
-    )
-    val cardBorder = if (isDark) {
-        LauncherColors.TextMuted.copy(alpha = 0.25f)
-    } else {
-        Color.Black.copy(alpha = 0.15f)
-    }
-    val valueColor = LauncherColors.LeftTextPrimary
-    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-
-    Row(
-        modifier = modifier
-            .height(60.dp)
-            .onGloballyPositioned { coordinates ->
-                cardBounds = coordinates.boundsInWindow()
-            }
-            .floatingDesktopCardSurface(
-                floatingUiEnabled = floatingUiEnabled,
-                isDarkTheme = isDark,
-                ambilightState = ambilightState,
-                cardBoundsProvider = { cardBounds },
-                cornerRadius = 16.dp,
-                borderEnabled = borderEnabled,
-                classicBackgroundColor = cardBg,
-                classicBorderColor = cardBorder,
-            )
-            .padding(horizontal = 4.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val btnBg = resolveRightPanelTopWidgetButtonBgColor(
-            floatingUiEnabled = floatingUiEnabled,
-            isDarkTheme = isDark,
-            surfaceAlpha = surfaceAlpha,
-        )
-        val btnBorder = if (isDark) {
-            LauncherColors.TextMuted.copy(alpha = 0.35f)
-        } else {
-            Color.Black.copy(alpha = 0.20f)
-        }
-        val btnSize = 44.dp
-        val iconSize = 21.dp
-
-        // Button 1: Car settings
-        Box(
-            modifier = Modifier
-                .size(btnSize)
-                .clip(CircleShape)
-                .background(btnBg)
-                .border(1.dp, btnBorder, CircleShape)
-                .clickable {
-                    launchLauncherAppEmbedded(context, "com.mengbo.carsettings")
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_widget_settings_car),
-                contentDescription = stringResource(R.string.launcher_settings_car_btn),
-                modifier = Modifier.size(iconSize),
-                colorFilter = ColorFilter.tint(valueColor),
-            )
-        }
-
-        // Button 2: System settings
-        Box(
-            modifier = Modifier
-                .size(btnSize)
-                .clip(CircleShape)
-                .background(btnBg)
-                .border(1.dp, btnBorder, CircleShape)
-                .clickable {
-                    launchLauncherAppEmbedded(context, "com.mengbo.systemsettings")
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_widget_settings_system),
-                contentDescription = stringResource(R.string.launcher_settings_system_btn),
-                modifier = Modifier.size(iconSize),
-                colorFilter = ColorFilter.tint(valueColor),
-            )
-        }
-
-        // Button 3: Launcher settings (DCL)
-        Box(
-            modifier = Modifier
-                .size(btnSize)
-                .clip(CircleShape)
-                .background(btnBg)
-                .border(1.dp, btnBorder, CircleShape)
-                .clickable {
-                    launchVehicleSettingsWindow(context)
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "DCL",
-                color = valueColor,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-
-        // Button 4: Android settings
-        Box(
-            modifier = Modifier
-                .size(btnSize)
-                .clip(CircleShape)
-                .background(btnBg)
-                .border(1.dp, btnBorder, CircleShape)
-                .clickable {
-                    launchAndroidSettings(context)
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_widget_settings_android),
-                contentDescription = stringResource(R.string.launcher_settings_android_btn),
-                modifier = Modifier.size(iconSize),
-                colorFilter = ColorFilter.tint(valueColor),
-            )
-        }
     }
 }

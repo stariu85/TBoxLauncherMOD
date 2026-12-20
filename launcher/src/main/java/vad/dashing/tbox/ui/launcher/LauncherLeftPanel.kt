@@ -834,8 +834,23 @@ fun LauncherLeftPanel(
     }
 
     val ambilightState = LocalLauncherAmbilightState.current
+    val floatingCornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow
+        .collectAsStateWithLifecycle()
+    val innerCornerRadiusOffsetDp = remember(
+        context,
+        floatingUiEnabled,
+        floatingCornerRadiusRevision,
+    ) {
+        resolveFloatingInnerCornerRadiusOffsetDp(
+            floatingUiEnabled = floatingUiEnabled,
+            windowCornerRadiusDp = LauncherAppConfigStore.floatingUiCornerRadiusDp(context),
+        )
+    }
 
-    CompositionLocalProvider(LocalLauncherSynced30FpsClock provides synced30FpsClock) {
+    CompositionLocalProvider(
+        LocalLauncherSynced30FpsClock provides synced30FpsClock,
+        LocalFloatingInnerCornerRadiusOffsetDp provides innerCornerRadiusOffsetDp,
+    ) {
     val outerModifier = modifier
         .fillMaxHeight()
         .onGloballyPositioned { coordinates ->
@@ -880,13 +895,15 @@ fun LauncherLeftPanel(
         floatingUiEnabled,
         cornersOverlayRevision,
         cornersGlesRevision,
+        floatingCornerRadiusRevision,
     ) {
         resolveFloatingCornerRadiusDp(
-            resolveFloatingCornerRoundingMode(
+            roundingMode = resolveFloatingCornerRoundingMode(
                 floatingUiEnabled = floatingUiEnabled,
                 overlayMaskEnabled = LauncherAppConfigStore.experimentalFloatingCornersOverlay(context),
                 glesShaderEnabled = LauncherAppConfigStore.experimentalFloatingCornersGles(context),
             ),
+            cornerRadiusDp = LauncherAppConfigStore.floatingUiCornerRadiusDp(context),
         )
     }
     Box(modifier = outerModifier) {

@@ -37,6 +37,8 @@ object LauncherFirstInstallDefaults {
     internal const val KEY_EXP_VIRTUAL_DISPLAY_UNFOCUS_IME = "exp_virtual_display_unfocus_ime"
     internal const val KEY_MIGRATION_ENABLE_MODERN_INTERFACE_STYLE_DEFAULT =
         "exp_modern_interface_style_default_v1"
+    internal const val KEY_MIGRATION_DESKTOP_TOP_WIDGETS_GRID =
+        "desktop_top_widgets_grid_migration_v1"
     internal const val KEY_EXP_FLOATING_UI = "exp_floating_ui"
     internal const val KEY_FLOATING_UI_CARD_BORDER = "floating_ui_card_border"
     internal const val KEY_EXP_FLOATING_CORNERS_OVERLAY = "exp_floating_corners_overlay"
@@ -114,6 +116,103 @@ object LauncherFirstInstallDefaults {
         return true
     }
 
+    internal data class DesktopTopWidgetsMigrationResult(
+        val newCols: Int,
+        val newRows: Int,
+        val items: List<LauncherHomeItem>,
+        val autostartKey: String?,
+        val migrated: Boolean,
+    )
+
+    internal fun migrateHomeItemsForDesktopTopWidgets(
+        existingItems: List<LauncherHomeItem>,
+        oldCols: Int,
+        oldRows: Int,
+        oldAutostartKey: String?,
+    ): DesktopTopWidgetsMigrationResult {
+        val safeOldCols = oldCols.coerceAtLeast(1)
+        val safeOldRows = oldRows.coerceAtLeast(1)
+        val alreadyHasTopWidgets = existingItems.any { item ->
+            item is LauncherHomeItem.CustomWidget && item.widgetId in STANDARD_DESKTOP_BUILTIN_WIDGET_IDS
+        }
+        if (alreadyHasTopWidgets) {
+            return DesktopTopWidgetsMigrationResult(
+                newCols = safeOldCols,
+                newRows = safeOldRows,
+                items = existingItems,
+                autostartKey = oldAutostartKey,
+                migrated = false,
+            )
+        }
+        val newCols = (safeOldCols + 1).coerceIn(GRID_COLUMNS_MIN, GRID_COLUMNS_MAX)
+        val newRows = (safeOldRows + 1).coerceIn(GRID_ROWS_MIN, GRID_ROWS_MAX)
+        val topWidgets = buildDefaultTopWidgetsForGrid(newCols)
+        val topRowShift = ((topWidgets.maxOfOrNull { it.row + it.spanY } ?: 1)).coerceAtLeast(1)
+        var newAutostartKey: String? = oldAutostartKey
+        val shiftedItems = existingItems.map { item ->
+            val oldCol = homeItemCol(item, safeOldCols)
+            val oldRow = homeItemRow(item, safeOldCols)
+            val sx = homeItemSpanX(item, newCols)
+            val safeCol = oldCol.coerceIn(0, (newCols - sx).coerceAtLeast(0))
+            val shifted = item.withColRow(safeCol, oldRow + topRowShift, newCols)
+            if (oldAutostartKey != null && item.key == oldAutostartKey) {
+                newAutostartKey = shifted.key
+            }
+            shifted
+        }
+        return DesktopTopWidgetsMigrationResult(
+            newCols = newCols,
+            newRows = newRows,
+            items = topWidgets + shiftedItems,
+            autostartKey = newAutostartKey,
+            migrated = true,
+        )
+    }
+
+    internal fun applyDesktopTopWidgetsGridMigration(
+        getBoolean: (key: String, defaultValue: Boolean) -> Boolean,
+        putBoolean: (key: String, value: Boolean) -> Unit,
+        getInt: (key: String, defaultValue: Int) -> Int,
+        putInt: (key: String, value: Int) -> Unit,
+        getString: (key: String, defaultValue: String?) -> String?,
+        putString: (key: String, value: String) -> Unit,
+        hadExistingHomeConfig: Boolean,
+    ): Boolean {
+        if (getBoolean(KEY_MIGRATION_DESKTOP_TOP_WIDGETS_GRID, false)) {
+            return false
+        }
+        if (!hadExistingHomeConfig) {
+            putBoolean(KEY_MIGRATION_DESKTOP_TOP_WIDGETS_GRID, true)
+            return true
+        }
+        val oldCols = getInt("home_grid_columns", 12).coerceAtLeast(1)
+        val oldRows = getInt("home_grid_rows", 10).coerceAtLeast(1)
+        val rawItems = getString("home_items_json", null)
+        val existingItems = if (!rawItems.isNullOrBlank()) {
+            LauncherHomeStore.parseItems(rawItems)
+        } else {
+            emptyList()
+        }
+        val oldAutostartKey = getString("autostart_item_key", null)?.takeIf { it.isNotBlank() }
+        val result = migrateHomeItemsForDesktopTopWidgets(
+            existingItems = existingItems,
+            oldCols = oldCols,
+            oldRows = oldRows,
+            oldAutostartKey = oldAutostartKey,
+        )
+        if (result.migrated) {
+            putInt("home_grid_columns", result.newCols)
+            putInt("home_grid_rows", result.newRows)
+            putString("home_items_json", LauncherHomeStore.encodeItems(result.items))
+            val updatedAutostartKey = result.autostartKey
+            if (updatedAutostartKey != null && updatedAutostartKey != oldAutostartKey) {
+                putString("autostart_item_key", updatedAutostartKey)
+            }
+        }
+        putBoolean(KEY_MIGRATION_DESKTOP_TOP_WIDGETS_GRID, true)
+        return true
+    }
+
     /**
      * Runs the one-time API 28 RenderNode compat default-enable migration early
      * (e.g. from [Api28RenderNodeCompat.installIfNeeded] in Application.attachBaseContext)
@@ -149,6 +248,7 @@ object LauncherFirstInstallDefaults {
         val appConfig = context.getSharedPreferences("tbox_launcher_app_config", Context.MODE_PRIVATE)
         val appEditor = appConfig.edit()
         var appChanged = false
+        val hadExistingHomeConfig = appConfig.contains("home_items_json") || appConfig.contains("home_grid_columns")
         val isFirstInstall = runCatching {
             val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
             packageInfo.firstInstallTime == packageInfo.lastUpdateTime
@@ -197,7 +297,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("car_paint_id", "cheqi04")
         putIfMissing("fullscreen_packages", emptySet())
         putIfMissing("camera_switch_mode", 1)
-        putIfMissing("home_grid_rows", 8)
+        putIfMissing("home_grid_rows", GRID_ROWS_DEFAULT)
         putIfMissing("tire_pressure_badge_shape", "round")
         putIfMissing("default_media_package", "ru.yandex.music")
         putIfMissing("adas_lead_car_min_dist_gap_dp", 20f)
@@ -244,7 +344,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("adas_acc_speed_offset", 20)
         putIfMissing("exp_player_launch_mode", "media_button_broadcast")
         putIfMissing("nav_speed_x_ratio", 0.48231483f)
-        putIfMissing("home_icon_scale", 1.25f)
+        putIfMissing("home_icon_scale", HOME_ICON_SCALE_DEFAULT)
         putIfMissing("media_mini_player_visible", true)
         putIfMissing("adas_bsd_alert_overlay_enabled", true)
         putIfMissing("ngp_enabled", false)
@@ -269,6 +369,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("fuel_shows_range", true)
         putIfMissing("cruise_panel_position", "top")
         putIfMissing("home_grid_row_spacing", 21)
+        putIfMissing("home_grid_cell_spacing", GRID_CELL_SPACING_DEFAULT)
         putIfMissing("home_items_json", LauncherHomeStore.DEFAULT_HOME_ITEMS_RAW)
         putIfMissing("bottom_bar_height_dp", 65)
         putIfMissing("trunk_long_press_enabled", true)
@@ -277,7 +378,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("adas_bottom_panels", "media_player")
         putIfMissing("tire_pressure_low_threshold", 2.1f)
         putIfMissing("bottom_slots_preset_winter", DEFAULT_BOTTOM_SLOTS_PRESET_WINTER)
-        putIfMissing("home_grid_columns", 12)
+        putIfMissing("home_grid_columns", GRID_COLUMNS_DEFAULT)
         putIfMissing("floating_home_visible", true)
         putIfMissing("top_bar_modem_cellular_visible", false)
         putIfMissing("nav_buttons_visible", false)
@@ -346,6 +447,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("content_saturation_light", CONTENT_SATURATION_DEFAULT)
         putIfMissing("content_saturation_dark", CONTENT_SATURATION_DEFAULT)
         putIfMissing("floating_ui_card_border", false)
+        putIfMissing("floating_ui_corner_radius", FLOATING_CARD_CORNER_RADIUS_DEFAULT)
         putIfMissing("exp_floating_corners_overlay", true)
         putIfMissing("exp_floating_corners_gles", false)
         putIfMissing("wallpaper_ambilight_animate_live", false)
@@ -473,6 +575,21 @@ object LauncherFirstInstallDefaults {
         if (applyModernInterfaceStyleDefaultMigration(
                 getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },
                 putBoolean = { key, value -> appEditor.putBoolean(key, value) },
+            )
+        ) {
+            appChanged = true
+        }
+
+        // One-time migration moving the 5 fixed top desktop widgets into row 0 of the desktop grid
+        // and adding +1 column / +1 row so existing icons shift cleanly one row down.
+        if (applyDesktopTopWidgetsGridMigration(
+                getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },
+                putBoolean = { key, value -> appEditor.putBoolean(key, value) },
+                getInt = { key, defaultValue -> appConfig.getInt(key, defaultValue) },
+                putInt = { key, value -> appEditor.putInt(key, value) },
+                getString = { key, defaultValue -> appConfig.getString(key, defaultValue) },
+                putString = { key, value -> appEditor.putString(key, value) },
+                hadExistingHomeConfig = hadExistingHomeConfig,
             )
         ) {
             appChanged = true

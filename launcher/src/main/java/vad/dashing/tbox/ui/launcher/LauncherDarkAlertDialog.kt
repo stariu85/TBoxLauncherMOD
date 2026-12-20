@@ -244,6 +244,7 @@ internal fun LauncherDarkAlertDialog(
         val context = LocalContext.current
         val portalHost = LocalLauncherDialogPortalHost.current
         val backdropTokens = LocalNewSettingsBackdropTokens.current
+        val innerCornerRadiusOffsetDp = LocalFloatingInnerCornerRadiusOffsetDp.current
         val ambilightState = LocalLauncherAmbilightState.current
         val favoriteController = LocalNewSettingsFavoriteController.current
         val descriptionUnderTitle = LocalNewSettingsDescriptionUnderTitle.current
@@ -251,6 +252,7 @@ internal fun LauncherDarkAlertDialog(
         val dialogContent: @Composable () -> Unit = {
             CompositionLocalProvider(
                 LocalNewSettingsBackdropTokens provides backdropTokens,
+                LocalFloatingInnerCornerRadiusOffsetDp provides innerCornerRadiusOffsetDp,
                 LocalLauncherAmbilightState provides ambilightState,
                 LocalNewSettingsFavoriteController provides favoriteController,
                 LocalNewSettingsDescriptionUnderTitle provides descriptionUnderTitle,

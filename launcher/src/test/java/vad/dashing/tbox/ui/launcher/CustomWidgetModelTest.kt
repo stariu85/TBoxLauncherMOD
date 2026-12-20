@@ -65,6 +65,183 @@ class CustomWidgetModelTest {
     }
 
     @Test
+    fun builtinStandardDesktopWidgetsHaveExpectedDefaultsAndSizeConstraints() {
+        val vehicleStatus = buildBuiltinVehicleStatusWidgetSpec("Vehicle status")
+        val odometer = buildBuiltinOdometerWidgetSpec("Odometer")
+        val fuel = buildBuiltinFuelWidgetSpec("Fuel")
+        val temperature = buildBuiltinTemperatureWidgetSpec("Temperature")
+        val settings = buildBuiltinSettingsWidgetSpec("Settings")
+
+        val all = listOf(vehicleStatus, odometer, fuel, temperature, settings)
+        all.forEach { spec ->
+            assertTrue(spec.isBuiltIn())
+            assertTrue(spec.isEditable())
+            assertFalse(spec.isDeletable())
+            assertFalse(spec.isDuplicatable())
+            assertTrue(spec.kind.isStandardDesktopBuiltIn())
+            assertTrue(spec.supportsTopShade())
+            assertEquals(1.0f, spec.fontScale, 0.001f)
+        }
+
+        assertEquals(1, vehicleStatus.defaultSpanX)
+        assertEquals(1, vehicleStatus.defaultSpanY)
+        assertEquals(listOf(1 to 1, 2 to 1), vehicleStatus.sizeConstraint().allowedSizes)
+        assertTrue(vehicleStatus.sizeConstraint().canResizeHorizontal())
+        assertFalse(vehicleStatus.sizeConstraint().canResizeVertical())
+
+        listOf(odometer, fuel, temperature).forEach { metric ->
+            assertEquals(3, metric.defaultSpanX)
+            assertEquals(1, metric.defaultSpanY)
+            assertEquals(2, metric.sizeConstraint().minSpanX)
+            assertEquals(1, metric.sizeConstraint().minSpanY)
+            assertEquals(1, metric.sizeConstraint().maxSpanY)
+            assertTrue(metric.sizeConstraint().canResizeHorizontal())
+            assertFalse(metric.sizeConstraint().canResizeVertical())
+        }
+
+        assertEquals(3, settings.defaultSpanX)
+        assertEquals(1, settings.defaultSpanY)
+        assertEquals(null, settings.sizeConstraint().allowedSizes)
+        assertEquals(1, settings.sizeConstraint().minSpanX)
+        assertEquals(1, settings.sizeConstraint().minSpanY)
+        assertTrue(settings.sizeConstraint().canResizeHorizontal())
+        assertTrue(settings.sizeConstraint().canResizeVertical())
+
+        assertEquals(0.6f, clampStandardWidgetTextScale(0.1f), 0.001f)
+        assertEquals(2.0f, clampStandardWidgetTextScale(5.0f), 0.001f)
+        assertEquals(1.0f, clampStandardWidgetTextScale(Float.NaN), 0.001f)
+        assertEquals(1.35f, clampStandardWidgetTextScale(1.352f), 0.001f)
+    }
+
+    @Test
+    fun resolveConstrainedWidgetResizeSpanEnforcesStandardWidgetRules() {
+        val vehicleStatus = buildBuiltinVehicleStatusWidgetSpec("Vehicle status")
+        assertEquals(
+            2 to 1,
+            resolveConstrainedWidgetResizeSpan(
+                spec = vehicleStatus,
+                currentSpanX = 1,
+                currentSpanY = 1,
+                desiredSpanX = 4,
+                desiredSpanY = 3,
+                maxAvailableSpanX = 8,
+                maxAvailableSpanY = 8,
+                axis = WidgetResizeAxis.HORIZONTAL,
+            ),
+        )
+        assertEquals(
+            1 to 1,
+            resolveConstrainedWidgetResizeSpan(
+                spec = vehicleStatus,
+                currentSpanX = 2,
+                currentSpanY = 1,
+                desiredSpanX = 1,
+                desiredSpanY = 1,
+                maxAvailableSpanX = 8,
+                maxAvailableSpanY = 8,
+                axis = WidgetResizeAxis.HORIZONTAL,
+            ),
+        )
+
+        val odometer = buildBuiltinOdometerWidgetSpec("Odometer")
+        assertEquals(
+            2 to 1,
+            resolveConstrainedWidgetResizeSpan(
+                spec = odometer,
+                currentSpanX = 3,
+                currentSpanY = 1,
+                desiredSpanX = 1,
+                desiredSpanY = 2,
+                maxAvailableSpanX = 8,
+                maxAvailableSpanY = 8,
+                axis = WidgetResizeAxis.HORIZONTAL,
+            ),
+        )
+
+        val settings = buildBuiltinSettingsWidgetSpec("Settings")
+        // Settings widget is freely resizable in both axes
+        assertEquals(
+            2 to 1,
+            resolveConstrainedWidgetResizeSpan(
+                spec = settings,
+                currentSpanX = 3,
+                currentSpanY = 1,
+                desiredSpanX = 2,
+                desiredSpanY = 1,
+                maxAvailableSpanX = 8,
+                maxAvailableSpanY = 8,
+                axis = WidgetResizeAxis.HORIZONTAL,
+            ),
+        )
+        assertEquals(
+            4 to 2,
+            resolveConstrainedWidgetResizeSpan(
+                spec = settings,
+                currentSpanX = 3,
+                currentSpanY = 1,
+                desiredSpanX = 4,
+                desiredSpanY = 2,
+                maxAvailableSpanX = 8,
+                maxAvailableSpanY = 8,
+                axis = WidgetResizeAxis.BOTH,
+            ),
+        )
+        assertEquals(
+            1 to 4,
+            resolveConstrainedWidgetResizeSpan(
+                spec = settings,
+                currentSpanX = 1,
+                currentSpanY = 2,
+                desiredSpanX = 1,
+                desiredSpanY = 4,
+                maxAvailableSpanX = 8,
+                maxAvailableSpanY = 8,
+                axis = WidgetResizeAxis.VERTICAL,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveCornerSafeHorizontalPaddingShiftsTextAwayFromLargeCorners() {
+        assertEquals(
+            10f,
+            resolveCornerSafeHorizontalPaddingDp(
+                cornerRadiusDp = 4f,
+                baseHorizontalPaddingDp = 10f,
+                verticalPaddingDp = 6f,
+                maxHeightDp = 120f,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            10f,
+            resolveCornerSafeHorizontalPaddingDp(
+                cornerRadiusDp = 16f,
+                baseHorizontalPaddingDp = 10f,
+                verticalPaddingDp = 6f,
+                maxHeightDp = 120f,
+            ),
+            0.001f,
+        )
+        val largeCornerPad = resolveCornerSafeHorizontalPaddingDp(
+            cornerRadiusDp = 60f,
+            baseHorizontalPaddingDp = 10f,
+            verticalPaddingDp = 6f,
+            maxHeightDp = 180f,
+        )
+        assertTrue("Expected large corner padding > 30dp, got $largeCornerPad", largeCornerPad > 30f)
+
+        val pillCornerPad = resolveCornerSafeHorizontalPaddingDp(
+            cornerRadiusDp = 60f,
+            baseHorizontalPaddingDp = 10f,
+            verticalPaddingDp = 6f,
+            maxHeightDp = 70f,
+        )
+        assertTrue("Expected pill corner padding > 15dp, got $pillCornerPad", pillCornerPad > 15f)
+        assertTrue("Pill padding should be clamped by height/2", pillCornerPad < largeCornerPad)
+    }
+
+    @Test
     fun metricCatalogKeysAreUniqueAndCoverAllCategories() {
         val metrics = CustomWidgetMetricCatalog.metrics
         assertEquals(metrics.size, metrics.map { it.key }.toSet().size)
@@ -160,7 +337,7 @@ class CustomWidgetModelTest {
         )
 
         val normalized = normalizeCustomWidgetSpec(dirty)
-        assertEquals(12, normalized.defaultSpanX)
+        assertEquals(GRID_COLUMNS_MAX, normalized.defaultSpanX)
         assertEquals(1, normalized.defaultSpanY)
         assertEquals(6, normalized.internalCols)
         assertEquals(1, normalized.internalRows)

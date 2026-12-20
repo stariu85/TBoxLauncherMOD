@@ -72,11 +72,13 @@ internal object NewSettingsDesign {
 
     // --- Left category sidebar ---
     val SidebarWidth = 252.dp
-    val PanelCornerRadius = 14.dp
+    val PanelCornerRadius: androidx.compose.ui.unit.Dp
+        @Composable get() = rememberFloatingScaledCornerRadius(14.dp)
     val SidebarPadding = 7.dp
     val SidebarItemSpacing = 5.dp
     val SidebarItemMinHeight = 52.dp
-    val SidebarItemCornerRadius = 11.dp
+    val SidebarItemCornerRadius: androidx.compose.ui.unit.Dp
+        @Composable get() = rememberFloatingScaledCornerRadius(11.dp)
     val SidebarItemPaddingHorizontal = 11.dp
     val SidebarItemPaddingVertical = 7.dp
     val SidebarItemContentSpacing = 11.dp
@@ -85,7 +87,8 @@ internal object NewSettingsDesign {
 
     // --- Top subcategory tabs ---
     val TabsSpacing = 7.dp
-    val TabCornerRadius = 11.dp
+    val TabCornerRadius: androidx.compose.ui.unit.Dp
+        @Composable get() = rememberFloatingScaledCornerRadius(11.dp)
     val TabPaddingHorizontal = 14.dp
     val TabPaddingVertical = 9.dp
 
@@ -97,13 +100,15 @@ internal object NewSettingsDesign {
     val SubcategoryDescriptionTopPadding = 2.dp
 
     // --- Cards & controls ---
-    val CardCornerRadius = 13.dp
+    val CardCornerRadius: androidx.compose.ui.unit.Dp
+        @Composable get() = rememberFloatingScaledCornerRadius(13.dp)
     val CardPadding = 13.dp
     val CardCompactPadding = 7.dp
     val CardContentSpacing = 5.dp
     val CardRowListSpacing = 4.dp
     val ControlRowMinHeight = 54.dp
-    val ControlRowCornerRadius = 11.dp
+    val ControlRowCornerRadius: androidx.compose.ui.unit.Dp
+        @Composable get() = rememberFloatingScaledCornerRadius(11.dp)
     val ControlRowPaddingHorizontal = 11.dp
     val ControlRowPaddingVertical = 7.dp
     val ControlLabelEndPadding = 11.dp
@@ -132,12 +137,14 @@ internal object NewSettingsDesign {
 
     // --- Option chips & action buttons ---
     val OptionChipMinHeight = 44.dp
-    val OptionChipCornerRadius = 11.dp
+    val OptionChipCornerRadius: androidx.compose.ui.unit.Dp
+        @Composable get() = rememberFloatingScaledCornerRadius(11.dp)
     val OptionChipPaddingHorizontal = 13.dp
     val OptionChipPaddingVertical = 7.dp
     val OptionGroupSpacing = 7.dp
     val ActionButtonMinHeight = 46.dp
-    val ActionButtonCornerRadius = 11.dp
+    val ActionButtonCornerRadius: androidx.compose.ui.unit.Dp
+        @Composable get() = rememberFloatingScaledCornerRadius(11.dp)
     val ActionButtonPaddingHorizontal = 14.dp
 
     // --- Typography ---

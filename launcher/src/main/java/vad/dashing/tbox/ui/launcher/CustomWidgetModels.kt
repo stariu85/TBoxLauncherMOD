@@ -15,8 +15,23 @@ internal const val APP_WIDGET_DPI_STEP = 20
 internal val APP_WIDGET_DPI_PRESETS = listOf(APP_WIDGET_DPI_AUTO, 160, 200, 240, 280, 320, 400, 480)
 
 internal const val BUILTIN_MEDIA_PLAYER_WIDGET_ID = "builtin_media_player"
+internal const val BUILTIN_VEHICLE_STATUS_WIDGET_ID = "builtin_vehicle_status"
+internal const val BUILTIN_ODOMETER_WIDGET_ID = "builtin_odometer"
+internal const val BUILTIN_FUEL_WIDGET_ID = "builtin_fuel"
+internal const val BUILTIN_TEMPERATURE_WIDGET_ID = "builtin_temperature"
+internal const val BUILTIN_SETTINGS_WIDGET_ID = "builtin_settings"
+internal val STANDARD_DESKTOP_BUILTIN_WIDGET_IDS: Set<String> = setOf(
+    BUILTIN_VEHICLE_STATUS_WIDGET_ID,
+    BUILTIN_ODOMETER_WIDGET_ID,
+    BUILTIN_FUEL_WIDGET_ID,
+    BUILTIN_TEMPERATURE_WIDGET_ID,
+    BUILTIN_SETTINGS_WIDGET_ID,
+)
 internal const val MEDIA_PLAYER_WIDGET_SCALE_MIN = 1.0f
 internal const val MEDIA_PLAYER_WIDGET_SCALE_MAX = 2.0f
+internal const val STANDARD_WIDGET_TEXT_SCALE_MIN = 0.60f
+internal const val STANDARD_WIDGET_TEXT_SCALE_MAX = 2.00f
+internal const val STANDARD_WIDGET_TEXT_SCALE_DEFAULT = 1.00f
 
 internal enum class CustomWidgetKind {
     TELEMETRY,
@@ -24,6 +39,59 @@ internal enum class CustomWidgetKind {
     HYBRID,
     APP_WIDGET,
     MEDIA_PLAYER,
+    VEHICLE_STATUS,
+    ODOMETER,
+    FUEL,
+    TEMPERATURE,
+    SETTINGS,
+}
+
+internal fun CustomWidgetKind.isStandardDesktopBuiltIn(): Boolean =
+    this == CustomWidgetKind.VEHICLE_STATUS ||
+        this == CustomWidgetKind.ODOMETER ||
+        this == CustomWidgetKind.FUEL ||
+        this == CustomWidgetKind.TEMPERATURE ||
+        this == CustomWidgetKind.SETTINGS
+
+internal enum class WidgetResizeAxis {
+    HORIZONTAL,
+    VERTICAL,
+    BOTH,
+}
+
+internal data class CustomWidgetSizeConstraint(
+    val allowedSizes: List<Pair<Int, Int>>? = null,
+    val minSpanX: Int = 1,
+    val maxSpanX: Int = GRID_COLUMNS_MAX,
+    val minSpanY: Int = 1,
+    val maxSpanY: Int = GRID_ROWS_MAX,
+) {
+    fun canResizeHorizontal(): Boolean {
+        val list = allowedSizes
+        return if (list != null) {
+            list.map { it.first }.distinct().size > 1
+        } else {
+            maxSpanX > minSpanX
+        }
+    }
+
+    fun canResizeVertical(): Boolean {
+        val list = allowedSizes
+        return if (list != null) {
+            list.map { it.second }.distinct().size > 1
+        } else {
+            maxSpanY > minSpanY
+        }
+    }
+
+    fun isAllowed(spanX: Int, spanY: Int): Boolean {
+        val list = allowedSizes
+        return if (list != null) {
+            (spanX to spanY) in list
+        } else {
+            spanX in minSpanX..maxSpanX && spanY in minSpanY..maxSpanY
+        }
+    }
 }
 
 internal enum class CustomWidgetBlockType {
@@ -96,18 +164,151 @@ internal data class CustomWidgetSpec(
     fun supportsTopShade(): Boolean = kind != CustomWidgetKind.APP_WIDGET
 
     fun isBuiltIn(): Boolean =
-        kind == CustomWidgetKind.MEDIA_PLAYER || id == BUILTIN_MEDIA_PLAYER_WIDGET_ID
+        kind == CustomWidgetKind.MEDIA_PLAYER ||
+            kind.isStandardDesktopBuiltIn() ||
+            id == BUILTIN_MEDIA_PLAYER_WIDGET_ID ||
+            id in STANDARD_DESKTOP_BUILTIN_WIDGET_IDS
 
     fun isEditable(): Boolean = true
 
     fun isDeletable(): Boolean = !isBuiltIn()
 
     fun isDuplicatable(): Boolean = kind != CustomWidgetKind.APP_WIDGET && !isBuiltIn()
+
+    fun sizeConstraint(): CustomWidgetSizeConstraint = when (kind) {
+        CustomWidgetKind.VEHICLE_STATUS -> CustomWidgetSizeConstraint(
+            allowedSizes = listOf(1 to 1, 2 to 1),
+            minSpanX = 1,
+            maxSpanX = 2,
+            minSpanY = 1,
+            maxSpanY = 1,
+        )
+        CustomWidgetKind.ODOMETER,
+        CustomWidgetKind.FUEL,
+        CustomWidgetKind.TEMPERATURE,
+        -> CustomWidgetSizeConstraint(
+            allowedSizes = null,
+            minSpanX = 2,
+            maxSpanX = 6,
+            minSpanY = 1,
+            maxSpanY = 1,
+        )
+        CustomWidgetKind.SETTINGS -> CustomWidgetSizeConstraint()
+        else -> CustomWidgetSizeConstraint()
+    }
+
+    fun previewSpanPresets(): List<Pair<Int, Int>> = when (kind) {
+        CustomWidgetKind.VEHICLE_STATUS -> listOf(1 to 1, 2 to 1)
+        CustomWidgetKind.ODOMETER,
+        CustomWidgetKind.FUEL,
+        CustomWidgetKind.TEMPERATURE,
+        -> listOf(2 to 1, 3 to 1, 4 to 1)
+        CustomWidgetKind.SETTINGS -> listOf(1 to 1, 2 to 1, 3 to 1, 4 to 1, 2 to 2, 3 to 3)
+        else -> listOf(1 to 1, 2 to 1, 2 to 2, 3 to 2, 4 to 2, 4 to 3, 4 to 4)
+    }
+}
+
+internal fun resolveCornerSafeHorizontalPaddingDp(
+    cornerRadiusDp: Float,
+    baseHorizontalPaddingDp: Float,
+    verticalPaddingDp: Float,
+    maxHeightDp: Float? = null,
+): Float {
+    val clampedRadius = if (maxHeightDp != null && maxHeightDp > 0f) {
+        cornerRadiusDp.coerceIn(0f, maxHeightDp / 2f)
+    } else {
+        cornerRadiusDp.coerceAtLeast(0f)
+    }
+    if (clampedRadius <= verticalPaddingDp) {
+        return baseHorizontalPaddingDp
+    }
+    val dy = clampedRadius - verticalPaddingDp
+    val cornerInset = clampedRadius - kotlin.math.sqrt(
+        (clampedRadius * clampedRadius - dy * dy).coerceAtLeast(0f),
+    )
+    return maxOf(baseHorizontalPaddingDp, cornerInset + 4f)
+}
+
+internal fun resolveConstrainedWidgetResizeSpan(
+    spec: CustomWidgetSpec?,
+    currentSpanX: Int,
+    currentSpanY: Int,
+    desiredSpanX: Int,
+    desiredSpanY: Int,
+    maxAvailableSpanX: Int,
+    maxAvailableSpanY: Int,
+    axis: WidgetResizeAxis,
+): Pair<Int, Int> {
+    val safeMaxX = maxAvailableSpanX.coerceAtLeast(1)
+    val safeMaxY = maxAvailableSpanY.coerceAtLeast(1)
+    val constraint = spec?.sizeConstraint() ?: CustomWidgetSizeConstraint()
+    val allowed = constraint.allowedSizes
+    if (allowed != null) {
+        val candidates = allowed.filter { (sx, sy) -> sx <= safeMaxX && sy <= safeMaxY }
+        if (candidates.isEmpty()) return currentSpanX.coerceAtMost(safeMaxX) to currentSpanY.coerceAtMost(safeMaxY)
+        val clampedDesiredX = desiredSpanX.coerceIn(constraint.minSpanX, safeMaxX)
+        val clampedDesiredY = desiredSpanY.coerceIn(constraint.minSpanY, safeMaxY)
+        return when (axis) {
+            WidgetResizeAxis.HORIZONTAL -> {
+                val band = if (currentSpanY == 1) {
+                    candidates.filter { it.second == 1 }.ifEmpty { candidates }
+                } else {
+                    candidates.filter { it.second >= 2 }.ifEmpty { candidates }
+                }
+                band.minWith(
+                    compareBy<Pair<Int, Int>>(
+                        { kotlin.math.abs(it.first - clampedDesiredX) },
+                        { kotlin.math.abs(it.second - currentSpanY) },
+                    ),
+                )
+            }
+            WidgetResizeAxis.VERTICAL -> {
+                candidates.minWith(
+                    compareBy<Pair<Int, Int>>(
+                        { kotlin.math.abs(it.second - clampedDesiredY) },
+                        { kotlin.math.abs(it.first - currentSpanX) },
+                    ),
+                )
+            }
+            WidgetResizeAxis.BOTH -> {
+                candidates.minWith(
+                    compareBy<Pair<Int, Int>>(
+                        {
+                            val dx = it.first - clampedDesiredX
+                            val dy = it.second - clampedDesiredY
+                            dx * dx + dy * dy
+                        },
+                        { kotlin.math.abs(it.second - clampedDesiredY) },
+                    ),
+                )
+            }
+        }
+    }
+
+    val effectiveMaxX = minOf(constraint.maxSpanX, safeMaxX)
+    val effectiveMaxY = minOf(constraint.maxSpanY, safeMaxY)
+    val effectiveMinX = minOf(constraint.minSpanX, effectiveMaxX)
+    val effectiveMinY = minOf(constraint.minSpanY, effectiveMaxY)
+    val nextX = when (axis) {
+        WidgetResizeAxis.VERTICAL -> currentSpanX.coerceIn(effectiveMinX, effectiveMaxX)
+        else -> desiredSpanX.coerceIn(effectiveMinX, effectiveMaxX)
+    }
+    val nextY = when (axis) {
+        WidgetResizeAxis.HORIZONTAL -> currentSpanY.coerceIn(effectiveMinY, effectiveMaxY)
+        else -> desiredSpanY.coerceIn(effectiveMinY, effectiveMaxY)
+    }
+    return nextX to nextY
 }
 
 internal fun clampMediaPlayerWidgetScale(scale: Float): Float {
     val finite = if (scale.isFinite()) scale else MEDIA_PLAYER_WIDGET_SCALE_MIN
     val clamped = finite.coerceIn(MEDIA_PLAYER_WIDGET_SCALE_MIN, MEDIA_PLAYER_WIDGET_SCALE_MAX)
+    return (clamped * 100f).roundToInt() / 100f
+}
+
+internal fun clampStandardWidgetTextScale(scale: Float): Float {
+    val finite = if (scale.isFinite()) scale else STANDARD_WIDGET_TEXT_SCALE_DEFAULT
+    val clamped = finite.coerceIn(STANDARD_WIDGET_TEXT_SCALE_MIN, STANDARD_WIDGET_TEXT_SCALE_MAX)
     return (clamped * 100f).roundToInt() / 100f
 }
 
@@ -136,6 +337,111 @@ internal fun buildBuiltinMediaPlayerWidgetSpec(
         paddingDp = 8,
         fontScale = clampMediaPlayerWidgetScale(textScale),
         iconScale = clampMediaPlayerWidgetScale(controlsScale),
+        showBorder = true,
+    )
+
+internal fun buildBuiltinVehicleStatusWidgetSpec(
+    localizedName: String,
+    textScale: Float = STANDARD_WIDGET_TEXT_SCALE_DEFAULT,
+): CustomWidgetSpec =
+    CustomWidgetSpec(
+        id = BUILTIN_VEHICLE_STATUS_WIDGET_ID,
+        name = localizedName,
+        kind = CustomWidgetKind.VEHICLE_STATUS,
+        defaultSpanX = 1,
+        defaultSpanY = 1,
+        internalCols = 1,
+        internalRows = 1,
+        showHeader = false,
+        bgMode = CustomWidgetBgMode.THEME_GLASS,
+        cornerRadiusDp = 16,
+        paddingDp = 8,
+        fontScale = clampStandardWidgetTextScale(textScale),
+        iconScale = 1.0f,
+        showBorder = true,
+    )
+
+internal fun buildBuiltinOdometerWidgetSpec(
+    localizedName: String,
+    textScale: Float = STANDARD_WIDGET_TEXT_SCALE_DEFAULT,
+): CustomWidgetSpec =
+    CustomWidgetSpec(
+        id = BUILTIN_ODOMETER_WIDGET_ID,
+        name = localizedName,
+        kind = CustomWidgetKind.ODOMETER,
+        defaultSpanX = 3,
+        defaultSpanY = 1,
+        internalCols = 1,
+        internalRows = 1,
+        showHeader = false,
+        bgMode = CustomWidgetBgMode.THEME_GLASS,
+        cornerRadiusDp = 16,
+        paddingDp = 8,
+        fontScale = clampStandardWidgetTextScale(textScale),
+        iconScale = 1.0f,
+        showBorder = true,
+    )
+
+internal fun buildBuiltinFuelWidgetSpec(
+    localizedName: String,
+    textScale: Float = STANDARD_WIDGET_TEXT_SCALE_DEFAULT,
+): CustomWidgetSpec =
+    CustomWidgetSpec(
+        id = BUILTIN_FUEL_WIDGET_ID,
+        name = localizedName,
+        kind = CustomWidgetKind.FUEL,
+        defaultSpanX = 3,
+        defaultSpanY = 1,
+        internalCols = 1,
+        internalRows = 1,
+        showHeader = false,
+        bgMode = CustomWidgetBgMode.THEME_GLASS,
+        cornerRadiusDp = 16,
+        paddingDp = 8,
+        fontScale = clampStandardWidgetTextScale(textScale),
+        iconScale = 1.0f,
+        showBorder = true,
+    )
+
+internal fun buildBuiltinTemperatureWidgetSpec(
+    localizedName: String,
+    textScale: Float = STANDARD_WIDGET_TEXT_SCALE_DEFAULT,
+): CustomWidgetSpec =
+    CustomWidgetSpec(
+        id = BUILTIN_TEMPERATURE_WIDGET_ID,
+        name = localizedName,
+        kind = CustomWidgetKind.TEMPERATURE,
+        defaultSpanX = 3,
+        defaultSpanY = 1,
+        internalCols = 1,
+        internalRows = 1,
+        showHeader = false,
+        bgMode = CustomWidgetBgMode.THEME_GLASS,
+        cornerRadiusDp = 16,
+        paddingDp = 8,
+        fontScale = clampStandardWidgetTextScale(textScale),
+        iconScale = 1.0f,
+        showBorder = true,
+    )
+
+internal fun buildBuiltinSettingsWidgetSpec(
+    localizedName: String,
+    textScale: Float = STANDARD_WIDGET_TEXT_SCALE_DEFAULT,
+): CustomWidgetSpec =
+    CustomWidgetSpec(
+        id = BUILTIN_SETTINGS_WIDGET_ID,
+        name = localizedName,
+        kind = CustomWidgetKind.SETTINGS,
+        defaultSpanX = 3,
+        defaultSpanY = 1,
+        internalCols = 1,
+        internalRows = 1,
+        showHeader = false,
+        bgMode = CustomWidgetBgMode.THEME_GLASS,
+        cornerRadiusDp = 16,
+        paddingDp = 8,
+        fontScale = clampStandardWidgetTextScale(textScale),
+        iconScale = 1.0f,
         showBorder = true,
     )
 
@@ -450,7 +756,10 @@ internal fun isSeatAdjustBlock(block: CustomWidgetBlockSpec): Boolean =
     block.type == CustomWidgetBlockType.ACTION && isSeatAdjustActionKey(block.key)
 
 internal fun collectRequiredCanSignalsForWidget(spec: CustomWidgetSpec): Set<MbCanSignal> {
-    if (spec.kind == CustomWidgetKind.APP_WIDGET || spec.kind == CustomWidgetKind.MEDIA_PLAYER) {
+    if (spec.kind == CustomWidgetKind.APP_WIDGET ||
+        spec.kind == CustomWidgetKind.MEDIA_PLAYER ||
+        spec.kind.isStandardDesktopBuiltIn()
+    ) {
         return emptySet()
     }
     val signals = mutableSetOf<MbCanSignal>()
@@ -529,12 +838,13 @@ internal fun computeAppWidgetHostLayout(
 internal fun normalizeCustomWidgetSpec(spec: CustomWidgetSpec): CustomWidgetSpec {
     val cols = spec.internalCols.coerceIn(1, 6)
     val rows = spec.internalRows.coerceIn(1, 6)
-    val spanX = spec.defaultSpanX.coerceIn(1, 12)
-    val spanY = spec.defaultSpanY.coerceIn(1, 10)
+    val spanX = spec.defaultSpanX.coerceIn(1, GRID_COLUMNS_MAX)
+    val spanY = spec.defaultSpanY.coerceIn(1, GRID_ROWS_MAX)
     val normalizedBlocks = spec.blocks.map { block ->
         block.copy(colSpan = block.colSpan.coerceIn(1, cols))
     }
     val isMediaPlayer = spec.kind == CustomWidgetKind.MEDIA_PLAYER
+    val isStandardBuiltIn = spec.kind.isStandardDesktopBuiltIn()
     return spec.copy(
         defaultSpanX = spanX,
         defaultSpanY = spanY,
@@ -542,10 +852,10 @@ internal fun normalizeCustomWidgetSpec(spec: CustomWidgetSpec): CustomWidgetSpec
         internalRows = rows,
         cornerRadiusDp = spec.cornerRadiusDp.coerceIn(0, 32),
         paddingDp = spec.paddingDp.coerceIn(2, 20),
-        fontScale = if (isMediaPlayer) {
-            clampMediaPlayerWidgetScale(spec.fontScale)
-        } else {
-            spec.fontScale.coerceIn(0.6f, 1.8f)
+        fontScale = when {
+            isMediaPlayer -> clampMediaPlayerWidgetScale(spec.fontScale)
+            isStandardBuiltIn -> clampStandardWidgetTextScale(spec.fontScale)
+            else -> spec.fontScale.coerceIn(0.6f, 1.8f)
         },
         iconScale = if (isMediaPlayer) {
             clampMediaPlayerWidgetScale(spec.iconScale)

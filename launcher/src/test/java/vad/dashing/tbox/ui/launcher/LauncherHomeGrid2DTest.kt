@@ -82,4 +82,143 @@ class LauncherHomeGrid2DTest {
         assertEquals(2, resized.spanX)
         assertEquals(3, resized.spanY)
     }
+
+    @Test
+    fun resizeHomeItem2DRespectsStandardWidgetSizeConstraint() {
+        val vehicleStatusWidget = LauncherHomeItem.CustomWidget(
+            widgetId = BUILTIN_VEHICLE_STATUS_WIDGET_ID,
+            col = 0,
+            row = 0,
+            spanX = 1,
+            spanY = 1,
+            slotIndex = 0,
+        )
+        val vehicleStatusSpec = buildBuiltinVehicleStatusWidgetSpec("Vehicle status")
+        val vsItems = listOf(vehicleStatusWidget)
+        // 3x2 snaps to 2x1 for Vehicle status (only 1x1 / 2x1 allowed)
+        val snappedVs = resizeHomeItem2D(vsItems, vehicleStatusWidget, newSpanX = 3, newSpanY = 2, gridColumns = 13, spec = vehicleStatusSpec)
+            .filterIsInstance<LauncherHomeItem.CustomWidget>()
+            .single()
+        assertEquals(2, snappedVs.spanX)
+        assertEquals(1, snappedVs.spanY)
+        val resizedVs2x1 = resizeHomeItem2D(vsItems, vehicleStatusWidget, newSpanX = 2, newSpanY = 1, gridColumns = 13, spec = vehicleStatusSpec)
+            .filterIsInstance<LauncherHomeItem.CustomWidget>()
+            .single()
+        assertEquals(2, resizedVs2x1.spanX)
+        assertEquals(1, resizedVs2x1.spanY)
+
+        // Settings widget is freely resizable
+        val settingsWidget = LauncherHomeItem.CustomWidget(
+            widgetId = BUILTIN_SETTINGS_WIDGET_ID,
+            col = 0,
+            row = 0,
+            spanX = 3,
+            spanY = 1,
+            slotIndex = 0,
+        )
+        val settingsSpec = buildBuiltinSettingsWidgetSpec("Settings")
+        val settingsItems = listOf(settingsWidget)
+
+        val resized2x1 = resizeHomeItem2D(settingsItems, settingsWidget, newSpanX = 2, newSpanY = 1, gridColumns = 13, spec = settingsSpec)
+            .filterIsInstance<LauncherHomeItem.CustomWidget>()
+            .single()
+        assertEquals(2, resized2x1.spanX)
+        assertEquals(1, resized2x1.spanY)
+
+        val resized4x2 = resizeHomeItem2D(settingsItems, settingsWidget, newSpanX = 4, newSpanY = 2, gridColumns = 13, spec = settingsSpec)
+            .filterIsInstance<LauncherHomeItem.CustomWidget>()
+            .single()
+        assertEquals(4, resized4x2.spanX)
+        assertEquals(2, resized4x2.spanY)
+
+        val resized1x4 = resizeHomeItem2D(settingsItems, settingsWidget, newSpanX = 1, newSpanY = 4, gridColumns = 13, spec = settingsSpec)
+            .filterIsInstance<LauncherHomeItem.CustomWidget>()
+            .single()
+        assertEquals(1, resized1x4.spanX)
+        assertEquals(4, resized1x4.spanY)
+    }
+
+    @Test
+    fun proportionalGridCellsFillAvailableBoundsWithEqualSteps() {
+        val availWidth = 1000f
+        val availHeight = 600f
+        val cols = 6
+        val rows = 4
+        val gap = 6f
+
+        val geom = computeDesktopGridGeometry(
+            availWidthPx = availWidth,
+            availHeightPx = availHeight,
+            gridColumns = cols,
+            gridRows = rows,
+            maxOccupiedRowEnd = rows,
+            colGapPx = gap,
+            rowGapPx = gap,
+        )
+        assertEquals(availHeight, geom.canvasHeightPx, 0.01f)
+
+        val cellLefts = (0 until cols).map { c -> c * (geom.cellWidthPx + gap) }
+        assertEquals(0f, cellLefts.first(), 0.01f)
+        assertEquals(availWidth, cellLefts.last() + geom.cellWidthPx, 0.01f)
+        val expectedStepX = geom.cellWidthPx + gap
+        for (i in 1 until cellLefts.size) {
+            assertEquals(expectedStepX, cellLefts[i] - cellLefts[i - 1], 0.01f)
+        }
+
+        val cellTops = (0 until rows).map { r -> r * (geom.cellHeightPx + gap) }
+        assertEquals(0f, cellTops.first(), 0.01f)
+        assertEquals(availHeight, cellTops.last() + geom.cellHeightPx, 0.01f)
+        val expectedStepY = geom.cellHeightPx + gap
+        for (i in 1 until cellTops.size) {
+            assertEquals(expectedStepY, cellTops[i] - cellTops[i - 1], 0.01f)
+        }
+    }
+
+    @Test
+    fun desktopTopWidgetsMigrationShiftsExistingItemsAndInsertsFiveTopWidgetsOnce() {
+        val existingItems = listOf(
+            LauncherHomeItem.App(packageName = "pkg.nav", slotIndex = 0),
+            LauncherHomeItem.CustomWidget(
+                widgetId = "w1",
+                col = 2,
+                row = 1,
+                spanX = 3,
+                spanY = 2,
+                slotIndex = 1 * 12 + 2,
+            ),
+        )
+
+        val result = LauncherFirstInstallDefaults.migrateHomeItemsForDesktopTopWidgets(
+            existingItems = existingItems,
+            oldCols = 12,
+            oldRows = 10,
+            oldAutostartKey = "app:pkg.nav@0",
+        )
+        assertTrue(result.migrated)
+        assertEquals(13, result.newCols)
+        assertEquals(11, result.newRows)
+        assertEquals("app:pkg.nav@13", result.autostartKey)
+
+        val topRowWidgets = result.items.filterIsInstance<LauncherHomeItem.CustomWidget>().filter { it.row == 0 }
+        assertEquals(5, topRowWidgets.size)
+        assertEquals(STANDARD_DESKTOP_BUILTIN_WIDGET_IDS, topRowWidgets.map { it.widgetId }.toSet())
+
+        val shiftedApp = result.items.filterIsInstance<LauncherHomeItem.App>().single()
+        assertEquals(13, shiftedApp.slotIndex) // col 0, row 1 in 13-col grid
+
+        val shiftedWidget = result.items.filterIsInstance<LauncherHomeItem.CustomWidget>().first { it.widgetId == "w1" }
+        assertEquals(2, shiftedWidget.col)
+        assertEquals(2, shiftedWidget.row)
+        assertEquals(2 * 13 + 2, shiftedWidget.slotIndex)
+
+        // Running again on already-migrated items is a no-op
+        val secondRun = LauncherFirstInstallDefaults.migrateHomeItemsForDesktopTopWidgets(
+            existingItems = result.items,
+            oldCols = result.newCols,
+            oldRows = result.newRows,
+            oldAutostartKey = result.autostartKey,
+        )
+        assertFalse(secondRun.migrated)
+        assertEquals(result.items, secondRun.items)
+    }
 }

@@ -1646,6 +1646,8 @@
     <string name="launcher_content_saturation_light_title">Text saturation adjustment for light theme</string>
     <string name="launcher_content_saturation_dark_title">Text saturation adjustment for dark theme</string>
     <string name="launcher_content_saturation_desc" formatted="false">Adjusts the brightness of text, icons, colored elements, and widget borders in the top status bar, ADAS panels, bottom bar, and right workspace from −50% (darker) to +50% (lighter). Does not affect the new settings or the side indicators in the ADAS zone. Default is 0%</string>
+    <string name="launcher_floating_ui_corner_radius_title">Window and ADAS corner radius</string>
+    <string name="launcher_floating_ui_corner_radius_desc">Corner radius of the ADAS panel, virtual display windows, other floating windows, as well as desktop icons and built-in widgets (4 to 30 dp). Applied to both rounding masks — overlay and GLES2 shader</string>
     <string name="launcher_floating_ui_corners_title">Rounded window corners (overlay)</string>
     <string name="launcher_floating_ui_corners_desc">Round the ADAS panel and virtual display cards in floating cards mode using a non-touchable corner mask window above SurfaceView</string>
     <string name="launcher_vs_exp_floating_corners_gles_title">Rounded corners: GLES2 shader (option 2)</string>
@@ -1793,11 +1795,12 @@
     <string name="launcher_grid_columns_label">Columns (X)</string>
     <string name="launcher_grid_rows_label">Rows (Y)</string>
     <string name="launcher_grid_row_spacing_label">Row spacing</string>
-    <string name="launcher_grid_scale_label">Scale</string>
+    <string name="launcher_grid_cell_spacing_label">Cell spacing</string>
+    <string name="launcher_grid_scale_label">Icon size</string>
     <string name="launcher_grid_add_icon_cd">Add icon</string>
-    <string name="settings_grid_columns_title">Grid columns (5..20)</string>
+    <string name="settings_grid_columns_title">Grid columns (6..16)</string>
     <string name="settings_grid_columns_desc">Number of grid columns for right panel shortcuts</string>
-    <string name="settings_grid_rows_title">Grid rows (1..10)</string>
+    <string name="settings_grid_rows_title">Grid rows (4..14)</string>
     <string name="settings_grid_rows_desc">Number of grid rows for right panel shortcuts</string>
     <string name="settings_grid_row_spacing_title">Grid row spacing (0..32 dp)</string>
     <string name="settings_grid_row_spacing_desc">Vertical spacing between shortcut slots in the right zone</string>
@@ -2391,7 +2394,13 @@
     <string name="widget_builder_kind_hybrid">Hybrid</string>
     <string name="widget_builder_kind_app_widget">Android AppWidget</string>
     <string name="widget_builder_kind_media_player">Built-in player</string>
+    <string name="widget_builder_kind_standard">Standard</string>
     <string name="widget_builder_builtin_media_player_name">Media player</string>
+    <string name="widget_builder_builtin_vehicle_status_name">Vehicle Status</string>
+    <string name="widget_builder_builtin_odometer_name">Odometer</string>
+    <string name="widget_builder_builtin_fuel_name">Fuel</string>
+    <string name="widget_builder_builtin_temperature_name">Temperature</string>
+    <string name="widget_builder_builtin_settings_name">Settings</string>
     <string name="widget_builder_media_text_size">Text size</string>
     <string name="widget_builder_media_controls_size">Controls size</string>
     <string name="widget_builder_create_telemetry">+ Statistics</string>
@@ -2400,6 +2409,7 @@
     <string name="widget_builder_create_app_widget">+ AppWidget</string>
     <string name="widget_builder_templates_title">Ready templates</string>
     <string name="widget_builder_saved_title">My widgets</string>
+    <string name="widget_builder_standard_title">Standard widgets</string>
     <string name="widget_builder_saved_empty">No saved widgets yet. Pick a template or create a new widget.</string>
     <string name="widget_builder_badge_desktop">Desktop</string>
     <string name="widget_builder_badge_shade">Shade</string>

@@ -1,11 +1,14 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -38,9 +42,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,12 +57,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.R
 import vad.dashing.tbox.TboxRepository
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.resolveDriveModeDisplayLabel
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
+import vad.dashing.tbox.ui.theme.tboxCaption
+import vad.dashing.tbox.valueToString
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,9 +83,12 @@ internal fun LauncherCustomWidgetView(
     surface: CustomWidgetRenderSurface,
     canViewModel: CanDataViewModel,
     modifier: Modifier = Modifier,
+    spanX: Int = spec.defaultSpanX,
+    spanY: Int = spec.defaultSpanY,
     onCloseShade: () -> Unit = {},
     isDragOrEditMode: Boolean = false,
     borderEnabled: Boolean = true,
+    cornerRadiusOverrideDp: Int? = null,
     selectedBlockId: String? = null,
     onSelectBlock: ((String) -> Unit)? = null,
 ) {
@@ -140,7 +154,7 @@ internal fun LauncherCustomWidgetView(
     val ambilightState = LocalLauncherAmbilightState.current
     var cardBounds by remember { mutableStateOf<Rect?>(null) }
 
-    val cornerDp = spec.cornerRadiusDp.dp
+    val cornerDp = (cornerRadiusOverrideDp ?: spec.cornerRadiusDp).dp
     val shape = RoundedCornerShape(cornerDp)
     val effectiveBorder = borderEnabled && spec.showBorder
 
@@ -258,6 +272,7 @@ internal fun LauncherCustomWidgetView(
             useExternalCardSurface = useExternalDesktopSurface,
             textScale = spec.fontScale,
             controlsScale = spec.iconScale,
+            cornerRadiusDp = cornerRadiusOverrideDp ?: spec.cornerRadiusDp,
             interactionEnabled = !isDragOrEditMode && surface != CustomWidgetRenderSurface.PREVIEW,
             onAppLaunched = {
                 if (surface == CustomWidgetRenderSurface.TOP_SHADE) {
@@ -265,6 +280,90 @@ internal fun LauncherCustomWidgetView(
                 }
             },
         )
+        return
+    }
+
+    if (spec.kind.isStandardDesktopBuiltIn()) {
+        val textScale = clampStandardWidgetTextScale(spec.fontScale)
+        val interactive = !isDragOrEditMode && surface != CustomWidgetRenderSurface.PREVIEW
+        val standardSurfaceModifier = if (surface == CustomWidgetRenderSurface.DESKTOP) {
+            val classicBg = resolveRightPanelTopWidgetBgColor(
+                floatingUiEnabled = false,
+                isDarkTheme = isDark,
+                surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue,
+            )
+            val classicBorder = if (isDark) {
+                LauncherColors.TextMuted.copy(alpha = 0.25f)
+            } else {
+                Color.Black.copy(alpha = 0.15f)
+            }
+            Modifier
+                .onGloballyPositioned { coords -> cardBounds = coords.boundsInWindow() }
+                .floatingDesktopCardSurface(
+                    floatingUiEnabled = floatingUiEnabled,
+                    isDarkTheme = isDark,
+                    ambilightState = ambilightState,
+                    cardBoundsProvider = { cardBounds },
+                    cornerRadius = cornerDp,
+                    borderEnabled = effectiveBorder,
+                    classicBackgroundColor = classicBg,
+                    classicBorderColor = classicBorder,
+                )
+        } else {
+            surfaceModifier
+        }
+        val widgetModifier = modifier
+            .fillMaxSize()
+            .then(standardSurfaceModifier)
+
+        when (spec.kind) {
+            CustomWidgetKind.VEHICLE_STATUS -> LauncherStandardVehicleStatusWidget(
+                spanX = spanX,
+                textScale = textScale,
+                cornerRadiusDp = cornerDp,
+                interactive = interactive,
+                animatePulse = interactive,
+                onClick = {
+                    if (surface == CustomWidgetRenderSurface.TOP_SHADE) onCloseShade()
+                    LauncherVehicleStatusDialogState.show(context)
+                },
+                modifier = widgetModifier,
+            )
+            CustomWidgetKind.ODOMETER -> LauncherStandardOdometerWidget(
+                canViewModel = canViewModel,
+                spanX = spanX,
+                textScale = textScale,
+                cornerRadiusDp = cornerDp,
+                interactive = interactive,
+                modifier = widgetModifier,
+            )
+            CustomWidgetKind.FUEL -> LauncherStandardFuelWidget(
+                canViewModel = canViewModel,
+                spanX = spanX,
+                textScale = textScale,
+                cornerRadiusDp = cornerDp,
+                modifier = widgetModifier,
+            )
+            CustomWidgetKind.TEMPERATURE -> LauncherStandardTemperatureWidget(
+                canViewModel = canViewModel,
+                spanX = spanX,
+                textScale = textScale,
+                cornerRadiusDp = cornerDp,
+                modifier = widgetModifier,
+            )
+            CustomWidgetKind.SETTINGS -> LauncherStandardSettingsWidget(
+                textScale = textScale,
+                cornerRadiusDp = cornerDp,
+                interactive = interactive,
+                floatingUiEnabled = floatingUiEnabled && surface == CustomWidgetRenderSurface.DESKTOP,
+                surfaceAlpha = ambilightState.floatingSurfaceAlphaState.floatValue,
+                onActionLaunched = {
+                    if (surface == CustomWidgetRenderSurface.TOP_SHADE) onCloseShade()
+                },
+                modifier = widgetModifier,
+            )
+            else -> Unit
+        }
         return
     }
 
@@ -279,15 +378,22 @@ internal fun LauncherCustomWidgetView(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .then(surfaceModifier)
-            .padding(paddingDp),
+            .then(surfaceModifier),
     ) {
+        val safeHorizPad = resolveCornerSafeHorizontalPaddingDp(
+            cornerRadiusDp = cornerDp.value,
+            baseHorizontalPaddingDp = spec.paddingDp.toFloat(),
+            verticalPaddingDp = spec.paddingDp.toFloat(),
+            maxHeightDp = maxHeight.value,
+        ).dp
         val compactMode = maxHeight < 96.dp || maxWidth < 110.dp
         val effectiveFontScale = spec.fontScale * (if (compactMode) 0.88f else 1.0f)
         val effectiveIconScale = spec.iconScale * (if (compactMode) 0.88f else 1.0f)
 
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = safeHorizPad, vertical = paddingDp),
             verticalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 6.dp),
         ) {
             if (spec.showHeader && !compactMode) {
@@ -1508,5 +1614,668 @@ private fun formatDurationHhMmSs(totalSec: Long): String {
         String.format(Locale.US, "%d:%02d:%02d", h, m, s)
     } else {
         String.format(Locale.US, "%02d:%02d", m, s)
+    }
+}
+
+@Composable
+private fun LauncherStandardVehicleStatusWidget(
+    spanX: Int,
+    textScale: Float,
+    cornerRadiusDp: androidx.compose.ui.unit.Dp,
+    interactive: Boolean,
+    animatePulse: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val status = rememberVehicleHealthStatus()
+    val pulseAlphaState = rememberSyncedPulseState(
+        active = animatePulse && status == LauncherVehicleHealthStatus.Error,
+        initialValue = 1.0f,
+        targetValue = 0.25f,
+        durationMillis = 450,
+        easing = LinearEasing,
+        tickDivisor = 1,
+    )
+    val (statusLabel, labelColor) = when (status) {
+        LauncherVehicleHealthStatus.Ok -> "Good" to LauncherColors.LeftTextPrimary
+        LauncherVehicleHealthStatus.Warning -> "Warning" to Color(0xFFF59E0B)
+        LauncherVehicleHealthStatus.Error -> "Error" to Color(0xFFEF4444)
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .then(if (interactive) Modifier.clickable(onClick = onClick) else Modifier)
+            .graphicsLayer { alpha = pulseAlphaState.value },
+        contentAlignment = Alignment.Center,
+    ) {
+        val expanded = spanX >= 2 || maxWidth >= maxHeight * 1.45f
+        if (expanded) {
+            val horizPad = resolveCornerSafeHorizontalPaddingDp(
+                cornerRadiusDp = cornerRadiusDp.value,
+                baseHorizontalPaddingDp = 10f,
+                verticalPaddingDp = 8f,
+                maxHeightDp = maxHeight.value,
+            ).dp
+            val iconSize = (26f * textScale.coerceIn(0.8f, 1.35f))
+                .coerceAtMost((maxHeight.value * 0.56f).coerceAtLeast(18f))
+                .dp
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = horizPad, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LauncherStandardVehicleStatusIcon(
+                    status = status,
+                    iconSize = iconSize,
+                )
+                Text(
+                    text = statusLabel,
+                    color = labelColor,
+                    fontSize = (14f * textScale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            val iconSize = minOf(28.dp, (minOf(maxWidth, maxHeight) * 0.58f).coerceAtLeast(18.dp))
+            LauncherStandardVehicleStatusIcon(
+                status = status,
+                iconSize = iconSize,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LauncherStandardVehicleStatusIcon(
+    status: LauncherVehicleHealthStatus,
+    iconSize: androidx.compose.ui.unit.Dp,
+) {
+    when (status) {
+        LauncherVehicleHealthStatus.Ok -> {
+            Icon(
+                painter = painterResource(R.drawable.ic_status_checked),
+                contentDescription = "Good",
+                modifier = Modifier.size(iconSize),
+                tint = Color(0xFF22C55E),
+            )
+        }
+        LauncherVehicleHealthStatus.Warning -> {
+            Icon(
+                painter = painterResource(R.drawable.ic_status_warning),
+                contentDescription = "Warning",
+                modifier = Modifier.size(iconSize),
+                tint = Color.Unspecified,
+            )
+        }
+        LauncherVehicleHealthStatus.Error -> {
+            Icon(
+                painter = painterResource(R.drawable.ic_status_error),
+                contentDescription = "Error",
+                modifier = Modifier.size(iconSize),
+                tint = Color.Unspecified,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LauncherStandardOdometerWidget(
+    canViewModel: CanDataViewModel,
+    spanX: Int,
+    textScale: Float,
+    cornerRadiusDp: androidx.compose.ui.unit.Dp,
+    interactive: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val tbmRepository = remember(context) { TbmRepositoryProvider.get(context) }
+    val odometer by canViewModel.odometer.collectAsStateWithLifecycle()
+    val activeTripDistanceKm by tbmRepository.activeTripDistanceKm.collectAsStateWithLifecycle()
+    val localTripDistanceKm by canViewModel.localTripDistanceKm.collectAsStateWithLifecycle()
+    val displayTripDistanceKm = activeTripDistanceKm ?: localTripDistanceKm
+
+    val unitKm = stringResource(R.string.unit_km)
+    val odometerValue = odometer?.let { "${valueToString(it, 0)} $unitKm" } ?: "—"
+    val tripValue = displayTripDistanceKm?.let { "${valueToString(it, 1)} $unitKm" } ?: "—"
+
+    LauncherStandardTwoMetricCard(
+        leftLabel = stringResource(R.string.launcher_metric_total_distance),
+        leftValue = odometerValue,
+        rightLabel = stringResource(R.string.launcher_metric_trip_distance),
+        rightValue = tripValue,
+        compact = spanX <= 2,
+        textScale = textScale,
+        cornerRadiusDp = cornerRadiusDp,
+        modifier = modifier.then(
+            if (interactive) {
+                Modifier.pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = { CanDataRepository.resetLocalTripDistance() },
+                    )
+                }
+            } else {
+                Modifier
+            },
+        ),
+    )
+}
+
+@Composable
+private fun LauncherStandardFuelWidget(
+    canViewModel: CanDataViewModel,
+    spanX: Int,
+    textScale: Float,
+    cornerRadiusDp: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val tbmRepository = remember(context) { TbmRepositoryProvider.get(context) }
+    val distanceToFuelEmpty by canViewModel.distanceToFuelEmpty.collectAsStateWithLifecycle()
+    val fuelLiters by tbmRepository.fuelLiters.collectAsStateWithLifecycle()
+    val fuelLevelCalibratedLitersActual by canViewModel.fuelLevelCalibratedLitersActual.collectAsStateWithLifecycle()
+    val fuelLevelCalibratedLiters by canViewModel.fuelLevelCalibratedLiters.collectAsStateWithLifecycle()
+    val fuelPctFiltered by canViewModel.fuelLevelPercentageFiltered.collectAsStateWithLifecycle()
+    val fuelPctRaw by canViewModel.fuelLevelPercentage.collectAsStateWithLifecycle()
+    val cruisePresetsRevision by LauncherAppConfigStore.cruisePresetsRevisionFlow.collectAsStateWithLifecycle()
+    val tankCapacityLiters = remember(context, cruisePresetsRevision) {
+        LauncherAppConfigStore.fuelTankCapacityLiters(context)
+    }
+
+    val usedFuelLiters = fuelLiters
+        ?: fuelLevelCalibratedLitersActual
+        ?: fuelLevelCalibratedLiters
+        ?: (fuelPctFiltered ?: fuelPctRaw)?.let { tankCapacityLiters * (it.toFloat() / 100.0f) }
+    val freeTankLiters = usedFuelLiters?.let { (tankCapacityLiters - it).coerceIn(0.0f, tankCapacityLiters) }
+
+    val rangeValue = distanceToFuelEmpty?.let { "${valueToString(it, 0)} ${stringResource(R.string.unit_km)}" } ?: "—"
+    val freeTankValue = freeTankLiters?.let { "${valueToString(it, 1)} ${stringResource(R.string.unit_liter)}" } ?: "—"
+
+    LauncherStandardTwoMetricCard(
+        leftLabel = stringResource(R.string.launcher_metric_range),
+        leftValue = rangeValue,
+        rightLabel = stringResource(R.string.launcher_metric_free_tank),
+        rightValue = freeTankValue,
+        compact = spanX <= 2,
+        textScale = textScale,
+        cornerRadiusDp = cornerRadiusDp,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun LauncherStandardTemperatureWidget(
+    canViewModel: CanDataViewModel,
+    spanX: Int,
+    textScale: Float,
+    cornerRadiusDp: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    val insideTemp by canViewModel.insideTemperature.collectAsStateWithLifecycle()
+    val outsideTemp by canViewModel.outsideTemperature.collectAsStateWithLifecycle()
+
+    val cabinTemp = insideTemp?.let { "${valueToString(it, 1)}°" } ?: "—"
+    val outTemp = outsideTemp?.let { "${valueToString(it, 1)}°" } ?: "—"
+
+    LauncherStandardTwoMetricCard(
+        leftLabel = stringResource(R.string.launcher_metric_cabin),
+        leftValue = cabinTemp,
+        rightLabel = stringResource(R.string.launcher_metric_outside),
+        rightValue = outTemp,
+        compact = spanX <= 2,
+        textScale = textScale,
+        cornerRadiusDp = cornerRadiusDp,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun LauncherStandardTwoMetricCard(
+    leftLabel: String,
+    leftValue: String,
+    rightLabel: String,
+    rightValue: String,
+    compact: Boolean,
+    textScale: Float,
+    cornerRadiusDp: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    val labelColor = LauncherColors.LeftTextSecondary
+    val valueColor = LauncherColors.LeftTextPrimary
+    val labelSize = (10f * textScale).sp
+    val valueSize = (14f * textScale).sp
+    val baseHorizPad = if (compact) 8f else 10f
+
+    BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        val horizPad = resolveCornerSafeHorizontalPaddingDp(
+            cornerRadiusDp = cornerRadiusDp.value,
+            baseHorizontalPaddingDp = baseHorizPad,
+            verticalPaddingDp = 8f,
+            maxHeightDp = maxHeight.value,
+        ).dp
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = horizPad, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.Start,
+        ) {
+            Text(
+                text = leftLabel,
+                style = MaterialTheme.typography.tboxCaption,
+                color = labelColor,
+                fontSize = labelSize,
+                lineHeight = (12f * textScale).sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = leftValue,
+                color = valueColor,
+                fontSize = valueSize,
+                lineHeight = (17f * textScale).sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.End,
+        ) {
+            Text(
+                text = rightLabel,
+                style = MaterialTheme.typography.tboxCaption,
+                color = labelColor,
+                fontSize = labelSize,
+                lineHeight = (12f * textScale).sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+            )
+            Text(
+                text = rightValue,
+                color = valueColor,
+                fontSize = valueSize,
+                lineHeight = (17f * textScale).sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+            )
+        }
+    }
+    }
+}
+
+@Composable
+private fun LauncherStandardSettingsWidget(
+    textScale: Float,
+    cornerRadiusDp: androidx.compose.ui.unit.Dp,
+    interactive: Boolean,
+    floatingUiEnabled: Boolean,
+    surfaceAlpha: Float,
+    onActionLaunched: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val isDark = LauncherThemeState.darkTheme
+    val valueColor = LauncherColors.LeftTextPrimary
+    val btnBg = resolveRightPanelTopWidgetButtonBgColor(
+        floatingUiEnabled = floatingUiEnabled,
+        isDarkTheme = isDark,
+        surfaceAlpha = surfaceAlpha,
+    )
+    val btnBorder = if (isDark) {
+        LauncherColors.TextMuted.copy(alpha = 0.35f)
+    } else {
+        Color.Black.copy(alpha = 0.20f)
+    }
+
+    BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        val isVerticalStrip = maxHeight > maxWidth * 1.8f
+        val squareGridMode = !isVerticalStrip && maxHeight >= maxWidth * 0.72f
+        val minSide = minOf(maxWidth, maxHeight)
+        if (squareGridMode) {
+            val basePad = (minSide * 0.08f).coerceIn(4.dp, 16.dp)
+            val padH = resolveCornerSafeHorizontalPaddingDp(
+                cornerRadiusDp = cornerRadiusDp.value,
+                baseHorizontalPaddingDp = basePad.value,
+                verticalPaddingDp = basePad.value,
+                maxHeightDp = maxHeight.value,
+            ).dp
+            val gap = (minSide * 0.08f).coerceIn(4.dp, 16.dp)
+            val btnSize = minOf(
+                (maxWidth - padH * 2f - gap) / 2f,
+                (maxHeight - basePad * 2f - gap) / 2f,
+            ).coerceAtLeast(12.dp)
+            val iconSize = btnSize * 0.48f
+            val dclFontSize = (btnSize.value * 0.25f * textScale)
+                .coerceIn(7f, btnSize.value * 0.44f)
+                .sp
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = padH, vertical = basePad),
+                verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LauncherStandardSettingsCircleButton(
+                        btnSize = btnSize,
+                        btnBg = btnBg,
+                        btnBorder = btnBorder,
+                        interactive = interactive,
+                        onClick = {
+                            onActionLaunched()
+                            launchLauncherAppEmbedded(context, "com.mengbo.carsettings")
+                        },
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_widget_settings_car),
+                            contentDescription = stringResource(R.string.launcher_settings_car_btn),
+                            modifier = Modifier.size(iconSize),
+                            colorFilter = ColorFilter.tint(valueColor),
+                        )
+                    }
+                    LauncherStandardSettingsCircleButton(
+                        btnSize = btnSize,
+                        btnBg = btnBg,
+                        btnBorder = btnBorder,
+                        interactive = interactive,
+                        onClick = {
+                            onActionLaunched()
+                            launchLauncherAppEmbedded(context, "com.mengbo.systemsettings")
+                        },
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_widget_settings_system),
+                            contentDescription = stringResource(R.string.launcher_settings_system_btn),
+                            modifier = Modifier.size(iconSize),
+                            colorFilter = ColorFilter.tint(valueColor),
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LauncherStandardSettingsCircleButton(
+                        btnSize = btnSize,
+                        btnBg = btnBg,
+                        btnBorder = btnBorder,
+                        interactive = interactive,
+                        onClick = {
+                            onActionLaunched()
+                            launchVehicleSettingsWindow(context)
+                        },
+                    ) {
+                        Text(
+                            text = "DCL",
+                            color = valueColor,
+                            fontSize = dclFontSize,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    LauncherStandardSettingsCircleButton(
+                        btnSize = btnSize,
+                        btnBg = btnBg,
+                        btnBorder = btnBorder,
+                        interactive = interactive,
+                        onClick = {
+                            onActionLaunched()
+                            launchAndroidSettings(context)
+                        },
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_widget_settings_android),
+                            contentDescription = stringResource(R.string.launcher_settings_android_btn),
+                            modifier = Modifier.size(iconSize),
+                            colorFilter = ColorFilter.tint(valueColor),
+                        )
+                    }
+                }
+            }
+        } else if (isVerticalStrip) {
+            val padH = 4.dp
+            val padV = resolveCornerSafeHorizontalPaddingDp(
+                cornerRadiusDp = cornerRadiusDp.value,
+                baseHorizontalPaddingDp = 6f,
+                verticalPaddingDp = padH.value,
+                maxHeightDp = maxWidth.value,
+            ).dp
+            val gap = (minSide * 0.08f).coerceIn(4.dp, 12.dp)
+            val btnSize = minOf(
+                maxWidth - padH * 2f,
+                (maxHeight - padV * 2f - gap * 3f) / 4f,
+            ).coerceAtLeast(12.dp)
+            val iconSize = btnSize * 0.48f
+            val dclFontSize = (btnSize.value * 0.25f * textScale)
+                .coerceIn(7f, btnSize.value * 0.44f)
+                .sp
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = padH, vertical = padV),
+                verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                LauncherStandardSettingsCircleButton(
+                    btnSize = btnSize,
+                    btnBg = btnBg,
+                    btnBorder = btnBorder,
+                    interactive = interactive,
+                    onClick = {
+                        onActionLaunched()
+                        launchLauncherAppEmbedded(context, "com.mengbo.carsettings")
+                    },
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_widget_settings_car),
+                        contentDescription = stringResource(R.string.launcher_settings_car_btn),
+                        modifier = Modifier.size(iconSize),
+                        colorFilter = ColorFilter.tint(valueColor),
+                    )
+                }
+                LauncherStandardSettingsCircleButton(
+                    btnSize = btnSize,
+                    btnBg = btnBg,
+                    btnBorder = btnBorder,
+                    interactive = interactive,
+                    onClick = {
+                        onActionLaunched()
+                        launchLauncherAppEmbedded(context, "com.mengbo.systemsettings")
+                    },
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_widget_settings_system),
+                        contentDescription = stringResource(R.string.launcher_settings_system_btn),
+                        modifier = Modifier.size(iconSize),
+                        colorFilter = ColorFilter.tint(valueColor),
+                    )
+                }
+                LauncherStandardSettingsCircleButton(
+                    btnSize = btnSize,
+                    btnBg = btnBg,
+                    btnBorder = btnBorder,
+                    interactive = interactive,
+                    onClick = {
+                        onActionLaunched()
+                        launchVehicleSettingsWindow(context)
+                    },
+                ) {
+                    Text(
+                        text = "DCL",
+                        color = valueColor,
+                        fontSize = dclFontSize,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                LauncherStandardSettingsCircleButton(
+                    btnSize = btnSize,
+                    btnBg = btnBg,
+                    btnBorder = btnBorder,
+                    interactive = interactive,
+                    onClick = {
+                        onActionLaunched()
+                        launchAndroidSettings(context)
+                    },
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_widget_settings_android),
+                        contentDescription = stringResource(R.string.launcher_settings_android_btn),
+                        modifier = Modifier.size(iconSize),
+                        colorFilter = ColorFilter.tint(valueColor),
+                    )
+                }
+            }
+        } else {
+            val padV = 6.dp
+            val padH = resolveCornerSafeHorizontalPaddingDp(
+                cornerRadiusDp = cornerRadiusDp.value,
+                baseHorizontalPaddingDp = 4f,
+                verticalPaddingDp = padV.value,
+                maxHeightDp = maxHeight.value,
+            ).dp
+            val gap = (minSide * 0.08f).coerceIn(4.dp, 12.dp)
+            val btnSize = minOf(
+                maxHeight - padV * 2f,
+                (maxWidth - padH * 2f - gap * 3f) / 4f,
+            ).coerceAtLeast(12.dp)
+            val iconSize = btnSize * 0.48f
+            val dclFontSize = (btnSize.value * 0.25f * textScale)
+                .coerceIn(7f, btnSize.value * 0.44f)
+                .sp
+
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = padH, vertical = padV),
+                horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LauncherStandardSettingsCircleButton(
+                    btnSize = btnSize,
+                    btnBg = btnBg,
+                    btnBorder = btnBorder,
+                    interactive = interactive,
+                    onClick = {
+                        onActionLaunched()
+                        launchLauncherAppEmbedded(context, "com.mengbo.carsettings")
+                    },
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_widget_settings_car),
+                        contentDescription = stringResource(R.string.launcher_settings_car_btn),
+                        modifier = Modifier.size(iconSize),
+                        colorFilter = ColorFilter.tint(valueColor),
+                    )
+                }
+                LauncherStandardSettingsCircleButton(
+                    btnSize = btnSize,
+                    btnBg = btnBg,
+                    btnBorder = btnBorder,
+                    interactive = interactive,
+                    onClick = {
+                        onActionLaunched()
+                        launchLauncherAppEmbedded(context, "com.mengbo.systemsettings")
+                    },
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_widget_settings_system),
+                        contentDescription = stringResource(R.string.launcher_settings_system_btn),
+                        modifier = Modifier.size(iconSize),
+                        colorFilter = ColorFilter.tint(valueColor),
+                    )
+                }
+                LauncherStandardSettingsCircleButton(
+                    btnSize = btnSize,
+                    btnBg = btnBg,
+                    btnBorder = btnBorder,
+                    interactive = interactive,
+                    onClick = {
+                        onActionLaunched()
+                        launchVehicleSettingsWindow(context)
+                    },
+                ) {
+                    Text(
+                        text = "DCL",
+                        color = valueColor,
+                        fontSize = dclFontSize,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                LauncherStandardSettingsCircleButton(
+                    btnSize = btnSize,
+                    btnBg = btnBg,
+                    btnBorder = btnBorder,
+                    interactive = interactive,
+                    onClick = {
+                        onActionLaunched()
+                        launchAndroidSettings(context)
+                    },
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_widget_settings_android),
+                        contentDescription = stringResource(R.string.launcher_settings_android_btn),
+                        modifier = Modifier.size(iconSize),
+                        colorFilter = ColorFilter.tint(valueColor),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LauncherStandardSettingsCircleButton(
+    btnSize: androidx.compose.ui.unit.Dp,
+    btnBg: Color,
+    btnBorder: Color,
+    interactive: Boolean,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(btnSize)
+            .clip(CircleShape)
+            .background(btnBg)
+            .border(1.dp, btnBorder, CircleShape)
+            .then(if (interactive) Modifier.clickable(onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }

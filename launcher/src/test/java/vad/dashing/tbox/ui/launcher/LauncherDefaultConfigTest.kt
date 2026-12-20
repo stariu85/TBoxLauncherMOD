@@ -37,11 +37,19 @@ class LauncherDefaultConfigTest {
         assertEquals(1.00f, CAR_MODEL_DRIVE_SCALE_MIN, 0.001f)
         assertEquals(2.00f, CAR_MODEL_DRIVE_SCALE_MAX, 0.001f)
         assertEquals(1.3485069f, CLIMATE_SCALE_DEFAULT, 0.001f)
-        assertEquals(1.25f, HOME_ICON_SCALE_DEFAULT, 0.001f)
+        assertEquals(1.80f, HOME_ICON_SCALE_DEFAULT, 0.001f)
         assertEquals(0.79613615f, MEDIA_CARD_ALPHA_DEFAULT, 0.001f)
         assertEquals(2.1f, TIRE_PRESSURE_LOW_THRESHOLD_DEFAULT, 0.001f)
+        assertEquals(13, GRID_COLUMNS_DEFAULT)
+        assertEquals(6, GRID_COLUMNS_MIN)
+        assertEquals(16, GRID_COLUMNS_MAX)
         assertEquals(8, GRID_ROWS_DEFAULT)
+        assertEquals(4, GRID_ROWS_MIN)
+        assertEquals(14, GRID_ROWS_MAX)
         assertEquals(21, GRID_ROW_SPACING_DEFAULT)
+        assertEquals(20, GRID_CELL_SPACING_DEFAULT)
+        assertEquals(8, GRID_CELL_SPACING_MIN)
+        assertEquals(60, GRID_CELL_SPACING_MAX)
         assertEquals(20, ADAS_ACC_SPEED_OFFSET_DEFAULT)
         assertEquals(20, SPEED_LIMIT_WARNING_SOUND_OFFSET_DEFAULT)
         assertEquals(0, SPEED_LIMIT_WARNING_SOUND_OFFSET_MIN)
@@ -163,10 +171,26 @@ class LauncherDefaultConfigTest {
 
     @Test
     fun verifyDefaultHomeItemsRaw() {
-        assertEquals(
-            "[{\"type\":\"app\",\"package\":\"ru.yandex.yandexnavi\",\"slot\":0}]",
-            LauncherHomeStore.DEFAULT_HOME_ITEMS_RAW
-        )
+        val raw = LauncherHomeStore.DEFAULT_HOME_ITEMS_RAW
+        assertTrue(raw.contains("\"widgetId\":\"$BUILTIN_VEHICLE_STATUS_WIDGET_ID\",\"col\":0,\"row\":0,\"spanX\":1,\"spanY\":1"))
+        assertTrue(raw.contains("\"widgetId\":\"$BUILTIN_ODOMETER_WIDGET_ID\",\"col\":1,\"row\":0,\"spanX\":3,\"spanY\":1"))
+        assertTrue(raw.contains("\"widgetId\":\"$BUILTIN_FUEL_WIDGET_ID\",\"col\":4,\"row\":0,\"spanX\":3,\"spanY\":1"))
+        assertTrue(raw.contains("\"widgetId\":\"$BUILTIN_TEMPERATURE_WIDGET_ID\",\"col\":7,\"row\":0,\"spanX\":3,\"spanY\":1"))
+        assertTrue(raw.contains("\"widgetId\":\"$BUILTIN_SETTINGS_WIDGET_ID\",\"col\":10,\"row\":0,\"spanX\":3,\"spanY\":1"))
+        assertTrue(raw.contains("\"type\":\"app\",\"package\":\"ru.yandex.yandexnavi\",\"slot\":13"))
+
+        val topWidgets = buildDefaultTopWidgetsForGrid(GRID_COLUMNS_DEFAULT)
+        assertEquals(5, topWidgets.size)
+        assertEquals(0, topWidgets[0].col)
+        assertEquals(1, topWidgets[0].spanX)
+        assertEquals(1, topWidgets[1].col)
+        assertEquals(3, topWidgets[1].spanX)
+        assertEquals(4, topWidgets[2].col)
+        assertEquals(3, topWidgets[2].spanX)
+        assertEquals(7, topWidgets[3].col)
+        assertEquals(3, topWidgets[3].spanX)
+        assertEquals(10, topWidgets[4].col)
+        assertEquals(3, topWidgets[4].spanX)
     }
 
     @Test

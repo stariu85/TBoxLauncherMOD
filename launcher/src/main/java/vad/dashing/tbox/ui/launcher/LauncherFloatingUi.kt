@@ -34,6 +34,9 @@ internal val FLOATING_CARD_GAP = 12.dp
 internal val FLOATING_CARD_HALF_GAP = 6.dp
 internal val FLOATING_CARD_BORDER_WIDTH = 1.dp
 internal val FLOATING_CARD_CORNER_RADIUS = 16.dp
+internal const val FLOATING_CARD_CORNER_RADIUS_DEFAULT = 16
+internal const val FLOATING_CARD_CORNER_RADIUS_MIN = 4
+internal const val FLOATING_CARD_CORNER_RADIUS_MAX = 30
 internal val FLOATING_CARD_SHADOW_SPREAD = 12.dp
 internal const val FLOATING_CARD_SHADOW_ALPHA_DARK = 0.15f
 internal const val FLOATING_CARD_SHADOW_ALPHA_LIGHT = 0.08f
@@ -99,6 +102,44 @@ internal fun resolveFloatingOverlayButtonColor(
 
 internal val LocalFloatingOverlayButtonColor = staticCompositionLocalOf<Color?> { null }
 
+/**
+ * Signed dp offset applied to inner panel, card, and button corner radii in modern UI.
+ * Relative to [FLOATING_CARD_CORNER_RADIUS_DEFAULT]:
+ * - increases at half the step (`(windowCornerRadiusDp - 16) / 2f`);
+ * - decreases 1:1 (`windowCornerRadiusDp - 16`).
+ * Returns `0f` when modern UI is disabled.
+ */
+internal fun resolveFloatingInnerCornerRadiusOffsetDp(
+    floatingUiEnabled: Boolean,
+    windowCornerRadiusDp: Int,
+): Float {
+    if (!floatingUiEnabled) return 0f
+    val clampedWindowRadius = windowCornerRadiusDp.coerceIn(
+        FLOATING_CARD_CORNER_RADIUS_MIN,
+        FLOATING_CARD_CORNER_RADIUS_MAX,
+    )
+    val delta = clampedWindowRadius - FLOATING_CARD_CORNER_RADIUS_DEFAULT
+    return if (delta >= 0) delta / 2f else delta.toFloat()
+}
+
+internal val LocalFloatingInnerCornerRadiusOffsetDp = staticCompositionLocalOf { 0f }
+
+internal fun applyFloatingInnerCornerRadiusOffset(
+    baseCornerRadiusDp: Dp,
+    offsetDp: Float,
+): Dp = if (offsetDp == 0f) {
+    baseCornerRadiusDp
+} else {
+    (baseCornerRadiusDp.value + offsetDp).coerceAtLeast(0f).dp
+}
+
+@Composable
+internal fun rememberFloatingScaledCornerRadius(baseCornerRadiusDp: Dp): Dp =
+    applyFloatingInnerCornerRadiusOffset(
+        baseCornerRadiusDp = baseCornerRadiusDp,
+        offsetDp = LocalFloatingInnerCornerRadiusOffsetDp.current,
+    )
+
 @Composable
 internal fun rememberLeftPanelCardColor(): Color =
     LocalFloatingOverlayButtonColor.current ?: LauncherColors.LeftPanelCard
@@ -156,8 +197,17 @@ internal fun resolveFloatingCornerRoundingMode(
     else -> FloatingCornerRoundingMode.NONE
 }
 
-internal fun resolveFloatingCornerRadiusDp(roundingMode: FloatingCornerRoundingMode): Dp =
-    if (roundingMode == FloatingCornerRoundingMode.NONE) 0.dp else FLOATING_CARD_CORNER_RADIUS
+internal fun normalizeFloatingCardCornerRadius(radiusDp: Int): Int =
+    radiusDp.coerceIn(FLOATING_CARD_CORNER_RADIUS_MIN, FLOATING_CARD_CORNER_RADIUS_MAX)
+
+internal fun resolveFloatingCornerRadiusDp(
+    roundingMode: FloatingCornerRoundingMode,
+    cornerRadiusDp: Int = FLOATING_CARD_CORNER_RADIUS_DEFAULT,
+): Dp = if (roundingMode == FloatingCornerRoundingMode.NONE) {
+    0.dp
+} else {
+    normalizeFloatingCardCornerRadius(cornerRadiusDp).dp
+}
 
 internal fun resolveEffectiveWallpaperScaleMode(
     userScaleMode: WallpaperScaleMode,

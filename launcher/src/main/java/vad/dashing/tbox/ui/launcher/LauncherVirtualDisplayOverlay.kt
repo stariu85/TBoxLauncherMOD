@@ -105,7 +105,14 @@ internal fun LauncherVirtualDisplayOverlay(
             glesShaderEnabled = LauncherAppConfigStore.experimentalFloatingCornersGles(context),
         )
     }
-    val cornerRadius = remember(roundingMode) { resolveFloatingCornerRadiusDp(roundingMode) }
+    val floatingCornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow
+        .collectAsStateWithLifecycle()
+    val floatingCornerRadiusDp = remember(context, floatingCornerRadiusRevision) {
+        LauncherAppConfigStore.floatingUiCornerRadiusDp(context)
+    }
+    val cornerRadius = remember(roundingMode, floatingCornerRadiusDp) {
+        resolveFloatingCornerRadiusDp(roundingMode, floatingCornerRadiusDp)
+    }
     val ambilightState = LocalLauncherAmbilightState.current
     val wallpaperDarkRevision by LauncherAppConfigStore.wallpaperDarkRevisionFlow
         .collectAsStateWithLifecycle()

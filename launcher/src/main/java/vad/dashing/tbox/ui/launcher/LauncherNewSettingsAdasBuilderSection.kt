@@ -65,17 +65,21 @@ import vad.dashing.tbox.ui.rememberWrappedOnClick
 internal object AdasPanelBuilderDesign {
     val CanvasWidth = 344.dp
     val CanvasHeight = 60.dp
-    val CanvasSandboxCornerRadius = 16.dp
+    val CanvasSandboxCornerRadius: androidx.compose.ui.unit.Dp
+        @Composable get() = rememberFloatingScaledCornerRadius(16.dp)
     val CanvasBackdropPadding = 12.dp
 
     val PageNavButtonSize = 44.dp
     val PageChipMinHeight = 40.dp
-    val PageChipCornerRadius = 10.dp
+    val PageChipCornerRadius: androidx.compose.ui.unit.Dp
+        @Composable get() = rememberFloatingScaledCornerRadius(10.dp)
 
     val PanelTabMinHeight = 56.dp
-    val PanelTabCornerRadius = 12.dp
+    val PanelTabCornerRadius: androidx.compose.ui.unit.Dp
+        @Composable get() = rememberFloatingScaledCornerRadius(12.dp)
 
-    val CatalogCardCornerRadius = 12.dp
+    val CatalogCardCornerRadius: androidx.compose.ui.unit.Dp
+        @Composable get() = rememberFloatingScaledCornerRadius(12.dp)
     val CatalogCardPaddingHorizontal = 10.dp
     val CatalogCardPaddingVertical = 9.dp
     val CatalogBadgeCornerRadius = 8.dp

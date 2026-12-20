@@ -662,6 +662,15 @@ class LauncherWallpaperAmbilightTest {
             resolveFloatingCornerRadiusDp(FloatingCornerRoundingMode.GLES_SHADER).value,
             0.001f,
         )
+        assertEquals(16, FLOATING_CARD_CORNER_RADIUS_DEFAULT)
+        assertEquals(4, FLOATING_CARD_CORNER_RADIUS_MIN)
+        assertEquals(30, FLOATING_CARD_CORNER_RADIUS_MAX)
+        assertEquals(4, normalizeFloatingCardCornerRadius(1))
+        assertEquals(24, normalizeFloatingCardCornerRadius(24))
+        assertEquals(30, normalizeFloatingCardCornerRadius(99))
+        assertEquals(0f, resolveFloatingCornerRadiusDp(FloatingCornerRoundingMode.NONE, 28).value, 0.001f)
+        assertEquals(28f, resolveFloatingCornerRadiusDp(FloatingCornerRoundingMode.OVERLAY_MASK, 28).value, 0.001f)
+        assertEquals(30f, resolveFloatingCornerRadiusDp(FloatingCornerRoundingMode.GLES_SHADER, 80).value, 0.001f)
     }
 
     @Test

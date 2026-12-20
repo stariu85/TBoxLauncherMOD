@@ -811,6 +811,8 @@
     <string name="launcher_content_saturation_light_title">Регулировка насыщенности текста для светлой темы</string>
     <string name="launcher_content_saturation_dark_title">Регулировка насыщенности текста для темной темы</string>
     <string name="launcher_content_saturation_desc" formatted="false">Изменяет яркость текста, значков, цветных элементов и обводок виджетов в верхнем статус-баре, панелях ADAS, нижней панели и правой рабочей зоне: от −50% (темнее) до +50% (светлее). Не влияет на новые настройки и боковые индикаторы зоны ADAS. По умолчанию — 0%</string>
+    <string name="launcher_floating_ui_corner_radius_title">Скругление углов окон и зоны ADAS</string>
+    <string name="launcher_floating_ui_corner_radius_desc">Радиус скругления углов панели ADAS, окон виртуальных дисплеев, других парящих окон, а также иконок и стандартных виджетов рабочего стола (от 4 до 30 dp). Учитывается в обеих масках скругления — оверлее и GLES2-шейдере</string>
     <string name="launcher_floating_ui_corners_title">Скругление углов окон (оверлей)</string>
     <string name="launcher_floating_ui_corners_desc">Скругление панели ADAS и окон виртуальных дисплеев в режиме парящих карточек с помощью некликабельной угловой маски поверх SurfaceView</string>
     <string name="launcher_vs_exp_floating_corners_gles_title">Скругление углов: GLES2-шейдер (вариант 2)</string>
@@ -1792,11 +1794,12 @@
     <string name="launcher_grid_columns_label">Столбцы (X)</string>
     <string name="launcher_grid_rows_label">Строки (Y)</string>
     <string name="launcher_grid_row_spacing_label">Интервал строк</string>
-    <string name="launcher_grid_scale_label">Масштаб</string>
+    <string name="launcher_grid_cell_spacing_label">Расстояние между ячейками</string>
+    <string name="launcher_grid_scale_label">Размер иконок</string>
     <string name="launcher_grid_add_icon_cd">Добавить иконку</string>
-    <string name="settings_grid_columns_title">Колонки сетки (5..20)</string>
+    <string name="settings_grid_columns_title">Колонки сетки (6..16)</string>
     <string name="settings_grid_columns_desc">Количество столбцов сетки для ярлыков правой зоны</string>
-    <string name="settings_grid_rows_title">Строки сетки (1..10)</string>
+    <string name="settings_grid_rows_title">Строки сетки (4..14)</string>
     <string name="settings_grid_rows_desc">Количество строк сетки для ярлыков правой зоны</string>
     <string name="settings_grid_row_spacing_title">Интервал строк сетки (0..32 dp)</string>
     <string name="settings_grid_row_spacing_desc">Вертикальное расстояние между слотами ярлыков правой зоны</string>
@@ -2394,7 +2397,13 @@
     <string name="widget_builder_kind_hybrid">Комбинированный</string>
     <string name="widget_builder_kind_app_widget">Android-виджет</string>
     <string name="widget_builder_kind_media_player">Встроенный плеер</string>
+    <string name="widget_builder_kind_standard">Стандартный</string>
     <string name="widget_builder_builtin_media_player_name">Медиаплеер</string>
+    <string name="widget_builder_builtin_vehicle_status_name">Состояние авто</string>
+    <string name="widget_builder_builtin_odometer_name">Пробег</string>
+    <string name="widget_builder_builtin_fuel_name">Бензин</string>
+    <string name="widget_builder_builtin_temperature_name">Температура</string>
+    <string name="widget_builder_builtin_settings_name">Настройки</string>
     <string name="widget_builder_media_text_size">Размер текста</string>
     <string name="widget_builder_media_controls_size">Размер элементов управления</string>
     <string name="widget_builder_create_telemetry">+ Статистика</string>
@@ -2403,6 +2412,7 @@
     <string name="widget_builder_create_app_widget">+ Android-виджет</string>
     <string name="widget_builder_templates_title">Готовые шаблоны</string>
     <string name="widget_builder_saved_title">Мои виджеты</string>
+    <string name="widget_builder_standard_title">Стандартные виджеты</string>
     <string name="widget_builder_saved_empty">Нет сохранённых виджетов. Выберите шаблон или создайте новый виджет.</string>
     <string name="widget_builder_badge_desktop">Стол</string>
     <string name="widget_builder_badge_shade">Шторка</string>

@@ -170,6 +170,11 @@ internal object LauncherAdasQuickSettingsWindow {
             val cardBorderEnabled = remember(activity, cardBorderRevision) {
                 LauncherAppConfigStore.floatingUiCardBorder(activity)
             }
+            val floatingCornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow
+                .collectAsStateWithLifecycle()
+            val floatingCornerRadiusDp = remember(activity, floatingCornerRadiusRevision) {
+                LauncherAppConfigStore.floatingUiCornerRadiusDp(activity).dp
+            }
             val transparencyRevision by LauncherAppConfigStore.floatingUiPanelTransparencyRevisionFlow
                 .collectAsStateWithLifecycle()
             val ambilightState = LauncherActiveAmbilightState.currentState.value
@@ -244,9 +249,9 @@ internal object LauncherAdasQuickSettingsWindow {
                                         isDarkTheme = isDark,
                                         cardBackgroundColor = Color.Transparent,
                                         borderEnabled = cardBorderEnabled,
-                                        cornerRadius = FLOATING_CARD_CORNER_RADIUS,
+                                        cornerRadius = floatingCornerRadiusDp,
                                     )
-                                    .clip(RoundedCornerShape(FLOATING_CARD_CORNER_RADIUS))
+                                    .clip(RoundedCornerShape(floatingCornerRadiusDp))
                                     .drawBehind {
                                         drawFloatingFrostedGlassBackground(
                                             blurBitmap = ambilightState.fullScreenBlurBitmapState.value,
@@ -273,9 +278,19 @@ internal object LauncherAdasQuickSettingsWindow {
                                     )
                                     .padding(8.dp),
                             ) {
+                                val innerCornerRadiusOffsetDp = remember(
+                                    overlayTokens.floatingUiEnabled,
+                                    floatingCornerRadiusDp,
+                                ) {
+                                    resolveFloatingInnerCornerRadiusOffsetDp(
+                                        floatingUiEnabled = overlayTokens.floatingUiEnabled,
+                                        windowCornerRadiusDp = floatingCornerRadiusDp.value.toInt(),
+                                    )
+                                }
                                 CompositionLocalProvider(
                                     LocalLauncherAmbilightState provides ambilightState,
                                     LocalFloatingOverlayButtonColor provides buttonCardColor,
+                                    LocalFloatingInnerCornerRadiusOffsetDp provides innerCornerRadiusOffsetDp,
                                 ) {
                                     BackHandler {
                                         hide()
@@ -866,7 +881,7 @@ private fun RenderQuickPanelCard(
     val isDragging = draggingItemId == id
     val showPlus = (showBadges || isDragging) && !isBasePanelAlreadyInAdas
     val slotHeight = if (id == "media_player") mediaPlayerHeightDp else 60.dp
-    val cardCornerRadius = if (floatingUiEnabled) 16.dp else 10.dp
+    val cardCornerRadius = if (floatingUiEnabled) rememberFloatingScaledCornerRadius(16.dp) else 10.dp
     val cardBackground = when {
         !floatingUiEnabled -> LauncherColors.LeftPanelCard
         isDragging -> rememberLeftPanelCardColor()
@@ -1061,6 +1076,7 @@ private fun LauncherTrunkAndWindowsBar(
     }
 
     val cardColor = rememberLeftPanelCardColor()
+    val buttonShape = RoundedCornerShape(rememberFloatingScaledCornerRadius(12.dp))
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -1073,7 +1089,7 @@ private fun LauncherTrunkAndWindowsBar(
             modifier = Modifier
                 .weight(1f)
                 .height(60.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(buttonShape)
                 .background(cardColor)
                 .combinedClickable(
                     onClick = {
@@ -1108,11 +1124,11 @@ private fun LauncherTrunkAndWindowsBar(
             modifier = Modifier
                 .weight(1f)
                 .height(60.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(buttonShape)
                 .background(windowsBg)
                 .then(
                     if (isOperatingWindows) {
-                        Modifier.border(1.dp, windowsBorder, RoundedCornerShape(12.dp))
+                        Modifier.border(1.dp, windowsBorder, buttonShape)
                     } else {
                         Modifier
                     }
@@ -1145,11 +1161,11 @@ private fun LauncherTrunkAndWindowsBar(
             modifier = Modifier
                 .weight(1f)
                 .height(60.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(buttonShape)
                 .background(mirrorBg)
                 .then(
                     if (isMirrorFolded) {
-                        Modifier.border(1.dp, mirrorBorder, RoundedCornerShape(12.dp))
+                        Modifier.border(1.dp, mirrorBorder, buttonShape)
                     } else {
                         Modifier
                     }
@@ -1176,7 +1192,7 @@ private fun LauncherSeatMemoryAndAdjustmentBar(
     modifier: Modifier = Modifier,
 ) {
     LauncherSeatAdjustmentButtonsRow(
-        cornerRadius = 12.dp,
+        cornerRadius = rememberFloatingScaledCornerRadius(12.dp),
         modifier = modifier,
     )
 }

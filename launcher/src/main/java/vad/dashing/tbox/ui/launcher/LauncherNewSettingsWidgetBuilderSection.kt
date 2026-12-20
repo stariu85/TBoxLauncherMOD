@@ -463,140 +463,59 @@ private fun WidgetBuilderLibraryView(
             }
         }
 
-        // My saved widgets
-        NewSettingsSectionCard(
-            title = stringResource(R.string.widget_builder_saved_title),
-            compact = false,
+        // Split library into user-created widgets (left) and built-in standard widgets (right)
+        val userWidgets = remember(savedWidgets) { savedWidgets.filterNot { it.isBuiltIn() } }
+        val standardWidgets = remember(savedWidgets) { savedWidgets.filter { it.isBuiltIn() } }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.ContentSectionSpacing),
+            verticalAlignment = Alignment.Top,
         ) {
-            if (savedWidgets.isEmpty()) {
-                NewSettingsHelperText(text = stringResource(R.string.widget_builder_saved_empty))
-            } else {
+            // My saved widgets (manual / user-added)
+            NewSettingsSectionCard(
+                modifier = Modifier.weight(1f),
+                title = stringResource(R.string.widget_builder_saved_title),
+                compact = false,
+            ) {
+                if (userWidgets.isEmpty()) {
+                    NewSettingsHelperText(text = stringResource(R.string.widget_builder_saved_empty))
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        userWidgets.forEach { w ->
+                            WidgetBuilderSavedWidgetCard(
+                                widget = w,
+                                onDesktop = w.id in desktopWidgetIds,
+                                inShade = w.id in shadeWidgetIds,
+                                onAddToDesktop = { onAddToDesktop(w) },
+                                onAddToShade = { onAddToShade(w) },
+                                onEdit = { onEdit(w) },
+                                onDuplicate = { onDuplicate(w) },
+                                onDelete = { onDelete(w) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Standard built-in widgets (media player, vehicle status, odometer, fuel, temperature, settings)
+            NewSettingsSectionCard(
+                modifier = Modifier.weight(1f),
+                title = stringResource(R.string.widget_builder_standard_title),
+                compact = false,
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    savedWidgets.forEach { w ->
-                        val kindLabelRes = when (w.kind) {
-                            CustomWidgetKind.TELEMETRY -> R.string.widget_builder_kind_telemetry
-                            CustomWidgetKind.CONTROLS -> R.string.widget_builder_kind_controls
-                            CustomWidgetKind.HYBRID -> R.string.widget_builder_kind_hybrid
-                            CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
-                            CustomWidgetKind.MEDIA_PLAYER -> R.string.widget_builder_kind_media_player
-                        }
-                        val onDesktop = w.id in desktopWidgetIds
-                        val inShade = w.id in shadeWidgetIds
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
-                                .background(NewSettingsDesign.resolvedSurfaceColor())
-                                .border(
-                                    1.dp,
-                                    NewSettingsDesign.BorderColor.copy(alpha = 0.25f),
-                                    RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius),
-                                )
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = w.name,
-                                        color = NewSettingsDesign.TextPrimaryColor,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val infoText = if (
-                                        w.kind == CustomWidgetKind.APP_WIDGET ||
-                                        w.kind == CustomWidgetKind.MEDIA_PLAYER
-                                    ) {
-                                        "${stringResource(kindLabelRes)} · ${w.defaultSpanX}×${w.defaultSpanY}"
-                                    } else {
-                                        "${stringResource(kindLabelRes)} · ${w.defaultSpanX}×${w.defaultSpanY} · ${w.blocks.size}"
-                                    }
-                                    Text(
-                                        text = infoText,
-                                        color = NewSettingsDesign.TextMutedColor,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (!w.supportsTopShade()) {
-                                        WidgetBuilderStatusChip(
-                                            text = stringResource(R.string.widget_builder_desktop_only_badge),
-                                            color = NewSettingsDesign.WarningColor,
-                                        )
-                                    }
-                                    if (onDesktop) {
-                                        WidgetBuilderStatusChip(
-                                            text = stringResource(R.string.widget_builder_badge_desktop),
-                                            color = NewSettingsDesign.AccentColor,
-                                        )
-                                    }
-                                    if (inShade) {
-                                        WidgetBuilderStatusChip(
-                                            text = stringResource(R.string.widget_builder_badge_shade),
-                                            color = NewSettingsDesign.SuccessColor,
-                                        )
-                                    }
-                                }
-                            }
-
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                WidgetBuilderMiniActionPill(
-                                    label = stringResource(R.string.widget_builder_add_to_desktop),
-                                    primary = true,
-                                    onClick = { onAddToDesktop(w) },
-                                )
-                                if (w.supportsTopShade()) {
-                                    WidgetBuilderMiniActionPill(
-                                        label = stringResource(R.string.widget_builder_add_to_shade),
-                                        primary = false,
-                                        onClick = { onAddToShade(w) },
-                                    )
-                                }
-                                if (w.isEditable()) {
-                                    WidgetBuilderMiniActionPill(
-                                        label = stringResource(R.string.widget_builder_edit),
-                                        primary = false,
-                                        onClick = { onEdit(w) },
-                                    )
-                                }
-                                if (w.isDuplicatable()) {
-                                    WidgetBuilderMiniActionPill(
-                                        label = stringResource(R.string.widget_builder_duplicate),
-                                        primary = false,
-                                        onClick = { onDuplicate(w) },
-                                    )
-                                }
-                                if (w.isDeletable()) {
-                                    WidgetBuilderMiniActionPill(
-                                        label = stringResource(R.string.widget_builder_delete),
-                                        primary = false,
-                                        danger = true,
-                                        onClick = { onDelete(w) },
-                                    )
-                                }
-                            }
-                        }
+                    standardWidgets.forEach { w ->
+                        WidgetBuilderSavedWidgetCard(
+                            widget = w,
+                            onDesktop = w.id in desktopWidgetIds,
+                            inShade = w.id in shadeWidgetIds,
+                            onAddToDesktop = { onAddToDesktop(w) },
+                            onAddToShade = { onAddToShade(w) },
+                            onEdit = { onEdit(w) },
+                            onDuplicate = { onDuplicate(w) },
+                            onDelete = { onDelete(w) },
+                        )
                     }
                 }
             }
@@ -657,6 +576,148 @@ private fun WidgetBuilderLibraryView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WidgetBuilderSavedWidgetCard(
+    widget: CustomWidgetSpec,
+    onDesktop: Boolean,
+    inShade: Boolean,
+    onAddToDesktop: () -> Unit,
+    onAddToShade: () -> Unit,
+    onEdit: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val kindLabelRes = when (widget.kind) {
+        CustomWidgetKind.TELEMETRY -> R.string.widget_builder_kind_telemetry
+        CustomWidgetKind.CONTROLS -> R.string.widget_builder_kind_controls
+        CustomWidgetKind.HYBRID -> R.string.widget_builder_kind_hybrid
+        CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
+        CustomWidgetKind.MEDIA_PLAYER -> R.string.widget_builder_kind_media_player
+        CustomWidgetKind.VEHICLE_STATUS,
+        CustomWidgetKind.ODOMETER,
+        CustomWidgetKind.FUEL,
+        CustomWidgetKind.TEMPERATURE,
+        CustomWidgetKind.SETTINGS,
+        -> R.string.widget_builder_kind_standard
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+            .background(NewSettingsDesign.resolvedSurfaceColor())
+            .border(
+                1.dp,
+                NewSettingsDesign.BorderColor.copy(alpha = 0.25f),
+                RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius),
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = widget.name,
+                    color = NewSettingsDesign.TextPrimaryColor,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val infoText = if (
+                    widget.kind == CustomWidgetKind.APP_WIDGET ||
+                    widget.isBuiltIn()
+                ) {
+                    "${stringResource(kindLabelRes)} · ${widget.defaultSpanX}×${widget.defaultSpanY}"
+                } else {
+                    "${stringResource(kindLabelRes)} · ${widget.defaultSpanX}×${widget.defaultSpanY} · ${widget.blocks.size}"
+                }
+                Text(
+                    text = infoText,
+                    color = NewSettingsDesign.TextMutedColor,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!widget.supportsTopShade()) {
+                    WidgetBuilderStatusChip(
+                        text = stringResource(R.string.widget_builder_desktop_only_badge),
+                        color = NewSettingsDesign.WarningColor,
+                    )
+                }
+                if (onDesktop) {
+                    WidgetBuilderStatusChip(
+                        text = stringResource(R.string.widget_builder_badge_desktop),
+                        color = NewSettingsDesign.AccentColor,
+                    )
+                }
+                if (inShade) {
+                    WidgetBuilderStatusChip(
+                        text = stringResource(R.string.widget_builder_badge_shade),
+                        color = NewSettingsDesign.SuccessColor,
+                    )
+                }
+            }
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            WidgetBuilderMiniActionPill(
+                label = stringResource(R.string.widget_builder_add_to_desktop),
+                primary = true,
+                onClick = onAddToDesktop,
+            )
+            if (widget.supportsTopShade()) {
+                WidgetBuilderMiniActionPill(
+                    label = stringResource(R.string.widget_builder_add_to_shade),
+                    primary = false,
+                    onClick = onAddToShade,
+                )
+            }
+            if (widget.isEditable()) {
+                WidgetBuilderMiniActionPill(
+                    label = stringResource(R.string.widget_builder_edit),
+                    primary = false,
+                    onClick = onEdit,
+                )
+            }
+            if (widget.isDuplicatable()) {
+                WidgetBuilderMiniActionPill(
+                    label = stringResource(R.string.widget_builder_duplicate),
+                    primary = false,
+                    onClick = onDuplicate,
+                )
+            }
+            if (widget.isDeletable()) {
+                WidgetBuilderMiniActionPill(
+                    label = stringResource(R.string.widget_builder_delete),
+                    primary = false,
+                    danger = true,
+                    onClick = onDelete,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun WidgetBuilderEditorView(
     widget: CustomWidgetSpec,
@@ -678,7 +739,9 @@ private fun WidgetBuilderEditorView(
 ) {
     val isAppWidget = widget.kind == CustomWidgetKind.APP_WIDGET
     val isMediaPlayerWidget = widget.kind == CustomWidgetKind.MEDIA_PLAYER
-    val previewPresets = listOf(1 to 1, 2 to 1, 2 to 2, 3 to 2, 4 to 2, 4 to 3, 4 to 4)
+    val isStandardBuiltIn = widget.kind.isStandardDesktopBuiltIn()
+    val isBuiltInWidget = isMediaPlayerWidget || isStandardBuiltIn
+    val previewPresets = widget.previewSpanPresets()
 
     Column(
         modifier = modifier.fillMaxSize(),
@@ -723,7 +786,7 @@ private fun WidgetBuilderEditorView(
                     .clip(RoundedCornerShape(10.dp))
                     .background(NewSettingsDesign.resolvedSurfaceColor())
                     .then(
-                        if (!isMediaPlayerWidget) {
+                        if (!isBuiltInWidget) {
                             Modifier.clickable(onClick = rememberWrappedOnClick(onRenameClick))
                         } else {
                             Modifier
@@ -742,7 +805,7 @@ private fun WidgetBuilderEditorView(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (!isMediaPlayerWidget) {
+                if (!isBuiltInWidget) {
                     Icon(
                         imageVector = Icons.Filled.Edit,
                         contentDescription = stringResource(R.string.widget_builder_rename),
@@ -845,20 +908,26 @@ private fun WidgetBuilderEditorView(
                         .padding(12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val targetRatio = ((previewSpanX * 135f) / (previewSpanY * 80f)).coerceIn(0.45f, 3.2f)
+                    val targetRatio = if (isStandardBuiltIn) {
+                        ((previewSpanX * 112f) / (previewSpanY * 72f)).coerceIn(0.65f, 4.6f)
+                    } else {
+                        ((previewSpanX * 135f) / (previewSpanY * 80f)).coerceIn(0.45f, 3.2f)
+                    }
                     LauncherCustomWidgetView(
                         spec = widget,
                         surface = CustomWidgetRenderSurface.PREVIEW,
                         canViewModel = canViewModel,
+                        spanX = previewSpanX,
+                        spanY = previewSpanY,
                         selectedBlockId = selectedBlockId,
                         onSelectBlock = onSelectBlock,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(targetRatio, matchHeightConstraintsFirst = targetRatio < 1.25f),
+                            .aspectRatio(targetRatio, matchHeightConstraintsFirst = targetRatio < 1.6f),
                     )
                 }
 
-                if (!isAppWidget && !isMediaPlayerWidget) {
+                if (!isAppWidget && !isBuiltInWidget) {
                     NewSettingsActionButton(
                         label = stringResource(R.string.widget_builder_add_block),
                         style = NewSettingsButtonStyle.Primary,
@@ -910,6 +979,29 @@ private fun WidgetBuilderEditorView(
                                 val percent = next.roundToInt().coerceIn(0, 100)
                                 onUpdateWidget(
                                     widget.copy(iconScale = mediaPlayerPercentToScale(percent)),
+                                )
+                            },
+                        )
+                    }
+                } else if (isStandardBuiltIn) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        NewSettingsGroupTitle(title = stringResource(R.string.widget_builder_kind_standard))
+                        val textScale = clampStandardWidgetTextScale(widget.fontScale)
+                        NewSettingsSliderRow(
+                            label = stringResource(R.string.widget_builder_media_text_size),
+                            value = textScale,
+                            valueText = "${(textScale * 100).roundToInt()}%",
+                            valueRange = STANDARD_WIDGET_TEXT_SCALE_MIN..STANDARD_WIDGET_TEXT_SCALE_MAX,
+                            steps = 27,
+                            onValueChange = { next ->
+                                val snapped = ((next * 20f).roundToInt() / 20f)
+                                onUpdateWidget(
+                                    widget.copy(fontScale = clampStandardWidgetTextScale(snapped)),
                                 )
                             },
                         )

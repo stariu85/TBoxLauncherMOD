@@ -690,7 +690,7 @@ object LauncherBackupManager {
                 "head_unit_android_version",
                 "speed_limit_warning_sound_channel" -> PrefType.STRING
 
-                "home_grid_columns", "home_grid_rows", "home_grid_row_spacing", "top_bar_height_dp",
+                "home_grid_columns", "home_grid_rows", "home_grid_row_spacing", "home_grid_cell_spacing", "top_bar_height_dp",
                 "bottom_bar_height_dp", "floating_home_size_dp", "sidebar_width_dp", "camera_switch_mode",
                 "avm_camera_action", "pdc_visual_mode", "edge_gestures_width_dp", "adas_distance_text_size",
                 "time_gap_level", "last_cruise_speed", "wallpaper_scale_mode", "wallpaper_ambilight_mode",
@@ -699,6 +699,7 @@ object LauncherBackupManager {
                 "nav_bg_minimap_resolution_percent", "nav_bg_minimap_filter_quality",
                 "exp_virtual_display_dpi", "floating_ui_panel_transparency",
                 "floating_ui_panel_transparency_light", "floating_ui_panel_transparency_dark",
+                "floating_ui_corner_radius",
                 "content_saturation_light", "content_saturation_dark",
                 "speed_limit_warning_sound_offset" -> PrefType.INT
 

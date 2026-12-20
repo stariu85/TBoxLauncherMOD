@@ -294,6 +294,7 @@ object LauncherSafeModeLogCollector {
             "floating_ui_panel_transparency_dark",
             "content_saturation_light",
             "content_saturation_dark",
+            "floating_ui_corner_radius",
             "exp_floating_corners_overlay",
             "exp_floating_corners_gles",
             "exp_enable_api28_render_node_compat",

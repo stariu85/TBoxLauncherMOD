@@ -30,11 +30,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -77,6 +79,9 @@ fun TeslaLauncherScreen(
     val bsdOverlayWindowShowing by LauncherBsdAlertOverlayWindow.isShowingFlow.collectAsStateWithLifecycle()
     var appDrawerVisible by remember { mutableStateOf(false) }
     var drawerEditMode by remember { mutableStateOf(false) }
+    var desktopEditMode by remember { mutableStateOf(false) }
+    var desktopWallpaperDialogVisible by rememberSaveable { mutableStateOf(false) }
+    var rightPanelConfigRev by remember { mutableIntStateOf(0) }
     var configRevision by remember { mutableIntStateOf(0) }
     var initialVehicleSetupPending by remember {
         mutableStateOf(LauncherAppConfigStore.initialVehicleSetupRequired(context))
@@ -164,6 +169,16 @@ fun TeslaLauncherScreen(
         LauncherOverlayElevator.setHoldSource("main_overlay", appDrawerVisible)
     }
 
+    LaunchedEffect(settingsOpen, appDrawerVisible) {
+        if (settingsOpen || appDrawerVisible) {
+            desktopEditMode = false
+        }
+    }
+
+    LaunchedEffect(desktopWallpaperDialogVisible) {
+        LauncherOverlayElevator.setHoldSource("wallpaper_dialog", desktopWallpaperDialogVisible)
+    }
+
     LaunchedEffect(colorPickerVisible) {
         LauncherVirtualDisplayFocusController.setInHomeOverlaySource(
             source = "car_color_picker",
@@ -196,7 +211,10 @@ fun TeslaLauncherScreen(
                 appDrawerVisible = false
             }
         }
-        BackHandler(enabled = !appDrawerVisible && !settingsOpen && !LauncherEggRace.active) {
+        BackHandler(desktopEditMode) {
+            desktopEditMode = false
+        }
+        BackHandler(enabled = !appDrawerVisible && !settingsOpen && !LauncherEggRace.active && !desktopEditMode) {
             goLauncherBack(
                 context = context,
                 vehicleSettingsOpen = settingsOpen,
@@ -350,31 +368,52 @@ fun TeslaLauncherScreen(
                                             )
                                         },
                                 ) {
-                                    if (adasPanelVisible) {
-                                        LauncherLeftPanel(
-                                            tboxViewModel = tboxViewModel,
-                                            canViewModel = canViewModel,
-                                            onOpenVehicleSettings = openVehicleSettings,
-                                            modelRevision = surfaceRecoveryEpoch,
-                                            paintId = carPaintId,
-                                            paintRevision = carPaintRevision,
-                                            onCarBoundsChanged = {},
-                                            colorPickerVisible = colorPickerVisible && (useNewSettingsView || !settingsOpen),
-                                            roadVisible = if (useNewSettingsView) true else !settingsOpen,
-                                            carHidden = false,
-                                            settingsTransitionProgress = 0f,
-                                            settingsUserYawDeg = 0f,
-                                            floatingUiEnabled = floatingUiEnabled,
-                                            onColorPickerOpen = { colorPickerVisible = true },
-                                            onColorPickerDismiss = { colorPickerVisible = false },
-                                            onPaintChanged = { id ->
-                                                LauncherAppConfigStore.setCarPaintId(context, id)
-                                            },
+                                    if (adasPanelVisible || desktopEditMode) {
+                                        Box(
                                             modifier = Modifier
                                                 .width(sidebarWidth)
                                                 .fillMaxHeight()
-                                                .zIndex(if (floatingUiEnabled) 1f else 0f),
-                                        )
+                                                .zIndex(if (floatingUiEnabled || desktopEditMode) 2f else 0f),
+                                        ) {
+                                            if (adasPanelVisible) {
+                                                LauncherLeftPanel(
+                                                    tboxViewModel = tboxViewModel,
+                                                    canViewModel = canViewModel,
+                                                    onOpenVehicleSettings = openVehicleSettings,
+                                                    modelRevision = surfaceRecoveryEpoch,
+                                                    paintId = carPaintId,
+                                                    paintRevision = carPaintRevision,
+                                                    onCarBoundsChanged = {},
+                                                    colorPickerVisible = !desktopEditMode && colorPickerVisible && (useNewSettingsView || !settingsOpen),
+                                                    roadVisible = !desktopEditMode && (if (useNewSettingsView) true else !settingsOpen),
+                                                    carHidden = desktopEditMode,
+                                                    settingsTransitionProgress = 0f,
+                                                    settingsUserYawDeg = 0f,
+                                                    floatingUiEnabled = floatingUiEnabled,
+                                                    onColorPickerOpen = { colorPickerVisible = true },
+                                                    onColorPickerDismiss = { colorPickerVisible = false },
+                                                    onPaintChanged = { id ->
+                                                        LauncherAppConfigStore.setCarPaintId(context, id)
+                                                    },
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .graphicsLayer { alpha = if (desktopEditMode) 0f else 1f },
+                                                )
+                                            }
+                                            if (desktopEditMode) {
+                                                LauncherDesktopEditPanel(
+                                                    floatingUiEnabled = floatingUiEnabled,
+                                                    borderEnabled = resolveRightPanelTopWidgetBorderEnabled(
+                                                        floatingUiEnabled = floatingUiEnabled,
+                                                        cardBorderEnabled = cardBorderEnabled,
+                                                    ),
+                                                    onOpenWallpaper = { desktopWallpaperDialogVisible = true },
+                                                    onDone = { desktopEditMode = false },
+                                                    onConfigChanged = { rightPanelConfigRev++ },
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                        }
                                     }
                                     Box(
                                         modifier = Modifier
@@ -382,7 +421,6 @@ fun TeslaLauncherScreen(
                                             .fillMaxHeight()
                                             .then(if (floatingUiEnabled) Modifier else Modifier.background(LauncherColors.CanvasDark)),
                                     ) {
-                                        var rightPanelConfigRev by remember { mutableIntStateOf(0) }
                                         LauncherRightPanel(
                                             canViewModel = canViewModel,
                                             settingsViewModel = settingsViewModel,
@@ -395,6 +433,8 @@ fun TeslaLauncherScreen(
                                             },
                                             configRevision = rightPanelConfigRev,
                                             onConfigChanged = { rightPanelConfigRev++ },
+                                            isDragMode = desktopEditMode,
+                                            onSetDragMode = { desktopEditMode = it },
                                             renderWallpaper = !floatingUiEnabled,
                                             modifier = Modifier.fillMaxSize(),
                                         )
@@ -549,6 +589,10 @@ fun TeslaLauncherScreen(
                 packageInfo.versionCode.toLong()
             }
         }
+        LauncherWallpaperDialog(
+            visible = desktopWallpaperDialogVisible,
+            onDismissRequest = { desktopWallpaperDialogVisible = false },
+        )
         LauncherHuRebootStartupDialog(
             settingsManager = settingsManager,
             currentVersionCode = currentVersionCode,

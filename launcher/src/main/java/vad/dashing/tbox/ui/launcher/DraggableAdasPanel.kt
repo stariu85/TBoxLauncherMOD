@@ -158,10 +158,11 @@ internal fun DraggableAdasPanel(
             }
             .then(
                 if (isDragging) {
+                    val dragShape = RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp))
                     Modifier
-                        .shadow(12.dp, RoundedCornerShape(16.dp))
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(2.dp, LauncherColors.AccentCyan, RoundedCornerShape(16.dp))
+                        .shadow(12.dp, dragShape)
+                        .clip(dragShape)
+                        .border(2.dp, LauncherColors.AccentCyan, dragShape)
                 } else {
                     Modifier
                 }

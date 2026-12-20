@@ -579,7 +579,12 @@ internal fun LauncherNewSettingsCardContainer(
         mode = VirtualDisplayLayoutMode.EMBEDDED,
         adasPanelVisible = adasPanelVisible,
     )
-    val cornerRadius = if (floatingUiEnabled) FLOATING_CARD_CORNER_RADIUS else 0.dp
+    val floatingCornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow
+        .collectAsStateWithLifecycle()
+    val floatingCornerRadiusDp = remember(context, floatingCornerRadiusRevision) {
+        LauncherAppConfigStore.floatingUiCornerRadiusDp(context)
+    }
+    val cornerRadius = if (floatingUiEnabled) floatingCornerRadiusDp.dp else 0.dp
     var cardBounds by remember { mutableStateOf<Rect?>(null) }
 
     Box(
@@ -678,11 +683,23 @@ fun LauncherNewSettingsScreen(
         .collectAsStateWithLifecycle()
     val transparencyRevision by LauncherAppConfigStore.floatingUiPanelTransparencyRevisionFlow
         .collectAsStateWithLifecycle()
+    val floatingCornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow
+        .collectAsStateWithLifecycle()
     val isDarkTheme = LauncherThemeState.darkTheme
     val backdropTokens = remember(context, isDarkTheme, floatingUiRevision, transparencyRevision) {
         resolveNewSettingsBackdropTokens(
             floatingUiEnabled = LauncherAppConfigStore.experimentalFloatingUi(context),
             panelTransparencyPercent = LauncherAppConfigStore.floatingUiPanelTransparency(context, isDarkTheme),
+        )
+    }
+    val innerCornerRadiusOffsetDp = remember(
+        context,
+        backdropTokens.floatingUiEnabled,
+        floatingCornerRadiusRevision,
+    ) {
+        resolveFloatingInnerCornerRadiusOffsetDp(
+            floatingUiEnabled = backdropTokens.floatingUiEnabled,
+            windowCornerRadiusDp = LauncherAppConfigStore.floatingUiCornerRadiusDp(context),
         )
     }
     val ambilightState = LocalLauncherAmbilightState.current
@@ -826,6 +843,7 @@ fun LauncherNewSettingsScreen(
     CompositionLocalProvider(
         LocalNewSettingsFavoriteController provides favoriteController,
         LocalNewSettingsBackdropTokens provides backdropTokens,
+        LocalFloatingInnerCornerRadiusOffsetDp provides innerCornerRadiusOffsetDp,
         LocalLauncherDialogPortalHost provides dialogPortalHost,
     ) {
         Box(modifier = modifier.fillMaxSize()) {

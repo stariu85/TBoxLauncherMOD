@@ -49,7 +49,7 @@ fun LauncherCarColorPickerBar(
         modifier = modifier
             .fillMaxWidth()
             .height(heightDp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp)))
             .background(rememberLeftPanelCardColor()),
         contentAlignment = Alignment.Center,
     ) {
@@ -98,7 +98,7 @@ fun LauncherCarColorPicker(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(rememberFloatingScaledCornerRadius(14.dp)))
             .background(LauncherColors.CardDark.copy(alpha = 0.96f))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),

@@ -57,6 +57,7 @@ private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY_DARK = "floating_ui_panel_t
 private const val KEY_CONTENT_SATURATION_LIGHT = "content_saturation_light"
 private const val KEY_CONTENT_SATURATION_DARK = "content_saturation_dark"
 private const val KEY_FLOATING_UI_CARD_BORDER = "floating_ui_card_border"
+private const val KEY_FLOATING_UI_CORNER_RADIUS = "floating_ui_corner_radius"
 private const val KEY_EXPERIMENTAL_FLOATING_CORNERS_OVERLAY = "exp_floating_corners_overlay"
 private const val KEY_EXPERIMENTAL_FLOATING_CORNERS_GLES = "exp_floating_corners_gles"
 private const val KEY_SCREEN_OFF_DATE_FORMAT_MODE = "screen_off_date_format_mode"
@@ -377,6 +378,7 @@ private const val KEY_ASSIST_PRESETS_ACTIVE_TAB = "assist_presets_active_tab"
 private const val KEY_GRID_COLUMNS = "home_grid_columns"
 private const val KEY_GRID_ROWS = "home_grid_rows"
 private const val KEY_GRID_ROW_SPACING = "home_grid_row_spacing"
+private const val KEY_GRID_CELL_SPACING = "home_grid_cell_spacing"
 private const val KEY_HOME_ICON_SCALE = "home_icon_scale"
 private const val KEY_WALLPAPER_DARK_URI = "wallpaper_dark_uri"
 private const val KEY_WALLPAPER_LIGHT_URI = "wallpaper_light_uri"
@@ -596,16 +598,19 @@ internal const val ADAS_DISTANCE_LABEL_OFFSET_MAX = 1.00f
 internal const val CLIMATE_SCALE_DEFAULT = 1.3485069f
 internal const val CLIMATE_SCALE_MIN = 1.05f
 internal const val CLIMATE_SCALE_MAX = 1.70f
-internal const val GRID_COLUMNS_DEFAULT = 12
-internal const val GRID_COLUMNS_MIN = 5
-internal const val GRID_COLUMNS_MAX = 20
+internal const val GRID_COLUMNS_DEFAULT = 13
+internal const val GRID_COLUMNS_MIN = 6
+internal const val GRID_COLUMNS_MAX = 16
 internal const val GRID_ROWS_DEFAULT = 8
-internal const val GRID_ROWS_MIN = 1
-internal const val GRID_ROWS_MAX = 10
+internal const val GRID_ROWS_MIN = 4
+internal const val GRID_ROWS_MAX = 14
 internal const val GRID_ROW_SPACING_DEFAULT = 21
 internal const val GRID_ROW_SPACING_MIN = 0
 internal const val GRID_ROW_SPACING_MAX = 32
-internal const val HOME_ICON_SCALE_DEFAULT = 1.25f
+internal const val GRID_CELL_SPACING_DEFAULT = 20
+internal const val GRID_CELL_SPACING_MIN = 8
+internal const val GRID_CELL_SPACING_MAX = 60
+internal const val HOME_ICON_SCALE_DEFAULT = 1.80f
 internal const val HOME_ICON_SCALE_MIN = 0.60f
 internal const val HOME_ICON_SCALE_MAX = 1.80f
 internal val CRUISE_PRESET_DEFAULTS_KMH = listOf(80, 100, 110, 130)
@@ -898,6 +903,9 @@ internal object LauncherAppConfigStore {
     private val floatingUiCardBorderRevision = registeredRevisionFlow()
     internal val floatingUiCardBorderRevisionFlow: StateFlow<Int> =
         floatingUiCardBorderRevision
+    private val floatingUiCornerRadiusRevision = registeredRevisionFlow()
+    internal val floatingUiCornerRadiusRevisionFlow: StateFlow<Int> =
+        floatingUiCornerRadiusRevision
     private val experimentalFloatingCornersOverlayRevision = registeredRevisionFlow()
     internal val experimentalFloatingCornersOverlayRevisionFlow: StateFlow<Int> =
         experimentalFloatingCornersOverlayRevision
@@ -1144,6 +1152,8 @@ internal object LauncherAppConfigStore {
     internal val gridRowsRevisionFlow: StateFlow<Int> = gridRowsRevision
     private val gridRowSpacingRevision = registeredRevisionFlow()
     internal val gridRowSpacingRevisionFlow: StateFlow<Int> = gridRowSpacingRevision
+    private val gridCellSpacingRevision = registeredRevisionFlow()
+    internal val gridCellSpacingRevisionFlow: StateFlow<Int> = gridCellSpacingRevision
     private val homeIconScaleRevision = registeredRevisionFlow()
     internal val homeIconScaleRevisionFlow: StateFlow<Int> = homeIconScaleRevision
     private val edgeGesturesRevision = registeredRevisionFlow()
@@ -2099,6 +2109,17 @@ internal object LauncherAppConfigStore {
         floatingUiCardBorderRevision.update { it + 1 }
     }
 
+    fun floatingUiCornerRadiusDp(context: Context): Int =
+        normalizeFloatingCardCornerRadius(
+            prefs(context).getInt(KEY_FLOATING_UI_CORNER_RADIUS, FLOATING_CARD_CORNER_RADIUS_DEFAULT),
+        )
+
+    fun setFloatingUiCornerRadiusDp(context: Context, radiusDp: Int) {
+        val clamped = normalizeFloatingCardCornerRadius(radiusDp)
+        prefs(context).edit().putInt(KEY_FLOATING_UI_CORNER_RADIUS, clamped).apply()
+        floatingUiCornerRadiusRevision.update { it + 1 }
+    }
+
     fun experimentalFloatingCornersOverlay(context: Context): Boolean =
         prefs(context).getBoolean(KEY_EXPERIMENTAL_FLOATING_CORNERS_OVERLAY, true)
 
@@ -2375,6 +2396,16 @@ internal object LauncherAppConfigStore {
         val next = spacingDp.coerceIn(GRID_ROW_SPACING_MIN, GRID_ROW_SPACING_MAX)
         prefs(context).edit().putInt(KEY_GRID_ROW_SPACING, next).apply()
         gridRowSpacingRevision.value++
+    }
+
+    fun gridCellSpacingDp(context: Context): Int =
+        prefs(context).getInt(KEY_GRID_CELL_SPACING, GRID_CELL_SPACING_DEFAULT)
+            .coerceIn(GRID_CELL_SPACING_MIN, GRID_CELL_SPACING_MAX)
+
+    fun setGridCellSpacingDp(context: Context, spacingDp: Int) {
+        val next = spacingDp.coerceIn(GRID_CELL_SPACING_MIN, GRID_CELL_SPACING_MAX)
+        prefs(context).edit().putInt(KEY_GRID_CELL_SPACING, next).apply()
+        gridCellSpacingRevision.value++
     }
 
     fun homeIconScale(context: Context): Float =

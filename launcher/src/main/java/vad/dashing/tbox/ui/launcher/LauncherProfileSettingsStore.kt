@@ -155,6 +155,7 @@ private val PROFILE_GROUP_SPECS: Map<LauncherProfileContentGroup, ProfileGroupSp
         keys = SHARED_PANEL_TRANSPARENCY_KEYS + setOf(
             "exp_floating_ui",
             "floating_ui_card_border",
+            "floating_ui_corner_radius",
             "exp_floating_corners_overlay",
             "exp_floating_corners_gles",
             "content_saturation_light",
@@ -248,6 +249,7 @@ private val PROFILE_GROUP_SPECS: Map<LauncherProfileContentGroup, ProfileGroupSp
             "home_grid_columns",
             "home_grid_rows",
             "home_grid_row_spacing",
+            "home_grid_cell_spacing",
             "home_icon_scale",
             "hidden_packages",
             "grid_packages",

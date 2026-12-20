@@ -270,7 +270,7 @@ internal fun GearIndicatorChip(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp)))
             .background(rememberLeftPanelCardColor()),
         contentAlignment = Alignment.Center,
     ) {
@@ -309,13 +309,14 @@ internal fun DriveModeChip(
         Modifier.background(rememberLeftPanelCardColor())
     }
 
+    val chipShape = RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp))
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(chipShape)
             .then(backgroundModifier)
             .then(
                 if (selected) {
-                    Modifier.border(1.5.dp, effectiveBorderColor, RoundedCornerShape(16.dp))
+                    Modifier.border(1.5.dp, effectiveBorderColor, chipShape)
                 } else {
                     Modifier
                 }

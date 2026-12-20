@@ -125,7 +125,7 @@ fun LauncherVehicleBodyControlsBar(
             else -> {
                 // Page 3 (Swipe Left again): Driver seat, stock settings, and passenger seat buttons
                 LauncherSeatAdjustmentButtonsRow(
-                    cornerRadius = 16.dp,
+                    cornerRadius = rememberFloatingScaledCornerRadius(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -136,7 +136,7 @@ fun LauncherVehicleBodyControlsBar(
 @Composable
 internal fun LauncherSeatAdjustmentButtonsRow(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = rememberFloatingScaledCornerRadius(16.dp),
 ) {
     val context = LocalContext.current
     val cardColor = rememberLeftPanelCardColor()
@@ -258,16 +258,17 @@ internal fun LauncherSeatMemoryPresetsPage(
             val shortName = resolveProfileShortName(profile.shortName, profile.index)
             val fullName = resolveProfileFullName(context, profile.fullName, profile.index)
 
+            val profileShape = RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp))
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(ButtonHeight)
                     .alpha(if (isProfileBusy) 0.55f else 1f)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(profileShape)
                     .background(bg)
                     .then(
                         if (isActive) {
-                            Modifier.border(1.5.dp, border, RoundedCornerShape(16.dp))
+                            Modifier.border(1.5.dp, border, profileShape)
                         } else {
                             Modifier
                         }
@@ -326,6 +327,7 @@ fun LauncherTrunkWindowsMirrorFoldBar(
     }
 
     val cardColor = rememberLeftPanelCardColor()
+    val barButtonShape = RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp))
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -338,7 +340,7 @@ fun LauncherTrunkWindowsMirrorFoldBar(
             modifier = Modifier
                 .weight(1f)
                 .height(ButtonHeight)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(barButtonShape)
                 .background(cardColor)
                 .combinedClickable(
                     onClick = {
@@ -373,11 +375,11 @@ fun LauncherTrunkWindowsMirrorFoldBar(
             modifier = Modifier
                 .weight(1f)
                 .height(ButtonHeight)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(barButtonShape)
                 .background(windowsBg)
                 .then(
                     if (isOperatingWindows) {
-                        Modifier.border(1.5.dp, windowsBorder, RoundedCornerShape(16.dp))
+                        Modifier.border(1.5.dp, windowsBorder, barButtonShape)
                     } else {
                         Modifier
                     }
@@ -414,11 +416,11 @@ fun LauncherTrunkWindowsMirrorFoldBar(
             modifier = Modifier
                 .weight(1f)
                 .height(ButtonHeight)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(barButtonShape)
                 .background(mirrorBg)
                 .then(
                     if (isMirrorFolded) {
-                        Modifier.border(1.5.dp, mirrorBorder, RoundedCornerShape(16.dp))
+                        Modifier.border(1.5.dp, mirrorBorder, barButtonShape)
                     } else {
                         Modifier
                     }

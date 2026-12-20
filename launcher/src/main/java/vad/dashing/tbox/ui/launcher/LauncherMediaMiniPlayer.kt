@@ -198,11 +198,14 @@ fun LauncherMediaMiniPlayer(
     useExternalCardSurface: Boolean = false,
     textScale: Float = 1.0f,
     controlsScale: Float = 1.0f,
+    cornerRadiusDp: Int? = null,
     interactionEnabled: Boolean = true,
     onAppLaunched: () -> Unit = {},
 ) {
     val safeTextScale = clampMediaPlayerWidgetScale(textScale)
     val safeControlsScale = clampMediaPlayerWidgetScale(controlsScale)
+    val effectiveCardCorner = cornerRadiusDp?.coerceAtLeast(0)?.dp
+        ?: rememberFloatingScaledCornerRadius(16.dp)
     val context = LocalContext.current
     val view = LocalView.current
     val res = LocalResources.current
@@ -674,6 +677,7 @@ fun LauncherMediaMiniPlayer(
                 useExternalCardSurface = useExternalCardSurface,
                 textScale = safeTextScale,
                 controlsScale = safeControlsScale,
+                cardCorner = effectiveCardCorner,
                 interactionEnabled = interactionEnabled,
                 onOpenActivePlayer = openActivePlayer,
                 onOpenNotificationSettings = openNotificationSettings,
@@ -687,7 +691,7 @@ fun LauncherMediaMiniPlayer(
             Column(
                 modifier = modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(effectiveCardCorner))
                     .background(mediaCardColor)
                     .then(swipeModifier)
                     .padding(
@@ -788,7 +792,7 @@ fun LauncherMediaMiniPlayer(
             BoxWithConstraints(
                 modifier = modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(effectiveCardCorner))
                     .background(mediaCardColor)
                     .background(isFlashed)
                     .then(swipeModifier)
@@ -803,6 +807,12 @@ fun LauncherMediaMiniPlayer(
                     .coerceAtMost((minDim - 8.dp).coerceAtLeast(playButtonSize))
                 val menuSize = (36.dp * safeControlsScale).coerceAtMost(56.dp)
                 val menuIconSize = (20.dp * safeControlsScale).coerceAtMost(36.dp)
+                val menuEndPad = resolveCornerSafeHorizontalPaddingDp(
+                    cornerRadiusDp = effectiveCardCorner.value,
+                    baseHorizontalPaddingDp = 4f,
+                    verticalPaddingDp = 4f,
+                    maxHeightDp = maxHeight.value,
+                ).dp
                 if (radioPlaying) {
                     Icon(
                         painter = painterResource(R.drawable.radio_vtkb246z55e9),
@@ -839,7 +849,7 @@ fun LauncherMediaMiniPlayer(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 4.dp, end = 4.dp),
+                        .padding(top = 4.dp, end = menuEndPad),
                     contentAlignment = Alignment.TopEnd,
                 ) {
                     LauncherMediaMenuButton(
@@ -858,7 +868,7 @@ fun LauncherMediaMiniPlayer(
                 modifier = modifier
                     .fillMaxWidth()
                     .height(activePlayerHeight)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(effectiveCardCorner))
                     .background(mediaCardColor)
                     .background(isFlashed)
                     .then(swipeModifier)
@@ -935,6 +945,7 @@ private fun AdaptiveExpandedMediaPlayerWidget(
     useExternalCardSurface: Boolean,
     textScale: Float,
     controlsScale: Float,
+    cardCorner: Dp,
     interactionEnabled: Boolean,
     onOpenActivePlayer: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
@@ -981,14 +992,21 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                     .coerceAtMost(((maxHeight - (artSize + 50.6.dp * buttonScale)) / 3f).coerceAtLeast(4.dp))
                 val menuSize = ((if (heightScale < 0.85f) 28.dp else 36.dp) * controlsScale).coerceAtMost(56.dp)
                 val menuIconSize = ((if (heightScale < 0.85f) 17.dp else 20.dp) * controlsScale).coerceAtMost(36.dp)
+                val stdHorizPad = resolveCornerSafeHorizontalPaddingDp(
+                    cornerRadiusDp = cardCorner.value,
+                    baseHorizontalPaddingDp = 10f,
+                    verticalPaddingDp = vertPad.value,
+                    maxHeightDp = maxHeight.value,
+                ).dp
+                val stdArtCorner = (cardCorner - 6.dp).coerceIn(2.dp, artSize / 2f)
 
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(cardCorner))
                         .background(mediaCardColor)
                         .then(swipeModifier)
-                        .padding(horizontal = 10.dp, vertical = vertPad),
+                        .padding(horizontal = stdHorizPad, vertical = vertPad),
                     verticalArrangement = Arrangement.SpaceEvenly,
                 ) {
                     Row(
@@ -998,7 +1016,7 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                         LauncherMediaAlbumArt(
                             bitmap = albumArtBitmap,
                             size = artSize,
-                            corner = 10.dp,
+                            corner = stdArtCorner,
                             showArt = notificationAccessGranted,
                             stockRadioIcon = stockRadioSelected,
                             placeholderBgOverride = placeholderBg,
@@ -1061,11 +1079,29 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                 val menuIconSize = ((if (maxWidth < 160.dp) 17.dp else 20.dp) * controlsScale).coerceAtMost(36.dp)
                 val squareButtonScale = (widthScale * controlsScale).coerceAtMost(maxWidthFitScale)
                 val radioIconSize = (minOf(maxWidth, maxHeight) * 0.34f).coerceIn(32.dp, 88.dp)
+                val sqTopStartPad = resolveCornerSafeHorizontalPaddingDp(
+                    cornerRadiusDp = cardCorner.value,
+                    baseHorizontalPaddingDp = 10f,
+                    verticalPaddingDp = 10f,
+                    maxHeightDp = maxHeight.value,
+                ).dp
+                val sqTopEndPad = resolveCornerSafeHorizontalPaddingDp(
+                    cornerRadiusDp = cardCorner.value,
+                    baseHorizontalPaddingDp = 4f,
+                    verticalPaddingDp = 10f,
+                    maxHeightDp = maxHeight.value,
+                ).dp
+                val sqBottomPad = resolveCornerSafeHorizontalPaddingDp(
+                    cornerRadiusDp = cardCorner.value,
+                    baseHorizontalPaddingDp = 4f,
+                    verticalPaddingDp = 10f,
+                    maxHeightDp = maxHeight.value,
+                ).dp
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(cardCorner))
                         .background(mediaCardColor)
                         .then(swipeModifier),
                 ) {
@@ -1142,7 +1178,7 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
-                            .padding(start = 10.dp, end = 4.dp, top = 8.dp),
+                            .padding(start = sqTopStartPad, end = sqTopEndPad, top = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
@@ -1192,7 +1228,7 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                         onNext = onNext,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                            .padding(horizontal = sqBottomPad, vertical = 6.dp),
                     )
                 }
             }
@@ -1209,11 +1245,27 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                 val narrowWidth = maxWidth < 155.dp
                 val coverArt = albumArtBitmap?.takeIf { !stockRadioSelected && notificationAccessGranted }
                 val hasCoverArt = coverArt != null
+                val verticalArtCorner = (cardCorner - 8.dp).coerceIn(
+                    2.dp,
+                    minOf(artWidthDp, artHeightDp) / 2f,
+                )
+                val verticalMenuInset = resolveCornerSafeHorizontalPaddingDp(
+                    cornerRadiusDp = verticalArtCorner.value,
+                    baseHorizontalPaddingDp = 4f,
+                    verticalPaddingDp = 4f,
+                    maxHeightDp = artHeightDp.value,
+                ).dp
+                val verticalBottomPad = resolveCornerSafeHorizontalPaddingDp(
+                    cornerRadiusDp = cardCorner.value,
+                    baseHorizontalPaddingDp = 4f,
+                    verticalPaddingDp = 10f,
+                    maxHeightDp = maxHeight.value,
+                ).dp
 
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(cardCorner))
                         .background(mediaCardColor)
                         .then(swipeModifier),
                 ) {
@@ -1222,7 +1274,7 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                             .fillMaxWidth()
                             .padding(start = 8.dp, end = 8.dp, top = 8.dp)
                             .height(artHeightDp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(verticalArtCorner))
                             .background(placeholderBg)
                             .clickable(
                                 enabled = interactionEnabled && activePkg.isNotBlank(),
@@ -1257,7 +1309,7 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(4.dp)
+                                    .padding(top = 4.dp, end = verticalMenuInset)
                                     .clip(CircleShape)
                                     .background(if (hasCoverArt) Color.Black.copy(alpha = 0.45f) else Color.Transparent),
                             ) {
@@ -1327,7 +1379,7 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                         onPrev = onPrev,
                         onPlayPause = onPlayPause,
                         onNext = onNext,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = verticalBottomPad, vertical = 6.dp),
                     )
                 }
             }

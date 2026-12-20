@@ -56,6 +56,7 @@ internal const val NEW_SETTING_LAUNCHER_DOCK_COLUMNS = "launcher_dock_columns"
 
 internal const val NEW_SETTING_LAUNCHER_INTERFACE_STYLE = "launcher_interface_style"
 internal const val NEW_SETTING_LAUNCHER_WALLPAPER_AMBILIGHT = "launcher_wallpaper_ambilight"
+internal const val NEW_SETTING_LAUNCHER_FLOATING_CORNER_RADIUS = "launcher_floating_corner_radius"
 internal const val NEW_SETTING_LAUNCHER_FLOATING_CORNERS = "launcher_floating_corners"
 internal const val NEW_SETTING_LAUNCHER_FLOATING_CORNERS_GLES = "launcher_floating_corners_gles"
 internal const val NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_LIGHT = "launcher_panel_transparency_light"
@@ -71,6 +72,7 @@ internal const val NEW_SETTING_LAUNCHER_THEME_BUTTON_VISIBLE = "launcher_theme_b
 private val LAUNCHER_THEME_NEW_SETTING_IDS = setOf(
     NEW_SETTING_LAUNCHER_INTERFACE_STYLE,
     NEW_SETTING_LAUNCHER_WALLPAPER_AMBILIGHT,
+    NEW_SETTING_LAUNCHER_FLOATING_CORNER_RADIUS,
     NEW_SETTING_LAUNCHER_FLOATING_CORNERS,
     NEW_SETTING_LAUNCHER_FLOATING_CORNERS_GLES,
     NEW_SETTING_LAUNCHER_PANEL_TRANSPARENCY_LIGHT,
@@ -186,6 +188,10 @@ internal fun NewSettingsLauncherThemeSection() {
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.CardRowListSpacing),
             ) {
+                RenderLauncherNewSetting(
+                    settingId = NEW_SETTING_LAUNCHER_FLOATING_CORNER_RADIUS,
+                    showLocationContext = false,
+                )
                 RenderLauncherNewSetting(
                     settingId = NEW_SETTING_LAUNCHER_FLOATING_CORNERS,
                     showLocationContext = false,
@@ -675,6 +681,40 @@ internal fun RenderLauncherNewSetting(
                         WallpaperAmbilightMode.EDGE_GRADIENT
                     }
                     LauncherAppConfigStore.setWallpaperAmbilightMode(context, next)
+                },
+            )
+        }
+
+        // Тема 4а. Радиус скругления углов окон и зоны ADAS
+        NEW_SETTING_LAUNCHER_FLOATING_CORNER_RADIUS -> {
+            val cornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow
+                .collectAsStateWithLifecycle()
+            var cornerRadiusDp by remember(context, cornerRadiusRevision) {
+                mutableFloatStateOf(
+                    LauncherAppConfigStore.floatingUiCornerRadiusDp(context).toFloat(),
+                )
+            }
+            NewSettingsSliderRow(
+                label = stringResource(R.string.launcher_floating_ui_corner_radius_title),
+                value = cornerRadiusDp,
+                valueText = "${cornerRadiusDp.roundToInt()}dp",
+                valueRange = FLOATING_CARD_CORNER_RADIUS_MIN.toFloat()..
+                    FLOATING_CARD_CORNER_RADIUS_MAX.toFloat(),
+                steps = FLOATING_CARD_CORNER_RADIUS_MAX - FLOATING_CARD_CORNER_RADIUS_MIN - 1,
+                description = descWithLocation(
+                    stringResource(R.string.launcher_floating_ui_corner_radius_desc),
+                ),
+                settingId = settingId,
+                onValueChange = { next ->
+                    val snapped = normalizeFloatingCardCornerRadius(next.roundToInt())
+                    cornerRadiusDp = snapped.toFloat()
+                    LauncherAppConfigStore.setFloatingUiCornerRadiusDp(context, snapped)
+                },
+                onValueChangeFinished = {
+                    LauncherAppConfigStore.setFloatingUiCornerRadiusDp(
+                        context,
+                        normalizeFloatingCardCornerRadius(cornerRadiusDp.roundToInt()),
+                    )
                 },
             )
         }

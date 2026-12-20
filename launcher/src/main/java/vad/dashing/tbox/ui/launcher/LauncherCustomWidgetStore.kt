@@ -14,6 +14,11 @@ internal object LauncherCustomWidgetStore {
     private const val KEY_WIDGETS_JSON = "custom_widgets_json"
     private const val KEY_BUILTIN_MEDIA_TEXT_SCALE = "builtin_media_player_text_scale"
     private const val KEY_BUILTIN_MEDIA_CONTROLS_SCALE = "builtin_media_player_controls_scale"
+    private const val KEY_BUILTIN_VEHICLE_STATUS_TEXT_SCALE = "builtin_vehicle_status_text_scale"
+    private const val KEY_BUILTIN_ODOMETER_TEXT_SCALE = "builtin_odometer_text_scale"
+    private const val KEY_BUILTIN_FUEL_TEXT_SCALE = "builtin_fuel_text_scale"
+    private const val KEY_BUILTIN_TEMPERATURE_TEXT_SCALE = "builtin_temperature_text_scale"
+    private const val KEY_BUILTIN_SETTINGS_TEXT_SCALE = "builtin_settings_text_scale"
 
     private val _revision = MutableStateFlow(0)
     internal val revisionFlow: StateFlow<Int> = _revision
@@ -27,19 +32,91 @@ internal object LauncherCustomWidgetStore {
 
     fun newId(): String = "cw_${UUID.randomUUID().toString().take(8)}"
 
+    private fun standardBuiltInTextScaleKey(kind: CustomWidgetKind): String? = when (kind) {
+        CustomWidgetKind.VEHICLE_STATUS -> KEY_BUILTIN_VEHICLE_STATUS_TEXT_SCALE
+        CustomWidgetKind.ODOMETER -> KEY_BUILTIN_ODOMETER_TEXT_SCALE
+        CustomWidgetKind.FUEL -> KEY_BUILTIN_FUEL_TEXT_SCALE
+        CustomWidgetKind.TEMPERATURE -> KEY_BUILTIN_TEMPERATURE_TEXT_SCALE
+        CustomWidgetKind.SETTINGS -> KEY_BUILTIN_SETTINGS_TEXT_SCALE
+        else -> null
+    }
+
+    private fun buildStandardBuiltInSpec(
+        context: Context,
+        kind: CustomWidgetKind,
+        textScale: Float,
+    ): CustomWidgetSpec? = when (kind) {
+        CustomWidgetKind.VEHICLE_STATUS -> buildBuiltinVehicleStatusWidgetSpec(
+            localizedName = context.getString(R.string.widget_builder_builtin_vehicle_status_name),
+            textScale = textScale,
+        )
+        CustomWidgetKind.ODOMETER -> buildBuiltinOdometerWidgetSpec(
+            localizedName = context.getString(R.string.widget_builder_builtin_odometer_name),
+            textScale = textScale,
+        )
+        CustomWidgetKind.FUEL -> buildBuiltinFuelWidgetSpec(
+            localizedName = context.getString(R.string.widget_builder_builtin_fuel_name),
+            textScale = textScale,
+        )
+        CustomWidgetKind.TEMPERATURE -> buildBuiltinTemperatureWidgetSpec(
+            localizedName = context.getString(R.string.widget_builder_builtin_temperature_name),
+            textScale = textScale,
+        )
+        CustomWidgetKind.SETTINGS -> buildBuiltinSettingsWidgetSpec(
+            localizedName = context.getString(R.string.widget_builder_builtin_settings_name),
+            textScale = textScale,
+        )
+        else -> null
+    }
+
     private fun builtinWidgets(context: Context): List<CustomWidgetSpec> {
         val sp = prefs(context)
-        val textScale = clampMediaPlayerWidgetScale(
+        val mediaTextScale = clampMediaPlayerWidgetScale(
             sp.getFloat(KEY_BUILTIN_MEDIA_TEXT_SCALE, MEDIA_PLAYER_WIDGET_SCALE_MIN),
         )
-        val controlsScale = clampMediaPlayerWidgetScale(
+        val mediaControlsScale = clampMediaPlayerWidgetScale(
             sp.getFloat(KEY_BUILTIN_MEDIA_CONTROLS_SCALE, MEDIA_PLAYER_WIDGET_SCALE_MIN),
+        )
+        val vehicleStatusTextScale = clampStandardWidgetTextScale(
+            sp.getFloat(KEY_BUILTIN_VEHICLE_STATUS_TEXT_SCALE, STANDARD_WIDGET_TEXT_SCALE_DEFAULT),
+        )
+        val odometerTextScale = clampStandardWidgetTextScale(
+            sp.getFloat(KEY_BUILTIN_ODOMETER_TEXT_SCALE, STANDARD_WIDGET_TEXT_SCALE_DEFAULT),
+        )
+        val fuelTextScale = clampStandardWidgetTextScale(
+            sp.getFloat(KEY_BUILTIN_FUEL_TEXT_SCALE, STANDARD_WIDGET_TEXT_SCALE_DEFAULT),
+        )
+        val temperatureTextScale = clampStandardWidgetTextScale(
+            sp.getFloat(KEY_BUILTIN_TEMPERATURE_TEXT_SCALE, STANDARD_WIDGET_TEXT_SCALE_DEFAULT),
+        )
+        val settingsTextScale = clampStandardWidgetTextScale(
+            sp.getFloat(KEY_BUILTIN_SETTINGS_TEXT_SCALE, STANDARD_WIDGET_TEXT_SCALE_DEFAULT),
         )
         return listOf(
             buildBuiltinMediaPlayerWidgetSpec(
                 localizedName = context.getString(R.string.widget_builder_builtin_media_player_name),
-                textScale = textScale,
-                controlsScale = controlsScale,
+                textScale = mediaTextScale,
+                controlsScale = mediaControlsScale,
+            ),
+            buildBuiltinVehicleStatusWidgetSpec(
+                localizedName = context.getString(R.string.widget_builder_builtin_vehicle_status_name),
+                textScale = vehicleStatusTextScale,
+            ),
+            buildBuiltinOdometerWidgetSpec(
+                localizedName = context.getString(R.string.widget_builder_builtin_odometer_name),
+                textScale = odometerTextScale,
+            ),
+            buildBuiltinFuelWidgetSpec(
+                localizedName = context.getString(R.string.widget_builder_builtin_fuel_name),
+                textScale = fuelTextScale,
+            ),
+            buildBuiltinTemperatureWidgetSpec(
+                localizedName = context.getString(R.string.widget_builder_builtin_temperature_name),
+                textScale = temperatureTextScale,
+            ),
+            buildBuiltinSettingsWidgetSpec(
+                localizedName = context.getString(R.string.widget_builder_builtin_settings_name),
+                textScale = settingsTextScale,
             ),
         )
     }
@@ -61,6 +138,20 @@ internal object LauncherCustomWidgetStore {
             textScale = cleanText,
             controlsScale = cleanControls,
         )
+    }
+
+    fun updateBuiltinStandardWidgetTextScale(
+        context: Context,
+        kind: CustomWidgetKind,
+        textScale: Float,
+    ): CustomWidgetSpec? {
+        val key = standardBuiltInTextScaleKey(kind) ?: return null
+        val cleanText = clampStandardWidgetTextScale(textScale)
+        prefs(context).edit()
+            .putFloat(key, cleanText)
+            .apply()
+        notifyChanged()
+        return buildStandardBuiltInSpec(context, kind, cleanText)
     }
 
     fun loadWidgets(context: Context): List<CustomWidgetSpec> {
@@ -89,14 +180,18 @@ internal object LauncherCustomWidgetStore {
 
     fun upsertWidget(context: Context, spec: CustomWidgetSpec): CustomWidgetSpec {
         if (spec.isBuiltIn()) {
-            return if (spec.kind == CustomWidgetKind.MEDIA_PLAYER) {
-                updateBuiltinMediaPlayerScales(
+            return when {
+                spec.kind == CustomWidgetKind.MEDIA_PLAYER -> updateBuiltinMediaPlayerScales(
                     context = context,
                     textScale = spec.fontScale,
                     controlsScale = spec.iconScale,
                 )
-            } else {
-                getWidget(context, spec.id) ?: spec
+                spec.kind.isStandardDesktopBuiltIn() -> updateBuiltinStandardWidgetTextScale(
+                    context = context,
+                    kind = spec.kind,
+                    textScale = spec.fontScale,
+                ) ?: getWidget(context, spec.id) ?: spec
+                else -> getWidget(context, spec.id) ?: spec
             }
         }
         val now = System.currentTimeMillis()

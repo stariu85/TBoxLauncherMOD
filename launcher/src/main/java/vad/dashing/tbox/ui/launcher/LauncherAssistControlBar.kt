@@ -165,7 +165,7 @@ fun LauncherAssistControlBar(
                     modifier = Modifier
                         .weight(1f)
                         .height(ButtonHeight),
-                    cornerRadius = 16.dp,
+                    cornerRadius = rememberFloatingScaledCornerRadius(16.dp),
                 )
             }
         } else {
@@ -686,13 +686,14 @@ internal fun AssistColoredChip(
     val accentColor = activeColor ?: LauncherColors.LeftTextPrimary
     val border = activeColor ?: Color.Transparent
 
+    val chipShape = RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp))
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(chipShape)
             .background(rememberLeftPanelCardColor())
             .then(
                 if (!isOff) {
-                    Modifier.border(1.5.dp, border, RoundedCornerShape(16.dp))
+                    Modifier.border(1.5.dp, border, chipShape)
                 } else {
                     Modifier
                 }
@@ -774,13 +775,14 @@ internal fun AssistButtonChip(
         )
     }
 
+    val chipShape = RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp))
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(chipShape)
             .background(bg)
             .then(
                 if (state != AssistChipState.Off) {
-                    Modifier.border(1.5.dp, border, RoundedCornerShape(16.dp))
+                    Modifier.border(1.5.dp, border, chipShape)
                 } else {
                     Modifier
                 }
@@ -1031,13 +1033,14 @@ internal fun RectangularPresetChip(
     val textColor = if (isSelected) activeGreen else LauncherColors.LeftTextPrimary
     val border = if (isSelected) activeGreen else Color.Transparent
 
+    val chipShape = RoundedCornerShape(rememberFloatingScaledCornerRadius(16.dp))
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(chipShape)
             .background(rememberLeftPanelCardColor())
             .then(
                 if (isSelected) {
-                    Modifier.border(1.5.dp, border, RoundedCornerShape(16.dp))
+                    Modifier.border(1.5.dp, border, chipShape)
                 } else {
                     Modifier
                 }

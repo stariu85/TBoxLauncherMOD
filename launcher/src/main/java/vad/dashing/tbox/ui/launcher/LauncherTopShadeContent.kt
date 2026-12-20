@@ -1388,6 +1388,8 @@ private fun TopShadeTileCanvasItemView(
                                 spec = customWidgetSpec,
                                 surface = CustomWidgetRenderSurface.TOP_SHADE,
                                 canViewModel = canViewModel,
+                                spanX = spec.spanX,
+                                spanY = spec.spanY,
                                 onCloseShade = onClose,
                                 isDragOrEditMode = isEditMode,
                                 borderEnabled = false,
@@ -3629,6 +3631,12 @@ private fun AddTopShadeTileModal(
                                     CustomWidgetKind.HYBRID -> R.string.widget_builder_kind_hybrid
                                     CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
                                     CustomWidgetKind.MEDIA_PLAYER -> R.string.widget_builder_kind_media_player
+                                    CustomWidgetKind.VEHICLE_STATUS,
+                                    CustomWidgetKind.ODOMETER,
+                                    CustomWidgetKind.FUEL,
+                                    CustomWidgetKind.TEMPERATURE,
+                                    CustomWidgetKind.SETTINGS,
+                                    -> R.string.widget_builder_kind_standard
                                 }
                                 Box(
                                     modifier = Modifier
@@ -3690,7 +3698,7 @@ private fun AddTopShadeTileModal(
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        val subtitle = if (widget.kind == CustomWidgetKind.MEDIA_PLAYER) {
+                                        val subtitle = if (widget.isBuiltIn()) {
                                             stringResource(kindLabelRes)
                                         } else {
                                             "${stringResource(kindLabelRes)} · ${widget.blocks.size}"
