@@ -149,10 +149,15 @@ internal object LauncherTopShadeConfigStore {
     private const val KEY_ICON_SCALE_OFFSET = "top_shade_icon_scale_offset"
     private const val KEY_GRID_COLS = "top_shade_grid_cols"
     private const val KEY_GRID_ROWS = "top_shade_grid_rows"
+    private const val KEY_CORNER_RADIUS_DP = "top_shade_corner_radius_dp"
 
     const val GRID_COLS = 12
     const val GRID_ROWS = 12
     const val GRID_SIZE_MIN = 6
+
+    const val CORNER_RADIUS_DEFAULT = 30
+    const val CORNER_RADIUS_MIN = 4
+    const val CORNER_RADIUS_MAX = 80
 
     private val tilesRevision = MutableStateFlow(0)
     val tilesRevisionFlow: StateFlow<Int> = tilesRevision
@@ -202,6 +207,16 @@ internal object LauncherTopShadeConfigStore {
 
     fun setGridRows(context: Context, rows: Int) {
         prefs(context).edit().putInt(KEY_GRID_ROWS, rows.coerceIn(GRID_SIZE_MIN, GRID_ROWS)).apply()
+        appearanceRevision.value++
+    }
+
+    fun getCornerRadiusDp(context: Context): Int =
+        prefs(context).getInt(KEY_CORNER_RADIUS_DP, CORNER_RADIUS_DEFAULT)
+            .coerceIn(CORNER_RADIUS_MIN, CORNER_RADIUS_MAX)
+
+    fun setCornerRadiusDp(context: Context, radiusDp: Int) {
+        val clamped = radiusDp.coerceIn(CORNER_RADIUS_MIN, CORNER_RADIUS_MAX)
+        prefs(context).edit().putInt(KEY_CORNER_RADIUS_DP, clamped).apply()
         appearanceRevision.value++
     }
 

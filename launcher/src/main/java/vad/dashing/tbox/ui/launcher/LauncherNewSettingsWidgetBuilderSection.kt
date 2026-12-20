@@ -28,8 +28,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -44,6 +49,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -67,8 +73,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,8 +102,14 @@ private enum class WidgetBuilderInspectorTab(@param:StringRes val titleRes: Int)
 
 private enum class WidgetBlockPickerTab(@param:StringRes val titleRes: Int) {
     METRICS(R.string.widget_builder_picker_metrics),
-    CONTROLS(R.string.widget_builder_picker_controls),
-    SPECIAL(R.string.widget_builder_picker_special),
+    VEHICLE(R.string.top_shade_category_vehicle),
+    CLIMATE(R.string.top_shade_category_climate),
+    SYSTEM(R.string.top_shade_category_system),
+    PROFILES_AND_TRIPS(R.string.widget_builder_ctrl_cat_profiles_trips),
+    CONTACTS(R.string.top_shade_category_contacts),
+    SPLITS(R.string.launcher_home_add_split),
+    TBM(R.string.top_shade_category_tbm),
+    APPS(R.string.top_shade_category_apps),
     MACRO(R.string.widget_builder_picker_macros),
 }
 
@@ -113,7 +127,7 @@ internal fun NewSettingsLauncherWidgetBuilderSection(
         LauncherCustomWidgetStore.loadWidgets(context)
     }
     val homeItems = remember(context, homeRevision) {
-        LauncherHomeStore.loadItems(context)
+        LauncherHomeStore.loadAllPagesItems(context)
     }
     val topShadeTiles = remember(context, widgetStoreRevision) {
         LauncherTopShadeConfigStore.getTiles(context)
@@ -1517,6 +1531,7 @@ private fun resolveWidgetBlockDisplayLabel(context: Context, block: CustomWidget
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WidgetBlockPickerDialog(
     onDismiss: () -> Unit,
@@ -1563,39 +1578,158 @@ private fun WidgetBlockPickerDialog(
         )
     }
 
+    val availableTabs = remember(splitPresets, tbmAutomations, sortedApps) {
+        buildList {
+            add(WidgetBlockPickerTab.METRICS)
+            add(WidgetBlockPickerTab.VEHICLE)
+            add(WidgetBlockPickerTab.CLIMATE)
+            add(WidgetBlockPickerTab.SYSTEM)
+            add(WidgetBlockPickerTab.PROFILES_AND_TRIPS)
+            add(WidgetBlockPickerTab.CONTACTS)
+            if (splitPresets.isNotEmpty()) add(WidgetBlockPickerTab.SPLITS)
+            if (tbmAutomations.isNotEmpty()) add(WidgetBlockPickerTab.TBM)
+            if (sortedApps.isNotEmpty()) add(WidgetBlockPickerTab.APPS)
+            add(WidgetBlockPickerTab.MACRO)
+        }
+    }
+    val effectiveTab = if (selectedTab in availableTabs) selectedTab else WidgetBlockPickerTab.METRICS
+
     val newBlockId: () -> String = { "blk_${System.currentTimeMillis() % 1000000}" }
+
+    val scale = 1.3f
+    val cardCorner = (10f * scale).dp
+    val cardPadH = (12f * scale).dp
+    val cardPadV = (10f * scale).dp
+    val itemTitleSize = (14f * scale).sp
+    val itemSubtitleSize = (11f * scale).sp
+    val catTitleSize = (13f * scale).sp
+    val addIconSize = (18f * scale).dp
+    val gridSpacing = 10.dp
+    val gridColumns = GridCells.Adaptive(minSize = 180.dp)
+    val isDark = LauncherThemeState.darkTheme
+
+    @Composable
+    fun ControlCategoryGrid(
+        category: QuickControlCategory,
+        modifier: Modifier = Modifier,
+        includeClockDate: Boolean = false,
+    ) {
+        val ctrls = remember(category) {
+            QUICK_CONTROL_CATALOG.filter { item -> item.category == category }
+        }
+        LazyVerticalGrid(
+            columns = gridColumns,
+            modifier = modifier,
+            horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+            verticalArrangement = Arrangement.spacedBy(gridSpacing),
+            contentPadding = PaddingValues(bottom = gridSpacing),
+        ) {
+            if (includeClockDate) {
+                item(key = "sys_clock_date") {
+                    WidgetPickerCard(
+                        title = stringResource(R.string.widget_block_clock_date_title),
+                        isDark = isDark,
+                        onClick = {
+                            onAddBlock(
+                                CustomWidgetBlockSpec(
+                                    id = newBlockId(),
+                                    type = CustomWidgetBlockType.CLOCK_DATE,
+                                    key = "clock_date",
+                                    colSpan = 2,
+                                ),
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_destination_clock),
+                                contentDescription = null,
+                                tint = if (isDark) Color.White else Color(0xFF374151),
+                                modifier = Modifier.size(30.dp),
+                            )
+                        },
+                    )
+                }
+            }
+            gridItems(ctrls, key = { "c_${it.actionKey}" }) { item ->
+                val hasIcon = remember(context, item.actionKey) {
+                    quickControlHasIcon(context, item.actionKey)
+                }
+                WidgetPickerCard(
+                    title = stringResource(item.titleRes),
+                    isDark = isDark,
+                    onClick = {
+                        onAddBlock(
+                            CustomWidgetBlockSpec(
+                                id = newBlockId(),
+                                type = CustomWidgetBlockType.ACTION,
+                                key = item.actionKey,
+                                style = if (item.isSliderOrStepper) {
+                                    CustomWidgetBlockStyle.SLIDER
+                                } else {
+                                    CustomWidgetBlockStyle.AUTO
+                                },
+                            ),
+                        )
+                    },
+                    leadingIcon = if (hasIcon) {
+                        {
+                            QuickControlActionIcon(
+                                actionKey = item.actionKey,
+                                state = ResolvedQuickControlState(
+                                    isActive = false,
+                                    activeColor = LauncherColors.AccentCyan,
+                                ),
+                                isDark = isDark,
+                                modifier = Modifier.size(32.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+    }
 
     LauncherDarkAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.widget_builder_picker_title)) },
+        maxWidth = 676.dp,
+        modifier = Modifier.fillMaxWidth(0.95f),
+        title = {
+            Text(
+                text = stringResource(R.string.widget_builder_picker_title),
+                fontSize = 21.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 340.dp, max = 500.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .heightIn(min = 442.dp, max = 650.dp),
+                verticalArrangement = Arrangement.spacedBy(13.dp),
             ) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    WidgetBlockPickerTab.entries.forEach { tab ->
-                        val isSel = selectedTab == tab
+                    availableTabs.forEach { tab ->
+                        val isSel = effectiveTab == tab
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(cardCorner))
                                 .background(
                                     if (isSel) LauncherColors.AccentCyan else LauncherColors.CardDark,
                                 )
                                 .clickable { selectedTab = tab }
-                                .padding(horizontal = 6.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = stringResource(tab.titleRes),
                                 color = if (isSel) LauncherColors.CanvasDark else LauncherColors.TextPrimary,
-                                fontSize = 12.sp,
+                                fontSize = 16.sp,
                                 fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1604,268 +1738,167 @@ private fun WidgetBlockPickerDialog(
                     }
                 }
 
-                when (selectedTab) {
+                when (effectiveTab) {
                     WidgetBlockPickerTab.METRICS -> {
-                        LazyColumn(
+                        LazyVerticalGrid(
+                            columns = gridColumns,
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                            verticalArrangement = Arrangement.spacedBy(gridSpacing),
+                            contentPadding = PaddingValues(bottom = gridSpacing),
                         ) {
                             CustomWidgetMetricCategory.entries.forEach { cat ->
                                 val itemsInCat = CustomWidgetMetricCatalog.metrics.filter { m ->
                                     m.category == cat
                                 }
                                 if (itemsInCat.isNotEmpty()) {
-                                    item(key = "cat_${cat.name}") {
+                                    item(
+                                        key = "cat_${cat.name}",
+                                        span = { GridItemSpan(maxLineSpan) },
+                                    ) {
                                         Text(
                                             text = stringResource(cat.titleRes),
                                             color = LauncherColors.AccentCyan,
-                                            fontSize = 13.sp,
+                                            fontSize = catTitleSize,
                                             fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(top = 4.dp),
+                                            modifier = Modifier.padding(top = 6.dp),
                                         )
                                     }
-                                    items(itemsInCat, key = { "m_${it.key}" }) { m ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(LauncherColors.CardDark)
-                                                .clickable {
-                                                    onAddBlock(
-                                                        CustomWidgetBlockSpec(
-                                                            id = newBlockId(),
-                                                            type = CustomWidgetBlockType.METRIC,
-                                                            key = m.key,
-                                                        ),
-                                                    )
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = stringResource(m.titleRes),
-                                                    color = LauncherColors.TextPrimary,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Medium,
+                                    gridItems(itemsInCat, key = { "m_${it.key}" }) { m ->
+                                        WidgetPickerCard(
+                                            title = stringResource(m.titleRes),
+                                            subtitle = if (m.resetActionKey != null) {
+                                                stringResource(R.string.widget_builder_reset_hint)
+                                            } else {
+                                                null
+                                            },
+                                            isDark = isDark,
+                                            onClick = {
+                                                onAddBlock(
+                                                    CustomWidgetBlockSpec(
+                                                        id = newBlockId(),
+                                                        type = CustomWidgetBlockType.METRIC,
+                                                        key = m.key,
+                                                    ),
                                                 )
-                                                if (m.resetActionKey != null) {
-                                                    Text(
-                                                        text = stringResource(R.string.widget_builder_reset_hint),
-                                                        color = LauncherColors.TextMuted,
-                                                        fontSize = 11.sp,
-                                                    )
-                                                }
-                                            }
-                                            Icon(
-                                                imageVector = Icons.Filled.Add,
-                                                contentDescription = null,
-                                                tint = LauncherColors.AccentCyan,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
+                                            },
+                                        )
                                     }
                                 }
                             }
                         }
                     }
 
-                    WidgetBlockPickerTab.CONTROLS -> {
-                        LazyColumn(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 8.dp),
-                        ) {
-                            QuickControlCategory.entries.forEach { cat ->
-                                val ctrls = QUICK_CONTROL_CATALOG.filter { item ->
-                                    item.category == cat
-                                }
-                                if (ctrls.isNotEmpty()) {
-                                    item(key = "ccat_${cat.name}") {
-                                        Text(
-                                            text = stringResource(cat.titleRes),
-                                            color = LauncherColors.AccentCyan,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(top = 4.dp),
-                                        )
-                                    }
-                                    items(ctrls, key = { "c_${it.actionKey}" }) { item ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(LauncherColors.CardDark)
-                                                .clickable {
-                                                    onAddBlock(
-                                                        CustomWidgetBlockSpec(
-                                                            id = newBlockId(),
-                                                            type = CustomWidgetBlockType.ACTION,
-                                                            key = item.actionKey,
-                                                            style = if (item.isSliderOrStepper) {
-                                                                CustomWidgetBlockStyle.SLIDER
-                                                            } else {
-                                                                CustomWidgetBlockStyle.AUTO
-                                                            },
-                                                        ),
-                                                    )
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = stringResource(item.titleRes),
-                                                color = LauncherColors.TextPrimary,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Filled.Add,
-                                                contentDescription = null,
-                                                tint = LauncherColors.AccentCyan,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                    WidgetBlockPickerTab.VEHICLE -> ControlCategoryGrid(QuickControlCategory.VEHICLE, modifier = Modifier.weight(1f))
+                    WidgetBlockPickerTab.CLIMATE -> ControlCategoryGrid(QuickControlCategory.CLIMATE, modifier = Modifier.weight(1f))
+                    WidgetBlockPickerTab.SYSTEM -> ControlCategoryGrid(QuickControlCategory.SYSTEM, modifier = Modifier.weight(1f), includeClockDate = true)
+                    WidgetBlockPickerTab.PROFILES_AND_TRIPS -> ControlCategoryGrid(QuickControlCategory.PROFILES_AND_TRIPS, modifier = Modifier.weight(1f))
 
+                    WidgetBlockPickerTab.CONTACTS -> {
+                        LazyVerticalGrid(
+                            columns = gridColumns,
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                            verticalArrangement = Arrangement.spacedBy(gridSpacing),
+                            contentPadding = PaddingValues(bottom = gridSpacing),
+                        ) {
                             if (destinationPresets.isNotEmpty()) {
-                                item(key = "ccat_dest_presets") {
+                                item(
+                                    key = "ccat_dest_presets",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                ) {
                                     Text(
                                         text = stringResource(R.string.widget_builder_contacts_destinations),
                                         color = LauncherColors.AccentCyan,
-                                        fontSize = 13.sp,
+                                        fontSize = catTitleSize,
                                         fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(top = 4.dp),
+                                        modifier = Modifier.padding(top = 6.dp),
                                     )
                                 }
-                                items(destinationPresets, key = { "dst_${it.id}" }) { preset ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(LauncherColors.CardDark)
-                                            .clickable {
-                                                onAddBlock(
-                                                    CustomWidgetBlockSpec(
-                                                        id = newBlockId(),
-                                                        type = CustomWidgetBlockType.ACTION,
-                                                        key = destinationPresetActionKey(preset.id),
-                                                    ),
-                                                )
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            painter = androidx.compose.ui.res.painterResource(
-                                                destinationIconRes(preset.iconName),
-                                            ),
-                                            contentDescription = null,
-                                            tint = destinationContentColor(preset.colorHue, LauncherThemeState.darkTheme),
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = preset.title,
-                                                color = LauncherColors.TextPrimary,
-                                                fontSize = 14.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                gridItems(destinationPresets, key = { "dst_${it.id}" }) { preset ->
+                                    WidgetPickerCard(
+                                        title = preset.title,
+                                        subtitle = preset.url,
+                                        isDark = isDark,
+                                        onClick = {
+                                            onAddBlock(
+                                                CustomWidgetBlockSpec(
+                                                    id = newBlockId(),
+                                                    type = CustomWidgetBlockType.ACTION,
+                                                    key = destinationPresetActionKey(preset.id),
+                                                ),
                                             )
-                                            Text(
-                                                text = preset.url,
-                                                color = LauncherColors.TextMuted,
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                painter = painterResource(destinationIconRes(preset.iconName)),
+                                                contentDescription = null,
+                                                tint = destinationContentColor(preset.colorHue, isDark),
+                                                modifier = Modifier.size(30.dp),
                                             )
-                                        }
-                                        Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
-                                    }
+                                        },
+                                    )
                                 }
                             }
 
                             if (phonePresets.isNotEmpty()) {
-                                item(key = "ccat_phone_presets") {
+                                item(
+                                    key = "ccat_phone_presets",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                ) {
                                     Text(
                                         text = stringResource(R.string.widget_builder_contacts_phones),
                                         color = LauncherColors.AccentCyan,
-                                        fontSize = 13.sp,
+                                        fontSize = catTitleSize,
                                         fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(top = 4.dp),
+                                        modifier = Modifier.padding(top = 6.dp),
                                     )
                                 }
-                                items(phonePresets, key = { "ph_${it.id}" }) { preset ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(LauncherColors.CardDark)
-                                            .clickable {
-                                                onAddBlock(
-                                                    CustomWidgetBlockSpec(
-                                                        id = newBlockId(),
-                                                        type = CustomWidgetBlockType.ACTION,
-                                                        key = phonePresetActionKey(preset.id),
-                                                    ),
-                                                )
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            painter = androidx.compose.ui.res.painterResource(
-                                                phoneIconRes(preset.iconName),
-                                            ),
-                                            contentDescription = null,
-                                            tint = destinationContentColor(preset.colorHue, LauncherThemeState.darkTheme),
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = preset.name,
-                                                color = LauncherColors.TextPrimary,
-                                                fontSize = 14.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                gridItems(phonePresets, key = { "ph_${it.id}" }) { preset ->
+                                    WidgetPickerCard(
+                                        title = preset.name,
+                                        subtitle = preset.number,
+                                        isDark = isDark,
+                                        onClick = {
+                                            onAddBlock(
+                                                CustomWidgetBlockSpec(
+                                                    id = newBlockId(),
+                                                    type = CustomWidgetBlockType.ACTION,
+                                                    key = phonePresetActionKey(preset.id),
+                                                ),
                                             )
-                                            Text(
-                                                text = preset.number,
-                                                color = LauncherColors.TextMuted,
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                painter = painterResource(phoneIconRes(preset.iconName)),
+                                                contentDescription = null,
+                                                tint = destinationContentColor(preset.colorHue, isDark),
+                                                modifier = Modifier.size(30.dp),
                                             )
-                                        }
-                                        Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
-                                    }
+                                        },
+                                    )
                                 }
                             }
 
-                            item(key = "ccat_contacts_link") {
+                            item(
+                                key = "ccat_contacts_link",
+                                span = { GridItemSpan(maxLineSpan) },
+                            ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(cardCorner))
                                         .background(LauncherColors.AccentCyan.copy(alpha = 0.14f))
                                         .border(
                                             1.dp,
                                             LauncherColors.AccentCyan.copy(alpha = 0.45f),
-                                            RoundedCornerShape(10.dp),
+                                            RoundedCornerShape(cardCorner),
                                         )
                                         .clickable {
                                             onDismiss()
                                             openContactsSettings(context)
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        .padding(horizontal = cardPadH, vertical = cardPadV),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -1876,206 +1909,104 @@ private fun WidgetBlockPickerDialog(
                                             stringResource(R.string.contacts_open_settings_action)
                                         },
                                         color = LauncherColors.AccentCyan,
-                                        fontSize = 13.sp,
+                                        fontSize = catTitleSize,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
                             }
+                        }
+                    }
 
-                            if (splitPresets.isNotEmpty()) {
-                                item(key = "ccat_splits") {
-                                    Text(
-                                        text = stringResource(R.string.launcher_home_add_split),
-                                        color = LauncherColors.AccentCyan,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(top = 4.dp),
-                                    )
-                                }
-                                items(splitPresets, key = { "sp_${it.id}" }) { preset ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(LauncherColors.CardDark)
-                                            .clickable {
-                                                onAddBlock(
-                                                    CustomWidgetBlockSpec(
-                                                        id = newBlockId(),
-                                                        type = CustomWidgetBlockType.ACTION,
-                                                        key = "split:${preset.id}",
-                                                        customLabel = preset.name,
-                                                    ),
-                                                )
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = preset.name,
-                                            color = LauncherColors.TextPrimary,
-                                            fontSize = 14.sp,
-                                            modifier = Modifier.weight(1f),
+                    WidgetBlockPickerTab.SPLITS -> {
+                        LazyVerticalGrid(
+                            columns = gridColumns,
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                            verticalArrangement = Arrangement.spacedBy(gridSpacing),
+                            contentPadding = PaddingValues(bottom = gridSpacing),
+                        ) {
+                            gridItems(splitPresets, key = { "sp_${it.id}" }) { preset ->
+                                WidgetPickerCard(
+                                    title = preset.name,
+                                    isDark = isDark,
+                                    onClick = {
+                                        onAddBlock(
+                                            CustomWidgetBlockSpec(
+                                                id = newBlockId(),
+                                                type = CustomWidgetBlockType.ACTION,
+                                                key = "split:${preset.id}",
+                                                customLabel = preset.name,
+                                            ),
                                         )
-                                        Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-
-                            if (tbmAutomations.isNotEmpty()) {
-                                item(key = "ccat_tbm") {
-                                    Text(
-                                        text = stringResource(R.string.top_shade_category_tbm),
-                                        color = LauncherColors.AccentCyan,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(top = 4.dp),
-                                    )
-                                }
-                                items(tbmAutomations, key = { "tbm_${it.id}" }) { auto ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(LauncherColors.CardDark)
-                                            .clickable {
-                                                onAddBlock(
-                                                    CustomWidgetBlockSpec(
-                                                        id = newBlockId(),
-                                                        type = CustomWidgetBlockType.ACTION,
-                                                        key = "tbm_auto:${auto.id}:${auto.name}",
-                                                        customLabel = auto.name,
-                                                    ),
-                                                )
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = auto.name,
-                                            color = LauncherColors.TextPrimary,
-                                            fontSize = 14.sp,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-
-                            if (sortedApps.isNotEmpty()) {
-                                item(key = "ccat_apps") {
-                                    Text(
-                                        text = stringResource(R.string.top_shade_category_apps),
-                                        color = LauncherColors.AccentCyan,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(top = 4.dp),
-                                    )
-                                }
-                                items(sortedApps, key = { "app_${it.packageName}" }) { app ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(LauncherColors.CardDark)
-                                            .clickable {
-                                                onAddBlock(
-                                                    CustomWidgetBlockSpec(
-                                                        id = newBlockId(),
-                                                        type = CustomWidgetBlockType.ACTION,
-                                                        key = "app:${app.packageName}",
-                                                        customLabel = app.label,
-                                                    ),
-                                                )
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        if (app.icon != null) {
-                                            Image(
-                                                bitmap = app.icon,
-                                                contentDescription = app.label,
-                                                modifier = Modifier.size(24.dp),
-                                                contentScale = ContentScale.Fit,
-                                            )
-                                        }
-                                        Text(
-                                            text = app.label,
-                                            color = LauncherColors.TextPrimary,
-                                            fontSize = 14.sp,
-                                            modifier = Modifier.weight(1f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan, modifier = Modifier.size(18.dp))
-                                    }
-                                }
+                                    },
+                                )
                             }
                         }
                     }
 
-                    WidgetBlockPickerTab.SPECIAL -> {
-                        Column(
+                    WidgetBlockPickerTab.TBM -> {
+                        LazyVerticalGrid(
+                            columns = gridColumns,
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                            verticalArrangement = Arrangement.spacedBy(gridSpacing),
+                            contentPadding = PaddingValues(bottom = gridSpacing),
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(LauncherColors.CardDark)
-                                    .clickable {
+                            gridItems(tbmAutomations, key = { "tbm_${it.id}" }) { auto ->
+                                WidgetPickerCard(
+                                    title = auto.name,
+                                    isDark = isDark,
+                                    onClick = {
                                         onAddBlock(
                                             CustomWidgetBlockSpec(
                                                 id = newBlockId(),
-                                                type = CustomWidgetBlockType.TPMS_QUAD,
-                                                key = "tpms_quad",
-                                                colSpan = 2,
+                                                type = CustomWidgetBlockType.ACTION,
+                                                key = "tbm_auto:${auto.id}:${auto.name}",
+                                                customLabel = auto.name,
                                             ),
                                         )
-                                    }
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.widget_block_tpms_quad_title),
-                                    color = LauncherColors.TextPrimary,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    },
                                 )
-                                Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan)
                             }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(LauncherColors.CardDark)
-                                    .clickable {
+                        }
+                    }
+
+                    WidgetBlockPickerTab.APPS -> {
+                        LazyVerticalGrid(
+                            columns = gridColumns,
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                            verticalArrangement = Arrangement.spacedBy(gridSpacing),
+                            contentPadding = PaddingValues(bottom = gridSpacing),
+                        ) {
+                            gridItems(sortedApps, key = { "app_${it.packageName}" }) { app ->
+                                WidgetPickerCard(
+                                    title = app.label,
+                                    isDark = isDark,
+                                    onClick = {
                                         onAddBlock(
                                             CustomWidgetBlockSpec(
                                                 id = newBlockId(),
-                                                type = CustomWidgetBlockType.CLOCK_DATE,
-                                                key = "clock_date",
-                                                colSpan = 2,
+                                                type = CustomWidgetBlockType.ACTION,
+                                                key = "app:${app.packageName}",
+                                                customLabel = app.label,
                                             ),
                                         )
-                                    }
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.widget_block_clock_date_title),
-                                    color = LauncherColors.TextPrimary,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    },
+                                    leadingIcon = if (app.icon != null) {
+                                        {
+                                            Image(
+                                                bitmap = app.icon,
+                                                contentDescription = app.label,
+                                                modifier = Modifier.size(34.dp),
+                                                contentScale = ContentScale.Fit,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
                                 )
-                                Icon(Icons.Filled.Add, contentDescription = null, tint = LauncherColors.AccentCyan)
                             }
                         }
                     }
@@ -2085,48 +2016,49 @@ private fun WidgetBlockPickerDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(13.dp),
                         ) {
                             OutlinedTextField(
                                 value = macroTitle,
                                 onValueChange = { macroTitle = it },
                                 singleLine = true,
-                                label = { Text(stringResource(R.string.widget_builder_macro_title)) },
-                                placeholder = { Text(stringResource(R.string.widget_block_macro_default_title)) },
+                                textStyle = LocalTextStyle.current.copy(fontSize = itemTitleSize),
+                                label = { Text(stringResource(R.string.widget_builder_macro_title), fontSize = 16.sp) },
+                                placeholder = { Text(stringResource(R.string.widget_block_macro_default_title), fontSize = itemTitleSize) },
                                 colors = widgetBuilderTextFieldColors(),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Text(
                                 text = stringResource(R.string.widget_builder_macro_actions, macroSteps.size),
                                 color = LauncherColors.TextSecondary,
-                                fontSize = 13.sp,
+                                fontSize = catTitleSize,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             macroSteps.forEachIndexed { idx, actionKey ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(cardCorner))
                                         .background(LauncherColors.CardDark)
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .padding(horizontal = cardPadH, vertical = 10.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         text = "${idx + 1}. ${quickControlDisplayTitle(context, actionKey)}",
                                         color = LauncherColors.TextPrimary,
-                                        fontSize = 14.sp,
+                                        fontSize = itemTitleSize,
                                         modifier = Modifier.weight(1f),
                                     )
                                     IconButton(
                                         onClick = { macroSteps.removeAt(idx) },
-                                        modifier = Modifier.size(28.dp),
+                                        modifier = Modifier.size(36.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.Delete,
                                             contentDescription = null,
                                             tint = LauncherColors.WarningRed,
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(21.dp),
                                         )
                                     }
                                 }
@@ -2134,12 +2066,14 @@ private fun WidgetBlockPickerDialog(
                             WidgetBuilderMiniActionPill(
                                 label = stringResource(R.string.widget_builder_macro_add_action),
                                 primary = false,
+                                scale = scale,
                                 onClick = { showMacroStepPicker = true },
                             )
                             if (macroSteps.isNotEmpty()) {
                                 WidgetBuilderMiniActionPill(
                                     label = stringResource(R.string.widget_builder_macro_create_btn),
                                     primary = true,
+                                    scale = scale,
                                     onClick = {
                                         onAddBlock(
                                             CustomWidgetBlockSpec(
@@ -2161,10 +2095,121 @@ private fun WidgetBlockPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
+                Text(stringResource(R.string.action_cancel), fontSize = 18.sp)
             }
         },
     )
+}
+
+@Composable
+private fun WidgetPickerCard(
+    title: String,
+    isDark: Boolean,
+    onClick: () -> Unit,
+    subtitle: String? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 90.dp)
+            .clip(shape)
+            .background(LauncherColors.CardDark)
+            .border(1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .size(24.dp)
+                .background(LauncherColors.AccentCyan.copy(alpha = 0.16f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = null,
+                tint = LauncherColors.AccentCyan,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.CenterStart)
+                .padding(end = 26.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (leadingIcon != null) {
+                Box(
+                    modifier = Modifier.size(34.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    leadingIcon()
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = LauncherColors.TextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Start,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = LauncherColors.TextMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun quickControlHasIcon(context: Context, actionKey: String): Boolean {
+    if (actionKey in setOf(
+            "brightness",
+            "vol_media",
+            "vol_phone",
+            "vol_navi",
+            "vol_voice",
+            "headrest_speaker",
+            "hvac_fan_speed",
+            "adas_dist",
+            "smart_acc",
+            "headlights",
+            "mirror_fold",
+            "screen_off",
+            "hvac_fan_direction",
+            "hvac_recirc",
+            "recirc",
+            "hvac_pm25",
+            "hvac_custom_mode",
+        )
+    ) {
+        return true
+    }
+    if (actionKey.startsWith("seat_heat_") ||
+        actionKey.startsWith("seat_vent_") ||
+        actionKey.startsWith("drv_profile_")
+    ) {
+        return true
+    }
+    val resName = quickControlIconResName(actionKey) ?: return false
+    return context.resources.getIdentifier(resName, "drawable", context.packageName) != 0
 }
 
 @Composable
@@ -2557,6 +2602,7 @@ private fun WidgetBuilderMiniActionPill(
     primary: Boolean,
     onClick: () -> Unit,
     danger: Boolean = false,
+    scale: Float = 1f,
 ) {
     val wrappedOnClick = rememberWrappedOnClick(onClick)
     val bg = when {
@@ -2571,16 +2617,16 @@ private fun WidgetBuilderMiniActionPill(
     }
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape((9f * scale).dp))
             .background(bg)
             .clickable(onClick = wrappedOnClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = (12f * scale).dp, vertical = (7f * scale).dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             color = fg,
-            fontSize = 14.sp,
+            fontSize = (14f * scale).sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

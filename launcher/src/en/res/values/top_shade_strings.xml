@@ -7,6 +7,7 @@
     <string name="top_shade_add_element">Add element</string>
     <string name="top_shade_columns_count">Number of columns</string>
     <string name="top_shade_rows_count">Number of rows</string>
+    <string name="top_shade_corner_radius">Corner radius</string>
     <string name="top_shade_category_vehicle">Vehicle</string>
     <string name="top_shade_category_climate">Climate</string>
     <string name="top_shade_category_system">System</string>

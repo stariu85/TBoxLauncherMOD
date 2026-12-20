@@ -3,14 +3,22 @@ package vad.dashing.tbox.ui.launcher
 import android.content.Context
 import android.graphics.Rect
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -44,10 +52,13 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,6 +67,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,6 +93,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.R
@@ -114,9 +127,86 @@ fun LauncherRightPanel(
     val rawApps = rememberLaunchableAppEntries(settingsViewModel, iconRevision)
     val priority = remember(context) { LauncherOemAppSort.loadPriorityPackages(context) }
     val homeStoreRevision by LauncherHomeStore.revisionFlow.collectAsStateWithLifecycle()
+    val homeCurrentPageRevision by LauncherAppConfigStore.homeCurrentPageRevisionFlow.collectAsStateWithLifecycle()
+    val homeAutoPageSwitchRevision by LauncherAppConfigStore.homeAutoPageSwitchRevisionFlow.collectAsStateWithLifecycle()
     val splitPresetsRevision by LauncherSplitPresetStore.revisionFlow.collectAsStateWithLifecycle()
-    val homeItems = remember(context, configRevision, homeStoreRevision) {
-        LauncherHomeStore.loadItems(context)
+    val initialHomePage = remember(context) {
+        LauncherAppConfigStore.homeCurrentPage(context)
+    }
+    val pagerState = rememberPagerState(
+        initialPage = initialHomePage,
+        pageCount = { HOME_PAGE_COUNT },
+    )
+    val autoPageRules = remember(context, configRevision, homeAutoPageSwitchRevision) {
+        LauncherAppConfigStore.homeAutoPageRules(context)
+    }
+    val gearBoxMode by canViewModel.gearBoxMode.collectAsStateWithLifecycle()
+    val gearBoxCurrentGear by canViewModel.gearBoxCurrentGear.collectAsStateWithLifecycle()
+    val parsedGear = LauncherDevVehicleState.gearSlotOverride
+        ?: resolveActiveGearSlot(gearBoxMode, gearBoxCurrentGear)
+    var latchedGear by remember { mutableStateOf<Char?>(null) }
+    SideEffect {
+        if (parsedGear != null) latchedGear = parsedGear
+    }
+    val activeGear = parsedGear ?: latchedGear
+    var autoPageWasInDrive by remember { mutableStateOf(false) }
+    var autoPagePreviousPhase by remember { mutableStateOf<SmartAdasGearPhase?>(null) }
+    var autoPageManuallySwiped by remember { mutableStateOf(false) }
+    var lastAutoTargetPage by remember { mutableIntStateOf(initialHomePage) }
+    val currentHomePage = pagerState.currentPage.coerceIn(0, HOME_PAGE_COUNT - 1)
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settled ->
+                LauncherAppConfigStore.setHomeCurrentPage(context, settled)
+            }
+    }
+    LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
+        if (!pagerState.isScrollInProgress && pagerState.currentPage != lastAutoTargetPage) {
+            autoPageManuallySwiped = true
+        }
+    }
+    LaunchedEffect(activeGear, autoPageRules, isDragMode) {
+        if (!autoPageRules.enabled) {
+            autoPageWasInDrive = false
+            autoPagePreviousPhase = null
+            autoPageManuallySwiped = false
+            return@LaunchedEffect
+        }
+        if (isDragMode) return@LaunchedEffect
+        val transition = resolveSmartAdasPanelPage(
+            rules = autoPageRules,
+            pageCount = HOME_PAGE_COUNT,
+            activeGear = activeGear,
+            wasInDrive = autoPageWasInDrive,
+            previousPhase = autoPagePreviousPhase,
+            currentPage = pagerState.currentPage,
+            manuallySwipedInPhase = autoPageManuallySwiped,
+        )
+        val phaseChanged = autoPagePreviousPhase != null && autoPagePreviousPhase != transition.nextPhase
+        if (phaseChanged) {
+            autoPageManuallySwiped = false
+        }
+        autoPageWasInDrive = transition.nextWasInDrive
+        autoPagePreviousPhase = transition.nextPhase
+        if (transition.targetPage != pagerState.currentPage) {
+            lastAutoTargetPage = transition.targetPage
+            pagerState.animateScrollToPage(transition.targetPage)
+            LauncherAppConfigStore.setHomeCurrentPage(context, transition.targetPage)
+        }
+    }
+    LaunchedEffect(homeCurrentPageRevision) {
+        val storedPage = LauncherAppConfigStore.homeCurrentPage(context)
+        if (storedPage != pagerState.currentPage && storedPage != pagerState.targetPage) {
+            pagerState.animateScrollToPage(storedPage)
+        }
+    }
+    var pickerPageIndex by remember { mutableIntStateOf(initialHomePage) }
+    val allHomeItems = remember(context, configRevision, homeStoreRevision) {
+        LauncherHomeStore.loadAllPagesItems(context)
+    }
+    val homeItems = remember(context, configRevision, homeStoreRevision, pickerPageIndex) {
+        LauncherHomeStore.loadItems(context, page = pickerPageIndex)
     }
     val autostartKey = remember(context, configRevision, homeStoreRevision) {
         LauncherHomeStore.autostartKey(context)
@@ -125,11 +215,8 @@ fun LauncherRightPanel(
         LauncherSplitPresetStore.loadPresets(context)
     }
     val validSplitIds = remember(splitPresets) { splitPresets.mapTo(mutableSetOf()) { it.id } }
-    val activeHomeItems = remember(homeItems, validSplitIds) {
-        homeItems.filterNot { it is LauncherHomeItem.Split && it.presetId !in validSplitIds }
-    }
-    LaunchedEffect(homeItems, validSplitIds) {
-        if (homeItems.any { it is LauncherHomeItem.Split && it.presetId !in validSplitIds }) {
+    LaunchedEffect(allHomeItems, validSplitIds) {
+        if (allHomeItems.any { it is LauncherHomeItem.Split && it.presetId !in validSplitIds }) {
             LauncherHomeStore.removeOrphanSplitReferences(context, validSplitIds)
             onConfigChanged()
         }
@@ -193,15 +280,11 @@ fun LauncherRightPanel(
     var changeIconSlotIndex by remember { mutableIntStateOf(-1) }
 
     val gridColumnsRevision by LauncherAppConfigStore.gridColumnsRevisionFlow.collectAsStateWithLifecycle()
-    val gridColumns = remember(context, gridColumnsRevision) { LauncherAppConfigStore.gridColumns(context) }
     val gridRowsRevision by LauncherAppConfigStore.gridRowsRevisionFlow.collectAsStateWithLifecycle()
-    val gridRows = remember(context, gridRowsRevision) { LauncherAppConfigStore.gridRows(context) }
     val gridCellSpacingRevision by LauncherAppConfigStore.gridCellSpacingRevisionFlow.collectAsStateWithLifecycle()
-    val gridCellSpacingDp = remember(context, gridCellSpacingRevision) { LauncherAppConfigStore.gridCellSpacingDp(context) }
     val floatingCornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow.collectAsStateWithLifecycle()
     val desktopCornerRadiusDp = remember(context, floatingCornerRadiusRevision) { LauncherAppConfigStore.floatingUiCornerRadiusDp(context) }
     val homeIconScaleRevision by LauncherAppConfigStore.homeIconScaleRevisionFlow.collectAsStateWithLifecycle()
-    val homeIconScale = remember(context, homeIconScaleRevision) { LauncherAppConfigStore.homeIconScale(context) }
 
     val wallpaperRevision by LauncherAppConfigStore.wallpaperRevisionFlow.collectAsStateWithLifecycle()
     val wallpaperDarkRevision by LauncherAppConfigStore.wallpaperDarkRevisionFlow.collectAsStateWithLifecycle()
@@ -228,6 +311,11 @@ fun LauncherRightPanel(
     LaunchedEffect(anyLocalDialog) {
         LauncherOverlayElevator.setHoldSource("right_panel_dialog", anyLocalDialog)
     }
+    LaunchedEffect(currentHomePage, anyLocalDialog) {
+        if (!anyLocalDialog) {
+            pickerPageIndex = currentHomePage
+        }
+    }
 
     var pickerSlotIndex by remember { mutableIntStateOf(-1) }
 
@@ -242,9 +330,9 @@ fun LauncherRightPanel(
         },
         onPick = { app ->
             if (replaceIndex >= 0) {
-                LauncherHomeStore.replaceAtSlot(context, replaceIndex, LauncherHomeItem.App(app.packageName, replaceIndex))
+                LauncherHomeStore.replaceAtSlot(context, replaceIndex, LauncherHomeItem.App(app.packageName, replaceIndex), page = pickerPageIndex)
             } else {
-                LauncherHomeStore.addApp(context, app.packageName, targetSlot = pickerSlotIndex)
+                LauncherHomeStore.addApp(context, app.packageName, targetSlot = pickerSlotIndex, page = pickerPageIndex)
             }
             onConfigChanged()
             appPickerVisible = false
@@ -266,7 +354,7 @@ fun LauncherRightPanel(
             if (splitEditPreset == null) {
                 val latestPreset = LauncherSplitPresetStore.loadPresets(context).lastOrNull()
                 if (latestPreset != null) {
-                    LauncherHomeStore.addSplit(context, latestPreset.id, targetSlot = pickerSlotIndex)
+                    LauncherHomeStore.addSplit(context, latestPreset.id, targetSlot = pickerSlotIndex, page = pickerPageIndex)
                 }
             }
             onConfigChanged()
@@ -317,6 +405,7 @@ fun LauncherRightPanel(
                         url = url,
                         iconName = iconName,
                         colorHue = colorHue,
+                        page = pickerPageIndex,
                     )
                 }
             } else {
@@ -334,6 +423,7 @@ fun LauncherRightPanel(
                     context = context,
                     preset = saved,
                     targetSlot = pickerSlotIndex,
+                    page = pickerPageIndex,
                 )
             }
             destinationDialogVisible = false
@@ -371,6 +461,7 @@ fun LauncherRightPanel(
                     context = context,
                     preset = saved,
                     targetSlot = pickerSlotIndex,
+                    page = pickerPageIndex,
                 )
             }
             phoneCreateDialogVisible = false
@@ -412,7 +503,7 @@ fun LauncherRightPanel(
         },
         onSave = { iconName, customTitle ->
             if (changeIconSlotIndex >= 0) {
-                LauncherHomeStore.updateTbmAutomation(context, changeIconSlotIndex, iconName, customTitle)
+                LauncherHomeStore.updateTbmAutomation(context, changeIconSlotIndex, iconName, customTitle, page = pickerPageIndex)
             } else {
                 selectedTbmAutomation?.let { auto ->
                     LauncherHomeStore.addTbmAutomation(
@@ -421,6 +512,7 @@ fun LauncherRightPanel(
                         automationName = customTitle,
                         iconName = iconName,
                         targetSlot = pickerSlotIndex,
+                        page = pickerPageIndex,
                     )
                 }
             }
@@ -582,6 +674,7 @@ fun LauncherRightPanel(
                                             context = context,
                                             preset = preset,
                                             targetSlot = pickerSlotIndex,
+                                            page = pickerPageIndex,
                                         )
                                         onConfigChanged()
                                         destinationPickerVisible = false
@@ -700,6 +793,7 @@ fun LauncherRightPanel(
                                             context = context,
                                             preset = preset,
                                             targetSlot = pickerSlotIndex,
+                                            page = pickerPageIndex,
                                         )
                                         onConfigChanged()
                                         phonePickerVisible = false
@@ -857,6 +951,7 @@ fun LauncherRightPanel(
                                             spanX = w.defaultSpanX,
                                             spanY = w.defaultSpanY,
                                             targetSlot = pickerSlotIndex,
+                                            page = pickerPageIndex,
                                         )
                                         if (ok) {
                                             onConfigChanged()
@@ -930,6 +1025,7 @@ fun LauncherRightPanel(
                     spanX = spec.defaultSpanX,
                     spanY = spec.defaultSpanY,
                     targetSlot = pickerSlotIndex,
+                    page = pickerPageIndex,
                 )
                 if (ok) {
                     onConfigChanged()
@@ -1022,14 +1118,9 @@ fun LauncherRightPanel(
                     bottom = if (floatingUiEnabled) FLOATING_CARD_OUTER_MARGIN else 10.dp,
                 ),
         ) {
-            val hasShortcuts = activeHomeItems.isNotEmpty()
             val density = LocalDensity.current
-            val colGapDp = gridCellSpacingDp.dp
-            val rowGapDp = gridCellSpacingDp.dp
-
-            val maxOccupiedRowEnd = remember(activeHomeItems, gridColumns) {
-                activeHomeItems.maxOfOrNull { homeItemRow(it, gridColumns) + homeItemSpanY(it) } ?: 0
-            }
+            val viewConfiguration = LocalViewConfiguration.current
+            val latestContext by rememberUpdatedState(context)
 
             BoxWithConstraints(
                 modifier = Modifier
@@ -1041,173 +1132,317 @@ fun LauncherRightPanel(
                     },
             ) {
                 val viewportMinHeightDp = maxHeight
-                val colGapPx = with(density) { colGapDp.toPx() }
-                val rowGapPx = with(density) { rowGapDp.toPx() }
                 val maxWidthPx = with(density) { maxWidth.toPx() }
                 val maxHeightPx = with(density) { maxHeight.toPx() }
-                val geometry = computeDesktopGridGeometry(
-                    availWidthPx = maxWidthPx,
-                    availHeightPx = maxHeightPx,
-                    gridColumns = gridColumns,
-                    gridRows = gridRows,
-                    maxOccupiedRowEnd = maxOccupiedRowEnd,
-                    colGapPx = colGapPx,
-                    rowGapPx = rowGapPx,
-                )
-                val cellWidthPx = geometry.cellWidthPx
-                val cellHeightPx = geometry.cellHeightPx
-                val cellWidthDp = with(density) { cellWidthPx.toDp() }
-                val cellHeightDp = with(density) { cellHeightPx.toDp() }
-                val totalRows = geometry.totalRows
-                val canvasHeightDp = with(density) { geometry.canvasHeightPx.toDp() }
+                val longSwipeThresholdPx = remember(maxWidthPx, density) {
+                    maxOf(with(density) { 160.dp.toPx() }, maxWidthPx * 0.22f)
+                }
+                val activationSlopPx = remember(viewConfiguration) {
+                    viewConfiguration.touchSlop * 2f
+                }
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(maxOf(canvasHeightDp, viewportMinHeightDp))
-                            .combinedClickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { if (isDragMode) selectedItemKey = null },
-                                onLongClick = { onSetDragMode(true) },
-                            ),
-                    ) {
-                        if (isDragMode) {
-                            val occupiedCells = remember(activeHomeItems, gridColumns) {
-                                activeHomeItems.flatMap { homeItemOccupiedCells2D(it, gridColumns) }.toSet()
-                            }
-                            val addIconSizeDp = minOf(
-                                (22f * homeIconScale).dp,
-                                minOf(cellWidthDp, cellHeightDp) * 0.55f,
-                            ).coerceAtLeast(12.dp)
-                            for (r in 0 until totalRows) {
-                                for (c in 0 until gridColumns) {
-                                    val cellXPx = c * (cellWidthPx + colGapPx)
-                                    val cellYPx = r * (cellHeightPx + rowGapPx)
-                                    val isOccupied = (c to r) in occupiedCells
-                                    Box(
-                                        modifier = Modifier
-                                            .offset { IntOffset(cellXPx.roundToInt(), cellYPx.roundToInt()) }
-                                            .size(width = cellWidthDp, height = cellHeightDp)
-                                            .border(
-                                                width = 0.8.dp,
-                                                color = if (isOccupied) Color.Transparent else Color.White.copy(alpha = 0.14f),
-                                                shape = RoundedCornerShape(desktopCornerRadiusDp.dp),
-                                            )
-                                            .then(
-                                                if (!isOccupied) {
-                                                    Modifier.clickableWithSound {
-                                                        LauncherOverlayElevator.bringLauncherToFront(context)
-                                                        pickerSlotIndex = r * gridColumns + c
-                                                        addMenuVisible = true
-                                                    }
-                                                } else {
-                                                    Modifier
-                                                },
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (!isOccupied) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Add,
-                                                contentDescription = "Добавить иконку",
-                                                tint = LauncherColors.AccentCyan.copy(alpha = 0.8f),
-                                                modifier = Modifier.size(addIconSizeDp),
-                                            )
+                        .pointerInput(pagerState, longSwipeThresholdPx, activationSlopPx) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Main,
+                                )
+                                val startPage = pagerState.currentPage.coerceIn(0, HOME_PAGE_COUNT - 1)
+                                var totalDx = 0f
+                                var totalDy = 0f
+                                var draggingPage = false
+                                var cancelled = false
+                                while (true) {
+                                    val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null) {
+                                        cancelled = true
+                                        break
+                                    }
+                                    if (!change.pressed) {
+                                        break
+                                    }
+                                    if (!draggingPage && change.isConsumed) {
+                                        cancelled = true
+                                        break
+                                    }
+                                    val delta = change.positionChange()
+                                    totalDx += delta.x
+                                    totalDy += delta.y
+                                    if (!draggingPage) {
+                                        if (abs(totalDy) > activationSlopPx && abs(totalDy) > abs(totalDx)) {
+                                            cancelled = true
+                                            break
                                         }
+                                        if (abs(totalDx) > activationSlopPx && abs(totalDx) > abs(totalDy) * 1.4f) {
+                                            draggingPage = true
+                                            selectedItemKey = null
+                                        }
+                                    }
+                                    if (draggingPage) {
+                                        change.consume()
+                                        pagerState.dispatchRawDelta(-delta.x)
+                                    }
+                                }
+                                if (draggingPage) {
+                                    val targetPage = if (cancelled) {
+                                        startPage
+                                    } else {
+                                        resolveHomePageSwipeTarget(
+                                            currentPage = startPage,
+                                            pageCount = HOME_PAGE_COUNT,
+                                            totalDragX = totalDx,
+                                            longSwipeThresholdPx = longSwipeThresholdPx,
+                                        )
+                                    }
+                                    scope.launch {
+                                        pagerState.animateScrollToPage(targetPage)
+                                        LauncherAppConfigStore.setHomeCurrentPage(latestContext, targetPage)
                                     }
                                 }
                             }
+                        },
+                ) {
+                    HorizontalPager(
+                        state = pagerState,
+                        userScrollEnabled = false,
+                        beyondViewportPageCount = 0,
+                        modifier = Modifier.fillMaxSize(),
+                    ) { pageIndex ->
+                        val pageHomeItems = remember(context, configRevision, homeStoreRevision, pageIndex) {
+                            LauncherHomeStore.loadItems(context, page = pageIndex)
                         }
+                        val activePageHomeItems = remember(pageHomeItems, validSplitIds) {
+                            pageHomeItems.filterNot { it is LauncherHomeItem.Split && it.presetId !in validSplitIds }
+                        }
+                        val pageGridColumns = remember(context, gridColumnsRevision, pageIndex) {
+                            LauncherAppConfigStore.gridColumns(context, page = pageIndex)
+                        }
+                        val pageGridRows = remember(context, gridRowsRevision, pageIndex) {
+                            LauncherAppConfigStore.gridRows(context, page = pageIndex)
+                        }
+                        val pageGridCellSpacingDp = remember(context, gridCellSpacingRevision, pageIndex) {
+                            LauncherAppConfigStore.gridCellSpacingDp(context, page = pageIndex)
+                        }
+                        val pageHomeIconScale = remember(context, homeIconScaleRevision, pageIndex) {
+                            LauncherAppConfigStore.homeIconScale(context, page = pageIndex)
+                        }
+                        val hasShortcuts = activePageHomeItems.isNotEmpty()
+                        val colGapDp = pageGridCellSpacingDp.dp
+                        val rowGapDp = pageGridCellSpacingDp.dp
+                        val maxOccupiedRowEnd = remember(activePageHomeItems, pageGridColumns) {
+                            activePageHomeItems.maxOfOrNull { homeItemRow(it, pageGridColumns) + homeItemSpanY(it) } ?: 0
+                        }
+                        val colGapPx = with(density) { colGapDp.toPx() }
+                        val rowGapPx = with(density) { rowGapDp.toPx() }
+                        val geometry = computeDesktopGridGeometry(
+                            availWidthPx = maxWidthPx,
+                            availHeightPx = maxHeightPx,
+                            gridColumns = pageGridColumns,
+                            gridRows = pageGridRows,
+                            maxOccupiedRowEnd = maxOccupiedRowEnd,
+                            colGapPx = colGapPx,
+                            rowGapPx = rowGapPx,
+                        )
+                        val cellWidthPx = geometry.cellWidthPx
+                        val cellHeightPx = geometry.cellHeightPx
+                        val cellWidthDp = with(density) { cellWidthPx.toDp() }
+                        val cellHeightDp = with(density) { cellHeightPx.toDp() }
+                        val totalRows = geometry.totalRows
+                        val canvasHeightDp = with(density) { geometry.canvasHeightPx.toDp() }
 
-                        activeHomeItems.forEach { item ->
-                            androidx.compose.runtime.key(item.key) {
-                                val col = homeItemCol(item, gridColumns)
-                                val row = homeItemRow(item, gridColumns)
-                                val sx = homeItemSpanX(item, gridColumns)
-                                val sy = homeItemSpanY(item)
-                                val baseXPx = col * (cellWidthPx + colGapPx)
-                                val baseYPx = row * (cellHeightPx + rowGapPx)
-                                val baseWPx = sx * cellWidthPx + (sx - 1) * colGapPx
-                                val baseHPx = sy * cellHeightPx + (sy - 1) * rowGapPx
-
-                                val customSpec = if (item is LauncherHomeItem.CustomWidget) {
-                                    customWidgetsById[item.widgetId]
-                                } else {
-                                    null
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(maxOf(canvasHeightDp, viewportMinHeightDp))
+                                    .combinedClickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { if (isDragMode) selectedItemKey = null },
+                                        onLongClick = { onSetDragMode(true) },
+                                    ),
+                            ) {
+                                if (isDragMode) {
+                                    val occupiedCells = remember(activePageHomeItems, pageGridColumns) {
+                                        activePageHomeItems.flatMap { homeItemOccupiedCells2D(it, pageGridColumns) }.toSet()
+                                    }
+                                    val addIconSizeDp = minOf(
+                                        (22f * pageHomeIconScale).dp,
+                                        minOf(cellWidthDp, cellHeightDp) * 0.55f,
+                                    ).coerceAtLeast(12.dp)
+                                    for (r in 0 until totalRows) {
+                                        for (c in 0 until pageGridColumns) {
+                                            val cellXPx = c * (cellWidthPx + colGapPx)
+                                            val cellYPx = r * (cellHeightPx + rowGapPx)
+                                            val isOccupied = (c to r) in occupiedCells
+                                            Box(
+                                                modifier = Modifier
+                                                    .offset { IntOffset(cellXPx.roundToInt(), cellYPx.roundToInt()) }
+                                                    .size(width = cellWidthDp, height = cellHeightDp)
+                                                    .border(
+                                                        width = 0.8.dp,
+                                                        color = if (isOccupied) Color.Transparent else Color.White.copy(alpha = 0.14f),
+                                                        shape = RoundedCornerShape(desktopCornerRadiusDp.dp),
+                                                    )
+                                                    .then(
+                                                        if (!isOccupied) {
+                                                            Modifier.clickableWithSound {
+                                                                LauncherOverlayElevator.bringLauncherToFront(context)
+                                                                pickerPageIndex = pageIndex
+                                                                pickerSlotIndex = r * pageGridColumns + c
+                                                                addMenuVisible = true
+                                                            }
+                                                        } else {
+                                                            Modifier
+                                                        },
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (!isOccupied) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Add,
+                                                        contentDescription = "Добавить иконку",
+                                                        tint = LauncherColors.AccentCyan.copy(alpha = 0.8f),
+                                                        modifier = Modifier.size(addIconSizeDp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
 
-                                LauncherDesktopGridItemView(
-                                    item = item,
-                                    col = col,
-                                    row = row,
-                                    spanX = sx,
-                                    spanY = sy,
-                                    baseXPx = baseXPx,
-                                    baseYPx = baseYPx,
-                                    baseWPx = baseWPx,
-                                    baseHPx = baseHPx,
-                                    cellWidthPx = cellWidthPx,
-                                    cellHeightPx = cellHeightPx,
-                                    colGapPx = colGapPx,
-                                    rowGapPx = rowGapPx,
-                                    gridColumns = gridColumns,
-                                    totalRows = totalRows,
-                                    homeItems = activeHomeItems,
-                                    autostartKey = autostartKey,
-                                    appsByPackage = appsByPackage,
-                                    splitPresets = splitPresets,
-                                    destinationPresetsById = destinationPresetsById,
-                                    phonePresetsById = phonePresetsById,
-                                    visibleApps = visibleApps,
-                                    customSpec = customSpec,
-                                    canViewModel = canViewModel,
-                                    isDragMode = isDragMode,
-                                    isSelected = selectedItemKey == item.key,
-                                    iconScale = homeIconScale,
-                                    cornerRadiusDp = desktopCornerRadiusDp,
-                                    borderEnabled = desktopCardBorderEnabled,
-                                    context = context,
-                                    onEnableDragMode = {
-                                        onSetDragMode(true)
-                                        selectedItemKey = item.key
-                                    },
-                                    onSelect = { selectedItemKey = item.key },
-                                    onOpenContextMenu = {
-                                        selectedItemKey = item.key
-                                        contextMenuItemKey = item.key
-                                    },
-                                    onMoveItem2D = { targetCol, targetRow ->
-                                        LauncherHomeStore.moveItem2D(context, item, targetCol, targetRow)
-                                        onConfigChanged()
-                                    },
-                                    onResizeItem2D = { nextSpanX, nextSpanY ->
-                                        LauncherHomeStore.resizeItem2D(context, item, nextSpanX, nextSpanY)
-                                        onConfigChanged()
-                                    },
-                                    onRemoveItem = {
-                                        LauncherHomeStore.removeItem(context, item)
-                                        onConfigChanged()
-                                    },
-                                )
+                                activePageHomeItems.forEach { item ->
+                                    androidx.compose.runtime.key(item.key) {
+                                        val col = homeItemCol(item, pageGridColumns)
+                                        val row = homeItemRow(item, pageGridColumns)
+                                        val sx = homeItemSpanX(item, pageGridColumns)
+                                        val sy = homeItemSpanY(item)
+                                        val baseXPx = col * (cellWidthPx + colGapPx)
+                                        val baseYPx = row * (cellHeightPx + rowGapPx)
+                                        val baseWPx = sx * cellWidthPx + (sx - 1) * colGapPx
+                                        val baseHPx = sy * cellHeightPx + (sy - 1) * rowGapPx
+
+                                        val customSpec = if (item is LauncherHomeItem.CustomWidget) {
+                                            customWidgetsById[item.widgetId]
+                                        } else {
+                                            null
+                                        }
+
+                                        LauncherDesktopGridItemView(
+                                            item = item,
+                                            col = col,
+                                            row = row,
+                                            spanX = sx,
+                                            spanY = sy,
+                                            baseXPx = baseXPx,
+                                            baseYPx = baseYPx,
+                                            baseWPx = baseWPx,
+                                            baseHPx = baseHPx,
+                                            cellWidthPx = cellWidthPx,
+                                            cellHeightPx = cellHeightPx,
+                                            colGapPx = colGapPx,
+                                            rowGapPx = rowGapPx,
+                                            gridColumns = pageGridColumns,
+                                            totalRows = totalRows,
+                                            homeItems = activePageHomeItems,
+                                            autostartKey = autostartKey,
+                                            appsByPackage = appsByPackage,
+                                            splitPresets = splitPresets,
+                                            destinationPresetsById = destinationPresetsById,
+                                            phonePresetsById = phonePresetsById,
+                                            visibleApps = visibleApps,
+                                            customSpec = customSpec,
+                                            canViewModel = canViewModel,
+                                            isDragMode = isDragMode,
+                                            isSelected = selectedItemKey == item.key && pickerPageIndex == pageIndex,
+                                            iconScale = pageHomeIconScale,
+                                            cornerRadiusDp = desktopCornerRadiusDp,
+                                            borderEnabled = desktopCardBorderEnabled,
+                                            context = context,
+                                            onEnableDragMode = {
+                                                pickerPageIndex = pageIndex
+                                                onSetDragMode(true)
+                                                selectedItemKey = item.key
+                                            },
+                                            onSelect = {
+                                                pickerPageIndex = pageIndex
+                                                selectedItemKey = item.key
+                                            },
+                                            onOpenContextMenu = {
+                                                pickerPageIndex = pageIndex
+                                                selectedItemKey = item.key
+                                                contextMenuItemKey = item.key
+                                            },
+                                            onMoveItem2D = { targetCol, targetRow ->
+                                                LauncherHomeStore.moveItem2D(context, item, targetCol, targetRow, page = pageIndex)
+                                                onConfigChanged()
+                                            },
+                                            onResizeItem2D = { nextSpanX, nextSpanY ->
+                                                LauncherHomeStore.resizeItem2D(context, item, nextSpanX, nextSpanY, page = pageIndex)
+                                                onConfigChanged()
+                                            },
+                                            onRemoveItem = {
+                                                LauncherHomeStore.removeItem(context, item, page = pageIndex)
+                                                onConfigChanged()
+                                            },
+                                        )
+                                    }
+                                }
+
+                                if (!hasShortcuts) {
+                                    Text(
+                                        text = stringResource(R.string.launcher_grid_empty_hint),
+                                        color = Color.White.copy(alpha = 0.6f),
+                                        fontSize = 14.sp,
+                                        lineHeight = 20.sp,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .padding(horizontal = 32.dp, vertical = 16.dp),
+                                    )
+                                }
                             }
                         }
+                    }
 
-                        if (!hasShortcuts) {
-                            Text(
-                                text = stringResource(R.string.launcher_grid_empty_hint),
-                                color = Color.White.copy(alpha = 0.6f),
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
-                                textAlign = TextAlign.Center,
+                    // Subtle bottom page indicators (3 pages)
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 2.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = if (isDragMode) 0.38f else 0.22f))
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        for (i in 0 until HOME_PAGE_COUNT) {
+                            val selected = i == currentHomePage
+                            Box(
                                 modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(horizontal = 32.dp, vertical = 16.dp),
+                                    .size(width = if (selected) 18.dp else 7.dp, height = 7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (selected) LauncherColors.AccentCyan
+                                        else Color.White.copy(alpha = 0.45f),
+                                    )
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        scope.launch {
+                                            pagerState.animateScrollToPage(i)
+                                            LauncherAppConfigStore.setHomeCurrentPage(context, i)
+                                        }
+                                    },
                             )
                         }
                     }
@@ -1298,6 +1533,7 @@ fun LauncherRightPanel(
         LauncherRightPanelContextMenu(
             contextMenuItemKey = contextMenuItemKey,
             homeItems = homeItems,
+            pageIndex = pickerPageIndex,
             splitPresets = splitPresets,
             phonePresetsById = phonePresetsById,
             customWidgetsById = customWidgetsById,
@@ -1325,6 +1561,22 @@ fun LauncherRightPanel(
                 selectedItemKey = key
             },
         )
+    }
+}
+
+internal fun resolveHomePageSwipeTarget(
+    currentPage: Int,
+    pageCount: Int,
+    totalDragX: Float,
+    longSwipeThresholdPx: Float,
+): Int {
+    if (pageCount <= 1) return 0
+    val safeCurrent = currentPage.coerceIn(0, pageCount - 1)
+    val safeThreshold = longSwipeThresholdPx.coerceAtLeast(1f)
+    return when {
+        totalDragX <= -safeThreshold && safeCurrent < pageCount - 1 -> safeCurrent + 1
+        totalDragX >= safeThreshold && safeCurrent > 0 -> safeCurrent - 1
+        else -> safeCurrent
     }
 }
 
@@ -1383,14 +1635,39 @@ internal fun LauncherDesktopEditPanel(
     val context = LocalContext.current
     val isDark = LauncherThemeState.darkTheme
     val ambilightState = LocalLauncherAmbilightState.current
+    val homeCurrentPageRevision by LauncherAppConfigStore.homeCurrentPageRevisionFlow.collectAsStateWithLifecycle()
+    val currentPage = remember(context, homeCurrentPageRevision) {
+        LauncherAppConfigStore.homeCurrentPage(context)
+    }
     val gridColumnsRevision by LauncherAppConfigStore.gridColumnsRevisionFlow.collectAsStateWithLifecycle()
-    val gridColumns = remember(context, gridColumnsRevision) { LauncherAppConfigStore.gridColumns(context) }
+    val gridColumns = remember(context, gridColumnsRevision, currentPage) {
+        LauncherAppConfigStore.gridColumns(context, page = currentPage)
+    }
     val gridRowsRevision by LauncherAppConfigStore.gridRowsRevisionFlow.collectAsStateWithLifecycle()
-    val gridRows = remember(context, gridRowsRevision) { LauncherAppConfigStore.gridRows(context) }
+    val gridRows = remember(context, gridRowsRevision, currentPage) {
+        LauncherAppConfigStore.gridRows(context, page = currentPage)
+    }
     val gridCellSpacingRevision by LauncherAppConfigStore.gridCellSpacingRevisionFlow.collectAsStateWithLifecycle()
-    val gridCellSpacingDp = remember(context, gridCellSpacingRevision) { LauncherAppConfigStore.gridCellSpacingDp(context) }
+    val gridCellSpacingDp = remember(context, gridCellSpacingRevision, currentPage) {
+        LauncherAppConfigStore.gridCellSpacingDp(context, page = currentPage)
+    }
     val homeIconScaleRevision by LauncherAppConfigStore.homeIconScaleRevisionFlow.collectAsStateWithLifecycle()
-    val homeIconScale = remember(context, homeIconScaleRevision) { LauncherAppConfigStore.homeIconScale(context) }
+    val homeIconScale = remember(context, homeIconScaleRevision, currentPage) {
+        LauncherAppConfigStore.homeIconScale(context, page = currentPage)
+    }
+    val homeAutoPageSwitchRevision by LauncherAppConfigStore.homeAutoPageSwitchRevisionFlow.collectAsStateWithLifecycle()
+    val autoPageSwitchEnabled = remember(context, homeAutoPageSwitchRevision) {
+        LauncherAppConfigStore.homeAutoPageSwitchEnabled(context)
+    }
+    val autoPageParkStart = remember(context, homeAutoPageSwitchRevision) {
+        LauncherAppConfigStore.homeAutoPageParkStart(context)
+    }
+    val autoPageDrive = remember(context, homeAutoPageSwitchRevision) {
+        LauncherAppConfigStore.homeAutoPageDrive(context)
+    }
+    val autoPageParkReturn = remember(context, homeAutoPageSwitchRevision) {
+        LauncherAppConfigStore.homeAutoPageParkReturn(context)
+    }
     val floatingCornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow
         .collectAsStateWithLifecycle()
     val panelCornerRadius = remember(context, floatingUiEnabled, floatingCornerRadiusRevision) {
@@ -1487,12 +1764,65 @@ internal fun LauncherDesktopEditPanel(
 
             HorizontalDivider(color = LauncherColors.TextMuted.copy(alpha = 0.22f))
 
-            Text(
-                text = stringResource(R.string.launcher_grid_edit_on),
-                color = LauncherColors.LeftTextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.launcher_grid_edit_on),
+                    color = LauncherColors.LeftTextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = stringResource(R.string.launcher_grid_page_label, currentPage + 1, HOME_PAGE_COUNT),
+                    color = LauncherColors.AccentCyan,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            // Quick page switcher (1 / 2 / 3)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (p in 0 until HOME_PAGE_COUNT) {
+                    val selected = p == currentPage
+                    TextButton(
+                        onClick = {
+                            LauncherAppConfigStore.setHomeCurrentPage(context, p)
+                            onConfigChanged()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (selected) LauncherColors.AccentCyan.copy(alpha = 0.24f)
+                                else Color.White.copy(alpha = 0.08f),
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) LauncherColors.AccentCyan.copy(alpha = 0.85f)
+                                else LauncherColors.TextMuted.copy(alpha = 0.25f),
+                                shape = RoundedCornerShape(10.dp),
+                            ),
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        Text(
+                            text = "${p + 1}",
+                            color = if (selected) LauncherColors.AccentCyan else LauncherColors.LeftTextSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
 
             // Columns slider (6..16)
             LauncherDesktopEditSliderItem(
@@ -1502,7 +1832,7 @@ internal fun LauncherDesktopEditPanel(
                 valueRange = GRID_COLUMNS_MIN.toFloat()..GRID_COLUMNS_MAX.toFloat(),
                 steps = GRID_COLUMNS_MAX - GRID_COLUMNS_MIN - 1,
                 onValueChange = { next ->
-                    LauncherAppConfigStore.setGridColumns(context, next.roundToInt())
+                    LauncherAppConfigStore.setGridColumns(context, next.roundToInt(), page = currentPage)
                     onConfigChanged()
                 },
             )
@@ -1515,7 +1845,7 @@ internal fun LauncherDesktopEditPanel(
                 valueRange = GRID_ROWS_MIN.toFloat()..GRID_ROWS_MAX.toFloat(),
                 steps = GRID_ROWS_MAX - GRID_ROWS_MIN - 1,
                 onValueChange = { next ->
-                    LauncherAppConfigStore.setGridRows(context, next.roundToInt())
+                    LauncherAppConfigStore.setGridRows(context, next.roundToInt(), page = currentPage)
                     onConfigChanged()
                 },
             )
@@ -1528,7 +1858,7 @@ internal fun LauncherDesktopEditPanel(
                 valueRange = GRID_CELL_SPACING_MIN.toFloat()..GRID_CELL_SPACING_MAX.toFloat(),
                 steps = GRID_CELL_SPACING_MAX - GRID_CELL_SPACING_MIN - 1,
                 onValueChange = { next ->
-                    LauncherAppConfigStore.setGridCellSpacingDp(context, next.roundToInt())
+                    LauncherAppConfigStore.setGridCellSpacingDp(context, next.roundToInt(), page = currentPage)
                     onConfigChanged()
                 },
             )
@@ -1541,10 +1871,172 @@ internal fun LauncherDesktopEditPanel(
                 valueRange = HOME_ICON_SCALE_MIN..HOME_ICON_SCALE_MAX,
                 steps = 23,
                 onValueChange = { next ->
-                    LauncherAppConfigStore.setHomeIconScale(context, next)
+                    LauncherAppConfigStore.setHomeIconScale(context, next, page = currentPage)
                     onConfigChanged()
                 },
             )
+
+            HorizontalDivider(color = LauncherColors.TextMuted.copy(alpha = 0.22f))
+
+            // Auto page switching toggle (P -> D -> P)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickableWithSound {
+                        LauncherAppConfigStore.setHomeAutoPageSwitchEnabled(context, !autoPageSwitchEnabled)
+                        onConfigChanged()
+                    }
+                    .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.launcher_home_auto_page_switch_title),
+                    color = LauncherColors.LeftTextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
+                )
+                Switch(
+                    checked = autoPageSwitchEnabled,
+                    onCheckedChange = { checked ->
+                        LauncherAppConfigStore.setHomeAutoPageSwitchEnabled(context, checked)
+                        onConfigChanged()
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = LauncherColors.AccentCyan,
+                        uncheckedThumbColor = LauncherColors.LeftTextSecondary,
+                        uncheckedTrackColor = Color.White.copy(alpha = 0.14f),
+                        uncheckedBorderColor = LauncherColors.TextMuted.copy(alpha = 0.35f),
+                    ),
+                )
+            }
+
+            AnimatedVisibility(visible = autoPageSwitchEnabled) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LauncherHomeAutoPagePhaseRow(
+                        badgeText = "P",
+                        badgeColor = AdasPanelBuilderDesign.SmartBadgeParkStartColor,
+                        label = stringResource(R.string.launcher_home_auto_page_p_start),
+                        selectedPageIndex = autoPageParkStart,
+                        onSelectPage = { pageIdx ->
+                            LauncherAppConfigStore.setHomeAutoPageParkStart(context, pageIdx)
+                            onConfigChanged()
+                        },
+                    )
+                    LauncherHomeAutoPagePhaseRow(
+                        badgeText = "P→D",
+                        badgeColor = AdasPanelBuilderDesign.SmartBadgeDriveColor,
+                        label = stringResource(R.string.launcher_home_auto_page_p_to_d),
+                        selectedPageIndex = autoPageDrive,
+                        onSelectPage = { pageIdx ->
+                            LauncherAppConfigStore.setHomeAutoPageDrive(context, pageIdx)
+                            onConfigChanged()
+                        },
+                    )
+                    LauncherHomeAutoPagePhaseRow(
+                        badgeText = "D→P",
+                        badgeColor = AdasPanelBuilderDesign.SmartBadgeParkReturnColor,
+                        label = stringResource(R.string.launcher_home_auto_page_d_to_p),
+                        selectedPageIndex = autoPageParkReturn,
+                        onSelectPage = { pageIdx ->
+                            LauncherAppConfigStore.setHomeAutoPageParkReturn(context, pageIdx)
+                            onConfigChanged()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LauncherHomeAutoPagePhaseRow(
+    badgeText: String,
+    badgeColor: Color,
+    label: String,
+    selectedPageIndex: Int,
+    onSelectPage: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(1.dp, LauncherColors.TextMuted.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(badgeColor.copy(alpha = 0.22f))
+                    .border(1.dp, badgeColor, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = badgeText,
+                    color = badgeColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = label,
+                color = LauncherColors.LeftTextPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (i in 0 until HOME_PAGE_COUNT) {
+                val isSelected = selectedPageIndex == i
+                Box(
+                    modifier = Modifier
+                        .size(width = 30.dp, height = 30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isSelected) badgeColor.copy(alpha = 0.25f)
+                            else Color.White.copy(alpha = 0.08f),
+                        )
+                        .border(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) badgeColor
+                            else LauncherColors.TextMuted.copy(alpha = 0.25f),
+                            shape = RoundedCornerShape(8.dp),
+                        )
+                        .clickableWithSound { onSelectPage(i) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "${i + 1}",
+                        color = if (isSelected) badgeColor else LauncherColors.LeftTextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
         }
     }
 }
@@ -1812,6 +2304,7 @@ LauncherDarkAlertDialog(
 private fun LauncherRightPanelContextMenu(
     contextMenuItemKey: String?,
     homeItems: List<LauncherHomeItem>,
+    pageIndex: Int,
     splitPresets: List<LauncherSplitPreset>,
     phonePresetsById: Map<String, LauncherPhonePreset>,
     customWidgetsById: Map<String, CustomWidgetSpec>,
@@ -2090,6 +2583,7 @@ private fun LauncherRightPanelContextMenu(
                                                 widgetId = copy.id,
                                                 spanX = item.spanX,
                                                 spanY = item.spanY,
+                                                page = pageIndex,
                                             )
                                             onConfigChanged()
                                         }
@@ -2137,7 +2631,7 @@ private fun LauncherRightPanelContextMenu(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                LauncherHomeStore.removeItem(context, item)
+                                LauncherHomeStore.removeItem(context, item, page = pageIndex)
                                 onConfigChanged()
                                 onClear()
                             }

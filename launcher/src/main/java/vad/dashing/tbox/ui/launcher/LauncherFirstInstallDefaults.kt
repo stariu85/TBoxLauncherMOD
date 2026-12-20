@@ -369,6 +369,11 @@ object LauncherFirstInstallDefaults {
         putIfMissing("fuel_shows_range", true)
         putIfMissing("cruise_panel_position", "top")
         putIfMissing("home_grid_row_spacing", 21)
+        putIfMissing("home_current_page", HOME_PAGE_DEFAULT)
+        putIfMissing("home_auto_page_switch_enabled", false)
+        putIfMissing("home_auto_page_park_start", HOME_PAGE_DEFAULT)
+        putIfMissing("home_auto_page_drive", HOME_PAGE_DEFAULT)
+        putIfMissing("home_auto_page_park_return", HOME_PAGE_DEFAULT)
         putIfMissing("home_grid_cell_spacing", GRID_CELL_SPACING_DEFAULT)
         putIfMissing("home_items_json", LauncherHomeStore.DEFAULT_HOME_ITEMS_RAW)
         putIfMissing("bottom_bar_height_dp", 65)
@@ -653,6 +658,10 @@ object LauncherFirstInstallDefaults {
         }
         if (!topShadePrefs.contains("top_shade_font_scale_offset")) {
             topShadeEditor.putFloat("top_shade_font_scale_offset", 29.96199f)
+            topShadeChanged = true
+        }
+        if (!topShadePrefs.contains("top_shade_corner_radius_dp")) {
+            topShadeEditor.putInt("top_shade_corner_radius_dp", LauncherTopShadeConfigStore.CORNER_RADIUS_DEFAULT)
             topShadeChanged = true
         }
         if (topShadeChanged) {

@@ -370,7 +370,7 @@ private fun VirtualDisplaySplitPicker(
 ) {
     val context = LocalContext.current
     val apps = rememberLaunchableAppEntries()
-    val homePackages = LauncherHomeStore.loadItems(context)
+    val homePackages = LauncherHomeStore.loadAllPagesItems(context)
         .filterIsInstance<LauncherHomeItem.App>()
         .mapTo(mutableSetOf()) { it.packageName }
     val appsByPackage = apps.filter {

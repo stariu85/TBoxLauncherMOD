@@ -7,6 +7,7 @@
     <string name="top_shade_add_element">Добавить элемент</string>
     <string name="top_shade_columns_count">Количество столбцов</string>
     <string name="top_shade_rows_count">Количество строк</string>
+    <string name="top_shade_corner_radius">Скругление углов</string>
     <string name="top_shade_category_vehicle">Автомобиль</string>
     <string name="top_shade_category_climate">Климат</string>
     <string name="top_shade_category_system">Система</string>

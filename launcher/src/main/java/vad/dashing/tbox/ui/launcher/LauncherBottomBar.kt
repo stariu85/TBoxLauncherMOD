@@ -555,7 +555,7 @@ internal fun LauncherDockSlotPickerContent(
                     }
                 }
 
-                val homeItemsForTbm = remember(context) { LauncherHomeStore.loadItems(context) }
+                val homeItemsForTbm = remember(context) { LauncherHomeStore.loadAllPagesItems(context) }
                 val configuredTbmAutomations = remember(homeItemsForTbm) {
                     homeItemsForTbm.filterIsInstance<LauncherHomeItem.TbmAutomation>()
                 }
@@ -1160,7 +1160,7 @@ fun LauncherBottomBar(
                 val presentIds = remember(slotsUnified) { slotsUnified.filterNotNull().toSet() }
                 val missingButtons = remember(presentIds) { ALL_CLIMATE_DOCK_BUTTONS.filter { it.id !in presentIds } }
                 val homeItems = remember(context, configRevision, homeStoreRevision) {
-                    LauncherHomeStore.loadItems(context)
+                    LauncherHomeStore.loadAllPagesItems(context)
                 }
                 val desktopAppPackages = remember(homeItems) {
                     homeItems.filterIsInstance<LauncherHomeItem.App>()

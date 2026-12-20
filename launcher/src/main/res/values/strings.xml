@@ -220,6 +220,11 @@
     <string name="launcher_oem_fullscreen_blocked">«%1$s» нельзя открыть на весь экран из TBox. Запустите через штатный лаунчер.</string>
     <string name="launcher_grid_edit_action">Изменить</string>
     <string name="launcher_grid_edit_on">Редактирование сетки</string>
+    <string name="launcher_grid_page_label">Страница %1$d / %2$d</string>
+    <string name="launcher_home_auto_page_switch_title">Автоматическое переключение страниц</string>
+    <string name="launcher_home_auto_page_p_start">Старт (до поездки)</string>
+    <string name="launcher_home_auto_page_p_to_d">Поездка (D / M)</string>
+    <string name="launcher_home_auto_page_d_to_p">Парковка (после)</string>
     <string name="launcher_grid_edit_off">Основной экран</string>
     <string name="launcher_grid_pick_app">Выберите приложение</string>
     <string name="launcher_grid_remove_cd">Убрать с экрана</string>

@@ -221,4 +221,156 @@ class LauncherHomeGrid2DTest {
         assertFalse(secondRun.migrated)
         assertEquals(result.items, secondRun.items)
     }
+
+    @Test
+    fun resolveHomePageSwipeTarget_requiresLongSwipeAndClampsBounds() {
+        val threshold = 200f
+        // Short swipes stay on the same page
+        assertEquals(1, resolveHomePageSwipeTarget(currentPage = 1, pageCount = 3, totalDragX = -199f, longSwipeThresholdPx = threshold))
+        assertEquals(1, resolveHomePageSwipeTarget(currentPage = 1, pageCount = 3, totalDragX = 199f, longSwipeThresholdPx = threshold))
+        // Long swipes advance/go back by one page
+        assertEquals(2, resolveHomePageSwipeTarget(currentPage = 1, pageCount = 3, totalDragX = -200f, longSwipeThresholdPx = threshold))
+        assertEquals(0, resolveHomePageSwipeTarget(currentPage = 1, pageCount = 3, totalDragX = 200f, longSwipeThresholdPx = threshold))
+        // Clamps at first and last page
+        assertEquals(0, resolveHomePageSwipeTarget(currentPage = 0, pageCount = 3, totalDragX = 500f, longSwipeThresholdPx = threshold))
+        assertEquals(2, resolveHomePageSwipeTarget(currentPage = 2, pageCount = 3, totalDragX = -500f, longSwipeThresholdPx = threshold))
+    }
+
+    @Test
+    fun multiPageDesktopStorageKeysPreservePageZeroLegacyKeys() {
+        assertEquals(3, HOME_PAGE_COUNT)
+        assertEquals(0, LauncherAppConfigStore.normalizeHomePage(-5))
+        assertEquals(0, LauncherAppConfigStore.normalizeHomePage(0))
+        assertEquals(1, LauncherAppConfigStore.normalizeHomePage(1))
+        assertEquals(2, LauncherAppConfigStore.normalizeHomePage(2))
+        assertEquals(2, LauncherAppConfigStore.normalizeHomePage(9))
+
+        assertEquals("home_items_json", LauncherHomeStore.homeItemsKeyForPage(0))
+        assertEquals("home_items_json_page_1", LauncherHomeStore.homeItemsKeyForPage(1))
+        assertEquals("home_items_json_page_2", LauncherHomeStore.homeItemsKeyForPage(2))
+
+        assertEquals("home_grid_columns", LauncherAppConfigStore.gridColumnsKeyForPage(0))
+        assertEquals("home_grid_columns_page_1", LauncherAppConfigStore.gridColumnsKeyForPage(1))
+        assertEquals("home_grid_columns_page_2", LauncherAppConfigStore.gridColumnsKeyForPage(2))
+
+        assertEquals("home_grid_rows", LauncherAppConfigStore.gridRowsKeyForPage(0))
+        assertEquals("home_grid_rows_page_1", LauncherAppConfigStore.gridRowsKeyForPage(1))
+        assertEquals("home_grid_rows_page_2", LauncherAppConfigStore.gridRowsKeyForPage(2))
+
+        assertEquals("home_grid_cell_spacing", LauncherAppConfigStore.gridCellSpacingKeyForPage(0))
+        assertEquals("home_grid_cell_spacing_page_1", LauncherAppConfigStore.gridCellSpacingKeyForPage(1))
+        assertEquals("home_grid_cell_spacing_page_2", LauncherAppConfigStore.gridCellSpacingKeyForPage(2))
+
+        assertEquals("home_icon_scale", LauncherAppConfigStore.homeIconScaleKeyForPage(0))
+        assertEquals("home_icon_scale_page_1", LauncherAppConfigStore.homeIconScaleKeyForPage(1))
+        assertEquals("home_icon_scale_page_2", LauncherAppConfigStore.homeIconScaleKeyForPage(2))
+    }
+
+    @Test
+    fun desktopAutoPageSwitchingFollowsParkDriveReturnCycleAndPreservesManualSwipe() {
+        val rules = CustomAdasSmartRules(
+            enabled = true,
+            parkStartPageIndex = 0,
+            drivePageIndex = 1,
+            parkReturnPageIndex = 2,
+            preserveManualSwipe = true,
+        )
+
+        // Disabled rule is a no-op
+        val disabled = resolveSmartAdasPanelPage(
+            rules = rules.copy(enabled = false),
+            pageCount = HOME_PAGE_COUNT,
+            activeGear = 'D',
+            wasInDrive = false,
+            previousPhase = null,
+            currentPage = 2,
+            manuallySwipedInPhase = false,
+        )
+        assertEquals(2, disabled.targetPage)
+        assertFalse(disabled.didAutoSwitch)
+
+        // Initial P before trip -> parkStart (0)
+        val initialPark = resolveSmartAdasPanelPage(
+            rules = rules,
+            pageCount = HOME_PAGE_COUNT,
+            activeGear = 'P',
+            wasInDrive = false,
+            previousPhase = null,
+            currentPage = 2,
+            manuallySwipedInPhase = false,
+        )
+        assertEquals(0, initialPark.targetPage)
+        assertFalse(initialPark.nextWasInDrive)
+        assertEquals(SmartAdasGearPhase.PARK_IDLE, initialPark.nextPhase)
+        assertTrue(initialPark.didAutoSwitch)
+
+        // Manual swipe while staying in P is preserved
+        val manualInPark = resolveSmartAdasPanelPage(
+            rules = rules,
+            pageCount = HOME_PAGE_COUNT,
+            activeGear = 'P',
+            wasInDrive = initialPark.nextWasInDrive,
+            previousPhase = initialPark.nextPhase,
+            currentPage = 2,
+            manuallySwipedInPhase = true,
+        )
+        assertEquals(2, manualInPark.targetPage)
+        assertFalse(manualInPark.didAutoSwitch)
+
+        // P -> D overrides manual swipe and switches to drive (1)
+        val toDrive = resolveSmartAdasPanelPage(
+            rules = rules,
+            pageCount = HOME_PAGE_COUNT,
+            activeGear = 'D',
+            wasInDrive = manualInPark.nextWasInDrive,
+            previousPhase = manualInPark.nextPhase,
+            currentPage = 2,
+            manuallySwipedInPhase = true,
+        )
+        assertEquals(1, toDrive.targetPage)
+        assertTrue(toDrive.nextWasInDrive)
+        assertEquals(SmartAdasGearPhase.DRIVE, toDrive.nextPhase)
+        assertTrue(toDrive.didAutoSwitch)
+
+        // D -> R keeps wasInDrive = true without forcing a switch
+        val toReverse = resolveSmartAdasPanelPage(
+            rules = rules,
+            pageCount = HOME_PAGE_COUNT,
+            activeGear = 'R',
+            wasInDrive = toDrive.nextWasInDrive,
+            previousPhase = toDrive.nextPhase,
+            currentPage = 1,
+            manuallySwipedInPhase = false,
+        )
+        assertEquals(1, toReverse.targetPage)
+        assertTrue(toReverse.nextWasInDrive)
+        assertFalse(toReverse.didAutoSwitch)
+
+        // D/R -> P after trip switches to parkReturn (2) and resets wasInDrive
+        val toParkReturn = resolveSmartAdasPanelPage(
+            rules = rules,
+            pageCount = HOME_PAGE_COUNT,
+            activeGear = 'P',
+            wasInDrive = toReverse.nextWasInDrive,
+            previousPhase = toReverse.nextPhase,
+            currentPage = 1,
+            manuallySwipedInPhase = false,
+        )
+        assertEquals(2, toParkReturn.targetPage)
+        assertFalse(toParkReturn.nextWasInDrive)
+        assertEquals(SmartAdasGearPhase.PARK_IDLE, toParkReturn.nextPhase)
+        assertTrue(toParkReturn.didAutoSwitch)
+
+        // Out-of-bounds page indices clamp to 0..2
+        val clamped = resolveSmartAdasPanelPage(
+            rules = rules.copy(drivePageIndex = 9),
+            pageCount = HOME_PAGE_COUNT,
+            activeGear = 'D',
+            wasInDrive = false,
+            previousPhase = SmartAdasGearPhase.PARK_IDLE,
+            currentPage = 0,
+            manuallySwipedInPhase = false,
+        )
+        assertEquals(2, clamped.targetPage)
+    }
 }

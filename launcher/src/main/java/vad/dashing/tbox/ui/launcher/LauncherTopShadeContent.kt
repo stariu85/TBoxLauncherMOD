@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -86,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -162,53 +164,6 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private val IconResizeWidth: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "ResizeWidth",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(fill = SolidColor(Color.White)) {
-            moveTo(6f, 12f)
-            lineTo(10f, 8f)
-            lineTo(10f, 11f)
-            lineTo(14f, 11f)
-            lineTo(14f, 8f)
-            lineTo(18f, 12f)
-            lineTo(14f, 16f)
-            lineTo(14f, 13f)
-            lineTo(10f, 13f)
-            lineTo(10f, 16f)
-            close()
-        }
-    }.build()
-}
-
-private val IconResizeHeight: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "ResizeHeight",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(fill = SolidColor(Color.White)) {
-            moveTo(12f, 6f)
-            lineTo(16f, 10f)
-            lineTo(13f, 10f)
-            lineTo(13f, 14f)
-            lineTo(16f, 14f)
-            lineTo(12f, 18f)
-            lineTo(8f, 14f)
-            lineTo(11f, 14f)
-            lineTo(8f, 10f)
-            close()
-        }
-    }.build()
-}
 
 private val IconBrightnessSun: ImageVector by lazy {
     ImageVector.Builder(
@@ -426,6 +381,9 @@ internal fun LauncherTopShadeContent(
     var numRows by remember(appearanceRevision) {
         mutableIntStateOf(LauncherTopShadeConfigStore.getGridRows(context))
     }
+    var cornerRadiusDp by remember(appearanceRevision) {
+        mutableIntStateOf(LauncherTopShadeConfigStore.getCornerRadiusDp(context))
+    }
     val fontScale = 1.0f + (fontScaleOffset / 100f)
     val iconScale = 1.0f + (iconScaleOffset / 100f)
     var isEditMode by remember { mutableStateOf(false) }
@@ -454,8 +412,8 @@ internal fun LauncherTopShadeContent(
     val shadeBgColor = if (isDark) Color(0xFF0F1115).copy(alpha = 0.32f) else Color(0xFFF3F4F6).copy(alpha = 0.32f)
     val textPrimaryColor = if (isDark) Color.White else Color(0xFF111827)
     val textSecondaryColor = if (isDark) Color.White.copy(alpha = 0.7f) else Color(0xFF4B5563)
-    val guideBorderColor = if (isDark) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.15f)
-    val guideBgColor = if (isDark) Color.White.copy(alpha = 0.04f) else Color.Black.copy(alpha = 0.04f)
+    val guideBorderColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.06f)
+    val guideBgColor = if (isDark) Color.White.copy(alpha = 0.015f) else Color.Black.copy(alpha = 0.015f)
     val handleColor = if (isDark) Color.White.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.35f)
 
     // Time ticker
@@ -493,7 +451,7 @@ internal fun LauncherTopShadeContent(
                     Text(
                         text = stringResource(R.string.top_shade_control_panel),
                         color = textPrimaryColor,
-                        fontSize = 20.sp,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
@@ -503,55 +461,9 @@ internal fun LauncherTopShadeContent(
                             currentTimeStr
                         },
                         color = if (isEditMode) LauncherColors.AccentBlue else textSecondaryColor,
-                        fontSize = 13.sp,
+                        fontSize = 17.sp,
                         fontWeight = if (isEditMode) FontWeight.SemiBold else FontWeight.Normal,
                     )
-                }
-
-                if (isEditMode) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 24.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TopShadeScaleSlider(
-                            label = stringResource(R.string.top_shade_font_size),
-                            value = fontScaleOffset,
-                            isDark = isDark,
-                            onValueChange = { newVal ->
-                                fontScaleOffset = if (kotlin.math.abs(newVal) < 1.5f) 0f else newVal
-                            },
-                            onValueChangeFinished = {
-                                LauncherTopShadeConfigStore.setFontScaleOffset(context, fontScaleOffset)
-                            },
-                            onReset = {
-                                fontScaleOffset = 0f
-                                LauncherTopShadeConfigStore.setFontScaleOffset(context, 0f)
-                            },
-                            modifier = Modifier.width(220.dp),
-                        )
-
-                        Spacer(modifier = Modifier.width(24.dp))
-
-                        TopShadeScaleSlider(
-                            label = stringResource(R.string.top_shade_icon_size),
-                            value = iconScaleOffset,
-                            isDark = isDark,
-                            onValueChange = { newVal ->
-                                iconScaleOffset = if (kotlin.math.abs(newVal) < 1.5f) 0f else newVal
-                            },
-                            onValueChangeFinished = {
-                                LauncherTopShadeConfigStore.setIconScaleOffset(context, iconScaleOffset)
-                            },
-                            onReset = {
-                                iconScaleOffset = 0f
-                                LauncherTopShadeConfigStore.setIconScaleOffset(context, 0f)
-                            },
-                            modifier = Modifier.width(220.dp),
-                        )
-                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -583,14 +495,14 @@ internal fun LauncherTopShadeContent(
                     IconButton(
                         onClick = { isEditMode = !isEditMode },
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(50.dp)
                             .background(editBtnBg, CircleShape),
                     ) {
                         Icon(
                             imageVector = Icons.Default.Edit,
                             contentDescription = "Edit Tiles",
                             tint = editBtnIconTint,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(26.dp),
                         )
                     }
                 }
@@ -600,10 +512,42 @@ internal fun LauncherTopShadeContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.Center,
+                        .padding(bottom = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    TopShadeScaleSlider(
+                        label = stringResource(R.string.top_shade_font_size),
+                        value = fontScaleOffset,
+                        isDark = isDark,
+                        onValueChange = { newVal ->
+                            fontScaleOffset = if (kotlin.math.abs(newVal) < 1.5f) 0f else newVal
+                        },
+                        onValueChangeFinished = {
+                            LauncherTopShadeConfigStore.setFontScaleOffset(context, fontScaleOffset)
+                        },
+                        onReset = {
+                            fontScaleOffset = 0f
+                            LauncherTopShadeConfigStore.setFontScaleOffset(context, 0f)
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    TopShadeScaleSlider(
+                        label = stringResource(R.string.top_shade_icon_size),
+                        value = iconScaleOffset,
+                        isDark = isDark,
+                        onValueChange = { newVal ->
+                            iconScaleOffset = if (kotlin.math.abs(newVal) < 1.5f) 0f else newVal
+                        },
+                        onValueChangeFinished = {
+                            LauncherTopShadeConfigStore.setIconScaleOffset(context, iconScaleOffset)
+                        },
+                        onReset = {
+                            iconScaleOffset = 0f
+                            LauncherTopShadeConfigStore.setIconScaleOffset(context, 0f)
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
                     TopShadeGridSlider(
                         label = stringResource(R.string.top_shade_columns_count),
                         value = numCols,
@@ -620,9 +564,8 @@ internal fun LauncherTopShadeContent(
                             val next = LauncherTopShadeConfigStore.ensureValidGridCoordinates(tiles, numCols, numRows)
                             LauncherTopShadeConfigStore.setTiles(context, next)
                         },
-                        modifier = Modifier.width(280.dp),
+                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(modifier = Modifier.width(32.dp))
                     TopShadeGridSlider(
                         label = stringResource(R.string.top_shade_rows_count),
                         value = numRows,
@@ -639,7 +582,26 @@ internal fun LauncherTopShadeContent(
                             val next = LauncherTopShadeConfigStore.ensureValidGridCoordinates(tiles, numCols, numRows)
                             LauncherTopShadeConfigStore.setTiles(context, next)
                         },
-                        modifier = Modifier.width(280.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    TopShadeGridSlider(
+                        label = stringResource(R.string.top_shade_corner_radius),
+                        value = cornerRadiusDp,
+                        isDark = isDark,
+                        minValue = LauncherTopShadeConfigStore.CORNER_RADIUS_MIN,
+                        maxValue = LauncherTopShadeConfigStore.CORNER_RADIUS_MAX,
+                        defaultValue = LauncherTopShadeConfigStore.CORNER_RADIUS_DEFAULT,
+                        steps = 0,
+                        suffix = "dp",
+                        onValueChange = { cornerRadiusDp = it },
+                        onValueChangeFinished = {
+                            LauncherTopShadeConfigStore.setCornerRadiusDp(context, cornerRadiusDp)
+                        },
+                        onReset = {
+                            cornerRadiusDp = LauncherTopShadeConfigStore.CORNER_RADIUS_DEFAULT
+                            LauncherTopShadeConfigStore.setCornerRadiusDp(context, cornerRadiusDp)
+                        },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -746,6 +708,7 @@ internal fun LauncherTopShadeContent(
                                 isDark = isDark,
                                 fontScale = fontScale,
                                 iconScale = iconScale,
+                                cornerRadiusDp = cornerRadiusDp,
                                 customWidgetSpec = customWidgetSpec,
                                 canViewModel = canViewModel,
                                 onSelect = { selectedTileId = item.id },
@@ -1203,6 +1166,7 @@ private fun TopShadeTileCanvasItemView(
     isDark: Boolean,
     fontScale: Float,
     iconScale: Float,
+    cornerRadiusDp: Int,
     customWidgetSpec: CustomWidgetSpec?,
     canViewModel: vad.dashing.tbox.CanDataViewModel,
     onSelect: () -> Unit,
@@ -1275,13 +1239,7 @@ private fun TopShadeTileCanvasItemView(
         spec.actionKey == "brightness" ||
         spec.actionKey in listOf("temp_driver", "temp_pass", "hvac_heater_level")
 
-    val tileShape = if (isCustomWidget) {
-        RoundedCornerShape((customWidgetSpec?.cornerRadiusDp ?: 20).dp)
-    } else if (spec.spanX > 1 || spec.spanY > 1) {
-        RoundedCornerShape(30.dp)
-    } else {
-        CircleShape
-    }
+    val tileShape = RoundedCornerShape(cornerRadiusDp.dp)
 
     Box(
         modifier = Modifier
@@ -1306,7 +1264,7 @@ private fun TopShadeTileCanvasItemView(
         if (isResizing) {
             val ghostWDp = with(density) { (snappedSpanX * cellWidthPx + (snappedSpanX - 1) * gapPx).toDp() }
             val ghostHDp = with(density) { (snappedSpanY * cellHeightPx + (snappedSpanY - 1) * rowGapPx).toDp() }
-            val ghostShape = if (isCustomWidget) tileShape else if (snappedSpanX > 1 || snappedSpanY > 1) RoundedCornerShape(30.dp) else CircleShape
+            val ghostShape = tileShape
             Box(
                 modifier = Modifier
                     .size(ghostWDp, ghostHDp)
@@ -1393,6 +1351,7 @@ private fun TopShadeTileCanvasItemView(
                                 onCloseShade = onClose,
                                 isDragOrEditMode = isEditMode,
                                 borderEnabled = false,
+                                cornerRadiusOverrideDp = cornerRadiusDp,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
@@ -1511,68 +1470,6 @@ private fun TopShadeTileCanvasItemView(
                 }
 
                 if (isEditMode) {
-                    if (!isCustomWidget && !isSelected) {
-                        val isWideTile = spec.actionKey == "brightness" ||
-                            spec.actionKey.startsWith("vol_") ||
-                            spec.actionKey == "volume" ||
-                            spec.actionKey in listOf("temp_driver", "temp_pass", "hvac_heater_level")
-
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(top = 6.dp, start = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .background(
-                                        if ((isWideTile && spec.spanX > 2) || (!isWideTile && spec.spanX > 1)) LauncherColors.AccentBlue else if (isDark) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.15f),
-                                        CircleShape,
-                                    )
-                                    .clickable {
-                                        val nextSpanX = if (isWideTile) {
-                                            if (spec.spanX == 2) 4 else 2
-                                        } else {
-                                            if (spec.spanX == 1) 2 else 1
-                                        }
-                                        val nextCol = if (spec.col + nextSpanX > numCols) (numCols - nextSpanX).coerceAtLeast(0) else spec.col
-                                        onUpdateTile(spec.copy(spanX = nextSpanX, col = nextCol))
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = IconResizeWidth,
-                                    contentDescription = "Resize Width",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(12.dp),
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .background(
-                                        if (spec.spanY > 1) LauncherColors.AccentBlue else if (isDark) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.15f),
-                                        CircleShape,
-                                    )
-                                    .clickable {
-                                        val nextSpanY = if (spec.spanY == 1) 2 else 1
-                                        val nextRow = if (spec.row + nextSpanY > numRows) (numRows - nextSpanY).coerceAtLeast(0) else spec.row
-                                        onUpdateTile(spec.copy(spanY = nextSpanY, row = nextRow))
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = IconResizeHeight,
-                                    contentDescription = "Resize Height",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(12.dp),
-                                )
-                            }
-                        }
-                    }
-
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -1936,6 +1833,7 @@ private fun ChannelVolumeTileContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TopShadeGridSlider(
     label: String,
@@ -1945,8 +1843,19 @@ private fun TopShadeGridSlider(
     onValueChangeFinished: () -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
+    minValue: Int = LauncherTopShadeConfigStore.GRID_SIZE_MIN,
+    maxValue: Int = LauncherTopShadeConfigStore.GRID_COLS,
+    defaultValue: Int = LauncherTopShadeConfigStore.GRID_COLS,
+    steps: Int = (maxValue - minValue - 1).coerceAtLeast(0),
+    suffix: String = "",
 ) {
     val textSecColor = if (isDark) Color.White.copy(alpha = 0.7f) else Color(0xFF4B5563)
+    val interactionSource = remember { MutableInteractionSource() }
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = if (isDark) Color.White else LauncherColors.AccentBlue,
+        activeTrackColor = LauncherColors.AccentBlue,
+        inactiveTrackColor = if (isDark) Color.White.copy(alpha = 0.2f) else Color.Black.copy(alpha = 0.12f),
+    )
 
     Column(
         modifier = modifier,
@@ -1960,35 +1869,52 @@ private fun TopShadeGridSlider(
             Text(
                 text = label,
                 color = textSecColor,
-                fontSize = 13.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = value.toString(),
-                color = if (value == LauncherTopShadeConfigStore.GRID_COLS) textSecColor else LauncherColors.AccentBlue,
-                fontSize = 13.sp,
+                text = "$value$suffix",
+                color = if (value == defaultValue) textSecColor else LauncherColors.AccentBlue,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
             )
         }
         Slider(
             value = value.toFloat(),
             onValueChange = { onValueChange(it.roundToInt()) },
             onValueChangeFinished = onValueChangeFinished,
-            valueRange = LauncherTopShadeConfigStore.GRID_SIZE_MIN.toFloat()..LauncherTopShadeConfigStore.GRID_COLS.toFloat(),
-            steps = LauncherTopShadeConfigStore.GRID_COLS - LauncherTopShadeConfigStore.GRID_SIZE_MIN - 1,
-            colors = SliderDefaults.colors(
-                thumbColor = if (isDark) Color.White else LauncherColors.AccentBlue,
-                activeTrackColor = LauncherColors.AccentBlue,
-                inactiveTrackColor = if (isDark) Color.White.copy(alpha = 0.2f) else Color.Black.copy(alpha = 0.12f),
-            ),
+            valueRange = minValue.toFloat()..maxValue.toFloat(),
+            steps = steps,
+            interactionSource = interactionSource,
+            colors = sliderColors,
+            thumb = {
+                SliderDefaults.Thumb(
+                    interactionSource = interactionSource,
+                    colors = sliderColors,
+                    enabled = true,
+                    thumbSize = DpSize(5.dp, 36.dp),
+                )
+            },
+            track = { sliderState ->
+                SliderDefaults.Track(
+                    sliderState = sliderState,
+                    colors = sliderColors,
+                    enabled = true,
+                    modifier = Modifier.height(21.dp),
+                )
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp),
+                .height(36.dp),
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TopShadeScaleSlider(
     label: String,
@@ -2000,6 +1926,12 @@ private fun TopShadeScaleSlider(
     modifier: Modifier = Modifier,
 ) {
     val textSecColor = if (isDark) Color.White.copy(alpha = 0.7f) else Color(0xFF4B5563)
+    val interactionSource = remember { MutableInteractionSource() }
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = if (isDark) Color.White else LauncherColors.AccentBlue,
+        activeTrackColor = LauncherColors.AccentBlue,
+        inactiveTrackColor = if (isDark) Color.White.copy(alpha = 0.2f) else Color.Black.copy(alpha = 0.12f),
+    )
     val displayValue = if (kotlin.math.abs(value) < 1f) {
         "0"
     } else if (value > 0) {
@@ -2021,15 +1953,18 @@ private fun TopShadeScaleSlider(
             Text(
                 text = label,
                 color = textSecColor,
-                fontSize = 13.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = displayValue,
                 color = if (displayValue == "0") textSecColor else LauncherColors.AccentBlue,
-                fontSize = 13.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
             )
         }
         Slider(
@@ -2037,14 +1972,27 @@ private fun TopShadeScaleSlider(
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished,
             valueRange = -50f..50f,
-            colors = SliderDefaults.colors(
-                thumbColor = if (isDark) Color.White else LauncherColors.AccentBlue,
-                activeTrackColor = LauncherColors.AccentBlue,
-                inactiveTrackColor = if (isDark) Color.White.copy(alpha = 0.2f) else Color.Black.copy(alpha = 0.12f),
-            ),
+            interactionSource = interactionSource,
+            colors = sliderColors,
+            thumb = {
+                SliderDefaults.Thumb(
+                    interactionSource = interactionSource,
+                    colors = sliderColors,
+                    enabled = true,
+                    thumbSize = DpSize(5.dp, 36.dp),
+                )
+            },
+            track = { sliderState ->
+                SliderDefaults.Track(
+                    sliderState = sliderState,
+                    colors = sliderColors,
+                    enabled = true,
+                    modifier = Modifier.height(21.dp),
+                )
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp),
+                .height(36.dp),
         )
     }
 }

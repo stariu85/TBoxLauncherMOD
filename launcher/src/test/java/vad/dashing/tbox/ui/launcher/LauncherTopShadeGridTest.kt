@@ -110,4 +110,11 @@ class LauncherTopShadeGridTest {
         assertEquals(3, resized.spanX)
         assertEquals(2, resized.spanY)
     }
+
+    @Test
+    fun cornerRadiusDefaultsMatchCurrentShapeAndBounds() {
+        assertEquals(4, LauncherTopShadeConfigStore.CORNER_RADIUS_MIN)
+        assertEquals(80, LauncherTopShadeConfigStore.CORNER_RADIUS_MAX)
+        assertEquals(30, LauncherTopShadeConfigStore.CORNER_RADIUS_DEFAULT)
+    }
 }

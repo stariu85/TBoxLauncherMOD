@@ -681,7 +681,7 @@ object LauncherBackupManager {
         if (prefName == "tbox_launcher_app_config") {
             return when (key) {
                 "hidden_packages", "fullscreen_packages", "full_width_packages" -> PrefType.STRING_SET
-                "grid_packages", "dock_packages", "home_items_json", "autostart_item_key",
+                "grid_packages", "dock_packages", "home_items_json", "home_items_json_page_1", "home_items_json_page_2", "autostart_item_key",
                 "top_bar_items", "top_bar_right_items", "bottom_slots_unified", "cruise_presets", "cruise_panel_position",
                 "assist_presets_active_tab", "tire_pressure_badge_shape", "wallpaper_dark_uri",
                 "wallpaper_light_uri", "car_paint_id", "default_media_package",
@@ -690,7 +690,13 @@ object LauncherBackupManager {
                 "head_unit_android_version",
                 "speed_limit_warning_sound_channel" -> PrefType.STRING
 
-                "home_grid_columns", "home_grid_rows", "home_grid_row_spacing", "home_grid_cell_spacing", "top_bar_height_dp",
+                "home_current_page",
+                "home_auto_page_park_start", "home_auto_page_drive", "home_auto_page_park_return",
+                "home_grid_columns", "home_grid_columns_page_1", "home_grid_columns_page_2",
+                "home_grid_rows", "home_grid_rows_page_1", "home_grid_rows_page_2",
+                "home_grid_row_spacing",
+                "home_grid_cell_spacing", "home_grid_cell_spacing_page_1", "home_grid_cell_spacing_page_2",
+                "top_bar_height_dp",
                 "bottom_bar_height_dp", "floating_home_size_dp", "sidebar_width_dp", "camera_switch_mode",
                 "avm_camera_action", "pdc_visual_mode", "edge_gestures_width_dp", "adas_distance_text_size",
                 "time_gap_level", "last_cruise_speed", "wallpaper_scale_mode", "wallpaper_ambilight_mode",
@@ -706,7 +712,7 @@ object LauncherBackupManager {
                 "cruise_increase_interval", "cruise_decrease_interval" -> PrefType.LONG
 
                 "media_card_alpha", "media_card_height_scale", "dock_icon_scale", "car_model_scale",
-                "car_model_drive_scale", "climate_controls_scale", "home_icon_scale",
+                "car_model_drive_scale", "climate_controls_scale", "home_icon_scale", "home_icon_scale_page_1", "home_icon_scale_page_2",
                 "adas_distance_label_offset", "speed_limit_x_ratio", "speed_limit_y_ratio",
                 "tire_pressure_low_threshold", "fuel_price" -> PrefType.FLOAT
 
@@ -748,6 +754,7 @@ object LauncherBackupManager {
                 "drive_mode_glow_visible", "ambient_drive_mode_link", "headlight_beams_visible", "ngp_enabled",
                 "classic_speed_limit_visible", "speed_limit_warning_sound_enabled",
                 "launcher_settings_on_double_tap", "dock_second_row_enabled",
+                "home_auto_page_switch_enabled",
                 "wallpaper_ambilight_animate_live" -> PrefType.BOOLEAN
                 "panel_swipe_left_map", "panel_swipe_right_map" -> PrefType.STRING
 

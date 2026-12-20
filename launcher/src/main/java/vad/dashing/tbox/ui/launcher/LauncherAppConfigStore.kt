@@ -375,6 +375,11 @@ private const val KEY_BOTTOM_SLOTS_UNIFIED = "bottom_slots_unified"
 private const val KEY_DOCK_SECOND_ROW_ENABLED = "dock_second_row_enabled"
 private const val KEY_DOCK_COLUMNS = "dock_columns"
 private const val KEY_ASSIST_PRESETS_ACTIVE_TAB = "assist_presets_active_tab"
+private const val KEY_HOME_CURRENT_PAGE = "home_current_page"
+private const val KEY_HOME_AUTO_PAGE_SWITCH_ENABLED = "home_auto_page_switch_enabled"
+private const val KEY_HOME_AUTO_PAGE_PARK_START = "home_auto_page_park_start"
+private const val KEY_HOME_AUTO_PAGE_DRIVE = "home_auto_page_drive"
+private const val KEY_HOME_AUTO_PAGE_PARK_RETURN = "home_auto_page_park_return"
 private const val KEY_GRID_COLUMNS = "home_grid_columns"
 private const val KEY_GRID_ROWS = "home_grid_rows"
 private const val KEY_GRID_ROW_SPACING = "home_grid_row_spacing"
@@ -598,6 +603,8 @@ internal const val ADAS_DISTANCE_LABEL_OFFSET_MAX = 1.00f
 internal const val CLIMATE_SCALE_DEFAULT = 1.3485069f
 internal const val CLIMATE_SCALE_MIN = 1.05f
 internal const val CLIMATE_SCALE_MAX = 1.70f
+internal const val HOME_PAGE_COUNT = 3
+internal const val HOME_PAGE_DEFAULT = 0
 internal const val GRID_COLUMNS_DEFAULT = 13
 internal const val GRID_COLUMNS_MIN = 6
 internal const val GRID_COLUMNS_MAX = 16
@@ -1146,6 +1153,10 @@ internal object LauncherAppConfigStore {
     internal val headlightBeamsRevisionFlow: StateFlow<Int> = headlightBeamsRevision
     private val ngpRevision = registeredRevisionFlow()
     internal val ngpRevisionFlow: StateFlow<Int> = ngpRevision
+    private val homeCurrentPageRevision = registeredRevisionFlow()
+    internal val homeCurrentPageRevisionFlow: StateFlow<Int> = homeCurrentPageRevision
+    private val homeAutoPageSwitchRevision = registeredRevisionFlow()
+    internal val homeAutoPageSwitchRevisionFlow: StateFlow<Int> = homeAutoPageSwitchRevision
     private val gridColumnsRevision = registeredRevisionFlow()
     internal val gridColumnsRevisionFlow: StateFlow<Int> = gridColumnsRevision
     private val gridRowsRevision = registeredRevisionFlow()
@@ -2368,23 +2379,114 @@ internal object LauncherAppConfigStore {
         floatingHomeSizeRevision.value++
     }
 
-    fun gridColumns(context: Context): Int =
-        prefs(context).getInt(KEY_GRID_COLUMNS, GRID_COLUMNS_DEFAULT)
+    internal fun normalizeHomePage(page: Int): Int =
+        page.coerceIn(0, HOME_PAGE_COUNT - 1)
+
+    internal fun gridColumnsKeyForPage(page: Int): String =
+        when (val normalized = normalizeHomePage(page)) {
+            0 -> KEY_GRID_COLUMNS
+            else -> "${KEY_GRID_COLUMNS}_page_$normalized"
+        }
+
+    internal fun gridRowsKeyForPage(page: Int): String =
+        when (val normalized = normalizeHomePage(page)) {
+            0 -> KEY_GRID_ROWS
+            else -> "${KEY_GRID_ROWS}_page_$normalized"
+        }
+
+    internal fun gridCellSpacingKeyForPage(page: Int): String =
+        when (val normalized = normalizeHomePage(page)) {
+            0 -> KEY_GRID_CELL_SPACING
+            else -> "${KEY_GRID_CELL_SPACING}_page_$normalized"
+        }
+
+    internal fun homeIconScaleKeyForPage(page: Int): String =
+        when (val normalized = normalizeHomePage(page)) {
+            0 -> KEY_HOME_ICON_SCALE
+            else -> "${KEY_HOME_ICON_SCALE}_page_$normalized"
+        }
+
+    fun homeCurrentPage(context: Context): Int =
+        normalizeHomePage(prefs(context).getInt(KEY_HOME_CURRENT_PAGE, HOME_PAGE_DEFAULT))
+
+    fun setHomeCurrentPage(context: Context, page: Int) {
+        val next = normalizeHomePage(page)
+        val p = prefs(context)
+        if (p.getInt(KEY_HOME_CURRENT_PAGE, HOME_PAGE_DEFAULT) == next) return
+        // commit() ensures the last active desktop page survives sudden head-unit power loss.
+        p.edit().putInt(KEY_HOME_CURRENT_PAGE, next).commit()
+        homeCurrentPageRevision.value++
+    }
+
+    fun homeAutoPageSwitchEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_HOME_AUTO_PAGE_SWITCH_ENABLED, false)
+
+    fun setHomeAutoPageSwitchEnabled(context: Context, enabled: Boolean) {
+        val p = prefs(context)
+        if (p.getBoolean(KEY_HOME_AUTO_PAGE_SWITCH_ENABLED, false) == enabled) return
+        p.edit().putBoolean(KEY_HOME_AUTO_PAGE_SWITCH_ENABLED, enabled).apply()
+        homeAutoPageSwitchRevision.value++
+    }
+
+    fun homeAutoPageParkStart(context: Context): Int =
+        normalizeHomePage(prefs(context).getInt(KEY_HOME_AUTO_PAGE_PARK_START, HOME_PAGE_DEFAULT))
+
+    fun setHomeAutoPageParkStart(context: Context, page: Int) {
+        val next = normalizeHomePage(page)
+        val p = prefs(context)
+        if (p.getInt(KEY_HOME_AUTO_PAGE_PARK_START, HOME_PAGE_DEFAULT) == next) return
+        p.edit().putInt(KEY_HOME_AUTO_PAGE_PARK_START, next).apply()
+        homeAutoPageSwitchRevision.value++
+    }
+
+    fun homeAutoPageDrive(context: Context): Int =
+        normalizeHomePage(prefs(context).getInt(KEY_HOME_AUTO_PAGE_DRIVE, HOME_PAGE_DEFAULT))
+
+    fun setHomeAutoPageDrive(context: Context, page: Int) {
+        val next = normalizeHomePage(page)
+        val p = prefs(context)
+        if (p.getInt(KEY_HOME_AUTO_PAGE_DRIVE, HOME_PAGE_DEFAULT) == next) return
+        p.edit().putInt(KEY_HOME_AUTO_PAGE_DRIVE, next).apply()
+        homeAutoPageSwitchRevision.value++
+    }
+
+    fun homeAutoPageParkReturn(context: Context): Int =
+        normalizeHomePage(prefs(context).getInt(KEY_HOME_AUTO_PAGE_PARK_RETURN, HOME_PAGE_DEFAULT))
+
+    fun setHomeAutoPageParkReturn(context: Context, page: Int) {
+        val next = normalizeHomePage(page)
+        val p = prefs(context)
+        if (p.getInt(KEY_HOME_AUTO_PAGE_PARK_RETURN, HOME_PAGE_DEFAULT) == next) return
+        p.edit().putInt(KEY_HOME_AUTO_PAGE_PARK_RETURN, next).apply()
+        homeAutoPageSwitchRevision.value++
+    }
+
+    internal fun homeAutoPageRules(context: Context): CustomAdasSmartRules =
+        CustomAdasSmartRules(
+            enabled = homeAutoPageSwitchEnabled(context),
+            parkStartPageIndex = homeAutoPageParkStart(context),
+            drivePageIndex = homeAutoPageDrive(context),
+            parkReturnPageIndex = homeAutoPageParkReturn(context),
+            preserveManualSwipe = true,
+        )
+
+    fun gridColumns(context: Context, page: Int = homeCurrentPage(context)): Int =
+        prefs(context).getInt(gridColumnsKeyForPage(page), GRID_COLUMNS_DEFAULT)
             .coerceIn(GRID_COLUMNS_MIN, GRID_COLUMNS_MAX)
 
-    fun setGridColumns(context: Context, cols: Int) {
+    fun setGridColumns(context: Context, cols: Int, page: Int = homeCurrentPage(context)) {
         val next = cols.coerceIn(GRID_COLUMNS_MIN, GRID_COLUMNS_MAX)
-        prefs(context).edit().putInt(KEY_GRID_COLUMNS, next).apply()
+        prefs(context).edit().putInt(gridColumnsKeyForPage(page), next).apply()
         gridColumnsRevision.value++
     }
 
-    fun gridRows(context: Context): Int =
-        prefs(context).getInt(KEY_GRID_ROWS, GRID_ROWS_DEFAULT)
+    fun gridRows(context: Context, page: Int = homeCurrentPage(context)): Int =
+        prefs(context).getInt(gridRowsKeyForPage(page), GRID_ROWS_DEFAULT)
             .coerceIn(GRID_ROWS_MIN, GRID_ROWS_MAX)
 
-    fun setGridRows(context: Context, rows: Int) {
+    fun setGridRows(context: Context, rows: Int, page: Int = homeCurrentPage(context)) {
         val next = rows.coerceIn(GRID_ROWS_MIN, GRID_ROWS_MAX)
-        prefs(context).edit().putInt(KEY_GRID_ROWS, next).apply()
+        prefs(context).edit().putInt(gridRowsKeyForPage(page), next).apply()
         gridRowsRevision.value++
     }
 
@@ -2398,23 +2500,23 @@ internal object LauncherAppConfigStore {
         gridRowSpacingRevision.value++
     }
 
-    fun gridCellSpacingDp(context: Context): Int =
-        prefs(context).getInt(KEY_GRID_CELL_SPACING, GRID_CELL_SPACING_DEFAULT)
+    fun gridCellSpacingDp(context: Context, page: Int = homeCurrentPage(context)): Int =
+        prefs(context).getInt(gridCellSpacingKeyForPage(page), GRID_CELL_SPACING_DEFAULT)
             .coerceIn(GRID_CELL_SPACING_MIN, GRID_CELL_SPACING_MAX)
 
-    fun setGridCellSpacingDp(context: Context, spacingDp: Int) {
+    fun setGridCellSpacingDp(context: Context, spacingDp: Int, page: Int = homeCurrentPage(context)) {
         val next = spacingDp.coerceIn(GRID_CELL_SPACING_MIN, GRID_CELL_SPACING_MAX)
-        prefs(context).edit().putInt(KEY_GRID_CELL_SPACING, next).apply()
+        prefs(context).edit().putInt(gridCellSpacingKeyForPage(page), next).apply()
         gridCellSpacingRevision.value++
     }
 
-    fun homeIconScale(context: Context): Float =
-        prefs(context).getFloat(KEY_HOME_ICON_SCALE, HOME_ICON_SCALE_DEFAULT)
+    fun homeIconScale(context: Context, page: Int = homeCurrentPage(context)): Float =
+        prefs(context).getFloat(homeIconScaleKeyForPage(page), HOME_ICON_SCALE_DEFAULT)
             .coerceIn(HOME_ICON_SCALE_MIN, HOME_ICON_SCALE_MAX)
 
-    fun setHomeIconScale(context: Context, scale: Float) {
+    fun setHomeIconScale(context: Context, scale: Float, page: Int = homeCurrentPage(context)) {
         val next = scale.coerceIn(HOME_ICON_SCALE_MIN, HOME_ICON_SCALE_MAX)
-        prefs(context).edit().putFloat(KEY_HOME_ICON_SCALE, next).apply()
+        prefs(context).edit().putFloat(homeIconScaleKeyForPage(page), next).apply()
         homeIconScaleRevision.value++
     }
 

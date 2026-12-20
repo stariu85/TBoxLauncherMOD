@@ -471,7 +471,7 @@ internal fun executeEdgeGesture(context: Context, actionKey: String) {
         }
         actionKey.startsWith("shortcut:") -> {
             val key = actionKey.removePrefix("shortcut:")
-            val items = LauncherHomeStore.loadItems(context)
+            val items = LauncherHomeStore.loadAllPagesItems(context)
             val matchingItem = items.firstOrNull { it.key == key || it.key.startsWith(key) }
             if (matchingItem != null) {
                 launchHomeItem(context, matchingItem)

@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -239,6 +240,7 @@ internal fun LauncherDarkAlertDialog(
     title: @Composable (() -> Unit)? = null,
     text: @Composable (() -> Unit)? = null,
     properties: DialogProperties = DialogProperties(),
+    maxWidth: Dp = 520.dp,
 ) {
     if (isOverlayMode()) {
         val context = LocalContext.current
@@ -266,6 +268,7 @@ internal fun LauncherDarkAlertDialog(
                     title = title,
                     text = text,
                     properties = properties,
+                    maxWidth = maxWidth,
                 )
             }
         }
@@ -324,6 +327,7 @@ internal fun LauncherDarkAlertDialog(
                     title = title,
                     text = text,
                     properties = properties,
+                    maxWidth = maxWidth,
                 )
             }
         }
@@ -362,6 +366,7 @@ internal fun LauncherDarkAlertDialog(
                 title = title,
                 text = text,
                 properties = properties,
+                maxWidth = maxWidth,
             )
         }
     }
@@ -377,6 +382,7 @@ private fun LauncherDarkOverlayDialogContent(
     title: @Composable (() -> Unit)?,
     text: @Composable (() -> Unit)?,
     properties: DialogProperties,
+    maxWidth: Dp = 520.dp,
 ) {
     if (properties.dismissOnBackPress) {
         BackHandler(onBack = onDismissRequest)
@@ -397,7 +403,7 @@ private fun LauncherDarkOverlayDialogContent(
     ) {
         Surface(
             modifier = modifier
-                .widthIn(min = 280.dp, max = 520.dp)
+                .widthIn(min = 280.dp, max = maxWidth)
                 .padding(16.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },

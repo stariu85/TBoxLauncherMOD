@@ -65,7 +65,7 @@ internal fun launchAutostartShortcut(context: Context) {
         key.startsWith(DESTINATION_PRESET_ACTION_PREFIX) -> {
             val presetId = key.removePrefix(DESTINATION_PRESET_ACTION_PREFIX).substringBefore('@')
             val preset = LauncherDestinationPresetStore.getPreset(launchContext, presetId)
-            val destItem = LauncherHomeStore.loadItems(launchContext)
+            val destItem = LauncherHomeStore.loadAllPagesItems(launchContext)
                 .filterIsInstance<LauncherHomeItem.Destination>()
                 .firstOrNull { it.key == key }
             val url = preset?.url ?: destItem?.url
@@ -77,7 +77,7 @@ internal fun launchAutostartShortcut(context: Context) {
             }
         }
         key.startsWith("destination@") -> {
-            val destination = LauncherHomeStore.loadItems(launchContext)
+            val destination = LauncherHomeStore.loadAllPagesItems(launchContext)
                 .filterIsInstance<LauncherHomeItem.Destination>()
                 .firstOrNull { it.key == key }
             if (destination == null) {
@@ -90,7 +90,7 @@ internal fun launchAutostartShortcut(context: Context) {
         key.startsWith(PHONE_DIAL_ACTION_PREFIX) -> {
             val presetId = key.removePrefix(PHONE_DIAL_ACTION_PREFIX).substringBefore('@')
             val preset = LauncherPhonePresetStore.getPreset(launchContext, presetId)
-            val phoneItem = LauncherHomeStore.loadItems(launchContext)
+            val phoneItem = LauncherHomeStore.loadAllPagesItems(launchContext)
                 .filterIsInstance<LauncherHomeItem.PhoneContact>()
                 .firstOrNull { it.key == key }
             val number = preset?.number ?: phoneItem?.number

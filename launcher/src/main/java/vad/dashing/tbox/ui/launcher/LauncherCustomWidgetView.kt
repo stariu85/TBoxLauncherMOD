@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,6 +51,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1848,6 +1850,17 @@ private fun LauncherStandardTwoMetricCard(
     val valueColor = LauncherColors.LeftTextPrimary
     val labelSize = (10f * textScale).sp
     val valueSize = (14f * textScale).sp
+    val labelStyle = MaterialTheme.typography.tboxCaption.copy(
+        fontSize = labelSize,
+        lineHeight = (12f * textScale).sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+    )
+    val valueStyle = LocalTextStyle.current.copy(
+        fontSize = valueSize,
+        lineHeight = (17f * textScale).sp,
+        fontWeight = FontWeight.Medium,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+    )
     val baseHorizPad = if (compact) 8f else 10f
 
     BoxWithConstraints(
@@ -1863,65 +1876,65 @@ private fun LauncherStandardTwoMetricCard(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = horizPad, vertical = 6.dp),
+                .padding(horizontal = horizPad),
             horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.Start,
-        ) {
-            Text(
-                text = leftLabel,
-                style = MaterialTheme.typography.tboxCaption,
-                color = labelColor,
-                fontSize = labelSize,
-                lineHeight = (12f * textScale).sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = leftValue,
-                color = valueColor,
-                fontSize = valueSize,
-                lineHeight = (17f * textScale).sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                horizontalAlignment = Alignment.Start,
+            ) {
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = leftLabel,
+                    style = labelStyle,
+                    color = labelColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.weight(2f))
+                Text(
+                    text = leftValue,
+                    style = valueStyle,
+                    color = valueColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                horizontalAlignment = Alignment.End,
+            ) {
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = rightLabel,
+                    style = labelStyle,
+                    color = labelColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                )
+                Spacer(modifier = Modifier.weight(2f))
+                Text(
+                    text = rightValue,
+                    style = valueStyle,
+                    color = valueColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+            }
         }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.End,
-        ) {
-            Text(
-                text = rightLabel,
-                style = MaterialTheme.typography.tboxCaption,
-                color = labelColor,
-                fontSize = labelSize,
-                lineHeight = (12f * textScale).sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-            )
-            Text(
-                text = rightValue,
-                color = valueColor,
-                fontSize = valueSize,
-                lineHeight = (17f * textScale).sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-            )
-        }
-    }
     }
 }
 

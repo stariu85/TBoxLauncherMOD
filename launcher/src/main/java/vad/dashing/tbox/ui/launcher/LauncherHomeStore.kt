@@ -456,6 +456,12 @@ internal object LauncherHomeStore {
     private const val KEY_HOME = "home_items_json"
     private const val KEY_AUTOSTART = "autostart_item_key"
 
+    internal fun homeItemsKeyForPage(page: Int): String =
+        when (val normalized = LauncherAppConfigStore.normalizeHomePage(page)) {
+            0 -> KEY_HOME
+            else -> "${KEY_HOME}_page_$normalized"
+        }
+
     private val _revision = MutableStateFlow(0)
     internal val revisionFlow: StateFlow<Int> = _revision
 
@@ -485,18 +491,32 @@ internal object LauncherHomeStore {
             "{\"type\":\"custom_widget\",\"widgetId\":\"builtin_settings\",\"col\":10,\"row\":0,\"spanX\":3,\"spanY\":1,\"slot\":10}," +
             "{\"type\":\"app\",\"package\":\"ru.yandex.yandexnavi\",\"slot\":13}]"
 
-    fun loadItems(context: Context): List<LauncherHomeItem> {
+    fun loadItems(
+        context: Context,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
+    ): List<LauncherHomeItem> {
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_HOME, null)
+        val raw = prefs.getString(homeItemsKeyForPage(normalizedPage), null)
         if (!raw.isNullOrBlank()) {
             return parseItems(raw)
+        }
+        if (normalizedPage != 0) {
+            return emptyList()
         }
         val fromGrid = migrateFromGrid(context)
         if (fromGrid.isNotEmpty()) {
             return fromGrid
         }
-        return parseItems(DEFAULT_HOME_ITEMS_RAW).also { saveItems(context, it) }
+        return parseItems(DEFAULT_HOME_ITEMS_RAW).also { saveItems(context, it, page = 0) }
     }
+
+    fun loadAllPagesItems(context: Context): List<LauncherHomeItem> =
+        buildList {
+            for (page in 0 until HOME_PAGE_COUNT) {
+                addAll(loadItems(context, page = page))
+            }
+        }
 
     internal fun encodeItems(items: List<LauncherHomeItem>): String {
         val array = JSONArray()
@@ -552,10 +572,15 @@ internal object LauncherHomeStore {
         return array.toString()
     }
 
-    fun saveItems(context: Context, items: List<LauncherHomeItem>) {
+    fun saveItems(
+        context: Context,
+        items: List<LauncherHomeItem>,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
+    ) {
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_HOME, encodeItems(items))
+            .putString(homeItemsKeyForPage(normalizedPage), encodeItems(items))
             .apply()
         notifyChanged()
     }
@@ -564,8 +589,9 @@ internal object LauncherHomeStore {
         context: Context,
         items: List<LauncherHomeItem>,
         targetSlot: Int,
+        page: Int,
     ): Int {
-        val cols = LauncherAppConfigStore.gridColumns(context).coerceAtLeast(1)
+        val cols = LauncherAppConfigStore.gridColumns(context, page = page).coerceAtLeast(1)
         val prefCol = if (targetSlot >= 0) targetSlot % cols else -1
         val prefRow = if (targetSlot >= 0) targetSlot / cols else -1
         val pos = findAvailableArea2D(
@@ -580,18 +606,30 @@ internal object LauncherHomeStore {
         return pos.second * cols + pos.first
     }
 
-    fun addApp(context: Context, packageName: String, targetSlot: Int = -1) {
-        val items = loadItems(context).toMutableList()
-        val slot = resolveSingleCellSlot(context, items, targetSlot)
+    fun addApp(
+        context: Context,
+        packageName: String,
+        targetSlot: Int = -1,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
+    ) {
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
+        val slot = resolveSingleCellSlot(context, items, targetSlot, normalizedPage)
         items.add(LauncherHomeItem.App(packageName, slot))
-        saveItems(context, items)
+        saveItems(context, items, page = normalizedPage)
     }
 
-    fun addSplit(context: Context, presetId: String, targetSlot: Int = -1) {
-        val items = loadItems(context).toMutableList()
-        val slot = resolveSingleCellSlot(context, items, targetSlot)
+    fun addSplit(
+        context: Context,
+        presetId: String,
+        targetSlot: Int = -1,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
+    ) {
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
+        val slot = resolveSingleCellSlot(context, items, targetSlot, normalizedPage)
         items.add(LauncherHomeItem.Split(presetId, slot))
-        saveItems(context, items)
+        saveItems(context, items, page = normalizedPage)
     }
 
     fun addTbmAutomation(
@@ -600,11 +638,13 @@ internal object LauncherHomeStore {
         automationName: String,
         iconName: String,
         targetSlot: Int = -1,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
     ) {
-        val items = loadItems(context).toMutableList()
-        val slot = resolveSingleCellSlot(context, items, targetSlot)
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
+        val slot = resolveSingleCellSlot(context, items, targetSlot, normalizedPage)
         items.add(LauncherHomeItem.TbmAutomation(automationId, automationName, iconName, slot))
-        saveItems(context, items)
+        saveItems(context, items, page = normalizedPage)
     }
 
     fun addDestination(
@@ -615,12 +655,14 @@ internal object LauncherHomeStore {
         colorHue: Float? = null,
         presetId: String? = null,
         targetSlot: Int = -1,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
     ) {
-        val items = loadItems(context).toMutableList()
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
         val slot = findDestinationHomeSlot(
             items = items,
             targetSlot = targetSlot,
-            gridColumns = LauncherAppConfigStore.gridColumns(context),
+            gridColumns = LauncherAppConfigStore.gridColumns(context, page = normalizedPage),
         ) ?: return
         items.add(
             LauncherHomeItem.Destination(
@@ -632,13 +674,14 @@ internal object LauncherHomeStore {
                 presetId = presetId?.takeIf { it.isNotBlank() },
             ),
         )
-        saveItems(context, items)
+        saveItems(context, items, page = normalizedPage)
     }
 
     fun addDestinationPreset(
         context: Context,
         preset: LauncherDestinationPreset,
         targetSlot: Int = -1,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
     ) {
         addDestination(
             context = context,
@@ -648,6 +691,7 @@ internal object LauncherHomeStore {
             colorHue = preset.colorHue,
             presetId = preset.id,
             targetSlot = targetSlot,
+            page = page,
         )
     }
 
@@ -655,12 +699,14 @@ internal object LauncherHomeStore {
         context: Context,
         preset: LauncherPhonePreset,
         targetSlot: Int = -1,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
     ) {
-        val items = loadItems(context).toMutableList()
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
         val slot = findDestinationHomeSlot(
             items = items,
             targetSlot = targetSlot,
-            gridColumns = LauncherAppConfigStore.gridColumns(context),
+            gridColumns = LauncherAppConfigStore.gridColumns(context, page = normalizedPage),
         ) ?: return
         items.add(
             LauncherHomeItem.PhoneContact(
@@ -673,7 +719,7 @@ internal object LauncherHomeStore {
                 colorHue = preset.colorHue,
             ),
         )
-        saveItems(context, items)
+        saveItems(context, items, page = normalizedPage)
     }
 
     fun addCustomWidget(
@@ -682,10 +728,12 @@ internal object LauncherHomeStore {
         spanX: Int = 2,
         spanY: Int = 2,
         targetSlot: Int = -1,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
     ): Boolean {
-        val items = loadItems(context).toMutableList()
-        val cols = LauncherAppConfigStore.gridColumns(context).coerceAtLeast(1)
-        val rows = LauncherAppConfigStore.gridRows(context).coerceAtLeast(1)
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
+        val cols = LauncherAppConfigStore.gridColumns(context, page = normalizedPage).coerceAtLeast(1)
+        val rows = LauncherAppConfigStore.gridRows(context, page = normalizedPage).coerceAtLeast(1)
         val spec = LauncherCustomWidgetStore.getWidget(context, widgetId)
         val constraint = spec?.sizeConstraint()
         val clampedSpanX = spanX.coerceIn(1, cols)
@@ -741,7 +789,7 @@ internal object LauncherHomeStore {
                 slotIndex = slot,
             ),
         )
-        saveItems(context, items)
+        saveItems(context, items, page = normalizedPage)
         return true
     }
 
@@ -752,8 +800,10 @@ internal object LauncherHomeStore {
         url: String,
         iconName: String,
         colorHue: Float?,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
     ) {
-        val items = loadItems(context).toMutableList()
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
         val index = items.indexOfFirst { it.slotIndex == slotIndex && it is LauncherHomeItem.Destination }
         if (index >= 0) {
             val current = items[index] as LauncherHomeItem.Destination
@@ -763,50 +813,54 @@ internal object LauncherHomeStore {
                 iconName = iconName,
                 colorHue = colorHue,
             )
-            saveItems(context, items)
+            saveItems(context, items, page = normalizedPage)
         }
     }
 
     fun syncDestinationPresetSnapshots(context: Context, preset: LauncherDestinationPreset) {
-        val items = loadItems(context)
-        var changed = false
-        val updated = items.map { item ->
-            if (item is LauncherHomeItem.Destination && item.presetId == preset.id) {
-                changed = true
-                item.copy(
-                    title = preset.title,
-                    url = preset.url,
-                    iconName = preset.iconName,
-                    colorHue = preset.colorHue,
-                )
-            } else {
-                item
+        for (page in 0 until HOME_PAGE_COUNT) {
+            val items = loadItems(context, page = page)
+            var changed = false
+            val updated = items.map { item ->
+                if (item is LauncherHomeItem.Destination && item.presetId == preset.id) {
+                    changed = true
+                    item.copy(
+                        title = preset.title,
+                        url = preset.url,
+                        iconName = preset.iconName,
+                        colorHue = preset.colorHue,
+                    )
+                } else {
+                    item
+                }
             }
-        }
-        if (changed) {
-            saveItems(context, updated)
+            if (changed) {
+                saveItems(context, updated, page = page)
+            }
         }
     }
 
     fun syncPhonePresetSnapshots(context: Context, preset: LauncherPhonePreset) {
-        val items = loadItems(context)
-        var changed = false
-        val updated = items.map { item ->
-            if (item is LauncherHomeItem.PhoneContact && item.presetId == preset.id) {
-                changed = true
-                item.copy(
-                    name = preset.name,
-                    number = preset.number,
-                    showNumber = preset.showNumber,
-                    iconName = preset.iconName,
-                    colorHue = preset.colorHue,
-                )
-            } else {
-                item
+        for (page in 0 until HOME_PAGE_COUNT) {
+            val items = loadItems(context, page = page)
+            var changed = false
+            val updated = items.map { item ->
+                if (item is LauncherHomeItem.PhoneContact && item.presetId == preset.id) {
+                    changed = true
+                    item.copy(
+                        name = preset.name,
+                        number = preset.number,
+                        showNumber = preset.showNumber,
+                        iconName = preset.iconName,
+                        colorHue = preset.colorHue,
+                    )
+                } else {
+                    item
+                }
             }
-        }
-        if (changed) {
-            saveItems(context, updated)
+            if (changed) {
+                saveItems(context, updated, page = page)
+            }
         }
     }
 
@@ -815,14 +869,16 @@ internal object LauncherHomeStore {
         slotIndex: Int,
         newIconName: String,
         newAutomationName: String,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
     ) {
-        val items = loadItems(context).toMutableList()
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
         val idx = items.indexOfFirst { it.slotIndex == slotIndex }
         if (idx >= 0) {
             val current = items[idx]
             if (current is LauncherHomeItem.TbmAutomation) {
                 items[idx] = current.copy(iconName = newIconName, automationName = newAutomationName)
-                saveItems(context, items)
+                saveItems(context, items, page = normalizedPage)
             }
         }
     }
@@ -831,46 +887,62 @@ internal object LauncherHomeStore {
         context: Context,
         slotIndex: Int,
         newIconName: String,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
     ) {
-        val items = loadItems(context).toMutableList()
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
         val idx = items.indexOfFirst { it.slotIndex == slotIndex }
         if (idx >= 0) {
             val current = items[idx]
             if (current is LauncherHomeItem.TbmAutomation) {
                 items[idx] = current.copy(iconName = newIconName)
-                saveItems(context, items)
+                saveItems(context, items, page = normalizedPage)
             }
         }
     }
 
-    fun removeAtSlot(context: Context, slotIndex: Int) {
-        val items = loadItems(context).toMutableList()
+    fun removeAtSlot(
+        context: Context,
+        slotIndex: Int,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
+    ) {
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
         val item = items.firstOrNull { slotIndex in homeItemOccupiedSlots(it) } ?: return
         items.remove(item)
-        saveItems(context, items)
+        saveItems(context, items, page = normalizedPage)
         if (autostartKey(context) == item.key) setAutostartKey(context, null)
     }
 
-    fun removeItem(context: Context, item: LauncherHomeItem) {
-        val items = loadItems(context).toMutableList()
+    fun removeItem(
+        context: Context,
+        item: LauncherHomeItem,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
+    ) {
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
         if (!items.remove(item)) return
-        saveItems(context, items)
+        saveItems(context, items, page = normalizedPage)
         if (autostartKey(context) == item.key) setAutostartKey(context, null)
     }
 
     fun removeWidgetReferences(context: Context, widgetId: String) {
-        val items = loadItems(context)
-        val filtered = items.filterNot { it is LauncherHomeItem.CustomWidget && it.widgetId == widgetId }
-        if (filtered.size != items.size) {
-            saveItems(context, filtered)
+        for (page in 0 until HOME_PAGE_COUNT) {
+            val items = loadItems(context, page = page)
+            val filtered = items.filterNot { it is LauncherHomeItem.CustomWidget && it.widgetId == widgetId }
+            if (filtered.size != items.size) {
+                saveItems(context, filtered, page = page)
+            }
         }
     }
 
     fun removeSplitReferences(context: Context, presetId: String) {
-        val items = loadItems(context)
-        val filtered = items.filterNot { it is LauncherHomeItem.Split && it.presetId == presetId }
-        if (filtered.size != items.size) {
-            saveItems(context, filtered)
+        for (page in 0 until HOME_PAGE_COUNT) {
+            val items = loadItems(context, page = page)
+            val filtered = items.filterNot { it is LauncherHomeItem.Split && it.presetId == presetId }
+            if (filtered.size != items.size) {
+                saveItems(context, filtered, page = page)
+            }
         }
         val currentAutostart = autostartKey(context)
         if (currentAutostart != null &&
@@ -882,10 +954,12 @@ internal object LauncherHomeStore {
     }
 
     fun removeDestinationPresetReferences(context: Context, presetId: String) {
-        val items = loadItems(context)
-        val filtered = items.filterNot { it is LauncherHomeItem.Destination && it.presetId == presetId }
-        if (filtered.size != items.size) {
-            saveItems(context, filtered)
+        for (page in 0 until HOME_PAGE_COUNT) {
+            val items = loadItems(context, page = page)
+            val filtered = items.filterNot { it is LauncherHomeItem.Destination && it.presetId == presetId }
+            if (filtered.size != items.size) {
+                saveItems(context, filtered, page = page)
+            }
         }
         val currentAutostart = autostartKey(context)
         if (currentAutostart != null &&
@@ -897,10 +971,12 @@ internal object LauncherHomeStore {
     }
 
     fun removePhonePresetReferences(context: Context, presetId: String) {
-        val items = loadItems(context)
-        val filtered = items.filterNot { it is LauncherHomeItem.PhoneContact && it.presetId == presetId }
-        if (filtered.size != items.size) {
-            saveItems(context, filtered)
+        for (page in 0 until HOME_PAGE_COUNT) {
+            val items = loadItems(context, page = page)
+            val filtered = items.filterNot { it is LauncherHomeItem.PhoneContact && it.presetId == presetId }
+            if (filtered.size != items.size) {
+                saveItems(context, filtered, page = page)
+            }
         }
         val currentAutostart = autostartKey(context)
         if (currentAutostart != null &&
@@ -912,10 +988,12 @@ internal object LauncherHomeStore {
     }
 
     fun removeOrphanSplitReferences(context: Context, validPresetIds: Set<String>) {
-        val items = loadItems(context)
-        val filtered = items.filterNot { it is LauncherHomeItem.Split && it.presetId !in validPresetIds }
-        if (filtered.size != items.size) {
-            saveItems(context, filtered)
+        for (page in 0 until HOME_PAGE_COUNT) {
+            val items = loadItems(context, page = page)
+            val filtered = items.filterNot { it is LauncherHomeItem.Split && it.presetId !in validPresetIds }
+            if (filtered.size != items.size) {
+                saveItems(context, filtered, page = page)
+            }
         }
         val currentAutostart = autostartKey(context)
         if (currentAutostart != null && currentAutostart.startsWith("split:")) {
@@ -926,8 +1004,14 @@ internal object LauncherHomeStore {
         }
     }
 
-    fun replaceAtSlot(context: Context, slotIndex: Int, newItem: LauncherHomeItem) {
-        val items = loadItems(context).toMutableList()
+    fun replaceAtSlot(
+        context: Context,
+        slotIndex: Int,
+        newItem: LauncherHomeItem,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
+    ) {
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
         val item = items.firstOrNull { it.slotIndex == slotIndex }
         if (item != null) {
             val idx = items.indexOf(item)
@@ -935,19 +1019,32 @@ internal object LauncherHomeStore {
         } else {
             items.add(newItem.withSlot(slotIndex))
         }
-        saveItems(context, items)
+        saveItems(context, items, page = normalizedPage)
     }
 
-    fun moveItem(context: Context, fromSlot: Int, toSlot: Int) {
-        val items = loadItems(context)
+    fun moveItem(
+        context: Context,
+        fromSlot: Int,
+        toSlot: Int,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
+    ) {
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage)
         val fromItem = items.firstOrNull { it.slotIndex == fromSlot } ?: return
-        val cols = LauncherAppConfigStore.gridColumns(context).coerceAtLeast(1)
-        moveItem2D(context, fromItem, toSlot % cols, toSlot / cols)
+        val cols = LauncherAppConfigStore.gridColumns(context, page = normalizedPage).coerceAtLeast(1)
+        moveItem2D(context, fromItem, toSlot % cols, toSlot / cols, page = normalizedPage)
     }
 
-    fun moveItem2D(context: Context, item: LauncherHomeItem, targetCol: Int, targetRow: Int) {
-        val items = loadItems(context)
-        val cols = LauncherAppConfigStore.gridColumns(context).coerceAtLeast(1)
+    fun moveItem2D(
+        context: Context,
+        item: LauncherHomeItem,
+        targetCol: Int,
+        targetRow: Int,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
+    ) {
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage)
+        val cols = LauncherAppConfigStore.gridColumns(context, page = normalizedPage).coerceAtLeast(1)
         val fromCol = homeItemCol(item, cols)
         val fromRow = homeItemRow(item, cols)
         val updated = moveHomeItem2D(items, item, targetCol, targetRow, cols)
@@ -963,7 +1060,7 @@ internal object LauncherHomeStore {
                 }
             }
         }
-        saveItems(context, updated)
+        saveItems(context, updated, page = normalizedPage)
     }
 
     fun resizeItem2D(
@@ -972,9 +1069,11 @@ internal object LauncherHomeStore {
         newSpanX: Int,
         newSpanY: Int,
         maxRows: Int = 50,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
     ) {
-        val items = loadItems(context)
-        val cols = LauncherAppConfigStore.gridColumns(context).coerceAtLeast(1)
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage)
+        val cols = LauncherAppConfigStore.gridColumns(context, page = normalizedPage).coerceAtLeast(1)
         val spec = (item as? LauncherHomeItem.CustomWidget)?.let {
             LauncherCustomWidgetStore.getWidget(context, it.widgetId)
         }
@@ -988,7 +1087,7 @@ internal object LauncherHomeStore {
             spec = spec,
         )
         if (updated == items) return
-        saveItems(context, updated)
+        saveItems(context, updated, page = normalizedPage)
     }
 
     internal fun parseItems(raw: String): List<LauncherHomeItem> =

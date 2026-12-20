@@ -1094,7 +1094,7 @@ private fun NewSettingsEdgeGestureActionPickerRow(
         key3 = splitFormat,
     ) {
         value = withContext(Dispatchers.IO) {
-            val desktopItems = LauncherHomeStore.loadItems(context)
+            val desktopItems = LauncherHomeStore.loadAllPagesItems(context)
             val presets = LauncherSplitPresetStore.loadPresets(context)
             val destPresets = LauncherDestinationPresetStore.loadPresets(context).associateBy { it.id }
             val phonePresets = LauncherPhonePresetStore.loadPresets(context).associateBy { it.id }

@@ -434,8 +434,33 @@
   `resolveCornerSafeHorizontalPaddingDp`. В режиме
   редактирования рабочего стола панель настроек сетки (`LauncherDesktopEditPanel`)
   отображается вертикально в зоне ADAS (`TeslaLauncherScreen.kt`), скрывая
-  3D-машину без уничтожения `TextureView`, с кнопками «Обои» и «Готово» сверху
-  и четырьмя ползунками (столбцы, строки, расстояние между ячейками, размер иконок).
+  3D-машину без уничтожения `TextureView`, с кнопками «Обои» и «Готово» сверху,
+  переключателем активной страницы (`1 / 2 / 3`)
+  и четырьмя ползунками (столбцы, строки, расстояние между ячейками, размер иконок)
+  для текущей страницы.
+- Рабочий стол состоит из **3 страниц** (`HOME_PAGE_COUNT = 3`) на базе
+  `HorizontalPager` с переключением только по длинному горизонтальному свайпу
+  (`maxOf(160.dp, pageWidth * 0.22f)`, `resolveHomePageSwipeTarget`) или кликом
+  по индикатору страниц снизу / кнопкам `1..3` в режиме редактирования.
+  Последняя активная страница сохраняется синхронно (`commit()`) в
+  `home_current_page`, поэтому после выключения и повторной загрузки система
+  открывается на той же странице. Страница 1 (`index = 0`) сохраняет прежние
+  ключи (`home_items_json`, `home_grid_columns`, `home_grid_rows`,
+  `home_grid_cell_spacing`, `home_icon_scale`), а страницы 2 и 3 используют
+  независимые суффиксы `_page_1` и `_page_2` (включены в профили
+  `LauncherProfileSettingsStore` и резервные копии `LauncherBackupManager`).
+- В меню редактирования рабочего стола (`LauncherDesktopEditPanel`) добавлен
+  выключатель **«Автоматическое переключение страниц»**
+  (`home_auto_page_switch_enabled`, по умолчанию выключен). При включении
+  показывается выбор целевой страницы (`1..3`) для трёх фаз по аналогии с
+  умными панелями ADAS: `P` (`home_auto_page_park_start`), `P→D`
+  (`home_auto_page_drive`) и `D→P` (`home_auto_page_park_return`). В рантайме
+  `LauncherRightPanel` переиспользует машину состояний
+  `resolveSmartAdasPanelPage` (с учётом симуляции КПП
+  `LauncherDevVehicleState.gearSlotOverride`), не переключает страницы в режиме
+  редактирования и сохраняет ручной свайп до следующей смены фазы КПП. Ключи
+  включены в `LauncherFirstInstallDefaults`, группу `HOME` в
+  `LauncherProfileSettingsStore` и резервные копии `LauncherBackupManager`.
 
 ## Контакты, адреса навигатора и быстрый набор (HFP)
 
