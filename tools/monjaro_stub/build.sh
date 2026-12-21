@@ -27,7 +27,9 @@ CLASS_FILES=$(find "$BUILD_DIR/classes" -name "*.class")
 "$D8" --min-api 26 --lib "$ANDROID_JAR" --output "$BUILD_DIR" $CLASS_FILES
 
 echo "3. Linking APK with aapt2..."
-"$AAPT2" link -I "$ANDROID_JAR" --manifest "$DIR/AndroidManifest.xml" --target-sdk-version 29 --min-sdk-version 26 -o "$BUILD_DIR/unaligned.apk"
+# The source manifest uses .template.xml so Android Studio does not run its Android
+# module manifest inspection on this standalone build helper (it is not a Gradle module).
+"$AAPT2" link -I "$ANDROID_JAR" --manifest "$DIR/AndroidManifest.template.xml" --target-sdk-version 29 --min-sdk-version 26 -o "$BUILD_DIR/unaligned.apk"
 
 echo "4. Adding DEX to APK..."
 (cd "$BUILD_DIR" && zip -u unaligned.apk classes.dex)

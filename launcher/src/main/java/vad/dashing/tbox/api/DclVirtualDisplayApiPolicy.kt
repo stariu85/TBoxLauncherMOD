@@ -70,11 +70,10 @@ internal fun shouldPreserveActiveFullWidth(
 internal fun resolveEffectiveApiLaunchMode(
     requestedMode: LauncherAppLaunchMode,
     configuredMode: LauncherAppLaunchMode,
-): LauncherAppLaunchMode =
-    if (requestedMode == LauncherAppLaunchMode.EMBEDDED &&
-        configuredMode == LauncherAppLaunchMode.FULL_WIDTH
-    ) {
-        LauncherAppLaunchMode.FULL_WIDTH
-    } else {
-        requestedMode
-    }
+): LauncherAppLaunchMode = when {
+    requestedMode == LauncherAppLaunchMode.EMBEDDED &&
+        configuredMode == LauncherAppLaunchMode.FULL_WIDTH -> LauncherAppLaunchMode.FULL_WIDTH
+    requestedMode == LauncherAppLaunchMode.EMBEDDED &&
+        configuredMode == LauncherAppLaunchMode.FREE_WINDOW -> LauncherAppLaunchMode.FREE_WINDOW
+    else -> requestedMode
+}

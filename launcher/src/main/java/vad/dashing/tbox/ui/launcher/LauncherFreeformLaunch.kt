@@ -1278,6 +1278,7 @@ internal fun minimizeForeignFreeformTasksViaDclwm(
     for (task in tasks) {
         if (!isActiveCheck()) return false
         if (task.packageName in ownPackages) continue
+        if (LauncherVirtualDisplayManager.isProgramWindowDisplay(task.displayId)) continue
         if (task.packageName in SYSTEM_PROTECTED_PACKAGES) continue
         if (useRootSvc && task.stackId > 0 && task.stackId in launcherStackIds) continue
         if (isPackageCurrentlyLaunching(task.packageName)) {
@@ -1346,6 +1347,7 @@ internal fun moveForeignFreeformTasksToBackViaDclwm(
         if (!isActiveCheck()) return false
         if (task.packageName in ownPackages) continue
         if (!isPackageSafeToStop(appCtx, task.packageName)) continue
+        if (LauncherVirtualDisplayManager.isProgramWindowDisplay(task.displayId)) continue
         if (useRootSvc && task.stackId > 0 && task.stackId in launcherStackIds) continue
         if (isPackageCurrentlyLaunching(task.packageName)) {
             Log.w("LauncherAppLaunch", "dclwm moveTaskToBack: skipping launching package ${task.packageName}")
@@ -1445,7 +1447,8 @@ private fun switchForeignFreeformTasksToFullscreenViaDclwmDetailed(
         protectedPackages = SYSTEM_PROTECTED_PACKAGES,
         isLaunching = ::isPackageCurrentlyLaunching,
     ).filter { task ->
-        !(useRootSvc && task.stackId > 0 && task.stackId in launcherStackIds)
+        !(useRootSvc && task.stackId > 0 && task.stackId in launcherStackIds) &&
+            !LauncherVirtualDisplayManager.isProgramWindowDisplay(task.displayId)
     }
     if (targets.isEmpty()) {
         val elapsedMs = SystemClock.elapsedRealtime() - startMs
@@ -1815,6 +1818,7 @@ internal fun dismissForeignFreeformTasks(
             if (LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(appCtx)) {
                 LauncherVirtualDisplayManager.releaseAll()
             }
+            LauncherVirtualDisplayManager.closeProgramWindowSessionsAfterCloseAll()
             withContext(Dispatchers.Main) {
                 onComplete()
             }
@@ -1947,6 +1951,7 @@ internal fun dismissForeignFreeformTasks(
                 LauncherVirtualDisplayManager.releaseAll()
             }
         }
+        LauncherVirtualDisplayManager.closeProgramWindowSessionsAfterCloseAll()
         withContext(Dispatchers.Main) {
             val home = LauncherHomeActivityHolder.instance
             if (home != null && !home.isFinishing && !home.isDestroyed &&

@@ -227,6 +227,7 @@ internal fun shouldPauseLiveWallpaper(
     isQuickSettingsOpen: Boolean,
     isAvmActive: Boolean,
     isCamdCameraActive: Boolean,
+    freeWindowDesktopActive: Boolean = false,
 ): Boolean = !shouldAnimateRightPanel(
     isFirstDrawComplete = isFirstDrawComplete,
     isActivityStarted = isActivityStarted,
@@ -242,6 +243,7 @@ internal fun shouldPauseLiveWallpaper(
     isQuickSettingsOpen = isQuickSettingsOpen,
     isAvmActive = isAvmActive,
     isCamdCameraActive = isCamdCameraActive,
+    freeWindowDesktopActive = freeWindowDesktopActive,
 )
 
 /**
@@ -1356,7 +1358,9 @@ internal fun shouldBlurDesktopWallpaperOnAppOpen(
     isActiveAppFullscreen: Boolean,
     isWindowFocused: Boolean,
     hiddenForExternalApp: Boolean = false,
+    freeWindowDesktopActive: Boolean = false,
 ): Boolean {
+    if (freeWindowDesktopActive) return false
     if (hasVisibleVirtualDisplays) return true
     if (hiddenForExternalApp) return true
     if (!activeAppPackage.isNullOrBlank()) {
@@ -1493,6 +1497,7 @@ private fun rememberDesktopWallpaperAppOpenBlurState(): Pair<Boolean, State<Floa
         isActiveAppFullscreen = isActiveAppFullscreen,
         isWindowFocused = isWindowFocused,
         hiddenForExternalApp = hiddenForExternalApp,
+        freeWindowDesktopActive = virtualDisplayState.isFreeWindowDesktopExposed,
     )
     val blurAlphaState = rememberSyncedFloatAsState(
         targetValue = if (shouldBlur) 1f else 0f,

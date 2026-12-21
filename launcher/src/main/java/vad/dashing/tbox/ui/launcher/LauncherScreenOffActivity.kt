@@ -116,6 +116,8 @@ class LauncherScreenOffActivity : ComponentActivity() {
         LauncherOverlayBar.hide()
         LauncherEdgeGestureOverlay.hide()
         LauncherVirtualDisplaySplitHandleOverlay.hide()
+        LauncherVirtualDisplayFreeWindowHandleOverlay.hide()
+        LauncherVirtualDisplayProgramWindowCloseOverlay.hideAll()
         LauncherVirtualDisplayCornerMaskOverlay.hideAll()
     }
 
@@ -185,6 +187,8 @@ class LauncherScreenOffActivity : ComponentActivity() {
                 LauncherOverlayBar.hide()
                 LauncherEdgeGestureOverlay.hide()
                 LauncherVirtualDisplaySplitHandleOverlay.hide()
+                LauncherVirtualDisplayFreeWindowHandleOverlay.hide()
+                LauncherVirtualDisplayProgramWindowCloseOverlay.hideAll()
                 LauncherVirtualDisplayCornerMaskOverlay.hideAll()
                 LauncherVirtualDisplayManager.pauseVisibleForScreenOff(appCtx)
 

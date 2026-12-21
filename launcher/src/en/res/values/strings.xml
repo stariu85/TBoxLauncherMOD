@@ -191,6 +191,8 @@
     <string name="launcher_icon_menu_mode_embedded_desc">In the right panel next to the 3D car</string>
     <string name="launcher_icon_menu_mode_full_width">Full width</string>
     <string name="launcher_icon_menu_mode_full_width_desc">Full screen width between top and bottom bars</string>
+    <string name="launcher_icon_menu_mode_free_window">Free window</string>
+    <string name="launcher_icon_menu_mode_free_window_desc">A window in the work area: drag it by the three dots at the top and resize it from the edges or the bottom grip. Up to three already-shrunk windows can stay on the desktop at once</string>
     <string name="launcher_icon_menu_mode_fullscreen">Fullscreen</string>
     <string name="launcher_icon_menu_mode_fullscreen_desc">Fullscreen over all panels</string>
     <string name="launcher_icon_menu_virtual_display_dpi_title">App scale</string>
@@ -2397,6 +2399,7 @@
     <string name="widget_builder_kind_telemetry">Statistics / Trip</string>
     <string name="widget_builder_kind_controls">Quick controls</string>
     <string name="widget_builder_kind_hybrid">Hybrid</string>
+    <string name="widget_builder_kind_list">List</string>
     <string name="widget_builder_kind_app_widget">Android AppWidget</string>
     <string name="widget_builder_kind_media_player">Built-in player</string>
     <string name="widget_builder_kind_standard">Standard</string>
@@ -2411,6 +2414,7 @@
     <string name="widget_builder_create_telemetry">+ Statistics</string>
     <string name="widget_builder_create_controls">+ Controls</string>
     <string name="widget_builder_create_hybrid">+ Hybrid</string>
+    <string name="widget_builder_create_list">+ List</string>
     <string name="widget_builder_create_app_widget">+ AppWidget</string>
     <string name="widget_builder_templates_title">Ready templates</string>
     <string name="widget_builder_saved_title">My widgets</string>
@@ -2439,6 +2443,8 @@
     <string name="widget_builder_tab_style">Style</string>
     <string name="widget_builder_grid_cols">Inner columns</string>
     <string name="widget_builder_grid_rows">Rows hint</string>
+    <string name="widget_builder_list_columns">List columns</string>
+    <string name="widget_builder_list_hint">Data only, no buttons: name on the left, value on the right. Multiple columns are separated by a translucent bar.</string>
     <string name="widget_builder_show_header">Show widget header</string>
     <string name="widget_builder_widget_padding">Inner padding</string>
     <string name="widget_builder_block_span">Block width</string>
@@ -2478,6 +2484,13 @@
     <string name="widget_builder_app_widget_dpi_auto_value">Auto (%1$d dpi)</string>
     <string name="widget_builder_reset_hint">Double tap to reset</string>
     <string name="home_add_widget">Widget</string>
+    <string name="home_add_program_window">Program window</string>
+    <string name="home_add_program_window_desc">App window with its own virtual display. Up to 4.</string>
+    <string name="home_program_window_picker_title">Choose an app for the window</string>
+    <string name="home_program_window_limit_reached">The desktop already has 4 program windows</string>
+    <string name="home_program_window_no_space">Not enough space for a 2×3 window</string>
+    <string name="home_program_window_open_failed">Could not open the program window</string>
+    <string name="program_window_close_app">Close app in window</string>
     <string name="home_add_widget_dialog_title">Add widget to desktop</string>
     <string name="home_add_widget_create_new">Create in Widget Builder</string>
     <string name="home_add_widget_android">Android widget (AppWidget)</string>

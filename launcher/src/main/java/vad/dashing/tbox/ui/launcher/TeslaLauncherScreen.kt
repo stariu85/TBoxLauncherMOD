@@ -530,7 +530,7 @@ fun TeslaLauncherScreen(
                     onConfigChanged = onConfigChanged,
                     onLaunchApp = { app ->
                         appDrawerVisible = false
-                        launchLauncherAppEmbedded(context, app.packageName, app.activityName)
+                        launchLauncherApp(context, app.packageName, app.activityName)
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -696,4 +696,3 @@ private fun LauncherRenderThreadAffinityEffect() {
         }
     }
 }
-

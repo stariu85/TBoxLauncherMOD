@@ -65,7 +65,10 @@ object LauncherAvmRepository {
             val vdState = LauncherVirtualDisplayManager.uiState.value
             val primaryPkg = vdState.primaryPackage
             val secondaryPkg = vdState.secondaryPackage
-            if (isCameraPackage(primaryPkg) || isCameraPackage(secondaryPkg)) {
+            if (isCameraPackage(primaryPkg) ||
+                isCameraPackage(secondaryPkg) ||
+                vdState.additionalFreeWindows.any { isCameraPackage(it.packageName) }
+            ) {
                 return null
             }
             if (vdState.isSecondaryVisible && !primaryPkg.isNullOrBlank() && !secondaryPkg.isNullOrBlank()) {

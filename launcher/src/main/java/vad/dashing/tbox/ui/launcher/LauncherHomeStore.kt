@@ -62,6 +62,22 @@ sealed class LauncherHomeItem {
         override val key: String = "widget:$widgetId@$slotIndex"
     }
 
+    /**
+     * A persistent desktop widget that opens the bound app in its own VD surface.
+     * [spanX]/[spanY] are grid slots; the default is 2×3.
+     */
+    data class ProgramWindow(
+        val windowId: String,
+        val packageName: String,
+        val col: Int,
+        val row: Int,
+        val spanX: Int = 2,
+        val spanY: Int = 3,
+        override val slotIndex: Int = 0,
+    ) : LauncherHomeItem() {
+        override val key: String = "program_window:$windowId@$slotIndex"
+    }
+
     fun withSlot(newSlot: Int): LauncherHomeItem = when (this) {
         is App -> copy(slotIndex = newSlot)
         is Split -> copy(presetId = presetId, slotIndex = newSlot)
@@ -69,6 +85,7 @@ sealed class LauncherHomeItem {
         is Destination -> copy(slotIndex = newSlot)
         is PhoneContact -> copy(slotIndex = newSlot)
         is CustomWidget -> copy(slotIndex = newSlot)
+        is ProgramWindow -> copy(slotIndex = newSlot)
     }
 
     fun withColRow(newCol: Int, newRow: Int, gridColumns: Int): LauncherHomeItem {
@@ -78,16 +95,21 @@ sealed class LauncherHomeItem {
         val newSlot = safeRow * cols + safeCol
         return when (this) {
             is CustomWidget -> copy(col = safeCol, row = safeRow, slotIndex = newSlot)
+            is ProgramWindow -> copy(col = safeCol, row = safeRow, slotIndex = newSlot)
             else -> withSlot(newSlot)
         }
     }
 }
+
+internal fun areHomeItemsGridSized(item: LauncherHomeItem): Boolean =
+    item is LauncherHomeItem.CustomWidget || item is LauncherHomeItem.ProgramWindow
 
 internal fun homeItemSpan(item: LauncherHomeItem): Int =
     when (item) {
         is LauncherHomeItem.Destination -> 2
         is LauncherHomeItem.PhoneContact -> 2
         is LauncherHomeItem.CustomWidget -> item.spanX.coerceAtLeast(1)
+        is LauncherHomeItem.ProgramWindow -> item.spanX.coerceAtLeast(1)
         else -> 1
     }
 
@@ -96,9 +118,13 @@ internal fun homeItemOccupiedSlots(item: LauncherHomeItem): List<Int> =
 
 internal fun homeItemCol(item: LauncherHomeItem, gridColumns: Int): Int {
     val cols = gridColumns.coerceAtLeast(1)
-    return if (item is LauncherHomeItem.CustomWidget) {
+    return if (areHomeItemsGridSized(item)) {
         val sx = homeItemSpanX(item, cols)
-        item.col.coerceIn(0, (cols - sx).coerceAtLeast(0))
+        when (item) {
+            is LauncherHomeItem.CustomWidget -> item.col.coerceIn(0, (cols - sx).coerceAtLeast(0))
+            is LauncherHomeItem.ProgramWindow -> item.col.coerceIn(0, (cols - sx).coerceAtLeast(0))
+            else -> 0
+        }
     } else {
         item.slotIndex.coerceAtLeast(0) % cols
     }
@@ -106,8 +132,12 @@ internal fun homeItemCol(item: LauncherHomeItem, gridColumns: Int): Int {
 
 internal fun homeItemRow(item: LauncherHomeItem, gridColumns: Int): Int {
     val cols = gridColumns.coerceAtLeast(1)
-    return if (item is LauncherHomeItem.CustomWidget) {
-        item.row.coerceAtLeast(0)
+    return if (areHomeItemsGridSized(item)) {
+        when (item) {
+            is LauncherHomeItem.CustomWidget -> item.row.coerceAtLeast(0)
+            is LauncherHomeItem.ProgramWindow -> item.row.coerceAtLeast(0)
+            else -> 0
+        }
     } else {
         item.slotIndex.coerceAtLeast(0) / cols
     }
@@ -117,6 +147,7 @@ internal fun homeItemSpanX(item: LauncherHomeItem, gridColumns: Int): Int {
     val cols = gridColumns.coerceAtLeast(1)
     return when (item) {
         is LauncherHomeItem.CustomWidget -> item.spanX.coerceIn(1, cols)
+        is LauncherHomeItem.ProgramWindow -> item.spanX.coerceIn(1, cols)
         is LauncherHomeItem.Destination -> 2.coerceAtMost(cols)
         is LauncherHomeItem.PhoneContact -> 2.coerceAtMost(cols)
         else -> 1
@@ -124,7 +155,11 @@ internal fun homeItemSpanX(item: LauncherHomeItem, gridColumns: Int): Int {
 }
 
 internal fun homeItemSpanY(item: LauncherHomeItem): Int =
-    if (item is LauncherHomeItem.CustomWidget) item.spanY.coerceIn(1, GRID_ROWS_MAX) else 1
+    when (item) {
+        is LauncherHomeItem.CustomWidget -> item.spanY.coerceIn(1, GRID_ROWS_MAX)
+        is LauncherHomeItem.ProgramWindow -> item.spanY.coerceIn(1, GRID_ROWS_MAX)
+        else -> 1
+    }
 
 internal fun homeItemOccupiedCells2D(
     item: LauncherHomeItem,
@@ -307,20 +342,22 @@ internal fun resizeHomeItem2D(
     maxRows: Int = 50,
     spec: CustomWidgetSpec? = null,
 ): List<LauncherHomeItem> {
-    if (item !is LauncherHomeItem.CustomWidget) return items
+    if (!areHomeItemsGridSized(item)) return items
     val cols = gridColumns.coerceAtLeast(1)
     val col = homeItemCol(item, cols)
     val row = homeItemRow(item, cols)
     val maxAvailX = (cols - col).coerceAtLeast(1)
     val maxAvailY = (maxRows - row).coerceIn(1, GRID_ROWS_MAX)
-    val constraint = spec?.sizeConstraint()
+    val constraint = if (item is LauncherHomeItem.CustomWidget) spec?.sizeConstraint() else null
+    val currentSpanX = homeItemSpanX(item, cols)
+    val currentSpanY = homeItemSpanY(item)
     val sx: Int
     val sy: Int
     if (constraint != null) {
         val resolved = resolveConstrainedWidgetResizeSpan(
             spec = spec,
-            currentSpanX = item.spanX,
-            currentSpanY = item.spanY,
+            currentSpanX = currentSpanX,
+            currentSpanY = currentSpanY,
             desiredSpanX = newSpanX,
             desiredSpanY = newSpanY,
             maxAvailableSpanX = maxAvailX,
@@ -334,19 +371,29 @@ internal fun resizeHomeItem2D(
         sx = newSpanX.coerceIn(1, maxAvailX)
         sy = newSpanY.coerceIn(1, maxAvailY)
     }
-    if (sx == item.spanX && sy == item.spanY) return items
+    if (sx == currentSpanX && sy == currentSpanY) return items
     if (!canPlaceHomeItem2D(col, row, sx, sy, cols, items, excluded = setOf(item), maxRows = maxRows)) {
         return items
     }
     return items.map { cur ->
         if (cur == item) {
-            item.copy(
-                col = col,
-                row = row,
-                spanX = sx,
-                spanY = sy,
-                slotIndex = row * cols + col,
-            )
+            when (item) {
+                is LauncherHomeItem.CustomWidget -> item.copy(
+                    col = col,
+                    row = row,
+                    spanX = sx,
+                    spanY = sy,
+                    slotIndex = row * cols + col,
+                )
+                is LauncherHomeItem.ProgramWindow -> item.copy(
+                    col = col,
+                    row = row,
+                    spanX = sx,
+                    spanY = sy,
+                    slotIndex = row * cols + col,
+                )
+                else -> cur
+            }
         } else {
             cur
         }
@@ -561,6 +608,17 @@ internal object LauncherHomeStore {
                     JSONObject()
                         .put("type", "custom_widget")
                         .put("widgetId", item.widgetId)
+                        .put("col", item.col)
+                        .put("row", item.row)
+                        .put("spanX", item.spanX)
+                        .put("spanY", item.spanY)
+                        .put("slot", item.slotIndex),
+                )
+                is LauncherHomeItem.ProgramWindow -> array.put(
+                    JSONObject()
+                        .put("type", "program_window")
+                        .put("windowId", item.windowId)
+                        .put("package", item.packageName)
                         .put("col", item.col)
                         .put("row", item.row)
                         .put("spanX", item.spanX)
@@ -787,6 +845,56 @@ internal object LauncherHomeStore {
                 spanX = finalSpan.first,
                 spanY = finalSpan.second,
                 slotIndex = slot,
+            ),
+        )
+        saveItems(context, items, page = normalizedPage)
+        return true
+    }
+
+    const val MAX_PROGRAM_WINDOWS = 4
+
+    fun countProgramWindows(context: Context): Int =
+        loadAllPagesItems(context).count { it is LauncherHomeItem.ProgramWindow }
+
+    /**
+     * Adds a program-window widget in the first free area of the default 2×3 size.
+     * Returns false at the four-window limit, for a blank package, or when no area fits.
+     */
+    fun addProgramWindow(
+        context: Context,
+        packageName: String,
+        targetSlot: Int = -1,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
+        windowId: String = java.util.UUID.randomUUID().toString(),
+    ): Boolean {
+        if (packageName.isBlank()) return false
+        if (countProgramWindows(context) >= MAX_PROGRAM_WINDOWS) return false
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
+        val cols = LauncherAppConfigStore.gridColumns(context, page = normalizedPage).coerceAtLeast(1)
+        val rows = LauncherAppConfigStore.gridRows(context, page = normalizedPage).coerceAtLeast(1)
+        val preferredCol = if (targetSlot >= 0) targetSlot % cols else -1
+        val preferredRow = if (targetSlot >= 0) targetSlot / cols else -1
+        val spanX = 2.coerceAtMost(cols)
+        val spanY = 3
+        val area = findAvailableArea2D(
+            items = items,
+            spanX = spanX,
+            spanY = spanY,
+            gridColumns = cols,
+            preferredCol = preferredCol,
+            preferredRow = preferredRow,
+            maxRows = maxOf(rows, 50),
+        ) ?: return false
+        items.add(
+            LauncherHomeItem.ProgramWindow(
+                windowId = windowId,
+                packageName = packageName,
+                col = area.first,
+                row = area.second,
+                spanX = spanX,
+                spanY = spanY,
+                slotIndex = area.second * cols + area.first,
             ),
         )
         saveItems(context, items, page = normalizedPage)
@@ -1169,6 +1277,27 @@ internal object LauncherHomeStore {
                                 add(
                                     LauncherHomeItem.CustomWidget(
                                         widgetId = widgetId,
+                                        col = col,
+                                        row = row,
+                                        spanX = spanX,
+                                        spanY = spanY,
+                                        slotIndex = slot,
+                                    ),
+                                )
+                            }
+                        }
+                        "program_window" -> {
+                            val windowId = obj.optString("windowId").trim()
+                            val packageName = obj.optString("package").trim()
+                            if (windowId.isNotBlank() && packageName.isNotBlank()) {
+                                val col = obj.optInt("col", 0).coerceAtLeast(0)
+                                val row = obj.optInt("row", 0).coerceAtLeast(0)
+                                val spanX = obj.optInt("spanX", 2).coerceIn(1, GRID_COLUMNS_MAX)
+                                val spanY = obj.optInt("spanY", 3).coerceIn(1, GRID_ROWS_MAX)
+                                add(
+                                    LauncherHomeItem.ProgramWindow(
+                                        windowId = windowId,
+                                        packageName = packageName,
                                         col = col,
                                         row = row,
                                         spanX = spanX,

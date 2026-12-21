@@ -74,7 +74,8 @@ internal fun shouldHideYandexNavWidgets(
 internal fun isYandexNavigationOnVirtualDisplay(state: VirtualDisplayUiState): Boolean {
     if (!state.hasAnyVisible) return false
     return isYandexNavigationPackage(state.primaryPackage) ||
-        (state.isSecondaryVisible && isYandexNavigationPackage(state.secondaryPackage))
+        (state.isSecondaryVisible && isYandexNavigationPackage(state.secondaryPackage)) ||
+        state.additionalFreeWindows.any { isYandexNavigationPackage(it.packageName) }
 }
 
 /**

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -53,6 +54,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -71,6 +73,8 @@ import kotlin.math.roundToInt
  * - EMBEDDED: Primary VD over the right work zone (left ADAS panel remains interactive).
  * - FULL_WIDTH: Primary VD across the entire width between top and bottom bars.
  * - SPLIT: Primary VD (left pane) + Secondary VD (right pane) over the right work zone.
+ * - FREE_WINDOW: Up to three movable/resizable VDs; the primary is newest/topmost, extras are
+ *   previously shrunk free windows. Uncovered desktop stays interactive.
  * - HIDDEN: Renders nothing (displays stay alive with {@code setSurface(null)}).
  */
 @Composable
@@ -187,18 +191,32 @@ internal fun LauncherVirtualDisplayOverlay(
     SideEffect {
         if (screenOffShowing) {
             LauncherVirtualDisplaySplitHandleOverlay.hide()
+            LauncherVirtualDisplayFreeWindowHandleOverlay.hide()
+            LauncherVirtualDisplayProgramWindowCloseOverlay.hideAll()
             LauncherVirtualDisplayCornerMaskOverlay.hideAll()
         } else {
+            if (displayBounds != null && state.mode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                LauncherVirtualDisplayManager.updateFreeWindowWorkArea(
+                    workWidth = displayBounds.width(),
+                    workHeight = displayBounds.height(),
+                )
+            }
+            val liveState = LauncherVirtualDisplayManager.uiState.value
             LauncherVirtualDisplaySplitHandleOverlay.update(
                 context = context,
-                state = state,
+                state = liveState,
                 hostBounds = displayBounds,
                 splitGapPx = splitGapPx,
                 floatingUiEnabled = floatingUiEnabled,
                 screenBounds = hostBounds,
                 floatingHalfGapPx = floatingHalfGapPx,
             )
-            if (!state.hasAnyVisible ||
+            LauncherVirtualDisplayFreeWindowHandleOverlay.update(
+                context = context,
+                state = liveState,
+                workAreaBounds = displayBounds,
+            )
+            if (!liveState.hasAnyVisible ||
                 roundingMode != FloatingCornerRoundingMode.OVERLAY_MASK ||
                 suppressCornerMask
             ) {
@@ -209,10 +227,72 @@ internal fun LauncherVirtualDisplayOverlay(
     DisposableEffect(Unit) {
         onDispose {
             LauncherVirtualDisplaySplitHandleOverlay.hide()
+            LauncherVirtualDisplayFreeWindowHandleOverlay.hide()
+            LauncherVirtualDisplayProgramWindowCloseOverlay.hideAll()
             LauncherVirtualDisplayCornerMaskOverlay.hideAll()
         }
     }
     if (!state.hasAnyVisible) return
+
+    if (state.mode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coordinates ->
+                    val bounds = coordinates.boundsInWindow()
+                    val next = Rect(
+                        bounds.left.toInt(),
+                        bounds.top.toInt(),
+                        bounds.right.toInt(),
+                        bounds.bottom.toInt(),
+                    )
+                    if (hostBounds != next) hostBounds = next
+                }
+                .padding(start = startPadding),
+        ) {
+            val workArea = displayBounds
+            val (minWidthPx, minHeightPx) = resolveFreeWindowMinSizePx(density.density)
+            if (workArea != null) {
+                for (window in state.visibleFreeWindowEntries()) {
+                    if (window.packageName.isBlank()) continue
+                    val windowBounds = resolveFreeWindowBounds(
+                        bounds = window.bounds,
+                        workWidth = workArea.width(),
+                        workHeight = workArea.height(),
+                        minWidth = minWidthPx,
+                        minHeight = minHeightPx,
+                    ) ?: continue
+                    key(window.slot) {
+                        VirtualDisplaySurfaceHost(
+                            slot = window.slot,
+                            packageName = window.packageName,
+                            floatingUiEnabled = floatingUiEnabled,
+                            cardBorderEnabled = cardBorderEnabled,
+                            cornerRadius = cornerRadius,
+                            roundingMode = roundingMode,
+                            isDarkTheme = isDarkTheme,
+                            screenBounds = screenBoundsRect ?: hostBounds,
+                            maskBitmap = resolvedMaskBitmap,
+                            maskBitmapIsPreCropped = maskBitmapIsPreCropped,
+                            suppressCornerMask = suppressCornerMask,
+                            modifier = Modifier
+                                .offset {
+                                    IntOffset(
+                                        x = innerStartPx + windowBounds.left,
+                                        y = innerTopPx + windowBounds.top,
+                                    )
+                                }
+                                .virtualDisplayFreeWindowPixels(
+                                    width = windowBounds.width,
+                                    height = windowBounds.height,
+                                ),
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
 
     val isSplit = state.mode == VirtualDisplayLayoutMode.SPLIT
     val maxExistingWeight = if (state.splitPickerVisible) 0.95f else 0.8f
@@ -357,6 +437,23 @@ internal fun LauncherVirtualDisplayOverlay(
     }
 }
 
+private fun Modifier.virtualDisplayFreeWindowPixels(width: Int, height: Int): Modifier =
+    layout { measurable, constraints ->
+        val w = width.coerceIn(0, constraints.maxWidth)
+        val h = height.coerceIn(0, constraints.maxHeight)
+        val placeable = measurable.measure(
+            constraints.copy(
+                minWidth = w,
+                maxWidth = w,
+                minHeight = h,
+                maxHeight = h,
+            ),
+        )
+        layout(w, h) {
+            placeable.place(0, 0)
+        }
+    }
+
 @Composable
 private fun VirtualDisplaySplitPicker(
     currentPackage: String,
@@ -469,7 +566,7 @@ private fun VirtualDisplaySplitPicker(
 }
 
 @Composable
-private fun VirtualDisplaySurfaceHost(
+internal fun VirtualDisplaySurfaceHost(
     slot: VirtualDisplaySlot,
     packageName: String?,
     floatingUiEnabled: Boolean,

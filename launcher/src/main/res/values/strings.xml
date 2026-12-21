@@ -446,6 +446,8 @@
     <string name="launcher_icon_menu_mode_embedded_desc">В правой панели рядом с 3D-моделью машинки</string>
     <string name="launcher_icon_menu_mode_full_width">На всю ширину</string>
     <string name="launcher_icon_menu_mode_full_width_desc">Во всю ширину экрана между верхней и нижней панелями</string>
+    <string name="launcher_icon_menu_mode_free_window">Свободное окно</string>
+    <string name="launcher_icon_menu_mode_free_window_desc">Окно в рабочей зоне: перетаскивайте за три точки сверху и меняйте размер за края и нижний поручень. До трёх уже уменьшенных окон могут оставаться на рабочем столе одновременно</string>
     <string name="launcher_icon_menu_mode_fullscreen">Полноэкранный</string>
     <string name="launcher_icon_menu_mode_fullscreen_desc">Во весь экран поверх всех панелей</string>
     <string name="launcher_icon_menu_virtual_display_dpi_title">Масштаб приложения</string>
@@ -2400,6 +2402,7 @@
     <string name="widget_builder_kind_telemetry">Статистика / Поездка</string>
     <string name="widget_builder_kind_controls">Быстрые настройки</string>
     <string name="widget_builder_kind_hybrid">Комбинированный</string>
+    <string name="widget_builder_kind_list">Список</string>
     <string name="widget_builder_kind_app_widget">Android-виджет</string>
     <string name="widget_builder_kind_media_player">Встроенный плеер</string>
     <string name="widget_builder_kind_standard">Стандартный</string>
@@ -2414,6 +2417,7 @@
     <string name="widget_builder_create_telemetry">+ Статистика</string>
     <string name="widget_builder_create_controls">+ Настройки</string>
     <string name="widget_builder_create_hybrid">+ Комбинированный</string>
+    <string name="widget_builder_create_list">+ Список</string>
     <string name="widget_builder_create_app_widget">+ Android-виджет</string>
     <string name="widget_builder_templates_title">Готовые шаблоны</string>
     <string name="widget_builder_saved_title">Мои виджеты</string>
@@ -2442,6 +2446,8 @@
     <string name="widget_builder_tab_style">Вид</string>
     <string name="widget_builder_grid_cols">Колонок внутри</string>
     <string name="widget_builder_grid_rows">Строк ориентир</string>
+    <string name="widget_builder_list_columns">Колонок списка</string>
+    <string name="widget_builder_list_hint">Только данные, без кнопок: название слева, значение справа. Несколько колонок разделяются полупрозрачной полосой.</string>
     <string name="widget_builder_show_header">Показывать заголовок виджета</string>
     <string name="widget_builder_widget_padding">Внутренние отступы</string>
     <string name="widget_builder_block_span">Ширина блока</string>
@@ -2481,6 +2487,13 @@
     <string name="widget_builder_app_widget_dpi_auto_value">Авто (%1$d dpi)</string>
     <string name="widget_builder_reset_hint">Двойной тап — сброс</string>
     <string name="home_add_widget">Виджет</string>
+    <string name="home_add_program_window">Окно программы</string>
+    <string name="home_add_program_window_desc">Окно приложения с виртуальным экраном. Максимум 4 окна.</string>
+    <string name="home_program_window_picker_title">Выберите программу для окна</string>
+    <string name="home_program_window_limit_reached">На рабочем столе уже 4 окна программ</string>
+    <string name="home_program_window_no_space">Недостаточно места для окна 2×3</string>
+    <string name="home_program_window_open_failed">Не удалось открыть окно программы</string>
+    <string name="program_window_close_app">Закрыть программу в окне</string>
     <string name="home_add_widget_dialog_title">Добавить виджет на стол</string>
     <string name="home_add_widget_create_new">Создать в конструкторе</string>
     <string name="home_add_widget_android">Android-виджет (AppWidget)</string>

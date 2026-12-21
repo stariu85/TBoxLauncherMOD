@@ -214,9 +214,13 @@ internal fun NewSettingsLauncherWidgetBuilderSection(
             id = id,
             name = defaultName,
             kind = kind,
-            defaultSpanX = if (kind == CustomWidgetKind.TELEMETRY) 3 else 2,
+            defaultSpanX = if (kind == CustomWidgetKind.TELEMETRY || kind == CustomWidgetKind.LIST) 3 else 2,
             defaultSpanY = 2,
-            internalCols = if (kind == CustomWidgetKind.TELEMETRY) 2 else 2,
+            internalCols = when (kind) {
+                CustomWidgetKind.TELEMETRY -> 2
+                CustomWidgetKind.LIST -> 1
+                else -> 2
+            },
             internalRows = 2,
             createdAtMs = now,
             updatedAtMs = now,
@@ -317,10 +321,19 @@ internal fun NewSettingsLauncherWidgetBuilderSection(
 
     if (showBlockPickerModal && editingWidget != null) {
         WidgetBlockPickerDialog(
+            listMode = editingWidget.kind == CustomWidgetKind.LIST,
             onDismiss = { showBlockPickerModal = false },
             onAddBlock = { newBlock ->
-                val clampedSpan = newBlock.colSpan.coerceIn(1, editingWidget.internalCols)
-                val nextBlock = newBlock.copy(colSpan = clampedSpan)
+                val isListWidget = editingWidget.kind == CustomWidgetKind.LIST
+                if (isListWidget && !newBlock.type.isAllowedInListWidget()) {
+                    return@WidgetBlockPickerDialog
+                }
+                val nextBlock = if (isListWidget) {
+                    newBlock.copy(colSpan = 1, style = CustomWidgetBlockStyle.AUTO)
+                } else {
+                    val clampedSpan = newBlock.colSpan.coerceIn(1, editingWidget.internalCols)
+                    newBlock.copy(colSpan = clampedSpan)
+                }
                 updateEditingWidget(editingWidget.copy(blocks = editingWidget.blocks + nextBlock))
                 selectedBlockId = nextBlock.id
                 activeInspectorTab = WidgetBuilderInspectorTab.BLOCKS
@@ -448,6 +461,7 @@ private fun WidgetBuilderLibraryView(
             val telemetryName = stringResource(R.string.widget_builder_kind_telemetry)
             val controlsName = stringResource(R.string.widget_builder_kind_controls)
             val hybridName = stringResource(R.string.widget_builder_kind_hybrid)
+            val listName = stringResource(R.string.widget_builder_kind_list)
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -468,6 +482,11 @@ private fun WidgetBuilderLibraryView(
                     label = stringResource(R.string.widget_builder_create_hybrid),
                     primary = true,
                     onClick = { onCreateBlank(CustomWidgetKind.HYBRID, hybridName) },
+                )
+                WidgetBuilderMiniActionPill(
+                    label = stringResource(R.string.widget_builder_create_list),
+                    primary = true,
+                    onClick = { onCreateBlank(CustomWidgetKind.LIST, listName) },
                 )
                 WidgetBuilderMiniActionPill(
                     label = stringResource(R.string.widget_builder_create_app_widget),
@@ -606,6 +625,7 @@ private fun WidgetBuilderSavedWidgetCard(
         CustomWidgetKind.TELEMETRY -> R.string.widget_builder_kind_telemetry
         CustomWidgetKind.CONTROLS -> R.string.widget_builder_kind_controls
         CustomWidgetKind.HYBRID -> R.string.widget_builder_kind_hybrid
+        CustomWidgetKind.LIST -> R.string.widget_builder_kind_list
         CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
         CustomWidgetKind.MEDIA_PLAYER -> R.string.widget_builder_kind_media_player
         CustomWidgetKind.VEHICLE_STATUS,
@@ -753,6 +773,7 @@ private fun WidgetBuilderEditorView(
 ) {
     val isAppWidget = widget.kind == CustomWidgetKind.APP_WIDGET
     val isMediaPlayerWidget = widget.kind == CustomWidgetKind.MEDIA_PLAYER
+    val isListWidget = widget.kind == CustomWidgetKind.LIST
     val isStandardBuiltIn = widget.kind.isStandardDesktopBuiltIn()
     val isBuiltInWidget = isMediaPlayerWidget || isStandardBuiltIn
     val previewPresets = widget.previewSpanPresets()
@@ -1157,8 +1178,19 @@ private fun WidgetBuilderEditorView(
                     ) {
                         when (activeTab) {
                             WidgetBuilderInspectorTab.GRID -> {
+                                if (isListWidget) {
+                                    NewSettingsHelperText(
+                                        text = stringResource(R.string.widget_builder_list_hint),
+                                    )
+                                }
                                 NewSettingsSliderRow(
-                                    label = stringResource(R.string.widget_builder_grid_cols),
+                                    label = stringResource(
+                                        if (isListWidget) {
+                                            R.string.widget_builder_list_columns
+                                        } else {
+                                            R.string.widget_builder_grid_cols
+                                        },
+                                    ),
                                     value = widget.internalCols.toFloat(),
                                     valueText = "${widget.internalCols}",
                                     valueRange = 1f..6f,
@@ -1167,16 +1199,18 @@ private fun WidgetBuilderEditorView(
                                         onUpdateWidget(widget.copy(internalCols = next.roundToInt().coerceIn(1, 6)))
                                     },
                                 )
-                                NewSettingsSliderRow(
-                                    label = stringResource(R.string.widget_builder_grid_rows),
-                                    value = widget.internalRows.toFloat(),
-                                    valueText = "${widget.internalRows}",
-                                    valueRange = 1f..6f,
-                                    steps = 4,
-                                    onValueChange = { next ->
-                                        onUpdateWidget(widget.copy(internalRows = next.roundToInt().coerceIn(1, 6)))
-                                    },
-                                )
+                                if (!isListWidget) {
+                                    NewSettingsSliderRow(
+                                        label = stringResource(R.string.widget_builder_grid_rows),
+                                        value = widget.internalRows.toFloat(),
+                                        valueText = "${widget.internalRows}",
+                                        valueRange = 1f..6f,
+                                        steps = 4,
+                                        onValueChange = { next ->
+                                            onUpdateWidget(widget.copy(internalRows = next.roundToInt().coerceIn(1, 6)))
+                                        },
+                                    )
+                                }
                                 NewSettingsSliderRow(
                                     label = "${stringResource(R.string.launcher_grid_columns_label)} (default)",
                                     value = widget.defaultSpanX.toFloat(),
@@ -1300,9 +1334,13 @@ private fun WidgetBuilderBlocksInspector(
     onUpdateWidget: (CustomWidgetSpec) -> Unit,
 ) {
     val context = LocalContext.current
+    val isListWidget = widget.kind == CustomWidgetKind.LIST
     if (widget.blocks.isEmpty()) {
         NewSettingsHelperText(text = stringResource(R.string.widget_builder_block_empty))
         return
+    }
+    if (isListWidget) {
+        NewSettingsHelperText(text = stringResource(R.string.widget_builder_list_hint))
     }
 
     val activeBlock = widget.blocks.firstOrNull { it.id == selectedBlockId } ?: widget.blocks.first()
@@ -1405,7 +1443,7 @@ private fun WidgetBuilderBlocksInspector(
     }
 
     // colSpan
-    if (widget.internalCols > 1) {
+    if (!isListWidget && widget.internalCols > 1) {
         NewSettingsOptionGroup(
             title = stringResource(R.string.widget_builder_block_span),
             options = (1..widget.internalCols).map { span ->
@@ -1418,20 +1456,22 @@ private fun WidgetBuilderBlocksInspector(
     }
 
     // Block style
-    NewSettingsOptionGroup(
-        title = stringResource(R.string.widget_builder_block_style),
-        options = listOf(
-            NewSettingsOption(CustomWidgetBlockStyle.AUTO, stringResource(R.string.widget_style_auto)),
-            NewSettingsOption(CustomWidgetBlockStyle.COMPACT, stringResource(R.string.widget_style_compact)),
-            NewSettingsOption(CustomWidgetBlockStyle.VALUE_LARGE, stringResource(R.string.widget_style_large)),
-            NewSettingsOption(CustomWidgetBlockStyle.PROGRESS, stringResource(R.string.widget_style_progress)),
-            NewSettingsOption(CustomWidgetBlockStyle.PILL_BUTTON, stringResource(R.string.widget_style_pill)),
-            NewSettingsOption(CustomWidgetBlockStyle.SLIDER, stringResource(R.string.widget_style_slider)),
-        ),
-        selectedValue = activeBlock.style,
-        singleRowSegmented = false,
-        onSelect = { nextStyle -> replaceBlock(activeBlock.copy(style = nextStyle)) },
-    )
+    if (!isListWidget) {
+        NewSettingsOptionGroup(
+            title = stringResource(R.string.widget_builder_block_style),
+            options = listOf(
+                NewSettingsOption(CustomWidgetBlockStyle.AUTO, stringResource(R.string.widget_style_auto)),
+                NewSettingsOption(CustomWidgetBlockStyle.COMPACT, stringResource(R.string.widget_style_compact)),
+                NewSettingsOption(CustomWidgetBlockStyle.VALUE_LARGE, stringResource(R.string.widget_style_large)),
+                NewSettingsOption(CustomWidgetBlockStyle.PROGRESS, stringResource(R.string.widget_style_progress)),
+                NewSettingsOption(CustomWidgetBlockStyle.PILL_BUTTON, stringResource(R.string.widget_style_pill)),
+                NewSettingsOption(CustomWidgetBlockStyle.SLIDER, stringResource(R.string.widget_style_slider)),
+            ),
+            selectedValue = activeBlock.style,
+            singleRowSegmented = false,
+            onSelect = { nextStyle -> replaceBlock(activeBlock.copy(style = nextStyle)) },
+        )
+    }
 
     // Custom label
     var customLabelInput by remember(activeBlock.id, activeBlock.customLabel) {
@@ -1536,6 +1576,7 @@ private fun resolveWidgetBlockDisplayLabel(context: Context, block: CustomWidget
 private fun WidgetBlockPickerDialog(
     onDismiss: () -> Unit,
     onAddBlock: (CustomWidgetBlockSpec) -> Unit,
+    listMode: Boolean = false,
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableStateOf(WidgetBlockPickerTab.METRICS) }
@@ -1578,18 +1619,22 @@ private fun WidgetBlockPickerDialog(
         )
     }
 
-    val availableTabs = remember(splitPresets, tbmAutomations, sortedApps) {
-        buildList {
-            add(WidgetBlockPickerTab.METRICS)
-            add(WidgetBlockPickerTab.VEHICLE)
-            add(WidgetBlockPickerTab.CLIMATE)
-            add(WidgetBlockPickerTab.SYSTEM)
-            add(WidgetBlockPickerTab.PROFILES_AND_TRIPS)
-            add(WidgetBlockPickerTab.CONTACTS)
-            if (splitPresets.isNotEmpty()) add(WidgetBlockPickerTab.SPLITS)
-            if (tbmAutomations.isNotEmpty()) add(WidgetBlockPickerTab.TBM)
-            if (sortedApps.isNotEmpty()) add(WidgetBlockPickerTab.APPS)
-            add(WidgetBlockPickerTab.MACRO)
+    val availableTabs = remember(splitPresets, tbmAutomations, sortedApps, listMode) {
+        if (listMode) {
+            listOf(WidgetBlockPickerTab.METRICS)
+        } else {
+            buildList {
+                add(WidgetBlockPickerTab.METRICS)
+                add(WidgetBlockPickerTab.VEHICLE)
+                add(WidgetBlockPickerTab.CLIMATE)
+                add(WidgetBlockPickerTab.SYSTEM)
+                add(WidgetBlockPickerTab.PROFILES_AND_TRIPS)
+                add(WidgetBlockPickerTab.CONTACTS)
+                if (splitPresets.isNotEmpty()) add(WidgetBlockPickerTab.SPLITS)
+                if (tbmAutomations.isNotEmpty()) add(WidgetBlockPickerTab.TBM)
+                if (sortedApps.isNotEmpty()) add(WidgetBlockPickerTab.APPS)
+                add(WidgetBlockPickerTab.MACRO)
+            }
         }
     }
     val effectiveTab = if (selectedTab in availableTabs) selectedTab else WidgetBlockPickerTab.METRICS
@@ -1747,6 +1792,32 @@ private fun WidgetBlockPickerDialog(
                             verticalArrangement = Arrangement.spacedBy(gridSpacing),
                             contentPadding = PaddingValues(bottom = gridSpacing),
                         ) {
+                            if (listMode) {
+                                item(key = "list_clock_date") {
+                                    WidgetPickerCard(
+                                        title = stringResource(R.string.widget_block_clock_date_title),
+                                        isDark = isDark,
+                                        onClick = {
+                                            onAddBlock(
+                                                CustomWidgetBlockSpec(
+                                                    id = newBlockId(),
+                                                    type = CustomWidgetBlockType.CLOCK_DATE,
+                                                    key = "clock_date",
+                                                    colSpan = 1,
+                                                ),
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_destination_clock),
+                                                contentDescription = null,
+                                                tint = if (isDark) Color.White else Color(0xFF374151),
+                                                modifier = Modifier.size(30.dp),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
                             CustomWidgetMetricCategory.entries.forEach { cat ->
                                 val itemsInCat = CustomWidgetMetricCatalog.metrics.filter { m ->
                                     m.category == cat

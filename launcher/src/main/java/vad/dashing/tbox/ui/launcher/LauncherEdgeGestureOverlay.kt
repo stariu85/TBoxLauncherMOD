@@ -538,5 +538,6 @@ private fun launchHomeItem(context: Context, item: LauncherHomeItem) {
             }
         }
         is LauncherHomeItem.CustomWidget -> Unit
+        is LauncherHomeItem.ProgramWindow -> Unit
     }
 }

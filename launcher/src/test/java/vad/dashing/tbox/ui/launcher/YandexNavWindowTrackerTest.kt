@@ -240,6 +240,21 @@ class YandexNavWindowTrackerTest {
                 ),
             ),
         )
+        assertTrue(
+            isYandexNavigationOnVirtualDisplay(
+                VirtualDisplayUiState(
+                    mode = VirtualDisplayLayoutMode.FREE_WINDOW,
+                    primaryPackage = music,
+                    additionalFreeWindows = listOf(
+                        VirtualDisplayFreeWindowEntry(
+                            packageName = navigator,
+                            slot = VirtualDisplaySlot.APP_2,
+                            bounds = VirtualDisplayWindowBounds(0, 0, 400, 300),
+                        ),
+                    ),
+                ),
+            ),
+        )
     }
 
     @Test

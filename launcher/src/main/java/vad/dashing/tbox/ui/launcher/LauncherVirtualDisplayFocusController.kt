@@ -130,7 +130,7 @@ internal object LauncherVirtualDisplayFocusController {
     fun shouldPreserveVdFocusOnHostFocusGain(context: Context): Boolean =
         shouldPreserveVdFocusOnHostFocusGain(
             unfocusInVdModeEnabled = LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(context),
-            hasVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays(),
+            hasVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplaysOccludingDesktop(),
             isImeVisible = LauncherNavAccessibilityService.isImeVisible(),
             isAnyLauncherOverlayOpen = isAnyLauncherOverlayOpen(),
         )
@@ -162,7 +162,7 @@ internal object LauncherVirtualDisplayFocusController {
                 LauncherWindowFocusInput(
                     inAppViewOnDefaultDisplay = false,
                     unfocusInVdModeEnabled = LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(home),
-                    hasVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays(),
+                    hasVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplaysOccludingDesktop(),
                     isInteractiveSplitPickerVisible = LauncherVirtualDisplayManager.isInteractiveSplitPickerVisible(),
                     isImeVisible = LauncherNavAccessibilityService.isImeVisible(),
                     isAnyLauncherOverlayOpen = isAnyLauncherOverlayOpen(),
@@ -192,11 +192,13 @@ internal object LauncherVirtualDisplayFocusController {
         val home = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity)
         if (home == null || home.isFinishing || home.isDestroyed) return
 
-        val vdVisible = LauncherVirtualDisplayManager.hasVisibleDisplays()
+        val vdVisible = LauncherVirtualDisplayManager.hasVisibleDisplaysOccludingDesktop()
+        val freeWindowDesktopExposed = LauncherVirtualDisplayManager.isDesktopExposedByFreeWindow()
         val foreign = findForeignAppTask(home)
         val inAppView = foreign != null &&
             !LauncherRightPanelOverlayWindow.isShowing() &&
-            !vdVisible
+            !vdVisible &&
+            !freeWindowDesktopExposed
         val unfocusImeEnabled = LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(home)
         val imeVisible = LauncherNavAccessibilityService.isImeVisible()
         val overlayOpen = isAnyLauncherOverlayOpen()

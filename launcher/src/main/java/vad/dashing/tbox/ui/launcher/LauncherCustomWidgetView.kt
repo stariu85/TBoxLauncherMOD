@@ -374,6 +374,11 @@ internal fun LauncherCustomWidgetView(
     } else {
         Color(0xFF4B5563)
     }
+    val textPrimary = if (isDark || spec.bgMode == CustomWidgetBgMode.DARK_SOLID) {
+        Color.White
+    } else {
+        Color(0xFF111827)
+    }
     val paddingDp = spec.paddingDp.dp
     val cols = spec.internalCols.coerceIn(1, 6)
 
@@ -430,50 +435,200 @@ internal fun LauncherCustomWidgetView(
                     )
                 }
             } else {
-                val packedRows = remember(spec.blocks, cols) {
-                    packWidgetBlocksIntoRows(spec.blocks, cols)
-                }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 6.dp),
-                ) {
-                    packedRows.forEach { rowBlocks ->
-                        val usedCols = rowBlocks.sumOf { it.colSpan.coerceIn(1, cols) }
-                        val rowWeight = resolveWidgetRowWeight(rowBlocks)
-                        Row(
-                            modifier = Modifier
-                                .weight(rowWeight)
-                                .fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 6.dp),
-                        ) {
-                            rowBlocks.forEach { block ->
-                                val spanWeight = block.colSpan.coerceIn(1, cols).toFloat()
-                                val isSelected = selectedBlockId != null && selectedBlockId == block.id
-                                CustomWidgetBlockCell(
-                                    block = block,
-                                    widgetCols = cols,
-                                    canViewModel = canViewModel,
-                                    isDark = isDark,
-                                    fontScale = effectiveFontScale,
-                                    iconScale = effectiveIconScale,
-                                    isDragOrEditMode = isDragOrEditMode,
-                                    isSelected = isSelected,
-                                    onSelect = onSelectBlock?.let { cb -> { cb(block.id) } },
-                                    onCloseShade = onCloseShade,
-                                    modifier = Modifier
-                                        .weight(spanWeight)
-                                        .fillMaxHeight(),
-                                )
-                            }
-                            if (usedCols < cols) {
-                                Spacer(modifier = Modifier.weight((cols - usedCols).toFloat()))
+                if (spec.kind == CustomWidgetKind.LIST) {
+                    ListWidgetContent(
+                        blocks = spec.blocks,
+                        columns = cols,
+                        canViewModel = canViewModel,
+                        isDark = isDark,
+                        primaryTextColor = textPrimary,
+                        secondaryTextColor = textSecondary,
+                        fontScale = effectiveFontScale,
+                        compactMode = compactMode,
+                        selectedBlockId = selectedBlockId,
+                        onSelectBlock = onSelectBlock,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
+                } else {
+                    val packedRows = remember(spec.blocks, cols) {
+                        packWidgetBlocksIntoRows(spec.blocks, cols)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 6.dp),
+                    ) {
+                        packedRows.forEach { rowBlocks ->
+                            val usedCols = rowBlocks.sumOf { it.colSpan.coerceIn(1, cols) }
+                            val rowWeight = resolveWidgetRowWeight(rowBlocks)
+                            Row(
+                                modifier = Modifier
+                                    .weight(rowWeight)
+                                    .fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 6.dp),
+                            ) {
+                                rowBlocks.forEach { block ->
+                                    val spanWeight = block.colSpan.coerceIn(1, cols).toFloat()
+                                    val isSelected = selectedBlockId != null && selectedBlockId == block.id
+                                    CustomWidgetBlockCell(
+                                        block = block,
+                                        widgetCols = cols,
+                                        canViewModel = canViewModel,
+                                        isDark = isDark,
+                                        fontScale = effectiveFontScale,
+                                        iconScale = effectiveIconScale,
+                                        isDragOrEditMode = isDragOrEditMode,
+                                        isSelected = isSelected,
+                                        onSelect = onSelectBlock?.let { cb -> { cb(block.id) } },
+                                        onCloseShade = onCloseShade,
+                                        modifier = Modifier
+                                            .weight(spanWeight)
+                                            .fillMaxHeight(),
+                                    )
+                                }
+                                if (usedCols < cols) {
+                                    Spacer(modifier = Modifier.weight((cols - usedCols).toFloat()))
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ListWidgetContent(
+    blocks: List<CustomWidgetBlockSpec>,
+    columns: Int,
+    canViewModel: CanDataViewModel,
+    isDark: Boolean,
+    primaryTextColor: Color,
+    secondaryTextColor: Color,
+    fontScale: Float,
+    compactMode: Boolean,
+    selectedBlockId: String?,
+    onSelectBlock: ((String) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val listColumns = remember(blocks, columns) { distributeListWidgetBlocks(blocks, columns) }
+    val separatorColor = secondaryTextColor.copy(alpha = if (isDark) 0.30f else 0.22f)
+    Row(
+        modifier = modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(if (compactMode) 5.dp else 8.dp),
+    ) {
+        listColumns.forEachIndexed { columnIndex, columnBlocks ->
+            if (columnIndex > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .width(2.dp)
+                        .background(separatorColor, RoundedCornerShape(1.dp)),
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(if (compactMode) 1.dp else 2.dp),
+            ) {
+                columnBlocks.forEach { block ->
+                    ListWidgetRow(
+                        block = block,
+                        canViewModel = canViewModel,
+                        isDark = isDark,
+                        primaryTextColor = primaryTextColor,
+                        secondaryTextColor = secondaryTextColor,
+                        fontScale = fontScale,
+                        isSelected = selectedBlockId != null && selectedBlockId == block.id,
+                        onSelect = onSelectBlock?.let { cb -> { cb(block.id) } },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListWidgetRow(
+    block: CustomWidgetBlockSpec,
+    canViewModel: CanDataViewModel,
+    isDark: Boolean,
+    primaryTextColor: Color,
+    secondaryTextColor: Color,
+    fontScale: Float,
+    isSelected: Boolean,
+    onSelect: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val def = remember(block.key) { CustomWidgetMetricCatalog.find(block.key) }
+    val label: String
+    val valueText: String
+    var accentColor: Color? = null
+    if (block.type == CustomWidgetBlockType.CLOCK_DATE) {
+        val (timeText, dateText) = rememberClockDateTexts()
+        label = block.customLabel.ifBlank { dateText }
+        valueText = timeText
+    } else {
+        label = block.customLabel.ifBlank {
+            def?.let { stringResource(it.titleRes) } ?: block.key
+        }
+        val resolved = resolveMetricValue(block.key, canViewModel, context, isDark)
+        valueText = resolved.valueText
+        accentColor = resolved.accentColor
+    }
+
+    val shape = RoundedCornerShape(8.dp)
+    val selectionModifier = if (isSelected) {
+        Modifier
+            .background(LauncherColors.AccentCyan.copy(alpha = 0.18f), shape)
+            .border(1.5.dp, LauncherColors.AccentCyan, shape)
+    } else {
+        Modifier
+    }
+    BoxWithConstraints(
+        modifier = modifier
+            .clip(shape)
+            .then(selectionModifier)
+            .then(if (onSelect != null) Modifier.clickable(onClick = onSelect) else Modifier)
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+    ) {
+        val rowCompact = maxHeight < 26.dp
+        val labelFontSize = ((if (rowCompact) 9.5f else 11f) * fontScale).coerceAtLeast(7.5f)
+        val valueFontSize = ((if (rowCompact) 10.5f else 12.5f) * fontScale).coerceAtLeast(8f)
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = label,
+                color = secondaryTextColor,
+                fontSize = labelFontSize.sp,
+                lineHeight = (labelFontSize * 1.15f).sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = valueText,
+                color = accentColor ?: primaryTextColor,
+                fontSize = valueFontSize.sp,
+                lineHeight = (valueFontSize * 1.15f).sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+            )
         }
     }
 }
@@ -1073,19 +1228,7 @@ private fun ClockDateBlockView(
     isDark: Boolean,
     fontScale: Float,
 ) {
-    val dateLocale = Locale.forLanguageTag(stringResource(R.string.top_shade_date_locale))
-    var timeText by remember { mutableStateOf("") }
-    var dateText by remember { mutableStateOf("") }
-    LaunchedEffect(dateLocale) {
-        val timeFmt = SimpleDateFormat("HH:mm", dateLocale)
-        val dateFmt = SimpleDateFormat("EEE, d MMM", dateLocale)
-        while (true) {
-            val now = Date()
-            timeText = timeFmt.format(now)
-            dateText = dateFmt.format(now)
-            delay(1000L)
-        }
-    }
+    val (timeText, dateText) = rememberClockDateTexts()
 
     val cardBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
     val textPrimary = if (isDark) Color.White else Color(0xFF111827)
@@ -1114,6 +1257,24 @@ private fun ClockDateBlockView(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+@Composable
+private fun rememberClockDateTexts(): Pair<String, String> {
+    val dateLocale = Locale.forLanguageTag(stringResource(R.string.top_shade_date_locale))
+    var timeText by remember { mutableStateOf("") }
+    var dateText by remember { mutableStateOf("") }
+    LaunchedEffect(dateLocale) {
+        val timeFmt = SimpleDateFormat("HH:mm", dateLocale)
+        val dateFmt = SimpleDateFormat("EEE, d MMM", dateLocale)
+        while (true) {
+            val now = Date()
+            timeText = timeFmt.format(now)
+            dateText = dateFmt.format(now)
+            delay(1000L)
+        }
+    }
+    return timeText to dateText
 }
 
 @Composable

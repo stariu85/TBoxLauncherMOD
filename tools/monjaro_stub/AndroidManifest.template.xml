@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Manifest template for the standalone helper; build.sh passes this file to aapt2. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="plus.monjaro"
     android:versionCode="1"

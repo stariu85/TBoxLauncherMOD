@@ -3577,6 +3577,7 @@ private fun AddTopShadeTileModal(
                                     CustomWidgetKind.TELEMETRY -> R.string.widget_builder_kind_telemetry
                                     CustomWidgetKind.CONTROLS -> R.string.widget_builder_kind_controls
                                     CustomWidgetKind.HYBRID -> R.string.widget_builder_kind_hybrid
+                                    CustomWidgetKind.LIST -> R.string.widget_builder_kind_list
                                     CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
                                     CustomWidgetKind.MEDIA_PLAYER -> R.string.widget_builder_kind_media_player
                                     CustomWidgetKind.VEHICLE_STATUS,

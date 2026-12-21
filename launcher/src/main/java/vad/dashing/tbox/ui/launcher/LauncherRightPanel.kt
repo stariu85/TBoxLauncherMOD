@@ -57,6 +57,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -71,9 +72,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
@@ -161,6 +168,20 @@ fun LauncherRightPanel(
                 LauncherAppConfigStore.setHomeCurrentPage(context, settled)
             }
     }
+    LaunchedEffect(pagerState, context) {
+        snapshotFlow { pagerState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (scrolling) {
+                    LauncherVirtualDisplayManager.onDesktopPageScrollStarted(context)
+                } else {
+                    LauncherVirtualDisplayManager.onDesktopPageSettled(
+                        context = context,
+                        pageIndex = pagerState.currentPage.coerceIn(0, HOME_PAGE_COUNT - 1),
+                    )
+                }
+            }
+    }
     LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
         if (!pagerState.isScrollInProgress && pagerState.currentPage != lastAutoTargetPage) {
             autoPageManuallySwiped = true
@@ -204,6 +225,14 @@ fun LauncherRightPanel(
     var pickerPageIndex by remember { mutableIntStateOf(initialHomePage) }
     val allHomeItems = remember(context, configRevision, homeStoreRevision) {
         LauncherHomeStore.loadAllPagesItems(context)
+    }
+    val allProgramWindowIds = remember(allHomeItems) {
+        allHomeItems
+            .filterIsInstance<LauncherHomeItem.ProgramWindow>()
+            .mapTo(mutableSetOf()) { it.windowId }
+    }
+    LaunchedEffect(allProgramWindowIds) {
+        LauncherVirtualDisplayManager.syncProgramWindowWidgets(allProgramWindowIds)
     }
     val homeItems = remember(context, configRevision, homeStoreRevision, pickerPageIndex) {
         LauncherHomeStore.loadItems(context, page = pickerPageIndex)
@@ -253,6 +282,7 @@ fun LauncherRightPanel(
 
     var addMenuVisible by remember { mutableStateOf(false) }
     var appPickerVisible by remember { mutableStateOf(false) }
+    var programWindowPickerVisible by remember { mutableStateOf(false) }
     var widgetPickerVisible by remember { mutableStateOf(false) }
     var appWidgetPickerVisible by remember { mutableStateOf(false) }
     var splitCreateVisible by remember { mutableStateOf(false) }
@@ -302,7 +332,8 @@ fun LauncherRightPanel(
         LauncherAppConfigStore.wallpaperScaleMode(context)
     }
 
-    val anyLocalDialog = addMenuVisible || appPickerVisible || widgetPickerVisible || appWidgetPickerVisible ||
+    val anyLocalDialog = addMenuVisible || appPickerVisible || programWindowPickerVisible ||
+        widgetPickerVisible || appWidgetPickerVisible ||
         splitCreateVisible || destinationPickerVisible || destinationDialogVisible || destinationEditSlot >= 0 ||
         phonePickerVisible || phoneCreateDialogVisible || phoneEditPreset != null ||
         vehicleStatusDialogVisible ||
@@ -337,6 +368,38 @@ fun LauncherRightPanel(
             onConfigChanged()
             appPickerVisible = false
             replaceIndex = -1
+            pickerSlotIndex = -1
+        },
+    )
+
+    LauncherAppPickerDialog(
+        visible = programWindowPickerVisible,
+        title = stringResource(R.string.home_program_window_picker_title),
+        apps = pickerApps,
+        onDismiss = {
+            programWindowPickerVisible = false
+            pickerSlotIndex = -1
+        },
+        onPick = { app ->
+            val added = LauncherHomeStore.addProgramWindow(
+                context = context,
+                packageName = app.packageName,
+                targetSlot = pickerSlotIndex,
+                page = pickerPageIndex,
+            )
+            if (!added) {
+                val message = if (
+                    LauncherHomeStore.countProgramWindows(context) >=
+                    LauncherHomeStore.MAX_PROGRAM_WINDOWS
+                ) {
+                    R.string.home_program_window_limit_reached
+                } else {
+                    R.string.home_program_window_no_space
+                }
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+            onConfigChanged()
+            programWindowPickerVisible = false
             pickerSlotIndex = -1
         },
     )
@@ -602,6 +665,29 @@ fun LauncherRightPanel(
                             .padding(12.dp),
                         color = LauncherColors.TextPrimary,
                     )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                addMenuVisible = false
+                                programWindowPickerVisible = true
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.home_add_program_window),
+                            color = LauncherColors.TextPrimary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = stringResource(R.string.home_add_program_window_desc),
+                            color = LauncherColors.TextMuted,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                        )
+                    }
                     Text(
                         text = stringResource(R.string.home_add_widget),
                         modifier = Modifier
@@ -930,6 +1016,7 @@ fun LauncherRightPanel(
                                 CustomWidgetKind.TELEMETRY -> R.string.widget_builder_kind_telemetry
                                 CustomWidgetKind.CONTROLS -> R.string.widget_builder_kind_controls
                                 CustomWidgetKind.HYBRID -> R.string.widget_builder_kind_hybrid
+                                CustomWidgetKind.LIST -> R.string.widget_builder_kind_list
                                 CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
                                 CustomWidgetKind.MEDIA_PLAYER -> R.string.widget_builder_kind_media_player
                                 CustomWidgetKind.VEHICLE_STATUS,
@@ -1103,7 +1190,10 @@ fun LauncherRightPanel(
         )
 
         val vdUiState by LauncherVirtualDisplayManager.uiState.collectAsStateWithLifecycle()
-        val hideDesktopContentForFloatingVd = floatingUiEnabled && vdUiState.hasAnyVisible
+        val hideDesktopContentForFloatingVd = shouldHideDesktopContentForVisibleVd(
+            floatingUiEnabled = floatingUiEnabled,
+            state = vdUiState,
+        )
 
         Column(
             modifier = Modifier
@@ -1180,6 +1270,9 @@ fun LauncherRightPanel(
                                         if (abs(totalDx) > activationSlopPx && abs(totalDx) > abs(totalDy) * 1.4f) {
                                             draggingPage = true
                                             selectedItemKey = null
+                                            LauncherVirtualDisplayManager.onDesktopPageScrollStarted(
+                                                latestContext,
+                                            )
                                         }
                                     }
                                     if (draggingPage) {
@@ -1201,6 +1294,10 @@ fun LauncherRightPanel(
                                     scope.launch {
                                         pagerState.animateScrollToPage(targetPage)
                                         LauncherAppConfigStore.setHomeCurrentPage(latestContext, targetPage)
+                                        LauncherVirtualDisplayManager.onDesktopPageSettled(
+                                            context = latestContext,
+                                            pageIndex = targetPage,
+                                        )
                                     }
                                 }
                             }
@@ -1338,6 +1435,14 @@ fun LauncherRightPanel(
 
                                         LauncherDesktopGridItemView(
                                             item = item,
+                                            pageIndex = pageIndex,
+                                            programWindowOverlayAllowed = pageIndex == currentHomePage &&
+                                                !hideDesktopContentForFloatingVd,
+                                            programWindowPastViewportLeft =
+                                                baseXPx +
+                                                    (pageIndex - currentHomePage -
+                                                        pagerState.currentPageOffsetFraction) *
+                                                    maxWidthPx < 0f,
                                             col = col,
                                             row = row,
                                             spanX = sx,
@@ -2130,6 +2235,10 @@ LauncherDarkAlertDialog(
                     stringResource(R.string.launcher_icon_menu_mode_full_width) to
                         stringResource(R.string.launcher_icon_menu_mode_full_width_desc)
                 ),
+                LauncherAppLaunchMode.FREE_WINDOW to (
+                    stringResource(R.string.launcher_icon_menu_mode_free_window) to
+                        stringResource(R.string.launcher_icon_menu_mode_free_window_desc)
+                ),
                 LauncherAppLaunchMode.FULLSCREEN to (
                     stringResource(R.string.launcher_icon_menu_mode_fullscreen) to
                         stringResource(R.string.launcher_icon_menu_mode_fullscreen_desc)
@@ -2607,7 +2716,9 @@ private fun LauncherRightPanelContextMenu(
                             .padding(12.dp),
                         color = LauncherColors.TextPrimary,
                     )
-                    if (item !is LauncherHomeItem.CustomWidget) {
+                    if (item !is LauncherHomeItem.CustomWidget &&
+                        item !is LauncherHomeItem.ProgramWindow
+                    ) {
                         val isAutostart = item.key == autostartKey
                         Text(
                             text = stringResource(R.string.launcher_icon_menu_autostart) +
@@ -2653,6 +2764,9 @@ private fun LauncherRightPanelContextMenu(
 @Composable
 private fun LauncherDesktopGridItemView(
     item: LauncherHomeItem,
+    pageIndex: Int,
+    programWindowOverlayAllowed: Boolean,
+    programWindowPastViewportLeft: Boolean,
     col: Int,
     row: Int,
     spanX: Int,
@@ -2759,6 +2873,7 @@ private fun LauncherDesktopGridItemView(
     val baseWDp = with(density) { baseWPx.toDp() }
     val baseHDp = with(density) { baseHPx.toDp() }
     val isCustomWidget = item is LauncherHomeItem.CustomWidget
+    val isGridResizable = isCustomWidget || item is LauncherHomeItem.ProgramWindow
     val isBuiltInWidget = customSpec?.isBuiltIn() == true
     val itemCornerRadiusDp = if (isCustomWidget && !isBuiltInWidget) {
         customSpec?.cornerRadiusDp ?: cornerRadiusDp
@@ -2802,7 +2917,7 @@ private fun LauncherDesktopGridItemView(
     }
 
     // 2) Live resize snap ghost preview
-    if (isResizing && isCustomWidget) {
+    if (isResizing && isGridResizable) {
         val ghostWPx = snappedSpanX * cellWidthPx + (snappedSpanX - 1) * colGapPx
         val ghostHPx = snappedSpanY * cellHeightPx + (snappedSpanY - 1) * rowGapPx
         val ghostWDp = with(density) { ghostWPx.toDp() }
@@ -2842,8 +2957,8 @@ private fun LauncherDesktopGridItemView(
             .then(
                 if (isDragMode) {
                     Modifier.border(
-                        width = if (isSelected && isCustomWidget) 1.5.dp else 0.8.dp,
-                        color = if (isCustomWidget) {
+                        width = if (isSelected && isGridResizable) 1.5.dp else 0.8.dp,
+                        color = if (isGridResizable) {
                             LauncherColors.AccentCyan.copy(alpha = if (isSelected) 0.95f else 0.55f)
                         } else {
                             LauncherColors.AccentCyan.copy(alpha = 0.45f)
@@ -2910,8 +3025,8 @@ private fun LauncherDesktopGridItemView(
             )
             .graphicsLayer {
                 if (isDraggingMove) {
-                    scaleX = if (isCustomWidget) 1.04f else 1.14f
-                    scaleY = if (isCustomWidget) 1.04f else 1.14f
+                    scaleX = if (isGridResizable) 1.04f else 1.14f
+                    scaleY = if (isGridResizable) 1.04f else 1.14f
                     shadowElevation = 20f
                 }
             },
@@ -3085,6 +3200,181 @@ private fun LauncherDesktopGridItemView(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            is LauncherHomeItem.ProgramWindow -> {
+                val sessions by LauncherVirtualDisplayManager.programWindowSessions
+                    .collectAsStateWithLifecycle()
+                val session = sessions[item.windowId]?.takeIf { it.packageName == item.packageName }
+                val app = appsByPackage[item.packageName]
+                var closeButtonBounds by remember(item.windowId) { mutableStateOf<Rect?>(null) }
+                val embeddedZoneBounds by LauncherEmbeddedBoundsState.embeddedZoneBoundsFlow
+                    .collectAsStateWithLifecycle()
+                val closeButtonSession = session?.takeIf {
+                    programWindowOverlayAllowed && !isDragMode && !it.suspended
+                }
+                val surfaceCrossedAdasZone = session != null &&
+                    (
+                        programWindowPastViewportLeft ||
+                            closeButtonBounds?.let { bounds ->
+                                embeddedZoneBounds?.let { bounds.left < it.left } == true
+                            } == true
+                        )
+                val placeholderVisible = isDragMode || session == null
+                val placeholderBackdrop = if (LauncherThemeState.darkTheme) {
+                    LauncherColors.CardDark.copy(alpha = 0.06f)
+                } else {
+                    // A light translucent veil keeps the placeholder soft on bright wallpapers.
+                    Color.White.copy(alpha = 0.18f)
+                }
+                val windowBackdrop = if (placeholderVisible) {
+                    placeholderBackdrop
+                } else {
+                    LauncherColors.CardDark.copy(alpha = 0.88f)
+                }
+                DisposableEffect(item.windowId) {
+                    onDispose {
+                        LauncherVirtualDisplayProgramWindowCloseOverlay.hideForWindow(item.windowId)
+                    }
+                }
+                SideEffect {
+                    val activeSession = closeButtonSession
+                    val bounds = closeButtonBounds
+                    if (activeSession != null && bounds != null) {
+                        LauncherVirtualDisplayProgramWindowCloseOverlay.updateWindow(
+                            context = context,
+                            windowId = item.windowId,
+                            generation = activeSession.generation,
+                            bounds = bounds,
+                            useDarkTheme = LauncherThemeState.darkTheme,
+                        )
+                    } else {
+                        LauncherVirtualDisplayProgramWindowCloseOverlay.hideForWindow(item.windowId)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onGloballyPositioned { coordinates ->
+                            val bounds = coordinates.boundsInWindow()
+                            closeButtonBounds = Rect(
+                                bounds.left.roundToInt(),
+                                bounds.top.roundToInt(),
+                                bounds.right.roundToInt(),
+                                bounds.bottom.roundToInt(),
+                            )
+                        }
+                        .clip(RoundedCornerShape(itemCornerRadiusDp.dp))
+                        .background(windowBackdrop)
+                        .then(
+                            if (borderEnabled) {
+                                Modifier.border(
+                                    width = 1.dp,
+                                    color = LauncherColors.AccentCyan.copy(alpha = 0.30f),
+                                    shape = RoundedCornerShape(itemCornerRadiusDp.dp),
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    if (!isDragMode && session != null) {
+                        if (surfaceCrossedAdasZone) {
+                            // SurfaceView is a top-z Surface and cannot be clipped by the
+                            // pager/ADAS panel. Replace it before it reaches the ADAS zone;
+                            // this Compose black block is clipped/covered like any page item.
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black),
+                            )
+                        } else {
+                            androidx.compose.runtime.key(session.generation) {
+                                VirtualDisplaySurfaceHost(
+                                slot = session.slot,
+                                packageName = item.packageName,
+                                floatingUiEnabled = false,
+                                cardBorderEnabled = false,
+                                cornerRadius = cornerRadiusDp.dp,
+                                // SurfaceView is drawn above Compose and ignores Modifier.clip().
+                                // Use the existing GLES rounded-surface path so the widget's
+                                // corners match its rounded card background (TextureView mode
+                                // falls back to Compose clip automatically).
+                                roundingMode = FloatingCornerRoundingMode.GLES_SHADER,
+                                isDarkTheme = LauncherThemeState.darkTheme,
+                                screenBounds = null,
+                                maskBitmap = null,
+                                maskBitmapIsPreCropped = false,
+                                suppressCornerMask = true,
+                                modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (!isDragMode) {
+                                        Modifier.combinedClickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = {
+                                                val opened = LauncherVirtualDisplayManager.openProgramWindow(
+                                                    context = context,
+                                                    windowId = item.windowId,
+                                                    packageName = item.packageName,
+                                                    pageIndex = pageIndex,
+                                                )
+                                                if (!opened) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        R.string.home_program_window_open_failed,
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            },
+                                            onLongClick = onEnableDragMode,
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LauncherProgramWindowPlaceholderIcon(
+                                app = app,
+                                packageName = item.packageName,
+                                iconScale = effectiveSquareIconScale,
+                                cornerRadiusDp = cornerRadiusDp,
+                                borderEnabled = borderEnabled,
+                            )
+                        }
+                    }
+
+                    if (isDragMode) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickableWithSound { onOpenContextMenu() },
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 5.dp, end = 6.dp)
+                                .size(20.dp)
+                                .background(LauncherColors.WarningRed, CircleShape)
+                                .clickable { onRemoveItem() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.launcher_icon_menu_remove),
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
+                }
+            }
             is LauncherHomeItem.CustomWidget -> {
                 Box(
                     modifier = Modifier
@@ -3248,7 +3538,7 @@ private fun LauncherDesktopGridItemView(
         }
 
         // Direct grid-snapping corner and edge resize handles for CustomWidget on the Desktop grid
-        if (isDragMode && isCustomWidget) {
+        if (isDragMode && isGridResizable) {
             val allowHorizontal = sizeConstraint.canResizeHorizontal()
             val allowVertical = sizeConstraint.canResizeVertical()
 
@@ -3729,6 +4019,104 @@ private fun LauncherTbmAutoDockIcon(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LauncherProgramWindowPlaceholderIcon(
+    app: LaunchableAppEntry?,
+    packageName: String,
+    iconScale: Float,
+    cornerRadiusDp: Int,
+    borderEnabled: Boolean,
+) {
+    val isDark = LauncherThemeState.darkTheme
+    val tileColor = if (isDark) {
+        LauncherColors.CardDarkElevated.copy(alpha = 0.24f)
+    } else {
+        Color.White.copy(alpha = 0.50f)
+    }
+    val borderColor = if (isDark) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        Color(0xFF0F172A).copy(alpha = 0.09f)
+    }
+    Box(
+        modifier = Modifier
+            .size((60f * iconScale).dp)
+            .drawBehind {
+                val radius = cornerRadiusDp.dp.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+                val corner = CornerRadius(radius, radius)
+                val centerPoint = center
+                // A radial gradient feathered into the widget backdrop: the tile keeps the
+                // same visual language as desktop app icons, but has no hard edge against
+                // the transparent program-window placeholder.
+                val fadeRadius = size.maxDimension * 0.68f
+                val softTileColor = tileColor.copy(alpha = tileColor.alpha * 0.72f)
+                val faintTileColor = tileColor.copy(alpha = tileColor.alpha * 0.18f)
+                drawRoundRect(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0f to tileColor,
+                            0.34f to softTileColor,
+                            0.72f to faintTileColor,
+                            1f to tileColor.copy(alpha = 0f),
+                        ),
+                        center = centerPoint,
+                        radius = fadeRadius,
+                    ),
+                    cornerRadius = corner,
+                )
+                if (borderEnabled) {
+                    val strokeWidth = 1.dp.toPx()
+                    val inset = strokeWidth / 2f
+                    val softBorderColor = borderColor.copy(alpha = borderColor.alpha * 0.72f)
+                    val faintBorderColor = borderColor.copy(alpha = borderColor.alpha * 0.18f)
+                    drawRoundRect(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0f to borderColor,
+                                0.34f to softBorderColor,
+                                0.72f to faintBorderColor,
+                                1f to borderColor.copy(alpha = 0f),
+                            ),
+                            center = centerPoint,
+                            radius = fadeRadius,
+                        ),
+                        topLeft = Offset(inset, inset),
+                        size = Size(size.width - strokeWidth, size.height - strokeWidth),
+                        cornerRadius = CornerRadius(
+                            (radius - inset).coerceAtLeast(0f),
+                            (radius - inset).coerceAtLeast(0f),
+                        ),
+                        style = Stroke(width = strokeWidth),
+                    )
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (app?.icon != null) {
+            Image(
+                bitmap = app.icon,
+                contentDescription = app.label,
+                modifier = Modifier.size((39f * iconScale).dp),
+                contentScale = ContentScale.Fit,
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size((36f * iconScale).dp)
+                    .background(LauncherColors.AccentCyan.copy(alpha = 0.18f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = (app?.label ?: packageName).take(1).uppercase(),
+                    color = LauncherColors.AccentCyan,
+                    fontSize = (16f * iconScale).sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun LauncherAppDockIcon(
     app: LaunchableAppEntry,

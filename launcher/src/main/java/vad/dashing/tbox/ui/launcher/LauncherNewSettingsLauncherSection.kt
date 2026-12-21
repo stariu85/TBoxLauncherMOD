@@ -1123,6 +1123,7 @@ private fun NewSettingsEdgeGestureActionPickerRow(
                         item.automationName.ifBlank { "TBM: ${item.automationId}" }
                     }
                     is LauncherHomeItem.CustomWidget -> return@mapNotNull null
+                    is LauncherHomeItem.ProgramWindow -> return@mapNotNull null
                 }
                 key to String.format(shortcutFormat, label)
             }

@@ -229,6 +229,28 @@ class LauncherAppWidgetClickInterceptorTest {
     }
 
     @Test
+    fun freeWindowModeUsesVdOrEmbeddedFallbackInsteadOfFullWidth() {
+        val vdFreeWindow = resolveWidgetInterceptPlan(
+            isActivity = true,
+            launchMode = LauncherAppLaunchMode.FREE_WINDOW,
+            virtualDisplayEffective = true,
+            freeformEnabled = true,
+        )
+        assertEquals(WidgetInterceptStrategy.VIRTUAL_DISPLAY, vdFreeWindow.strategy)
+        assertFalse(vdFreeWindow.fullWidth)
+        assertTrue(vdFreeWindow.proactiveUi)
+
+        val freeformFreeWindow = resolveWidgetInterceptPlan(
+            isActivity = true,
+            launchMode = LauncherAppLaunchMode.FREE_WINDOW,
+            virtualDisplayEffective = false,
+            freeformEnabled = true,
+        )
+        assertEquals(WidgetInterceptStrategy.FREEFORM, freeformFreeWindow.strategy)
+        assertFalse(freeformFreeWindow.fullWidth)
+    }
+
+    @Test
     fun defaultDisplayAdoptionIgnoresInvisibleMinimizedAndVirtualDisplayTasks() {
         val tasks = listOf(
             WindowTask(1, 10, "ru.yandex.music", "Player", "fullscreen", 0, 0, 1920, 1080, 0, 0, 1920, 1080, false, 0),

@@ -19,6 +19,7 @@ internal enum class VdPauseReason {
     HIDDEN,
     AVM,
     SCREEN_OFF,
+    DESKTOP_PAGE_HIDDEN,
 }
 
 @Suppress("DEPRECATION")

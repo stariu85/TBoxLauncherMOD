@@ -196,6 +196,22 @@ internal fun launchLauncherAppEmbedded(
     launchWithTarget(context, packageName, activityName, embedded = true, fullscreen = false)
 }
 
+/** Launch a VD-backed window that can be moved and resized inside the work area. */
+internal fun launchLauncherAppFreeWindow(
+    context: Context,
+    packageName: String,
+    activityName: String? = null,
+) {
+    launchWithTarget(
+        context = context,
+        packageName = packageName,
+        activityName = activityName,
+        embedded = true,
+        fullscreen = false,
+        freeWindow = true,
+    )
+}
+
 /** Launch app fullscreen above the bottom control strip. */
 internal fun launchLauncherAppFullscreen(
     context: Context,
@@ -215,7 +231,7 @@ internal fun launchLauncherAppFullscreen(
 
 
 
-/** Launch using per-app preference: freeform embed, full width, or fullscreen. */
+/** Launch using per-app preference: freeform embed, free window, full width, or fullscreen. */
 internal fun launchLauncherApp(
     context: Context,
     packageName: String,
@@ -224,6 +240,7 @@ internal fun launchLauncherApp(
     when (LauncherAppConfigStore.appLaunchMode(context, packageName)) {
         LauncherAppLaunchMode.FULLSCREEN -> launchLauncherAppFullscreen(context, packageName, activityName)
         LauncherAppLaunchMode.FULL_WIDTH -> launchLauncherAppFullWidth(context, packageName, activityName)
+        LauncherAppLaunchMode.FREE_WINDOW -> launchLauncherAppFreeWindow(context, packageName, activityName)
         LauncherAppLaunchMode.EMBEDDED -> launchLauncherAppEmbedded(context, packageName, activityName)
     }
 }
@@ -324,6 +341,7 @@ private fun launchWithTarget(
     embedded: Boolean,
     fullscreen: Boolean,
     recordHistory: Boolean = true,
+    freeWindow: Boolean = false,
 ) {
     if (packageName.isBlank()) return
     Log.w(
@@ -353,6 +371,7 @@ private fun launchWithTarget(
         preferEmbedded = embedded && !fullscreen,
         forceFullscreen = fullscreen,
         recordHistory = recordHistory,
+        freeWindow = freeWindow,
     )
 }
 
@@ -644,6 +663,7 @@ private fun startResolved(
     preferEmbedded: Boolean = true,
     forceFullscreen: Boolean = false,
     recordHistory: Boolean = true,
+    freeWindow: Boolean = false,
 ) {
     cancelPendingMinimizeTasks()
     val activity = context.findLauncherActivity()
@@ -652,7 +672,12 @@ private fun startResolved(
         if (categories?.isEmpty() != false) addCategory(Intent.CATEGORY_LAUNCHER)
     }
     val component = launchIntent.component
-    val modeStr = if (forceFullscreen) "FULLSCREEN" else if (preferEmbedded) "EMBEDDED" else "FULL_WIDTH"
+    val modeStr = when {
+        forceFullscreen -> "FULLSCREEN"
+        freeWindow -> "FREE_WINDOW"
+        preferEmbedded -> "EMBEDDED"
+        else -> "FULL_WIDTH"
+    }
     Log.w(
         TAG,
         "startResolved pkg=$packageName component=$component embedded=$preferEmbedded fullscreen=$forceFullscreen mode=$modeStr",
@@ -661,7 +686,7 @@ private fun startResolved(
     val flagsHex = "0x" + Integer.toHexString(launchIntent.flags)
     val targetBounds = if (forceFullscreen) {
         LauncherEmbeddedBoundsState.fullScreenBounds()
-    } else if (preferEmbedded) {
+    } else if (preferEmbedded || freeWindow) {
         LauncherEmbeddedBoundsState.embeddedBounds()
     } else {
         LauncherEmbeddedBoundsState.fullWidthBounds()
@@ -714,6 +739,7 @@ private fun startResolved(
                 packageName = packageName,
                 componentName = component?.flattenToString(),
                 fullWidth = !preferEmbedded,
+                freeWindow = freeWindow,
             )
             return
         }
@@ -774,6 +800,7 @@ private fun startResolved(
 
     val resolvedMode = when {
         forceFullscreen -> LauncherAppLaunchMode.FULLSCREEN
+        freeWindow -> LauncherAppLaunchMode.FREE_WINDOW
         preferEmbedded -> LauncherAppLaunchMode.EMBEDDED
         else -> LauncherAppLaunchMode.FULL_WIDTH
     }

@@ -17,6 +17,7 @@ import vad.dashing.tbox.ui.launcher.LauncherAppLaunchMode
 import vad.dashing.tbox.ui.launcher.LauncherCruisePresetController
 import vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayManager
 import vad.dashing.tbox.ui.launcher.launchLauncherAppEmbedded
+import vad.dashing.tbox.ui.launcher.launchLauncherAppFreeWindow
 import vad.dashing.tbox.ui.launcher.launchLauncherAppFullscreen
 import vad.dashing.tbox.ui.launcher.launchLauncherAppFullWidth
 import java.util.concurrent.ConcurrentHashMap
@@ -244,6 +245,7 @@ class DclLauncherApiProvider : ContentProvider() {
                 when (effectiveLaunchMode) {
                     LauncherAppLaunchMode.FULLSCREEN -> launchLauncherAppFullscreen(launchCtx, pkg, activityClass)
                     LauncherAppLaunchMode.FULL_WIDTH -> launchLauncherAppFullWidth(launchCtx, pkg, activityClass)
+                    LauncherAppLaunchMode.FREE_WINDOW -> launchLauncherAppFreeWindow(launchCtx, pkg, activityClass)
                     LauncherAppLaunchMode.EMBEDDED -> launchLauncherAppEmbedded(launchCtx, pkg, activityClass)
                 }
                 LauncherActiveAppTracker.onAppLaunched(

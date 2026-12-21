@@ -161,6 +161,10 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
             hide()
             return
         }
+        if (state.mode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+            hide()
+            return
+        }
         val activity = LauncherHomeActivityHolder.instance ?: (context as? LauncherHomeActivity) ?: return
         if (!state.hasAnyVisible || hostBounds == null || hostBounds.width() < 400) {
             hide()

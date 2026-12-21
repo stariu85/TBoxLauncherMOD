@@ -56,6 +56,272 @@
   `DCLlogs` добавлено логирование `WINDOW_FOCUS` оверлеев
   `LauncherNewSettingsOverlayWindow` и `LauncherDarkDialogOverlayWindow`.
 
+## Свободное окно виртуального дисплея
+
+- Режим запуска приложения `LauncherAppLaunchMode.FREE_WINDOW` («Свободное
+  окно») — отдельная раскладка VD `VirtualDisplayLayoutMode.FREE_WINDOW`. Она
+  использует видимые VD в рабочей зоне справа от ADAS-панели (с учётом
+  отступов современного интерфейса); изначально окно занимает всю эту зону.
+  Приоритет режима в настройках ярлыка: `FULLSCREEN`, затем `FREE_WINDOW`,
+  затем `FULL_WIDTH`, иначе `EMBEDDED`. Старые режимы не меняют поведение.
+- Одновременно можно держать до `MAX_FREE_WINDOW_DISPLAYS == 3` свободных
+  окон. При запуске нового приложения в этом режиме старое `FREE_WINDOW`
+  окно остаётся видимым, только если его текущие `freeWindowBounds` уже
+  меньше рабочей зоны. Из таких окон сохраняются не более двух самых свежих
+  (`additionalFreeWindows`, от старых к новым); новое приложение становится
+  primary. Полноразмерное старое окно не сохраняется. Два сохранённых
+  маленьких окна + новое дают три; следующее (четвёртое) вытесняет самое
+  старое (его VD-слот скрывается, задача не уничтожается). Если у нового
+  приложения ещё нет сохранённой маленькой
+  геометрии, он открывается на всю рабочую зону поверх оставшихся маленьких
+  окон; после уменьшения нового окна все они снова видны одновременно.
+  `selectFreeWindowSlotForLaunch()` переиспользует слот пакета, затем свободный
+  слот предпочтительной группы, затем любой слот вне зарезервированных
+  (`reservedSlots`) — поэтому три окна одной категории тоже помещаются.
+- Геометрия хранится в `VirtualDisplayUiState.freeWindowBounds` как
+  `VirtualDisplayWindowBounds` в пикселях относительно рабочей зоны;
+  `freeWindowWorkWidth/Height` — её измеренные размеры. `null` означает
+  «занимает всю рабочую зону». Размеры ограничены рабочей зоной и минимумом
+  `FREE_WINDOW_MIN_WIDTH_DP`/`FREE_WINDOW_MIN_HEIGHT_DP`; изменение размера
+  меняет только соответствующую сторону (`LEFT`, `RIGHT`, `BOTTOM`), а
+  перемещение сохраняет размер. Геометрия каждого дополнительного окна —
+  в `additionalFreeWindows[i].bounds`; общие размеры рабочей зоны одни на
+  состояние. `withFreeWindowBounds()` обновляет primary или extra по слоту.
+- `LauncherVirtualDisplayOverlay` вне режима `FREE_WINDOW` по-прежнему
+  рисует полноэкранную `Row` с весами сплита и поглощающий клик слой. Для
+  `FREE_WINDOW` он одним циклом с `key(slot)` рисует `VirtualDisplaySurfaceHost`
+  для всех `visibleFreeWindowEntries()` (extra снизу, primary сверху) в
+  вычисленных прямоугольниках; остальная часть окна лаунчера не
+  перехватывает касания, поэтому открытый рабочий стол снова принимает
+  нажатия. Единый call site с ключом слота сохраняет SurfaceView при смене
+  primary/extra.
+  `shouldHideDesktopContentForVisibleVd()` в современном интерфейсе также
+  перестаёт скрывать контент `LauncherRightPanel` (alpha=0), как только окно
+  стало меньше рабочей зоны.
+- Ручки свободного окна — отдельные `TYPE_APPLICATION_OVERLAY`-окна
+  (`LauncherVirtualDisplayFreeWindowHandleOverlay`), потому что `SurfaceView` VD
+  выводится с `setZOrderOnTop(true)`: верхние три точки перемещают окно,
+  боковые поручни меняют ширину, нижний — высоту. Во время жеста размер
+  поверхности откладывается через `visibleSplitResizeInProgressFlow`, а
+  `VirtualDisplay.resize()` применяется после отпускания. Ручки создаются
+  парой `(slot, kind)` для каждого из до трёх окон; изменение размеров и
+  позиции адресуется конкретному слоту. Выбор приложения по краям в этом
+  режиме не открывается.
+- Если объединение видимых свободных окон не покрывает всю измеренную рабочую
+  зону (`isWorkAreaCoveredByFreeWindows()`),
+  `VirtualDisplayUiState.isFreeWindowDesktopExposed == true`:
+  `LauncherPanelAnimationPolicy` и видеообои не считают VD полностью
+  перекрывающим рабочий стол (и не размывают его), а
+  `LauncherVirtualDisplayFocusController` снимает `FLAG_NOT_FOCUSABLE` и
+  возвращает фокус окну HOME. Полноразмерное окно (в том числе дополнительное,
+  растянутое на всю зону) снова скрывает интерактивный стол. Доступность
+  слотов для фокуса, паузы экрана/AVM и `visibleDisplayIdsSnapshot()` теперь
+  считается через `visibleVirtualDisplaySlots()`, включая все extra-слоты.
+  Оверлеи, настройки и AVM по-прежнему ставят анимации на паузу.
+- Геометрия сохраняется по пакету в `LauncherAppConfigStore`
+  (`virtual_display_free_window_bounds_<package>`): при завершении drag и
+  дополнительно в `hideAll` (кнопка «Домой», все видимые free-окна).
+  Следующий
+  `launchSingleApp`/`prepareDisplayForExternalLaunch`/`revealHiddenDisplayForPackage`
+  с режимом `FREE_WINDOW` загружает её и снова ограничивает текущей рабочей
+  зоной. Вне VD `FREE_WINDOW` деградирует до существующего embedded/freeform
+  запуска. У виджетов, API запуска и восстановления после настроек/AVM
+  прокинут тот же режим; при подмене приложения в слоте его раскладка
+  восстанавливается из его собственной настройки. `hideAll` очищает
+  `additionalFreeWindows` в рабочем состоянии (после «Домой» окна нужно
+  открыть заново; их геометрия сохранена). `stateBeforeSettings` /
+  `stateBeforeAvm` сохраняют весь набор и после закрытия настроек/AVM
+  возобновляют все слоты через `visibleVirtualDisplaySlots()`.
+  `virtualDisplayStateAfterFreeWindowSlotsEmptied()`/`virtualDisplayStateAfterRelease()`
+  при закрытии primary повышают самый новый extra до primary, а опустевший
+  extra просто убирают; `virtualDisplayStateAfterPackageRemoved()` удаляет
+  extra этого пакета.
+
+## Окно программы на рабочем столе
+
+- В меню добавления элемента на рабочий стол (`+` в режиме редактирования,
+  память `+ → Окно программы`) появился пункт «Окно программы» над «Виджет».
+  Под ним мелким текстом указан лимит «Максимум 4 окна». Выбор открывает
+  общий `LauncherAppPickerDialog` со списком установленных приложений.
+- Новый элемент рабочего стола — `LauncherHomeItem.ProgramWindow(windowId,
+  packageName, col, row, spanX = 2, spanY = 3, slotIndex)`. Ключ
+  `program_window:<windowId>@<slot>`, JSON-тип `program_window`. Он хранится в
+  общем `home_items_json` и 2D-сетке страницы; `homeItemSpanX/Y`,
+  `homeItemCol/Row`, `homeItemOccupiedCells2D`, `moveHomeItem2D`,
+  `resizeHomeItem2D`, `withSlot` и `withColRow` понимают его наравне с
+  `CustomWidget`. Значит, окно переносится и растягивается ручками режима
+  редактирования (включая правый/нижний край) с той же проверкой коллизий.
+  `LauncherHomeStore.addProgramWindow()` ставит его в первое свободное место
+  размером 2×3 (сначала рядом с нажатой пустой ячейкой), а при отсутствии
+  места или `MAX_PROGRAM_WINDOWS == 4` возвращает `false`; UI показывает
+  соответствующий toast. Предел считается по всем трём страницам.
+- В покое виджет рисует только значок приложения по центру, без подписи.
+  Значок (39dp × `effectiveSquareIconScale`) размещён в плитке 60dp
+  (`LauncherProgramWindowPlaceholderIcon`) со скруглением `cornerRadiusDp`.
+  Цвета плитки как у иконок приложений рабочего стола: тёмная тема —
+  `CardDarkElevated` с alpha 0.24 и рамка `Color.White` с alpha 0.12;
+  светлая — `Color.White` с alpha 0.50 и рамка `#0F172A` с alpha 0.09.
+  И заливка, и рамка (при `borderEnabled`) рисуются `Brush.radialGradient`
+  с прозрачностью к краю (`fadeRadius = 0.68 * maxDimension`): альфа плавно
+  снижается уже от центра (0.34 → 0.72 → 1), поэтому переход от рамки к фону
+  виджета почти незаметен и не даёт жёсткого квадрата. Если у приложения нет
+  иконки, в плитке показывается круглая буквенная заглушка. Фон самой карточки
+  в этом состоянии почти прозрачный: в тёмной теме —
+  `LauncherColors.CardDark.copy(alpha = 0.06f)`, в светлой — лёгкая белая
+  вуаль `Color.White.copy(alpha = 0.18f)`, вместо `0.88f` у окна с запущенным
+  приложением (и в edit-режиме, когда показывается та же заглушка).
+  На рабочем столе остаётся только значок без подписи. Нажатие вызывает
+  `LauncherVirtualDisplayManager.openProgramWindow(windowId, packageName,
+  pageIndex)`. Пока окно запущено, вместо заглушки показывается
+  `VirtualDisplaySurfaceHost` (сделан `internal`) с `floatingUiEnabled=false`;
+  тач/жесты уходят в VD, а при входе в режим редактирования SurfaceView
+  заменяется заглушкой, чтобы родительские drag/resize-жесты и ручки
+  работали без перехвата. Ключ `session.generation` пересоздаёт SurfaceView
+  после закрытия/повторного запуска. Для скругления углов этого window-виджета
+  хост получает `roundingMode = GLES_SHADER` (тот же существующий
+  `VdRoundedGlRenderer`, что и в «GLES2-шейдер (вариант 2)»): SurfaceView с
+  `setZOrderOnTop(true)` выводится над Compose и игнорирует `Modifier.clip()`,
+  поэтому без GLES-прохода углы содержимого оставались прямоугольными, хотя
+  фон/заглушка карточки уже были скруглены. В режиме TextureView этот же
+  `cornerRadius` применяется обычным Compose `clip()`; отдельного пользовательского
+  переключателя для окон программ не требуется.
+- Тот же верхний z-order `SurfaceView` давал чёрную `LauncherVdPauseActivity`
+  поверх зоны ADAS при перелистывании страниц. `LauncherRightPanel` на каждом
+  кадре прокрутки считает левую границу элемента в координатах viewport:
+  `programWindowPastViewportLeft = baseXPx + (pageIndex - currentHomePage -
+  pagerState.currentPageOffsetFraction) * maxWidthPx < 0f` (плюс fallback по
+  измеренным `closeButtonBounds`/`LauncherEmbeddedBoundsState.embeddedZoneBounds.left`).
+  Когда левая граница уходит за viewport, `VirtualDisplaySurfaceHost` заменяется
+  на обычный Compose-блок `Color.Black` того же размера. Он участвует в обычном
+  порядке отрисовки и обрезается/перекрывается зоной ADAS вместе с остальной
+  страницей, поэтому чёрная накрывашка больше не проезжает по ADAS. При
+  возврате внутрь рабочей области (обратный свайп до отпускания) хост
+  создаётся снова и показывает уже приостановленный VD; на settle срабатывает
+  обычный resume. Вычисление по `currentPageOffsetFraction` (а не только по
+  `onGloballyPositioned`, который не обновляется каждый кадр во время
+  pager-анимации) обеспечивает скрытие **до** захода в зону ADAS.
+- Время жизни окна отдельное от основного `VirtualDisplayUiState`:
+  `VirtualDisplayProgramWindowSession(windowId, packageName, slot, pageIndex,
+  suspended, generation)` в `LauncherVirtualDisplayManager.programWindowSessions`.
+  `openProgramWindow()` занимает слот, которого нет ни в
+  `visibleVirtualDisplaySlots()` основного режима, ни у других окон программ,
+  кладёт пакет в слот как `pendingLaunch`, добавляет in-memory сессию и
+  запускает обычный `dispatchLaunchOnDisplay()` после attach SurfaceView.
+  Идентификатор сессии не сохраняется между процессами: после перезапуска
+  лаунчера виджет снова показывает иконку/название.
+- Слоты окон программ зарезервированы от основных аллокаторов:
+  `selectVirtualDisplaySlotForGroupSingleLaunch(..., excludedSlots)`,
+  `selectVirtualDisplaySlotsForGroupSplit(..., excludedSlots)` и
+  `selectFreeWindowSlotForLaunch(reservedSlots)`. `hideInactiveSurfaces()`
+  не отцепляет SurfaceView этих окон, `hideAll()` пропускает их слоты, а
+  `minimizeForeignFreeformTasksViaDclwm()`, `moveForeignFreeformTasksToBackViaDclwm()`
+  и `switchForeignFreeformTasksToFullscreenViaDclwmDetailed()` исключают
+  дисплеи `isProgramWindowDisplay(displayId)`, иначе фоновая уборка лаунчера
+  сдвигала/сворачивала их задачи и окно оставалось пустым. `syncProgramWindowWidgets()`
+  по списку windowId из `LauncherHomeStore` закрывает сессию и освобождает
+  слот после удаления виджета. Удаление виджета во время работы приложения
+  сначала асинхронно находит его задачу на `displayId` и вызывает
+  `wm.dismiss`; только после этого освобождается VD-слот — иначе Android
+  переносит живую задачу на display 0 и она всплывает поверх рабочего стола.
+  `releaseAll()`/смерть VdAgent очищают все сессии. `sendBackToProgramWindow()`
+  направляет системную «Назад» в последнее тронутое окно программы.
+- Кнопка «Закрыть приложения» в root-ветке `dismissForeignFreeformTasks()`
+  после `wm.force_stop`/`wm.dismiss` вызывает
+  `releaseDisplaysWithoutForeignTasks()`. Освобождение слота без закрытия
+  сессии оставляло `programWindowSessions` с мёртвым `displayId` — виджет
+  показывал чёрный SurfaceView вместо заглушки. Теперь после release слоты,
+  которым соответствовала сессия окна программы, дополнительно проходят
+  `closeProgramWindow()` (без `dismissTask`: задачи уже закрыты), поэтому
+  значение `programWindowSessions` очищается и возвращается иконка с названием.
+  Это работает и для `suspended`-сессии на другой странице. В конце обеих
+  веток `dismissForeignFreeformTasks()` дополнительно вызывается
+  `closeProgramWindowSessionsAfterCloseAll()`: оставшиеся (например, если
+  release-ветка не выполнялась) сессии закрываются с `dismissTask=true`,
+  поэтому Close All не оставляет за заглушкой живую задачу.
+- При нажатии «Домой», пока приложение открыто в обычном VD-состоянии
+  (`EMBEDDED`, `FULL_WIDTH`, `SPLIT` или `FREE_WINDOW`), `goLauncherHome()`
+  до `hideAll()` вызывает `adoptVisibleDisplaysIntoProgramWindows()`.
+  Метод читает виджеты `ProgramWindow` со всех страниц (текущая страница в
+  приоритете), находит для видимого пакета свободный по `windowId` виджет и
+  перепривязывает тот же `slot`/`displayId`/задачу к новой
+  `VirtualDisplayProgramWindowSession` без перезапуска приложения. После этого
+  `hideAll()` скрывает только остальные VD; его `protectedProgramSlots` теперь
+  защищает все текущие слоты окон программ, включая слот, который до этого
+  входил в `_uiState` (это важно для текущего кадра передачи). Если виджет
+  находится не на активной странице, сессия получает `suspended=true`, а её
+  дисплей накрывается `DESKTOP_PAGE_HIDDEN`; на возврате страницы сработает
+  обычный `onDesktopPageSettled()` → resume. Если подходящего виджета нет или
+  его `windowId` уже занят сессией, поведение кнопки «Домой» остаётся прежним —
+  обычный `hideAll()`. Временная оболочка SurfaceView пересоздаётся уже на
+  размер виджета (новый attach может временно дать кадр старого размера).
+- У окна программы есть маленькая серая круглая кнопка закрытия сверху слева
+  (`LauncherVirtualDisplayProgramWindowCloseOverlay`, 32dp окно, круг 26dp,
+  белый крестик, отступ 6dp). Она не Compose-ребёнок: VD `SurfaceView` выводится
+  с `setZOrderOnTop(true)` поверх обычных Compose-элементов, поэтому кнопка —
+  отдельное `TYPE_APPLICATION_OVERLAY`-окно над поверхностью приложения.
+  `LauncherRightPanel` передаёт в неё `boundsInWindow` ячейки (через
+  `onGloballyPositioned`) и показывает её только для живой, не приостановленной
+  сессии на текущей странице, вне edit-режима и когда рабочий стол не скрыт
+  полноэкранным VD. `DisposableEffect` и смена `generation` скрывают/пересоздают
+  кнопку.
+  После каждого касания (общий `LauncherHomeActivity.dispatchTouchEvent` и
+  `LauncherVirtualDisplayManager.dispatchTouch`) она появляется снова, а через
+  `5_000 мс` без активности скрывается (тот же
+  `shouldResetSplitHandleInactivityTimer`, что у ручек split/free-window).
+  Тап по кнопке вызывает `closeProgramWindow(windowId, dismissTask=true)`:
+  задача приложения закрывается через `wm.dismiss` (с уже существующим
+  fallback-путём), сессия удаляется, виджет возвращает иконку и название.
+  На период закрытия `closingGenerations` не даёт SideEffect снова показать
+  кнопку до нового `generation`. При screen-off/уничтожении activity/смерти
+  VdAgent/fallback оверлей закрывается вместе с остальными окнами ручек.
+- Повторный запуск приложения с ярлыка, пока оно открыто в окне программы:- Повторный запуск приложения с ярлыка, пока оно открыто в окне программы:
+  `launchSingleApp()` сначала вызывает
+  `detachProgramWindowSessionForShortcutLaunch(packageName)`. Для живой сессии
+  того же пакета (`holder.currentPackage == package` и `displayId > 0`) она
+  снимает только привязку `windowId → session`, **не освобождая слот и не
+  закрывая задачу**. Полученный `reusedProgramWindowSlot` сразу становится
+  `targetSlot` (для FREE_WINDOW сохраняется список остальных free-окон), поэтому
+  `launchSingleApp()` использует тот же `displayId` и тот же task: `vd.launch`
+  не переносит activity на другой дисплей. Без этого старый код исключал
+  program-slot из аллокации, выбирал второй VD и переносил туда уже существующую
+  задачу; часть приложений (например, Яндекс Навигатор) падала в
+  `ViewGroup.dispatchMovedToDisplay`, после чего task-monitor скрывал пустой VD
+  и экран возвращался на рабочий стол — со второго нажатия слот уже был
+  свободен, поэтому запуск проходил. После успешного takeover виджет
+  показывает заглушку с иконкой/названием, а состояние `EMBEDDED`/`FULL_WIDTH`/
+  `FREE_WINDOW` занимает освобождённый от привязки слот. Кнопка «Домой» затем
+  снова может вернуть приложение в этот виджет через adopt-путь выше.
+- Задача приложения в VD иногда наследует свёрнутые bounds `2000,2000–2200x2200`
+  при повторном использовании после `vd.launch`. `ensureProgramWindowTaskBounds()`
+  после успешного запуска/возврата находит задачу на нужном `displayId` и
+  заполняет экран `Rect(0, 0, width, height)`: сначала `rootsvc wm.resize`, а при
+  отказе — `wm.restore_freeform` и `wm.set_windowing_mode(..., 1)`.
+  Если `vd.launch` вернул успех, но задача так и не появилась, через ~1 с
+  выполняется запасной `getLaunchIntentForPackage()` с
+  `ActivityOptions.setLaunchDisplayId(displayId)`.
+- `VirtualDisplayUiState`/основные пути его видимости не меняются: окна
+  программ не считаются полноэкранным VD и не скрывают рабочий стол. Для
+  перелистывания добавлен `onDesktopPageScrollStarted()`: в момент начала
+  прокрутки (в том числе ручного длинного свайпа, где `dispatchRawDelta` сам
+  не выставляет `isScrollInProgress`) всем неспокойным сессиям выставляется
+  `suspended = true`, а их `displayId` накрываются `LauncherVdPauseActivity`
+  с новым `VdPauseReason.DESKTOP_PAGE_HIDDEN` — той же пустой чёрной
+  активностью, что используется для скрытых VD. `onDesktopPageSettled(page)`
+  после окончания анимации (или по `isScrollInProgress=false`) читает задачи:
+  если `displayId`, текущий пакет и задача на дисплее живы, снимается только
+  `DESKTOP_PAGE_HIDDEN` (`resumeDisplay`); если задача закрылась или VD
+  освобождён, сессия закрывается и приложение запускается заново в этом же
+  виджете. Сессии на других страницах остаются `suspended` и не запускаются.
+  Хуки стоят в `LauncherRightPanel`: `snapshotFlow { pagerState.isScrollInProgress }`
+  плюс явные вызовы в кастомном свайпе `LauncherHomePageSwipeTarget`.
+- Строки пункта меню, описания лимита, picker-заголовка и ошибок добавлены в
+  оба flavor (`home_add_program_window*`, `home_program_window_*`). Общая
+  документация: `launcher/README.md`. Новых пользовательских настроек нет.
+- Тесты: `LauncherHomeGrid2DTest.programWindowDefaultsTo2x3AndSupportsGridResizeAndMove`,
+  `LauncherVirtualDisplayFreeWindowPolicyTest.programWindowSlotsCanBeExcludedFromMainVdAllocation`
+  (резервирование слотов), существующие 16 тестов free-window продолжены.
+
+
 ## Кузов и двери (Android 9 / mbCAN)
 
 - Основной источник: `MBCanEngine`,
@@ -277,6 +543,10 @@
 
 ## App drawer и медиаплеер
 
+- Запуск из app drawer (`LauncherAppDrawerWindow` и встроенный drawer в
+  `TeslaLauncherScreen`) идёт через `launchLauncherApp`, поэтому соблюдает
+  выбранный для приложения режим запуска, включая `FREE_WINDOW`, а не
+  принудительно использует embedded.
 - App drawer живёт в focusable `TYPE_APPLICATION_OVERLAY`, поэтому остаётся
   выше freeform-приложений. Перед запуском приложения окно обязательно
   удаляется через `removeViewImmediate`.
@@ -328,7 +598,7 @@
     управления (Play/Pause/Next/Like) окно не создают, поэтому скрытый слот не
     открывают;
   - для `Activity` соблюдается режим пакета `LauncherAppConfigStore.appLaunchMode`
-    (`EMBEDDED` / `FULL_WIDTH` / `FULLSCREEN`);
+    (`EMBEDDED` / `FREE_WINDOW` / `FULL_WIDTH` / `FULLSCREEN`);
   - в режиме виртуальных экранов заранее подготавливается VD-слот
     (`LauncherVirtualDisplayManager.prepareDisplayForExternalLaunch`) с инъекцией
     `launchDisplayId`, а пост-клик watcher подхватывает задачи, открывшиеся на
@@ -387,6 +657,18 @@
   и управляется настройками прозрачности панелей
   (`floatingUiPanelTransparency`), а также флагом рамки карточек
   (`showBorder = true` в `buildBuiltinMediaPlayerWidgetSpec`).
+- Виджет-список (`CustomWidgetKind.LIST`) создаётся кнопкой «+ Список» с
+  размером по умолчанию `3×2` и одной колонкой. В него можно добавлять только
+  блоки данных: `METRIC` и `CLOCK_DATE` (`CustomWidgetBlockType.isAllowedInListWidget()`);
+  кнопки (`ACTION`), макросы (`MACRO`) и `TPMS_QUAD` недоступны в пикере и
+  отфильтровываются в `normalizeCustomWidgetSpec` (там же `colSpan` сбрасывается
+  в 1, а стиль блока — в `AUTO`). В инспекторе блоков для списка скрыты выбор
+  стиля и ширины блока. Каждый блок рендерится строкой: название слева, значение
+  справа (для `CLOCK_DATE` — дата слева, время справа). Блоки распределяются
+  сверху вниз по колонкам `internalCols` (не больше числа блоков) функцией
+  `distributeListWidgetBlocks`; между колонками рисуется вертикальная
+  полупрозрачная полоса `2.dp`. В редакторе для списка скрыт ползунок «Строк
+  ориентир», а «Колонок внутри» подписан как «Колонок списка».
 - Пять стандартных верхних карточек рабочего стола (состояние авто
   `BUILTIN_VEHICLE_STATUS_WIDGET_ID`, пробег `BUILTIN_ODOMETER_WIDGET_ID`,
   бензин/запас хода `BUILTIN_FUEL_WIDGET_ID`, температура

@@ -205,4 +205,22 @@ class DclVirtualDisplayApiPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun resolveEffectiveApiLaunchMode_usesConfiguredFreeWindowForAppAreaRequest() {
+        assertEquals(
+            LauncherAppLaunchMode.FREE_WINDOW,
+            resolveEffectiveApiLaunchMode(
+                requestedMode = LauncherAppLaunchMode.EMBEDDED,
+                configuredMode = LauncherAppLaunchMode.FREE_WINDOW,
+            ),
+        )
+        assertEquals(
+            LauncherAppLaunchMode.FULL_WIDTH,
+            resolveEffectiveApiLaunchMode(
+                requestedMode = LauncherAppLaunchMode.FULL_WIDTH,
+                configuredMode = LauncherAppLaunchMode.FREE_WINDOW,
+            ),
+        )
+    }
 }

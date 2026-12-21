@@ -635,6 +635,8 @@ class LauncherHomeActivity : ComponentActivity() {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (!safeModeActive) {
             vad.dashing.tbox.ui.launcher.LauncherVirtualDisplaySplitHandleOverlay.onUserInteraction(ev.actionMasked)
+            vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayFreeWindowHandleOverlay.onUserInteraction(ev.actionMasked)
+            vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayProgramWindowCloseOverlay.onUserInteraction(ev.actionMasked)
         }
         return super.dispatchTouchEvent(ev)
     }
@@ -672,6 +674,8 @@ class LauncherHomeActivity : ComponentActivity() {
             LauncherOverlayBar.hide()
             LauncherEdgeGestureOverlay.hide()
             vad.dashing.tbox.ui.launcher.LauncherVirtualDisplaySplitHandleOverlay.hide()
+            vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayFreeWindowHandleOverlay.hide()
+            vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayProgramWindowCloseOverlay.hideAll()
             LauncherVirtualDisplayManager.releaseAll()
             runCatching { vad.dashing.tbox.camd.CamdCameraRepository.closeAllIfOpen(this) }
             runCatching { minimizeForeignFreeformTasks(this) }

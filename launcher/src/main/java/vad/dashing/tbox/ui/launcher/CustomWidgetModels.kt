@@ -37,6 +37,7 @@ internal enum class CustomWidgetKind {
     TELEMETRY,
     CONTROLS,
     HYBRID,
+    LIST,
     APP_WIDGET,
     MEDIA_PLAYER,
     VEHICLE_STATUS,
@@ -100,6 +101,34 @@ internal enum class CustomWidgetBlockType {
     TPMS_QUAD,
     CLOCK_DATE,
     MACRO,
+}
+
+/**
+ * Блоки, которые можно добавлять в виджет-список: только данные, без кнопок и макросов.
+ */
+internal fun CustomWidgetBlockType.isAllowedInListWidget(): Boolean =
+    this == CustomWidgetBlockType.METRIC || this == CustomWidgetBlockType.CLOCK_DATE
+
+/**
+ * Делит блоки списка на колонки сверху вниз, по возможности равномерно.
+ * Количество колонок ограничено числом блоков, чтобы не рисовать пустые колонки.
+ */
+internal fun distributeListWidgetBlocks(
+    blocks: List<CustomWidgetBlockSpec>,
+    columns: Int,
+): List<List<CustomWidgetBlockSpec>> {
+    if (blocks.isEmpty()) return emptyList()
+    val columnCount = columns.coerceIn(1, blocks.size)
+    val baseSize = blocks.size / columnCount
+    val extra = blocks.size % columnCount
+    var offset = 0
+    return buildList {
+        repeat(columnCount) { columnIndex ->
+            val size = baseSize + if (columnIndex < extra) 1 else 0
+            add(blocks.subList(offset, offset + size))
+            offset += size
+        }
+    }
 }
 
 internal enum class CustomWidgetBlockStyle {
@@ -864,6 +893,12 @@ internal fun normalizeCustomWidgetSpec(spec: CustomWidgetSpec): CustomWidgetSpec
         },
         appWidgetScale = clampAppWidgetScale(spec.appWidgetScale),
         appWidgetDpi = clampAppWidgetDpi(spec.appWidgetDpi),
-        blocks = normalizedBlocks,
+        blocks = if (spec.kind == CustomWidgetKind.LIST) {
+            normalizedBlocks
+                .filter { it.type.isAllowedInListWidget() }
+                .map { it.copy(colSpan = 1, style = CustomWidgetBlockStyle.AUTO) }
+        } else {
+            normalizedBlocks
+        },
     )
 }

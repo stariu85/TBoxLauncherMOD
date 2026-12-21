@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!--
+        Media3 marks the Transformer/Effect APIs used by the wallpaper transcoder
+        with android.util.UnstableApi. The guarded code already opts in with
+        @androidx.annotation.OptIn(UnstableApi::class), but Android Studio's lint
+        cannot read that Java marker's level and assumes ERROR for every call.
+    -->
+    <issue id="UnsafeOptInUsageError">
+        <option name="opt-in" value="androidx.media3.common.util.UnstableApi" />
+    </issue>
+</lint>

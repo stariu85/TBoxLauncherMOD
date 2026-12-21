@@ -160,7 +160,7 @@ internal object LauncherAppDrawerWindow {
                                     },
                                     onLaunchApp = { app ->
                                         hide()
-                                        launchLauncherAppEmbedded(activity, app.packageName, app.activityName)
+                                        launchLauncherApp(activity, app.packageName, app.activityName)
                                     },
                                     modifier = Modifier.fillMaxSize(),
                                 )

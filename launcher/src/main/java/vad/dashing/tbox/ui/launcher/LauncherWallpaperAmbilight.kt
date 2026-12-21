@@ -259,12 +259,13 @@ internal fun shouldShowWallpaperAmbilight(
     activeAppPackage: String?,
     isActiveAppFullscreen: Boolean,
     isWindowFocused: Boolean,
+    freeWindowDesktopActive: Boolean = false,
 ): Boolean {
     if (mode == WallpaperAmbilightMode.OFF) return false
     if (!isActivityStarted) return false
     if (hiddenForExternalApp) return false
-    if (hasVisibleVirtualDisplays) return false
-    if (!activeAppPackage.isNullOrBlank()) {
+    if (hasVisibleVirtualDisplays && !freeWindowDesktopActive) return false
+    if (!freeWindowDesktopActive && !activeAppPackage.isNullOrBlank()) {
         val recoveredFromFullscreen = isActiveAppFullscreen && isWindowFocused
         if (!recoveredFromFullscreen) return false
     }
@@ -1661,6 +1662,7 @@ internal fun LauncherAmbilightController(
         activeAppPackage = activeAppPackage,
         isActiveAppFullscreen = isActiveAppFullscreen,
         isWindowFocused = isWindowFocused,
+        freeWindowDesktopActive = virtualDisplayState.isFreeWindowDesktopExposed,
     )
     val shouldShowFloatingBackdrop = shouldShowFloatingAdasBackdrop(
         floatingUiEnabled = floatingUiEnabled,
@@ -1719,6 +1721,7 @@ internal fun LauncherAmbilightController(
         animateLive,
         floatingUiEnabled,
         virtualDisplayState.hasAnyVisible,
+        virtualDisplayState.isFreeWindowDesktopExposed,
     ) {
         val computed = withContext(LauncherCpuAffinity.lightPollersDispatcher) {
             val baseData = computeWallpaperAmbilightData(

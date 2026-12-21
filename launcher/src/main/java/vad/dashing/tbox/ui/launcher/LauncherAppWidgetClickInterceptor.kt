@@ -478,12 +478,14 @@ internal object LauncherAppWidgetClickInterceptor {
         onActivityLaunched: () -> Unit,
         superSend: (Bundle?) -> Unit,
     ) {
+        val freeWindow = plan.launchMode == LauncherAppLaunchMode.FREE_WINDOW
         if (plan.proactiveUi) {
             notifyLauncherOverlaysClosed(appCtx, onActivityLaunched)
             val prep = LauncherVirtualDisplayManager.prepareDisplayForExternalLaunch(
                 context = appCtx,
                 packageName = pkg,
                 fullWidth = plan.fullWidth,
+                freeWindow = freeWindow,
             )
             if (prep != null && prep.displayId <= 0) {
                 // A freshly allocated VD gets its display id only after the Compose
@@ -507,6 +509,7 @@ internal object LauncherAppWidgetClickInterceptor {
                         appCtx = appCtx,
                         packageName = pkg,
                         fullWidth = plan.fullWidth,
+                        freeWindow = freeWindow,
                         prep = resolvedPrep,
                         wasKnownActivity = true,
                         onAdopted = {},
@@ -525,6 +528,7 @@ internal object LauncherAppWidgetClickInterceptor {
                     appCtx = appCtx,
                     packageName = pkg,
                     fullWidth = plan.fullWidth,
+                    freeWindow = freeWindow,
                     prep = prep,
                     wasKnownActivity = true,
                     onAdopted = {},
@@ -536,6 +540,7 @@ internal object LauncherAppWidgetClickInterceptor {
                 appCtx = appCtx,
                 packageName = pkg,
                 fullWidth = plan.fullWidth,
+                freeWindow = freeWindow,
                 prep = null,
                 wasKnownActivity = false,
                 onAdopted = { notifyLauncherOverlaysClosed(appCtx, onActivityLaunched) },
@@ -744,6 +749,7 @@ internal object LauncherAppWidgetClickInterceptor {
                     appCtx = appCtx,
                     packageName = packageName,
                     fullWidth = fullWidth,
+                    freeWindow = launchMode == LauncherAppLaunchMode.FREE_WINDOW,
                     prep = null,
                     wasKnownActivity = false,
                     onAdopted = { notifyLauncherOverlaysClosed(appCtx, onActivityLaunched) },
@@ -774,6 +780,7 @@ internal object LauncherAppWidgetClickInterceptor {
         appCtx: Context,
         packageName: String,
         fullWidth: Boolean,
+        freeWindow: Boolean = false,
         prep: ExternalLaunchDisplayPrep?,
         wasKnownActivity: Boolean,
         onAdopted: () -> Unit,
@@ -801,6 +808,7 @@ internal object LauncherAppWidgetClickInterceptor {
                             context = appCtx,
                             packageName = packageName,
                             fullWidth = fullWidth,
+                            freeWindow = freeWindow,
                         )
                         if (adopted) {
                             if (!wasKnownActivity) {
@@ -819,6 +827,7 @@ internal object LauncherAppWidgetClickInterceptor {
                             context = appCtx,
                             packageName = packageName,
                             fullWidth = fullWidth,
+                            freeWindow = freeWindow,
                         )
                         if (adopted) {
                             if (!wasKnownActivity) {

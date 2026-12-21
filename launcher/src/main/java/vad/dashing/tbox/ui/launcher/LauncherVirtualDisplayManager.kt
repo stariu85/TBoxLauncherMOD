@@ -126,6 +126,19 @@ internal enum class VirtualDisplayLayoutMode {
     EMBEDDED,
     FULL_WIDTH,
     SPLIT,
+    FREE_WINDOW,
+}
+
+internal fun VirtualDisplayLayoutMode.toLauncherAppLaunchMode(): LauncherAppLaunchMode = when (this) {
+    VirtualDisplayLayoutMode.FULL_WIDTH -> LauncherAppLaunchMode.FULL_WIDTH
+    VirtualDisplayLayoutMode.FREE_WINDOW -> LauncherAppLaunchMode.FREE_WINDOW
+    else -> LauncherAppLaunchMode.EMBEDDED
+}
+
+internal fun LauncherAppLaunchMode.toVirtualDisplayLayoutMode(): VirtualDisplayLayoutMode = when (this) {
+    LauncherAppLaunchMode.FULL_WIDTH -> VirtualDisplayLayoutMode.FULL_WIDTH
+    LauncherAppLaunchMode.FREE_WINDOW -> VirtualDisplayLayoutMode.FREE_WINDOW
+    else -> VirtualDisplayLayoutMode.EMBEDDED
 }
 
 internal data class ExternalLaunchDisplayPrep(
@@ -144,6 +157,11 @@ internal data class VirtualDisplayUiState(
     val splitPickerVisible: Boolean = false,
     val splitPickerOnLeft: Boolean = false,
     val revision: Long = 0L,
+    /** null = the free window occupies the whole current work area. */
+    val freeWindowBounds: VirtualDisplayWindowBounds? = null,
+    val freeWindowWorkWidth: Int = 0,
+    val freeWindowWorkHeight: Int = 0,
+    val additionalFreeWindows: List<VirtualDisplayFreeWindowEntry> = emptyList(),
 ) {
     val isPrimaryVisible: Boolean
         get() = mode != VirtualDisplayLayoutMode.HIDDEN
@@ -153,7 +171,39 @@ internal data class VirtualDisplayUiState(
 
     val hasAnyVisible: Boolean
         get() = mode != VirtualDisplayLayoutMode.HIDDEN
+
+    /**
+     * A free-window VD no longer covers the whole work area, so the uncovered desktop is
+     * interactive and the live wallpaper / right-panel animations must keep running.
+     */
+    val isFreeWindowDesktopExposed: Boolean
+        get() = mode == VirtualDisplayLayoutMode.FREE_WINDOW &&
+            freeWindowWorkWidth > 0 &&
+            freeWindowWorkHeight > 0 &&
+            !isWorkAreaCoveredByFreeWindows(
+                workWidth = freeWindowWorkWidth,
+                workHeight = freeWindowWorkHeight,
+                windows = buildList {
+                    additionalFreeWindows.forEach { add(it.bounds) }
+                    add(freeWindowBounds)
+                },
+            )
 }
+
+/**
+ * In-memory VD binding of one desktop widget ("Окно программы"). Persistent widget layout and
+ * package live in [LauncherHomeItem.ProgramWindow]; the VD session disappears on process death.
+ * [suspended] means the widget's desktop page is currently away and its display is covered by
+ * the black [LauncherVdPauseActivity].
+ */
+internal data class VirtualDisplayProgramWindowSession(
+    val windowId: String,
+    val packageName: String,
+    val slot: VirtualDisplaySlot,
+    val pageIndex: Int,
+    val suspended: Boolean = false,
+    val generation: Long = 0L,
+)
 
 internal fun resolveVirtualDisplayStateAfterAvm(
     savedState: VirtualDisplayUiState?,
@@ -629,6 +679,11 @@ internal object LauncherVirtualDisplayManager {
     val uiState: StateFlow<VirtualDisplayUiState> = _uiState.asStateFlow()
     private val _visibleSplitResizeInProgress = MutableStateFlow(false)
     val visibleSplitResizeInProgressFlow: StateFlow<Boolean> = _visibleSplitResizeInProgress.asStateFlow()
+    private val _programWindowSessions = MutableStateFlow<Map<String, VirtualDisplayProgramWindowSession>>(emptyMap())
+    val programWindowSessions: StateFlow<Map<String, VirtualDisplayProgramWindowSession>> =
+        _programWindowSessions.asStateFlow()
+    @Volatile
+    private var desktopPageGeneration: Long = 0L
 
     fun isFreeformFallbackActive(): Boolean = freeformFallbackActive
 
@@ -715,6 +770,821 @@ internal object LauncherVirtualDisplayManager {
 
     fun hasVisibleDisplays(): Boolean = _uiState.value.hasAnyVisible
 
+    /** Visible VDs that still cover the desktop (a shrunken free window does not). */
+    fun hasVisibleDisplaysOccludingDesktop(): Boolean {
+        val state = _uiState.value
+        return state.hasAnyVisible && !state.isFreeWindowDesktopExposed
+    }
+
+    fun isDesktopExposedByFreeWindow(): Boolean = _uiState.value.isFreeWindowDesktopExposed
+
+    private fun freeWindowMinSizePx(context: Context): Pair<Int, Int> {
+        // Compose hosts layouts inside LauncherDevScaleProvider, so the physical pixel
+        // minimum must use the same scaled density or the surface and hit areas diverge.
+        val density = context.resources.displayMetrics.density * LauncherDevScaleState.scale
+        return resolveFreeWindowMinSizePx(density)
+    }
+
+    private fun applyFreeWindowState(
+        previous: VirtualDisplayUiState,
+        updated: VirtualDisplayUiState,
+        context: Context?,
+    ) {
+        _uiState.value = updated
+        if (previous.isFreeWindowDesktopExposed != updated.isFreeWindowDesktopExposed) {
+            context?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+                context = context,
+                reason = "free_window_exposure",
+            )
+        }
+    }
+
+    /**
+     * The work area is measured by [LauncherVirtualDisplayOverlay] (it depends on sidebar,
+     * floating margins and layout mode). Clamp the saved free-window geometry only after
+     * those measurements arrive and after a real work-area change.
+     */
+    fun updateFreeWindowWorkArea(workWidth: Int, workHeight: Int) {
+        if (workWidth <= 0 || workHeight <= 0) return
+        val current = _uiState.value
+        if (current.mode != VirtualDisplayLayoutMode.FREE_WINDOW) return
+        val context = appContext ?: return
+        val (minWidth, minHeight) = freeWindowMinSizePx(context)
+        val savedBounds = current.freeWindowBounds
+        val dimensionsChanged = current.freeWindowWorkWidth != workWidth ||
+            current.freeWindowWorkHeight != workHeight
+        val wasFullForOldWorkArea = dimensionsChanged && (
+            savedBounds == null ||
+                isFreeWindowFullBounds(
+                    savedBounds,
+                    current.freeWindowWorkWidth,
+                    current.freeWindowWorkHeight,
+                )
+            )
+        val normalized = if (savedBounds == null || wasFullForOldWorkArea) {
+            null
+        } else {
+            clampFreeWindowBounds(
+                bounds = savedBounds,
+                workWidth = workWidth,
+                workHeight = workHeight,
+                minWidth = minWidth,
+                minHeight = minHeight,
+            )
+        }
+        val normalizedExtras = current.additionalFreeWindows.map { entry ->
+            entry.copy(
+                bounds = entry.bounds?.let { bounds ->
+                    clampFreeWindowBounds(
+                        bounds = bounds,
+                        workWidth = workWidth,
+                        workHeight = workHeight,
+                        minWidth = minWidth,
+                        minHeight = minHeight,
+                    )
+                },
+            )
+        }
+        if (!dimensionsChanged &&
+            normalized == current.freeWindowBounds &&
+            normalizedExtras == current.additionalFreeWindows
+        ) {
+            return
+        }
+        val updated = current.copy(
+            freeWindowBounds = normalized,
+            freeWindowWorkWidth = workWidth,
+            freeWindowWorkHeight = workHeight,
+            additionalFreeWindows = normalizedExtras,
+            revision = seqGen.incrementAndGet(),
+        )
+        applyFreeWindowState(current, updated, context)
+    }
+
+    fun beginFreeWindowTransform(slot: VirtualDisplaySlot): Boolean {
+        val current = _uiState.value
+        if (current.mode != VirtualDisplayLayoutMode.FREE_WINDOW ||
+            current.freeWindowEntryForSlot(slot) == null
+        ) {
+            return false
+        }
+        _visibleSplitResizeInProgress.value = true
+        return true
+    }
+
+    fun abortFreeWindowTransform() {
+        _visibleSplitResizeInProgress.value = false
+    }
+
+    fun previewFreeWindowBounds(slot: VirtualDisplaySlot, bounds: VirtualDisplayWindowBounds) {
+        val current = _uiState.value
+        if (current.mode != VirtualDisplayLayoutMode.FREE_WINDOW) return
+        val entry = current.freeWindowEntryForSlot(slot) ?: return
+        val context = appContext ?: return
+        val (minWidth, minHeight) = freeWindowMinSizePx(context)
+        val clamped = clampFreeWindowBounds(
+            bounds = bounds,
+            workWidth = current.freeWindowWorkWidth,
+            workHeight = current.freeWindowWorkHeight,
+            minWidth = minWidth,
+            minHeight = minHeight,
+        )
+        if (entry.bounds == clamped) return
+        val updated = current.withFreeWindowBounds(
+            slot = slot,
+            bounds = clamped,
+            revision = seqGen.incrementAndGet(),
+        )
+        applyFreeWindowState(
+            previous = current,
+            updated = updated,
+            context = context,
+        )
+    }
+
+    fun finishFreeWindowTransform(slot: VirtualDisplaySlot, bounds: VirtualDisplayWindowBounds) {
+        _visibleSplitResizeInProgress.value = false
+        val current = _uiState.value
+        if (current.mode != VirtualDisplayLayoutMode.FREE_WINDOW) {
+            return
+        }
+        val entry = current.freeWindowEntryForSlot(slot) ?: return
+        val context = appContext ?: return
+        val (minWidth, minHeight) = freeWindowMinSizePx(context)
+        val clamped = clampFreeWindowBounds(
+            bounds = bounds,
+            workWidth = current.freeWindowWorkWidth,
+            workHeight = current.freeWindowWorkHeight,
+            minWidth = minWidth,
+            minHeight = minHeight,
+        )
+        val isFull = isFreeWindowFullBounds(
+            clamped,
+            current.freeWindowWorkWidth,
+            current.freeWindowWorkHeight,
+        )
+        val storedForPrefs = if (isFull) {
+            null
+        } else {
+            clamped
+        }
+        val storedForState = if (slot == current.primarySlot) storedForPrefs else clamped
+        applyFreeWindowState(
+            previous = current,
+            updated = current.withFreeWindowBounds(
+                slot = slot,
+                bounds = storedForState,
+                revision = seqGen.incrementAndGet(),
+            ),
+            context = context,
+        )
+        LauncherAppConfigStore.setVirtualDisplayFreeWindowBounds(
+            context = context,
+            packageName = entry.packageName,
+            bounds = storedForPrefs,
+        )
+    }
+
+    fun cancelFreeWindowTransform(slot: VirtualDisplaySlot, startBounds: VirtualDisplayWindowBounds) {
+        _visibleSplitResizeInProgress.value = false
+        val current = _uiState.value
+        if (current.mode != VirtualDisplayLayoutMode.FREE_WINDOW) return
+        if (current.freeWindowEntryForSlot(slot) == null) return
+        val context = appContext ?: return
+        val (minWidth, minHeight) = freeWindowMinSizePx(context)
+        val clamped = clampFreeWindowBounds(
+            bounds = startBounds,
+            workWidth = current.freeWindowWorkWidth,
+            workHeight = current.freeWindowWorkHeight,
+            minWidth = minWidth,
+            minHeight = minHeight,
+        )
+        val isFull = isFreeWindowFullBounds(
+            clamped,
+            current.freeWindowWorkWidth,
+            current.freeWindowWorkHeight,
+        )
+        val storedForState = if (slot == current.primarySlot && isFull) {
+            null
+        } else {
+            clamped
+        }
+        applyFreeWindowState(
+            previous = current,
+            updated = current.withFreeWindowBounds(
+                slot = slot,
+                bounds = storedForState,
+                revision = seqGen.incrementAndGet(),
+            ),
+            context = context,
+        )
+    }
+
+    private fun persistFreeWindowBounds(context: Context, state: VirtualDisplayUiState) {
+        if (state.mode != VirtualDisplayLayoutMode.FREE_WINDOW) return
+        state.visibleFreeWindowEntries().forEach { entry ->
+            val stored = if (isFreeWindowFullBounds(
+                    entry.bounds,
+                    state.freeWindowWorkWidth,
+                    state.freeWindowWorkHeight,
+                )
+            ) {
+                null
+            } else {
+                entry.bounds
+            }
+            LauncherAppConfigStore.setVirtualDisplayFreeWindowBounds(
+                context,
+                entry.packageName,
+                stored,
+            )
+        }
+    }
+
+    /** After a slot promotes its underlying app, restore that app's own single-window layout. */
+    private fun applyConfiguredLayoutForPromotedPackage(
+        context: Context,
+        state: VirtualDisplayUiState,
+        packageName: String,
+        revision: Long,
+    ): VirtualDisplayUiState {
+        if (!state.hasAnyVisible ||
+            state.mode == VirtualDisplayLayoutMode.SPLIT ||
+            state.primaryPackage != packageName
+        ) {
+            return state
+        }
+        val layoutMode = LauncherAppConfigStore.appLaunchMode(context, packageName)
+            .toVirtualDisplayLayoutMode()
+        val restoredBounds = if (layoutMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+            LauncherAppConfigStore.virtualDisplayFreeWindowBounds(context, packageName)
+        } else {
+            null
+        }
+        return state.copy(
+            mode = layoutMode,
+            freeWindowBounds = restoredBounds,
+            freeWindowWorkWidth = if (layoutMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                state.freeWindowWorkWidth
+            } else {
+                0
+            },
+            freeWindowWorkHeight = if (layoutMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                state.freeWindowWorkHeight
+            } else {
+                0
+            },
+            additionalFreeWindows = if (layoutMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                state.additionalFreeWindows
+            } else {
+                emptyList()
+            },
+            revision = revision,
+        )
+    }
+
+    private fun isProgramWindowSlotClean(holder: SlotHolder): Boolean =
+        holder.displayId <= 0 &&
+            !holder.attachedToAgent &&
+            holder.currentSurface == null &&
+            holder.pendingDetachSurface == null &&
+            holder.pendingLaunch == null &&
+            holder.currentPackage == null &&
+            holder.packages.isEmpty()
+
+    private fun programWindowSlotsLocked(): Set<VirtualDisplaySlot> =
+        _programWindowSessions.value.values.mapTo(mutableSetOf()) { it.slot }
+
+    private fun clearProgramWindowSessionsLocked() {
+        if (_programWindowSessions.value.isNotEmpty()) {
+            _programWindowSessions.value = emptyMap()
+        }
+        desktopPageGeneration++
+    }
+
+    private fun chooseProgramWindowSlotLocked(): VirtualDisplaySlot? {
+        val occupied = _uiState.value.visibleVirtualDisplaySlots() +
+            _programWindowSessions.value.values.mapTo(mutableSetOf()) { it.slot }
+        val candidates = VirtualDisplaySlot.values().filterNot { it in occupied }
+        return candidates.firstOrNull { isProgramWindowSlotClean(slots.getValue(it)) }
+            ?: candidates.firstOrNull()
+    }
+
+    /**
+     * Opens [packageName] in the VD bound to the program-window widget [windowId]. The Compose
+     * widget renders a [VirtualDisplaySurfaceHost]; its surface attach completes the pending
+     * launch. The desktop itself stays active (the main VD state is not changed).
+     */
+    fun openProgramWindow(
+        context: Context,
+        windowId: String,
+        packageName: String,
+        pageIndex: Int,
+    ): Boolean {
+        if (windowId.isBlank() || packageName.isBlank()) return false
+        val appCtx = context.applicationContext
+        if (!isVirtualDisplayModeEffective(appCtx)) return false
+        appContext = appCtx
+        val existing = synchronized(lock) { _programWindowSessions.value[windowId] }
+        if (existing != null) {
+            return existing.packageName == packageName
+        }
+
+        val candidate = synchronized(lock) { chooseProgramWindowSlotLocked() } ?: return false
+        val expectedPackage = synchronized(lock) { slots.getValue(candidate).currentPackage }
+        val needsRelease = synchronized(lock) { !isProgramWindowSlotClean(slots.getValue(candidate)) }
+        if (needsRelease) {
+            releaseSlot(
+                slot = candidate,
+                reason = "program_window_alloc",
+                expectedPackage = expectedPackage,
+            )
+        }
+
+        val created = synchronized(lock) {
+            if (candidate in _uiState.value.visibleVirtualDisplaySlots() ||
+                _programWindowSessions.value.values.any { it.slot == candidate }
+            ) {
+                return@synchronized false
+            }
+            val holder = slots.getValue(candidate)
+            if (!isProgramWindowSlotClean(holder)) return@synchronized false
+            val token = seqGen.incrementAndGet()
+            holder.packages[packageName] = PackageTaskState(packageName, token)
+            holder.currentPackage = packageName
+            holder.pendingLaunch = PendingLaunch(token, packageName, null, null)
+            holder.activeLaunchJob?.cancel()
+            holder.activeLaunchJob = null
+            _programWindowSessions.value =
+                _programWindowSessions.value + (
+                    windowId to VirtualDisplayProgramWindowSession(
+                        windowId = windowId,
+                        packageName = packageName,
+                        slot = candidate,
+                        pageIndex = pageIndex,
+                        suspended = false,
+                        generation = token,
+                    )
+                    )
+            lastTouchedSlot = candidate
+            lastFocusedDisplayId = -1
+            packagesOnVirtualDisplays += packageName
+            true
+        }
+        if (created) {
+            Log.w(TAG, "openProgramWindow window=$windowId pkg=$packageName page=$pageIndex slot=$candidate")
+            ensureTaskMonitor(appCtx)
+        }
+        return created
+    }
+
+    /**
+     * Closes the VD session for a removed program-window widget, but only if its slot has not
+     * already been repurposed by the normal VD layout. The desktop widget itself is persisted
+     * by [LauncherHomeStore].
+     */
+    fun closeProgramWindow(windowId: String, dismissTask: Boolean = false) {
+        val session = synchronized(lock) { _programWindowSessions.value[windowId] } ?: return
+        if (dismissTask) {
+            val appCtx = appContext
+            val displayId = synchronized(lock) { slots.getValue(session.slot).displayId }
+            if (appCtx != null && displayId > 0) {
+                scope.launch {
+                    try {
+                        val task = runCatching { RootSvcWmBridge.listTasks(appCtx) }
+                            .getOrNull()
+                            ?.firstOrNull {
+                                it.packageName == session.packageName && it.displayId == displayId
+                            }
+                        if (task != null) {
+                            val dismissed = runCatching {
+                                RootSvcWmBridge.dismissTask(appCtx, task.id)
+                            }.getOrNull()
+                            Log.w(
+                                TAG,
+                                "program_window dismiss on remove task=${task.id} " +
+                                    "ok=${dismissed?.ok} detail=${dismissed?.detail}",
+                            )
+                        }
+                    } finally {
+                        mainHandler.post {
+                            val current = _programWindowSessions.value[windowId]
+                            if (current != null && current.generation == session.generation) {
+                                closeProgramWindow(windowId)
+                            }
+                        }
+                    }
+                }
+                return
+            }
+        }
+        removeProgramWindowSessionAndRelease(session)
+    }
+
+    private fun removeProgramWindowSessionAndRelease(
+        session: VirtualDisplayProgramWindowSession,
+    ) {
+        synchronized(lock) {
+            val current = _programWindowSessions.value[session.windowId]
+            if (current == null || current.generation != session.generation) return
+            _programWindowSessions.value = _programWindowSessions.value - session.windowId
+        }
+        Log.w(TAG, "closeProgramWindow window=${session.windowId} pkg=${session.packageName} slot=${session.slot}")
+        val shouldRelease = synchronized(lock) {
+            val holder = slots.getValue(session.slot)
+            session.slot !in _uiState.value.visibleVirtualDisplaySlots() &&
+                _programWindowSessions.value.values.none { it.slot == session.slot } &&
+                holder.currentPackage == session.packageName
+        }
+        if (shouldRelease) {
+            releaseSlot(
+                slot = session.slot,
+                reason = "program_window_closed",
+                expectedPackage = session.packageName,
+            )
+        }
+    }
+
+    fun syncProgramWindowWidgets(windowIds: Set<String>) {
+        val stale = synchronized(lock) {
+            _programWindowSessions.value.keys.filterNot { it in windowIds }
+        }
+        Log.w(TAG, "syncProgramWindowWidgets active=${windowIds.size} stale=$stale")
+        stale.forEach { closeProgramWindow(it, dismissTask = true) }
+    }
+
+    /** Explicit Close All: never leave a program-window task/session alive behind a placeholder. */
+    fun closeProgramWindowSessionsAfterCloseAll() {
+        val ids = synchronized(lock) { _programWindowSessions.value.keys.toList() }
+        ids.forEach { closeProgramWindow(it, dismissTask = true) }
+    }
+
+    private data class ProgramWindowAdoptionCandidate(
+        val windowId: String,
+        val pageIndex: Int,
+    )
+
+    private fun visibleAppSlotPackages(state: VirtualDisplayUiState): List<Pair<VirtualDisplaySlot, String>> =
+        when (state.mode) {
+            VirtualDisplayLayoutMode.HIDDEN -> emptyList()
+            VirtualDisplayLayoutMode.FREE_WINDOW ->
+                state.visibleFreeWindowEntries()
+                    .filter { it.packageName.isNotBlank() }
+                    .map { it.slot to it.packageName }
+            VirtualDisplayLayoutMode.SPLIT -> buildList {
+                state.primaryPackage?.takeIf { it.isNotBlank() }?.let { add(state.primarySlot to it) }
+                state.secondaryPackage?.takeIf { it.isNotBlank() }?.let { add(state.secondarySlot to it) }
+            }
+            VirtualDisplayLayoutMode.EMBEDDED,
+            VirtualDisplayLayoutMode.FULL_WIDTH,
+            -> state.primaryPackage?.takeIf { it.isNotBlank() }
+                ?.let { listOf(state.primarySlot to it) }
+                ?: emptyList()
+        }
+
+    private fun programWindowAdoptionCandidates(
+        context: Context,
+    ): Map<String, List<ProgramWindowAdoptionCandidate>> {
+        val currentPage = LauncherAppConfigStore.homeCurrentPage(context)
+            .coerceIn(0, HOME_PAGE_COUNT - 1)
+        val pages = (0 until HOME_PAGE_COUNT).sortedBy { page ->
+            if (page == currentPage) 0 else page + 1
+        }
+        val result = linkedMapOf<String, MutableList<ProgramWindowAdoptionCandidate>>()
+        pages.forEach { page ->
+            LauncherHomeStore.loadItems(context, page = page)
+                .filterIsInstance<LauncherHomeItem.ProgramWindow>()
+                .forEach { widget ->
+                    result.getOrPut(widget.packageName) { mutableListOf() }
+                        .add(ProgramWindowAdoptionCandidate(widget.windowId, page))
+                }
+        }
+        return result
+    }
+
+    /**
+     * Home button hand-off: a visible embedded/full-width/split/free-window app that has
+     * a matching program-window widget on the desktop keeps its running VD instead of being
+     * detached. The very same slot/display/task is rebound to that widget's in-memory session;
+     * the following hideAll() hides only the remaining VD state.
+     */
+    fun adoptVisibleDisplaysIntoProgramWindows(context: Context): Int {
+        val state = _uiState.value
+        if (!state.hasAnyVisible) return 0
+        val appCtx = context.applicationContext
+        val candidatesByPackage = programWindowAdoptionCandidates(appCtx)
+        if (candidatesByPackage.isEmpty()) return 0
+        val currentPage = LauncherAppConfigStore.homeCurrentPage(appCtx)
+            .coerceIn(0, HOME_PAGE_COUNT - 1)
+
+        val adoptedSessions = mutableListOf<VirtualDisplayProgramWindowSession>()
+        val displayIdsToPause = mutableListOf<Int>()
+        synchronized(lock) {
+            val usedWindowIds = _programWindowSessions.value.keys.toMutableSet()
+            val occupiedSlots = _programWindowSessions.value.values
+                .mapTo(mutableSetOf()) { it.slot }
+            visibleAppSlotPackages(state).forEach { (slot, packageName) ->
+                if (slot in occupiedSlots) return@forEach
+                val holder = slots.getValue(slot)
+                if (holder.displayId <= 0 || holder.currentPackage != packageName) return@forEach
+                val candidate = candidatesByPackage[packageName]
+                    ?.firstOrNull { it.windowId !in usedWindowIds }
+                    ?: return@forEach
+                val suspended = candidate.pageIndex != currentPage
+                val session = VirtualDisplayProgramWindowSession(
+                    windowId = candidate.windowId,
+                    packageName = packageName,
+                    slot = slot,
+                    pageIndex = candidate.pageIndex,
+                    suspended = suspended,
+                    generation = seqGen.incrementAndGet(),
+                )
+                _programWindowSessions.value =
+                    _programWindowSessions.value + (candidate.windowId to session)
+                usedWindowIds += candidate.windowId
+                occupiedSlots += slot
+                adoptedSessions += session
+                if (suspended) displayIdsToPause += holder.displayId
+            }
+        }
+        if (adoptedSessions.isEmpty()) return 0
+        displayIdsToPause.distinct().forEach { displayId ->
+            LauncherVdPauseController.pauseDisplay(
+                context = appCtx,
+                displayId = displayId,
+                reason = VdPauseReason.DESKTOP_PAGE_HIDDEN,
+                source = "adopt_program_window_off_page",
+            )
+        }
+        Log.w(
+            TAG,
+            "adopted visible VD into program windows=" +
+                adoptedSessions.joinToString { "${it.packageName}@${it.slot}->${it.windowId}" },
+        )
+        return adoptedSessions.size
+    }
+
+    /**
+     * A shortcut launch for an app already shown in a program-window widget must take over
+     * that widget's existing VD slot instead of allocating a second display. Moving the same
+     * Android task to another display crashes some apps (ViewGroup.dispatchMovedToDisplay),
+     * and keeping the widget session would leave the app running twice. Remove only the widget
+     * binding here; the slot, display and task stay alive for launchSingleApp() to reuse.
+     */
+    private fun detachProgramWindowSessionForShortcutLaunch(
+        packageName: String,
+    ): VirtualDisplaySlot? = synchronized(lock) {
+        val visibleSlots = _uiState.value.visibleVirtualDisplaySlots()
+        val candidates = _programWindowSessions.value.values.filter { session ->
+            session.packageName == packageName &&
+                session.slot !in visibleSlots &&
+                slots.getValue(session.slot).let {
+                    it.currentPackage == packageName && it.displayId > 0
+                }
+        }
+        val chosen = candidates.firstOrNull()
+            ?: return@synchronized null
+        _programWindowSessions.value = _programWindowSessions.value - chosen.windowId
+        Log.w(
+            TAG,
+            "shortcut launch takes over program window=${chosen.windowId} " +
+                "pkg=$packageName slot=${chosen.slot}",
+        )
+        chosen.slot
+    }
+
+    /**
+     * Called as soon as desktop paging starts. Every running program-window display is covered
+     * by [LauncherVdPauseActivity] (the same black pause activity used for hidden VDs).
+     */
+    fun onDesktopPageScrollStarted(context: Context) {
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        desktopPageGeneration++
+        val displayIds = mutableListOf<Int>()
+        synchronized(lock) {
+            val current = _programWindowSessions.value
+            if (current.isEmpty()) return
+            val updated = current.mapValues { (_, session) ->
+                if (session.suspended) return@mapValues session
+                val holder = slots.getValue(session.slot)
+                val id = holder.displayId.takeIf {
+                    it > 0 && holder.currentPackage == session.packageName
+                }
+                if (id != null) displayIds += id
+                session.copy(suspended = true)
+            }
+            _programWindowSessions.value = updated
+        }
+        displayIds.distinct().forEach { displayId ->
+            LauncherVdPauseController.pauseDisplay(
+                context = appCtx,
+                displayId = displayId,
+                reason = VdPauseReason.DESKTOP_PAGE_HIDDEN,
+                source = "desktop_page_scroll_started",
+            )
+        }
+    }
+
+    /**
+     * Called when the pager settles. For suspended sessions on [pageIndex]: if the VD and its
+     * app task still exist, remove the page pause reason and reuse the running task; if either
+     * disappeared, close that session and launch the app again in its widget.
+     */
+    fun onDesktopPageSettled(context: Context, pageIndex: Int) {
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        val generation = ++desktopPageGeneration
+        val hasCandidates = synchronized(lock) {
+            _programWindowSessions.value.values.any { it.pageIndex == pageIndex && it.suspended }
+        }
+        if (!hasCandidates) return
+        scope.launch {
+            val tasks = runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull()
+            mainHandler.post {
+                if (generation != desktopPageGeneration) return@post
+                resumeProgramWindowsOnPage(appCtx, pageIndex, tasks)
+            }
+        }
+    }
+
+    private fun resumeProgramWindowsOnPage(
+        appCtx: Context,
+        pageIndex: Int,
+        tasks: List<DclwmWindowTask>?,
+    ) {
+        val candidates = synchronized(lock) {
+            _programWindowSessions.value.values.filter {
+                it.pageIndex == pageIndex && it.suspended
+            }
+        }
+        if (candidates.isEmpty()) return
+        val canVerifyTasks = !tasks.isNullOrEmpty()
+        val toRelaunch = mutableListOf<VirtualDisplayProgramWindowSession>()
+        candidates.forEach { session ->
+            val snapshot = synchronized(lock) {
+                val holder = slots.getValue(session.slot)
+                val hasOwnedTask = tasks?.any {
+                    it.packageName == session.packageName && it.displayId == holder.displayId
+                } == true
+                Pair(
+                    holder.displayId,
+                    holder.currentPackage == session.packageName &&
+                        holder.hasPackage(session.packageName) &&
+                        (holder.pendingLaunch != null || !canVerifyTasks || hasOwnedTask),
+                )
+            }
+            val (displayId, valid) = snapshot
+            if (valid) {
+                if (displayId > 0) {
+                    LauncherVdPauseController.resumeDisplay(
+                        displayId = displayId,
+                        reason = VdPauseReason.DESKTOP_PAGE_HIDDEN,
+                        source = "desktop_page_settled:$pageIndex",
+                    )
+                    ensureProgramWindowTaskBounds(
+                        appCtx = appCtx,
+                        slot = session.slot,
+                        displayId = displayId,
+                        packageName = session.packageName,
+                    )
+                }
+                synchronized(lock) {
+                    lastFocusedDisplayId = -1
+                    val current = _programWindowSessions.value[session.windowId]
+                    if (current != null && current.slot == session.slot) {
+                        _programWindowSessions.value =
+                            _programWindowSessions.value + (
+                                session.windowId to current.copy(suspended = false)
+                                )
+                    }
+                }
+            } else {
+                toRelaunch += session
+            }
+        }
+        toRelaunch.forEach { session ->
+            closeProgramWindow(session.windowId)
+            openProgramWindow(
+                context = appCtx,
+                windowId = session.windowId,
+                packageName = session.packageName,
+                pageIndex = pageIndex,
+            )
+        }
+    }
+
+    /**
+     * A task moved between displays by DCLWM can keep its minimized (2000,2000) bounds.
+     * A brand-new launch normally fills the VD, but a reused task then appears as an empty
+     * surface. Restore the task to the full VD rectangle when that happens.
+     */
+    private fun ensureProgramWindowTaskBounds(
+        appCtx: Context,
+        slot: VirtualDisplaySlot,
+        displayId: Int,
+        packageName: String,
+    ) {
+        Log.w(TAG, "program_window bounds check start slot=$slot display=$displayId pkg=$packageName")
+        scope.launch {
+            repeat(16) { attempt ->
+                val (width, height) = synchronized(lock) {
+                    val holder = slots.getValue(slot)
+                    holder.width to holder.height
+                }
+                if (width <= 0 || height <= 0) {
+                    Log.w(TAG, "program_window bounds skipped zero size ${width}x$height slot=$slot")
+                    return@launch
+                }
+                val task = runCatching { RootSvcWmBridge.listTasks(appCtx) }
+                    .getOrNull()
+                    ?.firstOrNull {
+                        it.packageName == packageName && it.displayId == displayId
+                    }
+                if (task != null) {
+                    if (task.left != 0 || task.top != 0 ||
+                        task.right != width || task.bottom != height
+                    ) {
+                        val result = runCatching {
+                            RootSvcWmBridge.resizeTask(
+                                context = appCtx,
+                                taskId = task.id,
+                                bounds = Rect(0, 0, width, height),
+                            )
+                        }.getOrNull()
+                        Log.w(
+                            TAG,
+                            "program_window ensure bounds task=${task.id} slot=$slot " +
+                                "${width}x$height ok=${result?.ok} detail=${result?.detail}",
+                        )
+                        if (result?.ok != true) {
+                            // A task minimized by DCLWM while it was fullscreen rejects a plain
+                            // RESIZE on this firmware. RESTORE_FREEFORM first leaves the
+                            // minimized Fullscreen stack, after which a fresh bounds/fullscreen
+                            // pass puts the app back over the whole widget surface.
+                            val restored = runCatching {
+                                RootSvcWmBridge.restoreFreeformTask(
+                                    context = appCtx,
+                                    taskId = task.id,
+                                    bounds = Rect(0, 0, width, height),
+                                )
+                            }.getOrNull()
+                            Log.w(
+                                TAG,
+                                "program_window restore_freeform task=${task.id} " +
+                                    "ok=${restored?.ok} detail=${restored?.detail}",
+                            )
+                            if (restored?.ok == true) {
+                                val fullscreen = runCatching {
+                                    RootSvcWmBridge.setWindowingMode(appCtx, task.id, 1)
+                                }.getOrNull()
+                                Log.w(
+                                    TAG,
+                                    "program_window fullscreen task=${task.id} " +
+                                        "ok=${fullscreen?.ok} detail=${fullscreen?.detail}",
+                                )
+                            }
+                        }
+                    }
+                    return@launch
+                }
+                if (attempt == 5) {
+                    // vd.launch can report success without creating a new task (for example
+                    // after the task was dismissed). An explicit LAUNCHER intent with
+                    // launchDisplayId is the same mechanism already used for View intents.
+                    val launchIntent = runCatching {
+                        appCtx.packageManager.getLaunchIntentForPackage(packageName)
+                    }.getOrNull()
+                    if (launchIntent != null) {
+                        launchIntent.addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
+                        )
+                        val options = ActivityOptions.makeBasic()
+                            .setLaunchDisplayId(displayId)
+                            .toBundle()
+                        val fallback = runCatching {
+                            appCtx.startActivity(launchIntent, options)
+                            true
+                        }.onFailure { err ->
+                            Log.w(
+                                TAG,
+                                "program_window fallback intent FAILED pkg=$packageName: ${err.message}",
+                            )
+                        }.getOrDefault(false)
+                        Log.w(
+                            TAG,
+                            "program_window fallback intent pkg=$packageName display=$displayId started=$fallback",
+                        )
+                    }
+                }
+                delay(150L)
+            }
+            Log.w(TAG, "program_window bounds task not found slot=$slot display=$displayId pkg=$packageName")
+        }
+    }
+
     fun isSplitVisible(): Boolean = _uiState.value.mode == VirtualDisplayLayoutMode.SPLIT
 
     fun isInteractiveSplitPickerVisible(): Boolean = _uiState.value.splitPickerVisible
@@ -741,6 +1611,7 @@ internal object LauncherVirtualDisplayManager {
             secondaryPackage = null,
             splitPickerVisible = true,
             splitPickerOnLeft = interactiveSplitPickerOnLeft,
+            additionalFreeWindows = emptyList(),
             revision = seqGen.incrementAndGet(),
         )
     }
@@ -973,10 +1844,11 @@ internal object LauncherVirtualDisplayManager {
     fun reFocusActiveDisplay(reason: String = "manual", retryOnNextTouch: Boolean = false) {
         val state = _uiState.value
         if (!state.hasAnyVisible || state.splitPickerVisible) return
-        val targetSlot = if (lastTouchedSlot == state.secondarySlot && state.isSecondaryVisible) {
-            state.secondarySlot
-        } else {
-            state.primarySlot
+        val targetSlot = when {
+            state.mode == VirtualDisplayLayoutMode.FREE_WINDOW ->
+                lastTouchedSlot.takeIf { it in state.visibleVirtualDisplaySlots() } ?: state.primarySlot
+            lastTouchedSlot == state.secondarySlot && state.isSecondaryVisible -> state.secondarySlot
+            else -> state.primarySlot
         }
         val displayId = synchronized(lock) { slots.getValue(targetSlot).displayId }
         if (displayId <= 0) {
@@ -1067,6 +1939,7 @@ internal object LauncherVirtualDisplayManager {
                 holder.currentPackage = null
             }
             groupLastAllocatedSlot.clear()
+            clearProgramWindowSessionsLocked()
         }
         LauncherVdPauseController.clearAll(source = "vd_agent_died")
         stateBeforeAvm = null
@@ -1099,6 +1972,8 @@ internal object LauncherVirtualDisplayManager {
         }
         mainHandler.post {
             LauncherVirtualDisplaySplitHandleOverlay.hide()
+            LauncherVirtualDisplayFreeWindowHandleOverlay.hide()
+            LauncherVirtualDisplayProgramWindowCloseOverlay.hideAll()
         }
         if (surfacesToRelease.isNotEmpty() || callbacksToRun.isNotEmpty()) {
             vdExecutor.execute {
@@ -1123,6 +1998,7 @@ internal object LauncherVirtualDisplayManager {
         componentName: String?,
         fullWidth: Boolean,
         viewUri: String? = null,
+        freeWindow: Boolean = false,
     ): Boolean {
         if (packageName.isBlank()) return false
         val appCtx = context.applicationContext
@@ -1131,14 +2007,26 @@ internal object LauncherVirtualDisplayManager {
         stateBeforeSettings = null
         val oneAppPerDisplay = isOneAppPerDisplayEnabled(appCtx)
         val packageGroup = if (oneAppPerDisplay) resolvePackageGroup(appCtx, packageName) else VirtualDisplayGroup.OTHER
-        val targetMode = if (fullWidth) {
-            VirtualDisplayLayoutMode.FULL_WIDTH
+        val targetMode = when {
+            freeWindow -> VirtualDisplayLayoutMode.FREE_WINDOW
+            fullWidth -> VirtualDisplayLayoutMode.FULL_WIDTH
+            else -> VirtualDisplayLayoutMode.EMBEDDED
+        }
+        val reusedProgramWindowSlot = detachProgramWindowSessionForShortcutLaunch(packageName)
+        val restoredFreeWindowBounds = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+            LauncherAppConfigStore.virtualDisplayFreeWindowBounds(appCtx, packageName)
         } else {
-            VirtualDisplayLayoutMode.EMBEDDED
+            null
+        }
+        val retainedFreeWindowCandidates = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+            retainedFreeWindowsForNextLaunch(_uiState.value, packageName)
+        } else {
+            emptyList()
         }
         val token = seqGen.incrementAndGet()
         val launch = PendingLaunch(token, packageName, componentName, viewUri)
 
+        var retainedFreeWindows: List<VirtualDisplayFreeWindowEntry> = emptyList()
         var targetSlot = VirtualDisplaySlot.PRIMARY
         var allocationFailed = false
         var targetExistingDisplayId = -1
@@ -1146,12 +2034,42 @@ internal object LauncherVirtualDisplayManager {
         var secondaryDisplayIdToPause = -1
         val secondarySlotsToDetach = mutableListOf<Pair<VirtualDisplaySlot, Long>>()
         synchronized(lock) {
-            if (oneAppPerDisplay) {
+            if (reusedProgramWindowSlot != null) {
+                // Reuse the widget's existing slot/display/task; never move that task to a
+                // second display just because it was also launched from a shortcut.
+                targetSlot = reusedProgramWindowSlot
+                if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                    retainedFreeWindows = retainedFreeWindowCandidates.filter { entry ->
+                        slots.getValue(entry.slot).hasPackage(entry.packageName)
+                    }
+                }
+            } else if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                retainedFreeWindows = retainedFreeWindowCandidates.filter { entry ->
+                    slots.getValue(entry.slot).hasPackage(entry.packageName)
+                }
+                val selectedSlot = selectFreeWindowSlotForLaunch(
+                    slotPackages = slots.mapValues { it.value.packageNames() },
+                    lastAllocatedSlot = groupLastAllocatedSlot[packageGroup],
+                    packageName = packageName,
+                    preferredGroup = if (oneAppPerDisplay) packageGroup else null,
+                    reservedSlots = retainedFreeWindows.mapTo(mutableSetOf()) { it.slot } +
+                        programWindowSlotsLocked(),
+                )
+                if (selectedSlot == null) {
+                    allocationFailed = true
+                } else {
+                    targetSlot = selectedSlot
+                    if (oneAppPerDisplay) {
+                        groupLastAllocatedSlot[packageGroup] = targetSlot
+                    }
+                }
+            } else if (oneAppPerDisplay) {
                 val alloc = selectVirtualDisplaySlotForGroupSingleLaunch(
                     slotPackages = slots.mapValues { it.value.packageNames() },
                     lastAllocatedSlot = groupLastAllocatedSlot[packageGroup],
                     packageName = packageName,
                     group = packageGroup,
+                    excludedSlots = programWindowSlotsLocked(),
                 )
                 if (alloc == null) {
                     allocationFailed = true
@@ -1180,7 +2098,7 @@ internal object LauncherVirtualDisplayManager {
                 targetExistingDisplayId = holder.displayId
                 holder.activeLaunchJob?.cancel()
                 holder.activeLaunchJob = null
-                if (!oneAppPerDisplay) {
+                if (!oneAppPerDisplay && targetMode != VirtualDisplayLayoutMode.FREE_WINDOW) {
                     holder.packages.clear()
                 }
                 val existingState = holder.packages.remove(packageName)
@@ -1253,12 +2171,12 @@ internal object LauncherVirtualDisplayManager {
             packageName = packageName,
             topActivityClass = componentName?.substringAfter('/', ""),
             isFullscreen = false,
-            launchMode = if (fullWidth) LauncherAppLaunchMode.FULL_WIDTH else LauncherAppLaunchMode.EMBEDDED,
+            launchMode = targetMode.toLauncherAppLaunchMode(),
         )
 
         interactiveSplitOriginalState = null
         val prev = _uiState.value
-        _uiState.value = prev.copy(
+        val nextState = prev.copy(
             mode = targetMode,
             splitPickerVisible = false,
             splitPickerOnLeft = false,
@@ -1266,16 +2184,31 @@ internal object LauncherVirtualDisplayManager {
             secondaryPackage = null,
             primarySlot = targetSlot,
             secondarySlot = VirtualDisplaySlot.SECONDARY,
+            freeWindowBounds = restoredFreeWindowBounds,
+            freeWindowWorkWidth = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                prev.freeWindowWorkWidth
+            } else {
+                0
+            },
+            freeWindowWorkHeight = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                prev.freeWindowWorkHeight
+            } else {
+                0
+            },
+            additionalFreeWindows = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                retainedFreeWindows
+            } else {
+                emptyList()
+            },
             revision = token,
         )
+        _uiState.value = nextState
         DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
         if (needsHostToFront) {
             bringHostToFrontForVirtualDisplay(appCtx, reason = "launch_single:$packageName")
         }
         LauncherVirtualDisplayFocusController.syncHostWindowFocus(appCtx, reason = "launch_single:$packageName")
-        if (oneAppPerDisplay) {
-            hideInactiveSurfaces(setOf(targetSlot))
-        }
+        hideInactiveSurfaces(nextState.visibleVirtualDisplaySlots())
         ensureTaskMonitor(appCtx)
 
         Log.w(
@@ -1303,6 +2236,7 @@ internal object LauncherVirtualDisplayManager {
         packageName: String,
         fullWidth: Boolean,
         skipOrphanCleanup: Boolean = false,
+        freeWindow: Boolean = false,
     ): ExternalLaunchDisplayPrep? {
         if (packageName.isBlank()) return null
         val appCtx = context.applicationContext
@@ -1313,13 +2247,24 @@ internal object LauncherVirtualDisplayManager {
         stateBeforeSettings = null
         val oneAppPerDisplay = isOneAppPerDisplayEnabled(appCtx)
         val packageGroup = if (oneAppPerDisplay) resolvePackageGroup(appCtx, packageName) else VirtualDisplayGroup.OTHER
-        val targetMode = if (fullWidth) {
-            VirtualDisplayLayoutMode.FULL_WIDTH
+        val targetMode = when {
+            freeWindow -> VirtualDisplayLayoutMode.FREE_WINDOW
+            fullWidth -> VirtualDisplayLayoutMode.FULL_WIDTH
+            else -> VirtualDisplayLayoutMode.EMBEDDED
+        }
+        val restoredFreeWindowBounds = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+            LauncherAppConfigStore.virtualDisplayFreeWindowBounds(appCtx, packageName)
         } else {
-            VirtualDisplayLayoutMode.EMBEDDED
+            null
+        }
+        val retainedFreeWindowCandidates = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+            retainedFreeWindowsForNextLaunch(_uiState.value, packageName)
+        } else {
+            emptyList()
         }
         val token = seqGen.incrementAndGet()
 
+        var retainedFreeWindows: List<VirtualDisplayFreeWindowEntry> = emptyList()
         var targetSlot = VirtualDisplaySlot.PRIMARY
         var allocationFailed = false
         var targetExistingDisplayId = -1
@@ -1328,12 +2273,33 @@ internal object LauncherVirtualDisplayManager {
         val secondarySlotsToDetach = mutableListOf<Pair<VirtualDisplaySlot, Long>>()
         val nowMs = SystemClock.elapsedRealtime()
         synchronized(lock) {
-            if (oneAppPerDisplay) {
+            if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                retainedFreeWindows = retainedFreeWindowCandidates.filter { entry ->
+                    slots.getValue(entry.slot).hasPackage(entry.packageName)
+                }
+                val selectedSlot = selectFreeWindowSlotForLaunch(
+                    slotPackages = slots.mapValues { it.value.packageNames() },
+                    lastAllocatedSlot = groupLastAllocatedSlot[packageGroup],
+                    packageName = packageName,
+                    preferredGroup = if (oneAppPerDisplay) packageGroup else null,
+                    reservedSlots = retainedFreeWindows.mapTo(mutableSetOf()) { it.slot } +
+                        programWindowSlotsLocked(),
+                )
+                if (selectedSlot == null) {
+                    allocationFailed = true
+                } else {
+                    targetSlot = selectedSlot
+                    if (oneAppPerDisplay) {
+                        groupLastAllocatedSlot[packageGroup] = targetSlot
+                    }
+                }
+            } else if (oneAppPerDisplay) {
                 val alloc = selectVirtualDisplaySlotForGroupSingleLaunch(
                     slotPackages = slots.mapValues { it.value.packageNames() },
                     lastAllocatedSlot = groupLastAllocatedSlot[packageGroup],
                     packageName = packageName,
                     group = packageGroup,
+                    excludedSlots = programWindowSlotsLocked(),
                 )
                 if (alloc == null) {
                     allocationFailed = true
@@ -1363,7 +2329,7 @@ internal object LauncherVirtualDisplayManager {
                 holder.pendingLaunch = null
                 holder.activeLaunchJob?.cancel()
                 holder.activeLaunchJob = null
-                if (!oneAppPerDisplay) {
+                if (!oneAppPerDisplay && targetMode != VirtualDisplayLayoutMode.FREE_WINDOW) {
                     holder.packages.clear()
                 }
                 val existingState = holder.packages.remove(packageName)
@@ -1429,12 +2395,12 @@ internal object LauncherVirtualDisplayManager {
             packageName = packageName,
             topActivityClass = null,
             isFullscreen = false,
-            launchMode = if (fullWidth) LauncherAppLaunchMode.FULL_WIDTH else LauncherAppLaunchMode.EMBEDDED,
+            launchMode = targetMode.toLauncherAppLaunchMode(),
         )
 
         interactiveSplitOriginalState = null
         val prev = _uiState.value
-        _uiState.value = prev.copy(
+        val nextState = prev.copy(
             mode = targetMode,
             splitPickerVisible = false,
             splitPickerOnLeft = false,
@@ -1442,16 +2408,31 @@ internal object LauncherVirtualDisplayManager {
             secondaryPackage = null,
             primarySlot = targetSlot,
             secondarySlot = VirtualDisplaySlot.SECONDARY,
+            freeWindowBounds = restoredFreeWindowBounds,
+            freeWindowWorkWidth = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                prev.freeWindowWorkWidth
+            } else {
+                0
+            },
+            freeWindowWorkHeight = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                prev.freeWindowWorkHeight
+            } else {
+                0
+            },
+            additionalFreeWindows = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                retainedFreeWindows
+            } else {
+                emptyList()
+            },
             revision = token,
         )
+        _uiState.value = nextState
         DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
         if (needsHostToFront) {
             bringHostToFrontForVirtualDisplay(appCtx, reason = "external_prepare:$packageName")
         }
         LauncherVirtualDisplayFocusController.syncHostWindowFocus(appCtx, reason = "external_prepare:$packageName")
-        if (oneAppPerDisplay) {
-            hideInactiveSurfaces(setOf(targetSlot))
-        }
+        hideInactiveSurfaces(nextState.visibleVirtualDisplaySlots())
         ensureTaskMonitor(appCtx)
 
         if (surfaceAttached && targetExistingDisplayId > 0) {
@@ -1509,6 +2490,7 @@ internal object LauncherVirtualDisplayManager {
         context: Context,
         packageName: String,
         fullWidth: Boolean,
+        freeWindow: Boolean = false,
     ): Boolean {
         if (packageName.isBlank()) return false
         val appCtx = context.applicationContext
@@ -1531,6 +2513,7 @@ internal object LauncherVirtualDisplayManager {
                     packageName = packageName,
                     fullWidth = fullWidth,
                     skipOrphanCleanup = true,
+                    freeWindow = freeWindow,
                 )
             } ?: return false
             targetSlot = prep.slot
@@ -1696,11 +2679,11 @@ internal object LauncherVirtualDisplayManager {
         }
         val launchMode = LauncherAppConfigStore.appLaunchMode(appCtx, packageName)
         if (launchMode == LauncherAppLaunchMode.FULLSCREEN) return false
-        val fullWidth = launchMode == LauncherAppLaunchMode.FULL_WIDTH
-        val targetMode = if (fullWidth) {
-            VirtualDisplayLayoutMode.FULL_WIDTH
+        val targetMode = launchMode.toVirtualDisplayLayoutMode()
+        val restoredFreeWindowBounds = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+            LauncherAppConfigStore.virtualDisplayFreeWindowBounds(appCtx, packageName)
         } else {
-            VirtualDisplayLayoutMode.EMBEDDED
+            null
         }
 
         LauncherVdPauseController.resumeDisplay(
@@ -1741,6 +2724,18 @@ internal object LauncherVirtualDisplayManager {
             secondaryPackage = null,
             primarySlot = targetSlot,
             secondarySlot = VirtualDisplaySlot.SECONDARY,
+            freeWindowBounds = restoredFreeWindowBounds,
+            freeWindowWorkWidth = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                prev.freeWindowWorkWidth
+            } else {
+                0
+            },
+            freeWindowWorkHeight = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                prev.freeWindowWorkHeight
+            } else {
+                0
+            },
+            additionalFreeWindows = emptyList(),
             revision = token,
         )
         DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
@@ -1858,6 +2853,7 @@ internal object LauncherVirtualDisplayManager {
                     rightPackage = rightPackage,
                     leftGroup = leftGroup,
                     rightGroup = rightGroup,
+                    excludedSlots = programWindowSlotsLocked(),
                 )
                 if (splitAlloc == null) {
                     allocationFailed = true
@@ -1995,9 +2991,7 @@ internal object LauncherVirtualDisplayManager {
             bringHostToFrontForVirtualDisplay(appCtx, reason = "launch_split:$leftPackage+$rightPackage")
         }
         LauncherVirtualDisplayFocusController.syncHostWindowFocus(appCtx, reason = "launch_split:$leftPackage+$rightPackage")
-        if (oneAppPerDisplay) {
-            hideInactiveSurfaces(setOf(primarySlot, secondarySlot))
-        }
+        hideInactiveSurfaces(setOf(primarySlot, secondarySlot))
         ensureTaskMonitor(appCtx)
 
         Log.w(
@@ -2042,7 +3036,10 @@ internal object LauncherVirtualDisplayManager {
         val displayIdsToPause = mutableListOf<Int>()
         synchronized(lock) {
             pendingFallbackLaunch = null
+            val protectedProgramSlots = _programWindowSessions.value.values
+                .mapTo(mutableSetOf()) { it.slot }
             slots.values.forEach { holder ->
+                if (holder.slot in protectedProgramSlots) return@forEach
                 val pendingPkg = holder.pendingLaunch?.packageName
                 val hadCancelled = holder.pendingLaunch != null || holder.activeLaunchJob != null
                 holder.pendingLaunch = null
@@ -2076,6 +3073,9 @@ internal object LauncherVirtualDisplayManager {
         }
         val appCtx = appContext
         var launchedAnyPause = false
+        if (oldState.mode == VirtualDisplayLayoutMode.FREE_WINDOW && appCtx != null) {
+            persistFreeWindowBounds(appCtx, oldState)
+        }
         if (appCtx != null && pauseDisplays && displayIdsToPause.isNotEmpty()) {
             if (deferPauseMs > 0L) {
                 val deferredIds = displayIdsToPause.toList()
@@ -2129,6 +3129,7 @@ internal object LauncherVirtualDisplayManager {
                 mode = VirtualDisplayLayoutMode.HIDDEN,
                 splitPickerVisible = false,
                 splitPickerOnLeft = false,
+                additionalFreeWindows = emptyList(),
                 revision = seqGen.incrementAndGet(),
             )
             appCtx?.let {
@@ -2178,21 +3179,25 @@ internal object LauncherVirtualDisplayManager {
         val state = _uiState.value
         if (!state.hasAnyVisible) return emptySet()
         return synchronized(lock) {
-            buildSet {
-                slots.getValue(state.primarySlot).displayId.takeIf { it > 0 }?.let(::add)
-                if (state.isSecondaryVisible) {
-                    slots.getValue(state.secondarySlot).displayId.takeIf { it > 0 }?.let(::add)
-                }
-            }
+            state.visibleVirtualDisplaySlots()
+                .mapNotNull { slot -> slots.getValue(slot).displayId.takeIf { it > 0 } }
+                .toSet()
         }
     }
 
-    private fun hideInactiveSurfaces(visibleSlots: Set<VirtualDisplaySlot>) {
+    private fun hideInactiveSurfaces(
+        visibleSlots: Set<VirtualDisplaySlot>,
+        pauseDisplays: Boolean = true,
+    ) {
         val slotsToHide = mutableListOf<Pair<VirtualDisplaySlot, Long>>()
         val displayIdsToPause = mutableListOf<Int>()
         synchronized(lock) {
+            // Desktop program windows are not part of _uiState; their SurfaceViews are owned by
+            // the home widget. Never detach them when an unrelated main VD launches/hides.
+            val protectedVisibleSlots = visibleSlots +
+                _programWindowSessions.value.values.mapTo(mutableSetOf()) { it.slot }
             slots.values.forEach { holder ->
-                if (holder.slot !in visibleSlots) {
+                if (holder.slot !in protectedVisibleSlots) {
                     val pendingPkg = holder.pendingLaunch?.packageName
                     val hadCancelled = holder.pendingLaunch != null || holder.activeLaunchJob != null
                     holder.pendingLaunch = null
@@ -2219,7 +3224,7 @@ internal object LauncherVirtualDisplayManager {
         }
         val appCtx = appContext
         var launchedAnyPause = false
-        if (appCtx != null && displayIdsToPause.isNotEmpty()) {
+        if (appCtx != null && pauseDisplays && displayIdsToPause.isNotEmpty()) {
             displayIdsToPause.forEach { displayId ->
                 if (LauncherVdPauseController.pauseDisplay(
                         context = appCtx,
@@ -2320,16 +3325,9 @@ internal object LauncherVirtualDisplayManager {
         val state = _uiState.value
         if (!state.hasAnyVisible) return 0
         val displayIds = synchronized(lock) {
-            buildList {
-                if (state.isPrimaryVisible) {
-                    val id = slots.getValue(state.primarySlot).displayId
-                    if (id > 0) add(id)
-                }
-                if (state.isSecondaryVisible) {
-                    val id = slots.getValue(state.secondarySlot).displayId
-                    if (id > 0 && id !in this) add(id)
-                }
-            }
+            state.visibleVirtualDisplaySlots()
+                .mapNotNull { slot -> slots.getValue(slot).displayId.takeIf { it > 0 } }
+                .distinct()
         }
         var pausedCount = 0
         displayIds.forEach { displayId ->
@@ -2372,16 +3370,9 @@ internal object LauncherVirtualDisplayManager {
         val state = _uiState.value
         if (!state.hasAnyVisible) return 0
         val displayIds = synchronized(lock) {
-            buildList {
-                if (state.isPrimaryVisible) {
-                    val id = slots.getValue(state.primarySlot).displayId
-                    if (id > 0) add(id)
-                }
-                if (state.isSecondaryVisible) {
-                    val id = slots.getValue(state.secondarySlot).displayId
-                    if (id > 0 && id !in this) add(id)
-                }
-            }
+            state.visibleVirtualDisplaySlots()
+                .mapNotNull { slot -> slots.getValue(slot).displayId.takeIf { it > 0 } }
+                .distinct()
         }
         var pausedCount = 0
         displayIds.forEach { displayId ->
@@ -2441,13 +3432,15 @@ internal object LauncherVirtualDisplayManager {
             return
         }
         synchronized(lock) {
-            if (restored.isPrimaryVisible) {
-                val id = slots.getValue(restored.primarySlot).displayId
-                if (id > 0) LauncherVdPauseController.resumeDisplay(id, reason = null, source = "restore_after_avm_primary")
-            }
-            if (restored.isSecondaryVisible) {
-                val id = slots.getValue(restored.secondarySlot).displayId
-                if (id > 0) LauncherVdPauseController.resumeDisplay(id, reason = null, source = "restore_after_avm_secondary")
+            restored.visibleVirtualDisplaySlots().forEach { slot ->
+                val id = slots.getValue(slot).displayId
+                if (id > 0) {
+                    LauncherVdPauseController.resumeDisplay(
+                        displayId = id,
+                        reason = null,
+                        source = "restore_after_avm_$slot",
+                    )
+                }
             }
         }
         _uiState.value = restored
@@ -2456,11 +3449,7 @@ internal object LauncherVirtualDisplayManager {
                 packageName = primaryPkg,
                 topActivityClass = null,
                 isFullscreen = false,
-                launchMode = if (restored.mode == VirtualDisplayLayoutMode.FULL_WIDTH) {
-                    LauncherAppLaunchMode.FULL_WIDTH
-                } else {
-                    LauncherAppLaunchMode.EMBEDDED
-                },
+                launchMode = restored.mode.toLauncherAppLaunchMode(),
             )
         }
         appContext?.let {
@@ -2507,23 +3496,13 @@ internal object LauncherVirtualDisplayManager {
                 revision = newRev,
             )
             if (restored != null) {
-                if (restored.isPrimaryVisible) {
-                    val id = slots.getValue(restored.primarySlot).displayId
+                restored.visibleVirtualDisplaySlots().forEach { slot ->
+                    val id = slots.getValue(slot).displayId
                     if (id > 0) {
                         LauncherVdPauseController.resumeDisplay(
                             displayId = id,
                             reason = VdPauseReason.HIDDEN,
-                            source = "restore_after_settings_primary",
-                        )
-                    }
-                }
-                if (restored.isSecondaryVisible) {
-                    val id = slots.getValue(restored.secondarySlot).displayId
-                    if (id > 0) {
-                        LauncherVdPauseController.resumeDisplay(
-                            displayId = id,
-                            reason = VdPauseReason.HIDDEN,
-                            source = "restore_after_settings_secondary",
+                            source = "restore_after_settings_$slot",
                         )
                     }
                 }
@@ -2545,11 +3524,7 @@ internal object LauncherVirtualDisplayManager {
                 packageName = primaryPkg,
                 topActivityClass = null,
                 isFullscreen = false,
-                launchMode = if (restored.mode == VirtualDisplayLayoutMode.FULL_WIDTH) {
-                    LauncherAppLaunchMode.FULL_WIDTH
-                } else {
-                    LauncherAppLaunchMode.EMBEDDED
-                },
+                launchMode = restored.mode.toLauncherAppLaunchMode(),
             )
         }
         appCtx?.let {
@@ -2745,11 +3720,7 @@ internal object LauncherVirtualDisplayManager {
                     packageName = newState.primaryPackage,
                     topActivityClass = null,
                     isFullscreen = false,
-                    launchMode = if (newState.mode == VirtualDisplayLayoutMode.FULL_WIDTH) {
-                        LauncherAppLaunchMode.FULL_WIDTH
-                    } else {
-                        LauncherAppLaunchMode.EMBEDDED
-                    },
+                    launchMode = newState.mode.toLauncherAppLaunchMode(),
                 )
             }
         }
@@ -2799,13 +3770,28 @@ internal object LauncherVirtualDisplayManager {
                     packagesOnVirtualDisplays.remove(packageName)
                 }
                 interactiveSplitOriginalState = null
-                val updated = virtualDisplayStateAfterPackageRemoved(
+                val updatedAfterRemoval = virtualDisplayStateAfterPackageRemoved(
                     state = oldState,
                     slot = slot,
                     removedPackage = packageName,
                     fallbackPackage = remainingCurrent,
                     revision = seqGen.incrementAndGet(),
                 )
+                val updated = if (remainingCurrent != null &&
+                    oldState.primaryPackage == packageName &&
+                    oldState.mode != VirtualDisplayLayoutMode.SPLIT
+                ) {
+                    appContext?.let {
+                        applyConfiguredLayoutForPromotedPackage(
+                            context = it,
+                            state = updatedAfterRemoval,
+                            packageName = remainingCurrent,
+                            revision = updatedAfterRemoval.revision,
+                        )
+                    } ?: updatedAfterRemoval
+                } else {
+                    updatedAfterRemoval
+                }
                 _uiState.value = updated
                 stateBeforeAvm = stateBeforeAvm?.let {
                     virtualDisplayStateAfterPackageRemoved(
@@ -2832,6 +3818,9 @@ internal object LauncherVirtualDisplayManager {
             releaseSlot(slot = slot, reason = reason, expectedPackage = packageName)
             return
         }
+        if (newState != null) {
+            hideInactiveSurfaces(newState.visibleVirtualDisplaySlots())
+        }
         appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
         if (newState != null && oldState.primaryPackage != newState.primaryPackage && newState.primaryPackage != null) {
             mainHandler.post {
@@ -2839,11 +3828,7 @@ internal object LauncherVirtualDisplayManager {
                     packageName = newState.primaryPackage,
                     topActivityClass = null,
                     isFullscreen = false,
-                    launchMode = if (newState.mode == VirtualDisplayLayoutMode.FULL_WIDTH) {
-                        LauncherAppLaunchMode.FULL_WIDTH
-                    } else {
-                        LauncherAppLaunchMode.EMBEDDED
-                    },
+                    launchMode = newState.mode.toLauncherAppLaunchMode(),
                 )
             }
         }
@@ -2883,6 +3868,7 @@ internal object LauncherVirtualDisplayManager {
                 holder.currentPackage = null
             }
             groupLastAllocatedSlot.clear()
+            clearProgramWindowSessionsLocked()
         }
         LauncherVdPauseController.clearAll(source = "release_all")
         taskMonitorJob?.cancel()
@@ -2929,6 +3915,14 @@ internal object LauncherVirtualDisplayManager {
             }
         }
         toRelease.forEach { slot -> releaseSlot(slot = slot, reason = "close_all_no_foreign_tasks") }
+        val closedProgramWindowIds = synchronized(lock) {
+            _programWindowSessions.value.values
+                .filter { it.slot in toRelease }
+                .map { it.windowId }
+        }
+        // Close All is an explicit reset: any program-window session whose VD/task was just
+        // released must return to the logo placeholder, even if its page is off-screen.
+        closedProgramWindowIds.forEach { closeProgramWindow(it) }
         Log.w(TAG, "releaseDisplaysWithoutForeignTasks released=$toRelease kept=$kept")
         DclLogRecorder.log("VD", "releaseDisplaysWithoutForeignTasks released=$toRelease kept=$kept")
     }
@@ -3102,11 +4096,16 @@ internal object LauncherVirtualDisplayManager {
                 "VD",
                 "attachSurface slot=$slot displayId=$displayId ${width}x${height}@$densityDpi pending=${pending?.packageName}",
             )
-            mainHandler.post { LauncherVirtualDisplaySplitHandleOverlay.bringToFront() }
+            mainHandler.post {
+                LauncherVirtualDisplaySplitHandleOverlay.bringToFront()
+                LauncherVirtualDisplayFreeWindowHandleOverlay.bringToFront()
+            }
 
             val currentUiState = _uiState.value
-            val isVisibleNow = (currentUiState.isPrimaryVisible && currentUiState.primarySlot == slot) ||
-                (currentUiState.isSecondaryVisible && currentUiState.secondarySlot == slot)
+            val programWindowActive = _programWindowSessions.value.values.any {
+                it.slot == slot && !it.suspended
+            }
+            val isVisibleNow = slot in currentUiState.visibleVirtualDisplaySlots() || programWindowActive
             if (displayId > 0 && isVisibleNow && !LauncherAvmRepository.isAvmActive.value) {
                 LauncherVdPauseController.resumeDisplay(
                     displayId = displayId,
@@ -3250,6 +4249,7 @@ internal object LauncherVirtualDisplayManager {
      */
     fun dispatchTouch(slot: VirtualDisplaySlot, event: MotionEvent, viewWidth: Int, viewHeight: Int): Boolean {
         if (viewWidth <= 0 || viewHeight <= 0) return false
+        LauncherVirtualDisplayProgramWindowCloseOverlay.onUserInteraction(event.actionMasked)
         val displayId: Int
         val vdWidth: Int
         val vdHeight: Int
@@ -3292,10 +4292,11 @@ internal object LauncherVirtualDisplayManager {
     fun sendBackToActiveDisplay(): Boolean {
         val state = _uiState.value
         if (!state.hasAnyVisible) return false
-        val targetSlot = if (lastTouchedSlot == state.secondarySlot && state.isSecondaryVisible) {
-            state.secondarySlot
-        } else {
-            state.primarySlot
+        val targetSlot = when {
+            state.mode == VirtualDisplayLayoutMode.FREE_WINDOW ->
+                lastTouchedSlot.takeIf { it in state.visibleVirtualDisplaySlots() } ?: state.primarySlot
+            lastTouchedSlot == state.secondarySlot && state.isSecondaryVisible -> state.secondarySlot
+            else -> state.primarySlot
         }
         val displayId = synchronized(lock) { slots.getValue(targetSlot).displayId }
         if (displayId <= 0) {
@@ -3312,6 +4313,27 @@ internal object LauncherVirtualDisplayManager {
         )
         vdInputClient.sendKeyClick(displayId, KeyEvent.KEYCODE_BACK)
         appContext?.let { schedulePostBackReconcile(it) }
+        return true
+    }
+
+    /** True when [displayId] hosts an in-widget program window (visible page or paused page). */
+    fun isProgramWindowDisplay(displayId: Int): Boolean = displayId > 0 && synchronized(lock) {
+        _programWindowSessions.value.values.any {
+            slots.getValue(it.slot).displayId == displayId
+        }
+    }
+
+    /** Sends system Back into the program-window surface that was touched last. */
+    fun sendBackToProgramWindow(): Boolean {
+        val target = synchronized(lock) {
+            val active = _programWindowSessions.value.values.filter {
+                !it.suspended && slots.getValue(it.slot).displayId > 0
+            }
+            (active.firstOrNull { it.slot == lastTouchedSlot } ?: active.firstOrNull())
+                ?.let { it.slot to slots.getValue(it.slot).displayId }
+        } ?: return false
+        vdInputClient.sendKeyClick(target.second, KeyEvent.KEYCODE_BACK)
+        appContext?.let { ensureTaskMonitor(it) }
         return true
     }
 
@@ -3368,14 +4390,7 @@ internal object LauncherVirtualDisplayManager {
             !state.splitPickerVisible &&
             !_visibleSplitResizeInProgress.value &&
             !LauncherAvmRepository.isAvmActive.value
-        val visibleSlots = if (canCheckVisible) {
-            buildSet {
-                add(state.primarySlot)
-                if (state.isSecondaryVisible) add(state.secondarySlot)
-            }
-        } else {
-            emptySet()
-        }
+        val visibleSlots = if (canCheckVisible) state.visibleVirtualDisplaySlots() else emptySet()
         val pausedDisplayIds = if (canCheckVisible) LauncherVdPauseController.pausedDisplayIds() else emptySet()
         val packagesToRemove = mutableListOf<Pair<VirtualDisplaySlot, String>>()
         val emptyVisibleSlots = linkedMapOf<VirtualDisplaySlot, VisibleSlotTaskStatus>()
@@ -3454,6 +4469,16 @@ internal object LauncherVirtualDisplayManager {
         }
         packagesToRemove.forEach { (slot, pkg) ->
             removePackageFromSlot(slot, pkg, reason = "no_tasks_for_package")
+            val closedProgramWindow = synchronized(lock) {
+                _programWindowSessions.value.values.firstOrNull {
+                    it.slot == slot && it.packageName == pkg
+                }
+            }
+            if (closedProgramWindow != null && !closedProgramWindow.suspended) {
+                // The app finished on the currently visible page: show the logo placeholder
+                // again. A suspended session is intentionally kept so page return can relaunch it.
+                closeProgramWindow(closedProgramWindow.windowId)
+            }
         }
         if (emptyVisibleSlots.isNotEmpty()) {
             val expectedRevision = state.revision
@@ -3470,6 +4495,39 @@ internal object LauncherVirtualDisplayManager {
     private fun hideEmptyVisibleSlots(expectedRevision: Long, emptySlots: Set<VirtualDisplaySlot>) {
         val current = _uiState.value
         if (current.revision != expectedRevision || !current.hasAnyVisible || current.splitPickerVisible) {
+            return
+        }
+        if (current.mode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+            val visibleEmpty = emptySlots.intersect(current.visibleVirtualDisplaySlots())
+            if (visibleEmpty.isEmpty()) return
+            val next = virtualDisplayStateAfterFreeWindowSlotsEmptied(
+                state = current,
+                emptySlots = visibleEmpty,
+                revision = seqGen.incrementAndGet(),
+            )
+            if (!next.hasAnyVisible) {
+                hideAfterVisibleSlotsEmptied()
+                return
+            }
+            _uiState.value = next
+            if (lastTouchedSlot in visibleEmpty) {
+                lastTouchedSlot = next.primarySlot
+                lastFocusedDisplayId = -1
+            }
+            if (current.primaryPackage != next.primaryPackage && next.primaryPackage != null) {
+                LauncherActiveAppTracker.onAppLaunched(
+                    packageName = next.primaryPackage,
+                    topActivityClass = null,
+                    isFullscreen = false,
+                    launchMode = next.mode.toLauncherAppLaunchMode(),
+                )
+            }
+            appContext?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
+            hideInactiveSurfaces(next.visibleVirtualDisplaySlots(), pauseDisplays = false)
+            LauncherVirtualDisplayFocusController.syncHostWindowFocus(
+                appContext,
+                reason = "vd_empty_free_slot",
+            )
             return
         }
         if (current.mode == VirtualDisplayLayoutMode.SPLIT) {
@@ -3859,6 +4917,19 @@ internal object LauncherVirtualDisplayManager {
                 }
                 Log.w(TAG, "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName} current=$isCurrent")
                 DclLogRecorder.log("VD", "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName}")
+                val isProgramWindow = synchronized(lock) {
+                    _programWindowSessions.value.values.any {
+                        it.slot == slot && it.packageName == launch.packageName
+                    }
+                }
+                if (isProgramWindow) {
+                    ensureProgramWindowTaskBounds(
+                        appCtx = appCtx,
+                        slot = slot,
+                        displayId = displayId,
+                        packageName = launch.packageName,
+                    )
+                }
             } else if (triggerFallback) {
                 triggerFreeformFallback(
                     appCtx = appCtx,
@@ -3925,6 +4996,7 @@ internal object LauncherVirtualDisplayManager {
                 holder.currentPackage = null
             }
             groupLastAllocatedSlot.clear()
+            clearProgramWindowSessionsLocked()
         }
         LauncherVdPauseController.clearAll(source = "freeform_fallback:$reason")
 
@@ -3965,6 +5037,8 @@ internal object LauncherVirtualDisplayManager {
 
         mainHandler.post {
             LauncherVirtualDisplaySplitHandleOverlay.hide()
+            LauncherVirtualDisplayFreeWindowHandleOverlay.hide()
+            LauncherVirtualDisplayProgramWindowCloseOverlay.hideAll()
             showRootUnavailableWarning(appCtx, fromLaunch = fallbackAction != null)
             val launchContext: Context = LauncherHomeActivityHolder.instance
                 ?.takeUnless { it.isFinishing || it.isDestroyed }
@@ -4373,12 +5447,15 @@ internal fun selectVirtualDisplaySlotsForGroupSplit(
     rightPackage: String,
     leftGroup: VirtualDisplayGroup,
     rightGroup: VirtualDisplayGroup,
+    excludedSlots: Set<VirtualDisplaySlot> = emptySet(),
 ): VirtualDisplaySplitAllocation? {
     fun findExistingSlot(packageName: String, preferredGroup: VirtualDisplayGroup): VirtualDisplaySlot? {
         preferredGroup.slots.firstOrNull { slot ->
-            packageName in (slotPackages[slot] ?: emptyList())
+            slot !in excludedSlots && packageName in (slotPackages[slot] ?: emptyList())
         }?.let { return it }
-        return slotPackages.entries.firstOrNull { (_, pkgs) -> packageName in pkgs }?.key
+        return slotPackages.entries.firstOrNull { (slot, pkgs) ->
+            slot !in excludedSlots && packageName in pkgs
+        }?.key
     }
 
     val existingLeft = findExistingSlot(leftPackage, leftGroup)
@@ -4403,7 +5480,7 @@ internal fun selectVirtualDisplaySlotsForGroupSplit(
                 lastAllocatedSlot = lastAllocatedByGroup[neighborGroup],
                 packageName = leftPackage,
                 group = neighborGroup,
-                excludedSlots = setOf(sharedSlot),
+                excludedSlots = excludedSlots + setOf(sharedSlot),
             )?.slot ?: neighborGroup.otherSlot(sharedSlot)
             return VirtualDisplaySplitAllocation(
                 leftSlot = neighborSlot,
@@ -4418,9 +5495,9 @@ internal fun selectVirtualDisplaySlotsForGroupSplit(
         val neighborSlot = selectVirtualDisplaySlotForGroupSingleLaunch(
             slotPackages = slotPackages,
             lastAllocatedSlot = lastAllocatedByGroup[neighborGroup],
-            packageName = rightPackage,
-            group = neighborGroup,
-            excludedSlots = setOf(sharedSlot),
+                packageName = rightPackage,
+                group = neighborGroup,
+                excludedSlots = excludedSlots + setOf(sharedSlot),
         )?.slot ?: neighborGroup.otherSlot(sharedSlot)
         return VirtualDisplaySplitAllocation(
             leftSlot = sharedSlot,
@@ -4438,7 +5515,7 @@ internal fun selectVirtualDisplaySlotsForGroupSplit(
             lastAllocatedSlot = lastAllocatedByGroup[rightGroup],
             packageName = rightPackage,
             group = rightGroup,
-            excludedSlots = setOf(existingLeft),
+            excludedSlots = excludedSlots + setOf(existingLeft),
         ) ?: return null
         return VirtualDisplaySplitAllocation(
             leftSlot = existingLeft,
@@ -4454,7 +5531,7 @@ internal fun selectVirtualDisplaySlotsForGroupSplit(
             lastAllocatedSlot = lastAllocatedByGroup[leftGroup],
             packageName = leftPackage,
             group = leftGroup,
-            excludedSlots = setOf(existingRight),
+            excludedSlots = excludedSlots + setOf(existingRight),
         ) ?: return null
         return VirtualDisplaySplitAllocation(
             leftSlot = leftAlloc.slot,
@@ -4469,19 +5546,50 @@ internal fun selectVirtualDisplaySlotsForGroupSplit(
         lastAllocatedSlot = lastAllocatedByGroup[leftGroup],
         packageName = leftPackage,
         group = leftGroup,
+        excludedSlots = excludedSlots,
     ) ?: return null
     val rightAlloc = selectVirtualDisplaySlotForGroupSingleLaunch(
         slotPackages = slotPackages,
         lastAllocatedSlot = lastAllocatedByGroup[rightGroup],
         packageName = rightPackage,
         group = rightGroup,
-        excludedSlots = setOf(leftAlloc.slot),
+        excludedSlots = excludedSlots + setOf(leftAlloc.slot),
     ) ?: return null
     return VirtualDisplaySplitAllocation(
         leftSlot = leftAlloc.slot,
         leftNewlyAllocated = leftAlloc.newlyAllocated,
         rightSlot = rightAlloc.slot,
         rightNewlyAllocated = rightAlloc.newlyAllocated,
+    )
+}
+
+/**
+ * Drops empty visible free windows. If the primary window disappeared but other small
+ * windows remain, the newest remaining extra (top of the z-order) becomes primary.
+ */
+internal fun virtualDisplayStateAfterFreeWindowSlotsEmptied(
+    state: VirtualDisplayUiState,
+    emptySlots: Set<VirtualDisplaySlot>,
+    revision: Long,
+): VirtualDisplayUiState {
+    if (state.mode != VirtualDisplayLayoutMode.FREE_WINDOW) return state
+    if (emptySlots.isEmpty()) return state
+    val remainingExtras = state.additionalFreeWindows.filterNot { it.slot in emptySlots }
+    if (state.primarySlot !in emptySlots) {
+        return state.copy(additionalFreeWindows = remainingExtras, revision = revision)
+    }
+    val promoted = remainingExtras.lastOrNull()
+        ?: return VirtualDisplayUiState(mode = VirtualDisplayLayoutMode.HIDDEN, revision = revision)
+    return state.copy(
+        mode = VirtualDisplayLayoutMode.FREE_WINDOW,
+        primaryPackage = promoted.packageName,
+        primarySlot = promoted.slot,
+        secondaryPackage = null,
+        freeWindowBounds = promoted.bounds,
+        additionalFreeWindows = remainingExtras.dropLast(1),
+        splitPickerVisible = false,
+        splitPickerOnLeft = false,
+        revision = revision,
     )
 }
 
@@ -4492,6 +5600,30 @@ internal fun virtualDisplayStateAfterPackageRemoved(
     fallbackPackage: String?,
     revision: Long,
 ): VirtualDisplayUiState {
+    if (state.mode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+        if (fallbackPackage == null) {
+            return virtualDisplayStateAfterFreeWindowSlotsEmptied(
+                state = state,
+                emptySlots = setOf(slot),
+                revision = revision,
+            )
+        }
+        val remainingExtras = state.additionalFreeWindows.filterNot {
+            it.packageName == removedPackage || (it.slot == slot && it.packageName == removedPackage)
+        }
+        return if (state.primarySlot == slot && state.primaryPackage == removedPackage) {
+            state.copy(
+                primaryPackage = fallbackPackage,
+                additionalFreeWindows = remainingExtras,
+                revision = revision,
+            )
+        } else {
+            state.copy(
+                additionalFreeWindows = remainingExtras,
+                revision = revision,
+            )
+        }
+    }
     if (fallbackPackage == null) {
         return virtualDisplayStateAfterRelease(
             state = state,
@@ -4539,6 +5671,13 @@ internal fun virtualDisplayStateAfterRelease(
     releasedPackage: String?,
     revision: Long,
 ): VirtualDisplayUiState {
+    if (state.mode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+        return virtualDisplayStateAfterFreeWindowSlotsEmptied(
+            state = state,
+            emptySlots = setOf(releasedSlot),
+            revision = revision,
+        )
+    }
     if (!state.hasAnyVisible) {
         return state.copy(
             primaryPackage = state.primaryPackage.takeUnless { it == releasedPackage },

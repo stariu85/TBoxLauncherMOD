@@ -157,6 +157,10 @@ internal fun goLauncherHome(
         wasScreenOffShowing ||
         source.startsWith("AVM")
 
+    if (hadVisibleVirtualDisplays) {
+        LauncherVirtualDisplayManager.adoptVisibleDisplaysIntoProgramWindows(context)
+    }
+
     if (hadVisibleVirtualDisplays || virtualDisplayMode) {
         val deferPauseMs = if (useRootSvc && virtualDisplayMode && needsDefaultDisplayHome) 220L else 0L
         LauncherVirtualDisplayManager.hideAll(
@@ -368,6 +372,11 @@ internal fun goLauncherBack(
         LauncherVirtualDisplayManager.sendBackToActiveDisplay()
     ) {
         LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Dispatched BACK to active VirtualDisplay")
+        return
+    }
+
+    if (LauncherVirtualDisplayManager.sendBackToProgramWindow()) {
+        LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Dispatched BACK to program window")
         return
     }
 

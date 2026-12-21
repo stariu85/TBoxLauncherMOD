@@ -20,6 +20,7 @@ internal data class RightPanelAnimationSnapshot(
     val isWindowFocused: Boolean,
     val hiddenForExternalApp: Boolean,
     val hasVisibleVirtualDisplays: Boolean = false,
+    val freeWindowDesktopActive: Boolean = false,
     val activeAppPackage: String?,
     val isActiveAppFullscreen: Boolean,
     val isTopShadeOpen: Boolean,
@@ -37,6 +38,7 @@ internal data class RightPanelAnimationSnapshot(
             isWindowFocused = isWindowFocused,
             hiddenForExternalApp = hiddenForExternalApp,
             hasVisibleVirtualDisplays = hasVisibleVirtualDisplays,
+            freeWindowDesktopActive = freeWindowDesktopActive,
             activeAppPackage = activeAppPackage,
             isActiveAppFullscreen = isActiveAppFullscreen,
             isTopShadeOpen = isTopShadeOpen,
@@ -75,9 +77,10 @@ internal data class RightPanelAnimationSnapshot(
  * to 2000,2000), fullscreen windowing-mode switching, and moveTaskToBack, where a background
  * freeform stack may keep HOME in STARTED instead of RESUMED.
  *
- * Returns `false` whenever an external app or visible virtual display is open in the working area,
+ * Returns `false` whenever an external app or visible virtual display covers the working area,
  * the home window is hidden or stopped, or a shade/settings/overlay/camera (AVM or Camd) is
- * covering the screen.
+ * covering the screen. [freeWindowDesktopActive] is the exception for a shrunken VD free window:
+ * its uncovered desktop and wallpaper stay alive.
  */
 internal fun shouldAnimateRightPanel(
     isFirstDrawComplete: Boolean,
@@ -94,16 +97,17 @@ internal fun shouldAnimateRightPanel(
     isQuickSettingsOpen: Boolean,
     isAvmActive: Boolean,
     isCamdCameraActive: Boolean,
+    freeWindowDesktopActive: Boolean = false,
 ): Boolean {
     if (!isFirstDrawComplete) return false
     if (!isActivityStarted) return false
     if (hiddenForExternalApp) return false
-    if (hasVisibleVirtualDisplays) return false
+    if (hasVisibleVirtualDisplays && !freeWindowDesktopActive) return false
     if (isTopShadeOpen) return false
     if (isVehicleSettingsOpen || isVehicleSettingsOverlayShowing || isVehicleSettingsActivityOpen) return false
     if (isQuickSettingsOpen) return false
     if (isAvmActive || isCamdCameraActive) return false
-    if (!activeAppPackage.isNullOrBlank()) {
+    if (!freeWindowDesktopActive && !activeAppPackage.isNullOrBlank()) {
         val recoveredFromFullscreen = isActiveAppFullscreen && isWindowFocused
         if (!recoveredFromFullscreen) return false
     }
@@ -268,6 +272,7 @@ internal fun rememberRightPanelAnimationSnapshot(): RightPanelAnimationSnapshot 
         isWindowFocused = isWindowFocused,
         hiddenForExternalApp = hiddenForExternalApp,
         hasVisibleVirtualDisplays = virtualDisplayState.hasAnyVisible,
+        freeWindowDesktopActive = virtualDisplayState.isFreeWindowDesktopExposed,
         activeAppPackage = activeAppPackage,
         isActiveAppFullscreen = isActiveAppFullscreen,
         isTopShadeOpen = isTopShadeOpen,

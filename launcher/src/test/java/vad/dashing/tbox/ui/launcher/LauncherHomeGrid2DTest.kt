@@ -84,6 +84,43 @@ class LauncherHomeGrid2DTest {
     }
 
     @Test
+    fun programWindowDefaultsTo2x3AndSupportsGridResizeAndMove() {
+        val window = LauncherHomeItem.ProgramWindow(
+            windowId = "window-1",
+            packageName = "pkg.maps",
+            col = 1,
+            row = 1,
+        )
+        assertEquals(2, homeItemSpanX(window, gridColumns = 4))
+        assertEquals(3, homeItemSpanY(window))
+        assertEquals(
+            listOf(1 to 1, 2 to 1, 1 to 2, 2 to 2, 1 to 3, 2 to 3),
+            homeItemOccupiedCells2D(window, gridColumns = 4),
+        )
+
+        val resized = resizeHomeItem2D(
+            items = listOf(window),
+            item = window,
+            newSpanX = 3,
+            newSpanY = 2,
+            gridColumns = 4,
+        ).filterIsInstance<LauncherHomeItem.ProgramWindow>().single()
+        assertEquals(3, resized.spanX)
+        assertEquals(2, resized.spanY)
+
+        val moved = moveHomeItem2D(
+            items = listOf(window),
+            item = window,
+            targetCol = 2,
+            targetRow = 3,
+            gridColumns = 4,
+        ).filterIsInstance<LauncherHomeItem.ProgramWindow>().single()
+        assertEquals(2, moved.col)
+        assertEquals(3, moved.row)
+        assertEquals(3 * 4 + 2, moved.slotIndex)
+    }
+
+    @Test
     fun resizeHomeItem2DRespectsStandardWidgetSizeConstraint() {
         val vehicleStatusWidget = LauncherHomeItem.CustomWidget(
             widgetId = BUILTIN_VEHICLE_STATUS_WIDGET_ID,

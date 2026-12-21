@@ -273,6 +273,88 @@ class CustomWidgetModelTest {
     }
 
     @Test
+    fun listWidgetNormalizationKeepsOnlyDataBlocksWithoutButtonStyles() {
+        val raw = CustomWidgetSpec(
+            id = "list",
+            name = "List",
+            kind = CustomWidgetKind.LIST,
+            internalCols = 2,
+            blocks = listOf(
+                CustomWidgetBlockSpec(
+                    id = "speed",
+                    type = CustomWidgetBlockType.METRIC,
+                    key = "speed",
+                    colSpan = 2,
+                    style = CustomWidgetBlockStyle.VALUE_LARGE,
+                ),
+                CustomWidgetBlockSpec(
+                    id = "heating",
+                    type = CustomWidgetBlockType.ACTION,
+                    key = "steering_heat",
+                ),
+                CustomWidgetBlockSpec(
+                    id = "reset",
+                    type = CustomWidgetBlockType.MACRO,
+                    key = "macro",
+                    macroActions = listOf("bsd"),
+                ),
+                CustomWidgetBlockSpec(
+                    id = "tpms",
+                    type = CustomWidgetBlockType.TPMS_QUAD,
+                    key = "tpms_quad",
+                ),
+                CustomWidgetBlockSpec(
+                    id = "clock",
+                    type = CustomWidgetBlockType.CLOCK_DATE,
+                    key = "clock_date",
+                    colSpan = 2,
+                    style = CustomWidgetBlockStyle.COMPACT,
+                ),
+            ),
+        )
+
+        val normalized = normalizeCustomWidgetSpec(raw)
+
+        assertEquals(listOf("speed", "clock"), normalized.blocks.map { it.id })
+        assertTrue(normalized.blocks.all { it.colSpan == 1 })
+        assertTrue(normalized.blocks.all { it.style == CustomWidgetBlockStyle.AUTO })
+        assertTrue(normalized.supportsTopShade())
+        assertTrue(normalized.isEditable())
+        assertTrue(normalized.isDeletable())
+        assertTrue(normalized.isDuplicatable())
+    }
+
+    @Test
+    fun listWidgetBlocksAreAllowedOnlyForDataTypes() {
+        assertTrue(CustomWidgetBlockType.METRIC.isAllowedInListWidget())
+        assertTrue(CustomWidgetBlockType.CLOCK_DATE.isAllowedInListWidget())
+        assertFalse(CustomWidgetBlockType.ACTION.isAllowedInListWidget())
+        assertFalse(CustomWidgetBlockType.MACRO.isAllowedInListWidget())
+        assertFalse(CustomWidgetBlockType.TPMS_QUAD.isAllowedInListWidget())
+    }
+
+    @Test
+    fun distributeListWidgetBlocksFillsColumnsTopToBottomAndBalancesSizes() {
+        val blocks = (1..5).map { index ->
+            CustomWidgetBlockSpec("b$index", CustomWidgetBlockType.METRIC, "speed")
+        }
+
+        assertEquals(
+            listOf(listOf("b1", "b2", "b3"), listOf("b4", "b5")),
+            distributeListWidgetBlocks(blocks, 2).map { column -> column.map { it.id } },
+        )
+        assertEquals(
+            listOf(listOf("b1"), listOf("b2"), listOf("b3"), listOf("b4"), listOf("b5")),
+            distributeListWidgetBlocks(blocks, 6).map { column -> column.map { it.id } },
+        )
+        assertEquals(
+            listOf(listOf("b1", "b2", "b3", "b4", "b5")),
+            distributeListWidgetBlocks(blocks, 1).map { column -> column.map { it.id } },
+        )
+        assertTrue(distributeListWidgetBlocks(emptyList(), 3).isEmpty())
+    }
+
+    @Test
     fun seatControlTemplateContainsDriverPassengerSeatsAndSixMemorySlots() {
         val tpl = CustomWidgetTemplates.all.first { it.templateId == "seat_control" }
         val spec = normalizeCustomWidgetSpec(tpl.build("seat_1", "Seat Control", 1_000L))

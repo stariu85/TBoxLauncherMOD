@@ -50,6 +50,7 @@ private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW = "exp_virtual_d
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_UNFOCUS_IME = "exp_virtual_display_unfocus_ime"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = "exp_virtual_display_dpi"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX = "exp_virtual_display_app_dpi_"
+private const val KEY_VIRTUAL_DISPLAY_FREE_WINDOW_BOUNDS_PREFIX = "virtual_display_free_window_bounds_"
 private const val KEY_EXPERIMENTAL_FLOATING_UI = "exp_floating_ui"
 private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY = "floating_ui_panel_transparency"
 private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY_LIGHT = "floating_ui_panel_transparency_light"
@@ -371,6 +372,7 @@ internal const val CRUISE_ENGAGE_ACTION_SMART_ACC = 2
 private const val KEY_FUEL_SHOWS_RANGE = "fuel_shows_range"
 private const val KEY_FULLSCREEN = "fullscreen_packages"
 private const val KEY_FULL_WIDTH = "full_width_packages"
+private const val KEY_FREE_WINDOW = "free_window_packages"
 private const val KEY_BOTTOM_SLOTS_UNIFIED = "bottom_slots_unified"
 private const val KEY_DOCK_SECOND_ROW_ENABLED = "dock_second_row_enabled"
 private const val KEY_DOCK_COLUMNS = "dock_columns"
@@ -434,11 +436,13 @@ fun defaultBottomSlotsPreset(presetKey: String): String? = when (presetKey) {
 enum class LauncherAppLaunchMode(val code: String) {
     EMBEDDED("embedded"),
     FULL_WIDTH("full_width"),
+    FREE_WINDOW("free_window"),
     FULLSCREEN("fullscreen");
 
     companion object {
         fun fromCode(code: String?): LauncherAppLaunchMode = when (code) {
             FULL_WIDTH.code -> FULL_WIDTH
+            FREE_WINDOW.code -> FREE_WINDOW
             FULLSCREEN.code -> FULLSCREEN
             else -> EMBEDDED
         }
@@ -4459,32 +4463,75 @@ internal object LauncherAppConfigStore {
     fun appLaunchMode(context: Context, packageName: String): LauncherAppLaunchMode {
         if (packageName.isBlank()) return LauncherAppLaunchMode.EMBEDDED
         if (packageName in fullscreenPackages(context)) return LauncherAppLaunchMode.FULLSCREEN
+        if (packageName in freeWindowPackages(context)) return LauncherAppLaunchMode.FREE_WINDOW
         if (packageName in fullWidthPackages(context)) return LauncherAppLaunchMode.FULL_WIDTH
         return LauncherAppLaunchMode.EMBEDDED
     }
+
+    fun freeWindowPackages(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_FREE_WINDOW, emptySet()).orEmpty()
 
     fun setAppLaunchMode(context: Context, packageName: String, mode: LauncherAppLaunchMode) {
         if (packageName.isBlank()) return
         val full = fullscreenPackages(context).toMutableSet()
         val fw = fullWidthPackages(context).toMutableSet()
+        val free = freeWindowPackages(context).toMutableSet()
         when (mode) {
             LauncherAppLaunchMode.FULLSCREEN -> {
                 full.add(packageName)
                 fw.remove(packageName)
+                free.remove(packageName)
             }
             LauncherAppLaunchMode.FULL_WIDTH -> {
                 fw.add(packageName)
                 full.remove(packageName)
+                free.remove(packageName)
+            }
+            LauncherAppLaunchMode.FREE_WINDOW -> {
+                free.add(packageName)
+                full.remove(packageName)
+                fw.remove(packageName)
             }
             LauncherAppLaunchMode.EMBEDDED -> {
                 full.remove(packageName)
                 fw.remove(packageName)
+                free.remove(packageName)
             }
         }
         prefs(context).edit()
             .putStringSet(KEY_FULLSCREEN, full)
             .putStringSet(KEY_FULL_WIDTH, fw)
+            .putStringSet(KEY_FREE_WINDOW, free)
             .apply()
+    }
+
+    fun virtualDisplayFreeWindowBounds(
+        context: Context,
+        packageName: String,
+    ): VirtualDisplayWindowBounds? {
+        if (packageName.isBlank()) return null
+        return decodeFreeWindowBounds(
+            prefs(context).getString(
+                KEY_VIRTUAL_DISPLAY_FREE_WINDOW_BOUNDS_PREFIX + packageName,
+                null,
+            ),
+        )
+    }
+
+    fun setVirtualDisplayFreeWindowBounds(
+        context: Context,
+        packageName: String,
+        bounds: VirtualDisplayWindowBounds?,
+    ) {
+        if (packageName.isBlank()) return
+        val editor = prefs(context).edit()
+        val key = KEY_VIRTUAL_DISPLAY_FREE_WINDOW_BOUNDS_PREFIX + packageName
+        if (bounds == null) {
+            editor.remove(key)
+        } else {
+            editor.putString(key, encodeFreeWindowBounds(bounds))
+        }
+        editor.apply()
     }
 
     fun setFullscreenLaunch(context: Context, packageName: String, enabled: Boolean) {
