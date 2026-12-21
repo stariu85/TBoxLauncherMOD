@@ -1,0 +1,328 @@
+package vad.dashing.tbox.ui.launcher
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import vad.dashing.tbox.R
+import kotlin.math.roundToInt
+
+@Composable
+internal fun NewSettingsAutomationsSection(
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val revision by LauncherAppConfigStore.automationsRevisionFlow.collectAsStateWithLifecycle()
+    val autoOffEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationRecircAutoOffEnabled(context)
+    }
+    val delaySeconds = remember(context, revision) {
+        LauncherAppConfigStore.automationRecircAutoOffDelaySeconds(context)
+    }
+    var sliderSeconds by remember(context, revision) {
+        mutableFloatStateOf(delaySeconds.toFloat())
+    }
+    val delayMin = AUTOMATION_RECIRC_AUTO_OFF_DELAY_MIN_SECONDS
+    val delayMax = AUTOMATION_RECIRC_AUTO_OFF_DELAY_MAX_SECONDS
+    val driveModeEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationDriveModeSpeedEnabled(context)
+    }
+    val driveModeOnlyEcoNor = remember(context, revision) {
+        LauncherAppConfigStore.automationDriveModeOnlyEcoNor(context)
+    }
+    val (savedEcoSpeed, savedNorSpeed) = remember(context, revision) {
+        LauncherAppConfigStore.automationDriveModeSpeedThresholds(context)
+    }
+    var ecoSpeed by remember(context, revision) { mutableIntStateOf(savedEcoSpeed) }
+    var norSpeed by remember(context, revision) { mutableIntStateOf(savedNorSpeed) }
+    val gasPedalEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationGasPedalSportEnabled(context)
+    }
+    val gasPedalOnlyEcoNor = remember(context, revision) {
+        LauncherAppConfigStore.automationGasPedalOnlyEcoNor(context)
+    }
+    val (savedSportPercent, savedNorPercent) = remember(context, revision) {
+        LauncherAppConfigStore.automationGasPedalThresholds(context)
+    }
+    var sportPercent by remember(context, revision) { mutableIntStateOf(savedSportPercent) }
+    var norPercent by remember(context, revision) { mutableIntStateOf(savedNorPercent) }
+    val gasPedalDelaySeconds = remember(context, revision) {
+        LauncherAppConfigStore.automationGasPedalNorDelaySeconds(context)
+    }
+    var gasPedalDelaySlider by remember(context, revision) {
+        mutableFloatStateOf(gasPedalDelaySeconds.toFloat())
+    }
+    val parkingRadarStopEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationParkingRadarStopEnabled(context)
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.ContentSectionSpacing),
+    ) {
+        NewSettingsSectionCard {
+            NewSettingsToggleRow(
+                label = stringResource(R.string.new_settings_automation_recirc_auto_off_title),
+                description = stringResource(R.string.new_settings_automation_recirc_auto_off_desc),
+                active = autoOffEnabled,
+                onClick = {
+                    LauncherAppConfigStore.setAutomationRecircAutoOffEnabled(
+                        context,
+                        !autoOffEnabled,
+                    )
+                },
+            )
+            if (autoOffEnabled) {
+                NewSettingsSliderRow(
+                    label = stringResource(R.string.new_settings_automation_recirc_auto_off_delay_title),
+                    value = sliderSeconds,
+                    valueText = stringResource(
+                        R.string.new_settings_automation_delay_value,
+                        sliderSeconds.roundToInt(),
+                    ),
+                    valueRange = delayMin.toFloat()..delayMax.toFloat(),
+                    steps = delayMax - delayMin - 1,
+                    description = stringResource(
+                        R.string.new_settings_automation_recirc_auto_off_delay_desc,
+                    ),
+                    onValueChange = { value ->
+                        sliderSeconds = value.roundToInt()
+                            .coerceIn(delayMin, delayMax)
+                            .toFloat()
+                    },
+                    onValueChangeFinished = {
+                        LauncherAppConfigStore.setAutomationRecircAutoOffDelaySeconds(
+                            context,
+                            sliderSeconds.roundToInt(),
+                        )
+                    },
+                )
+            }
+        }
+        NewSettingsSectionCard {
+            NewSettingsToggleRow(
+                label = stringResource(R.string.new_settings_automation_drive_mode_title),
+                description = stringResource(R.string.new_settings_automation_drive_mode_desc),
+                active = driveModeEnabled,
+                onClick = {
+                    LauncherAppConfigStore.setAutomationDriveModeSpeedEnabled(
+                        context,
+                        !driveModeEnabled,
+                    )
+                },
+            )
+            if (driveModeEnabled) {
+                NewSettingsToggleRow(
+                    label = stringResource(
+                        R.string.new_settings_automation_drive_mode_only_eco_nor_title,
+                    ),
+                    description = stringResource(
+                        R.string.new_settings_automation_drive_mode_only_eco_nor_desc,
+                    ),
+                    active = driveModeOnlyEcoNor,
+                    onClick = {
+                        LauncherAppConfigStore.setAutomationDriveModeOnlyEcoNor(
+                            context,
+                            !driveModeOnlyEcoNor,
+                        )
+                    },
+                )
+                NewSettingsSliderRow(
+                    label = stringResource(R.string.new_settings_automation_drive_mode_nor_title),
+                    value = norSpeed.toFloat(),
+                    valueText = stringResource(
+                        R.string.new_settings_automation_speed_value,
+                        norSpeed,
+                    ),
+                    valueRange = AUTOMATION_DRIVE_MODE_NOR_SPEED_MIN_KMH.toFloat()..
+                        AUTOMATION_DRIVE_MODE_SPEED_MAX_KMH.toFloat(),
+                    steps = AUTOMATION_DRIVE_MODE_SPEED_MAX_KMH -
+                        AUTOMATION_DRIVE_MODE_NOR_SPEED_MIN_KMH - 1,
+                    description = stringResource(
+                        R.string.new_settings_automation_drive_mode_nor_desc,
+                    ),
+                    onValueChange = { value ->
+                        val floor = (ecoSpeed + 1)
+                            .coerceAtLeast(AUTOMATION_DRIVE_MODE_NOR_SPEED_MIN_KMH)
+                        norSpeed = value.roundToInt()
+                            .coerceIn(floor, AUTOMATION_DRIVE_MODE_SPEED_MAX_KMH)
+                    },
+                    onValueChangeFinished = {
+                        LauncherAppConfigStore.setAutomationDriveModeSpeedThresholds(
+                            context,
+                            ecoSpeed,
+                            norSpeed,
+                        )
+                    },
+                )
+                NewSettingsSliderRow(
+                    label = stringResource(R.string.new_settings_automation_drive_mode_eco_title),
+                    value = ecoSpeed.toFloat(),
+                    valueText = stringResource(
+                        R.string.new_settings_automation_speed_value,
+                        ecoSpeed,
+                    ),
+                    valueRange = AUTOMATION_DRIVE_MODE_ECO_SPEED_MIN_KMH.toFloat()..
+                        AUTOMATION_DRIVE_MODE_SPEED_MAX_KMH.toFloat(),
+                    steps = AUTOMATION_DRIVE_MODE_SPEED_MAX_KMH -
+                        AUTOMATION_DRIVE_MODE_ECO_SPEED_MIN_KMH - 1,
+                    description = stringResource(
+                        R.string.new_settings_automation_drive_mode_eco_desc,
+                    ),
+                    onValueChange = { value ->
+                        val ceiling = (norSpeed - 1)
+                            .coerceAtMost(AUTOMATION_DRIVE_MODE_SPEED_MAX_KMH)
+                            .coerceAtLeast(AUTOMATION_DRIVE_MODE_ECO_SPEED_MIN_KMH)
+                        ecoSpeed = value.roundToInt()
+                            .coerceIn(AUTOMATION_DRIVE_MODE_ECO_SPEED_MIN_KMH, ceiling)
+                    },
+                    onValueChangeFinished = {
+                        LauncherAppConfigStore.setAutomationDriveModeSpeedThresholds(
+                            context,
+                            ecoSpeed,
+                            norSpeed,
+                        )
+                    },
+                )
+            }
+        }
+        NewSettingsSectionCard {
+            NewSettingsToggleRow(
+                label = stringResource(R.string.new_settings_automation_gas_pedal_title),
+                description = stringResource(R.string.new_settings_automation_gas_pedal_desc),
+                active = gasPedalEnabled,
+                onClick = {
+                    LauncherAppConfigStore.setAutomationGasPedalSportEnabled(
+                        context,
+                        !gasPedalEnabled,
+                    )
+                },
+            )
+            if (gasPedalEnabled) {
+                NewSettingsToggleRow(
+                    label = stringResource(
+                        R.string.new_settings_automation_gas_pedal_only_eco_nor_title,
+                    ),
+                    description = stringResource(
+                        R.string.new_settings_automation_gas_pedal_only_eco_nor_desc,
+                    ),
+                    active = gasPedalOnlyEcoNor,
+                    onClick = {
+                        LauncherAppConfigStore.setAutomationGasPedalOnlyEcoNor(
+                            context,
+                            !gasPedalOnlyEcoNor,
+                        )
+                    },
+                )
+                NewSettingsSliderRow(
+                    label = stringResource(R.string.new_settings_automation_gas_pedal_sport_title),
+                    value = sportPercent.toFloat(),
+                    valueText = stringResource(
+                        R.string.new_settings_automation_percent_value,
+                        sportPercent,
+                    ),
+                    valueRange = AUTOMATION_GAS_PEDAL_THRESHOLD_MIN_PERCENT.toFloat()..
+                        AUTOMATION_GAS_PEDAL_THRESHOLD_MAX_PERCENT.toFloat(),
+                    steps = AUTOMATION_GAS_PEDAL_THRESHOLD_MAX_PERCENT -
+                        AUTOMATION_GAS_PEDAL_THRESHOLD_MIN_PERCENT - 1,
+                    description = stringResource(
+                        R.string.new_settings_automation_gas_pedal_sport_desc,
+                    ),
+                    onValueChange = { value ->
+                        val floor = (norPercent + 1)
+                            .coerceAtLeast(AUTOMATION_GAS_PEDAL_THRESHOLD_MIN_PERCENT)
+                        sportPercent = value.roundToInt()
+                            .coerceIn(floor, AUTOMATION_GAS_PEDAL_THRESHOLD_MAX_PERCENT)
+                    },
+                    onValueChangeFinished = {
+                        LauncherAppConfigStore.setAutomationGasPedalThresholds(
+                            context,
+                            sportPercent,
+                            norPercent,
+                        )
+                    },
+                )
+                NewSettingsSliderRow(
+                    label = stringResource(R.string.new_settings_automation_gas_pedal_nor_title),
+                    value = norPercent.toFloat(),
+                    valueText = stringResource(
+                        R.string.new_settings_automation_percent_value,
+                        norPercent,
+                    ),
+                    valueRange = AUTOMATION_GAS_PEDAL_THRESHOLD_MIN_PERCENT.toFloat()..
+                        AUTOMATION_GAS_PEDAL_THRESHOLD_MAX_PERCENT.toFloat(),
+                    steps = AUTOMATION_GAS_PEDAL_THRESHOLD_MAX_PERCENT -
+                        AUTOMATION_GAS_PEDAL_THRESHOLD_MIN_PERCENT - 1,
+                    description = stringResource(
+                        R.string.new_settings_automation_gas_pedal_nor_desc,
+                    ),
+                    onValueChange = { value ->
+                        val ceiling = (sportPercent - 1)
+                            .coerceAtMost(AUTOMATION_GAS_PEDAL_THRESHOLD_MAX_PERCENT)
+                            .coerceAtLeast(AUTOMATION_GAS_PEDAL_THRESHOLD_MIN_PERCENT)
+                        norPercent = value.roundToInt()
+                            .coerceIn(AUTOMATION_GAS_PEDAL_THRESHOLD_MIN_PERCENT, ceiling)
+                    },
+                    onValueChangeFinished = {
+                        LauncherAppConfigStore.setAutomationGasPedalThresholds(
+                            context,
+                            sportPercent,
+                            norPercent,
+                        )
+                    },
+                )
+                NewSettingsSliderRow(
+                    label = stringResource(R.string.new_settings_automation_gas_pedal_delay_title),
+                    value = gasPedalDelaySlider,
+                    valueText = stringResource(
+                        R.string.new_settings_automation_delay_value,
+                        gasPedalDelaySlider.roundToInt(),
+                    ),
+                    valueRange = AUTOMATION_GAS_PEDAL_NOR_DELAY_MIN_SECONDS.toFloat()..
+                        AUTOMATION_GAS_PEDAL_NOR_DELAY_MAX_SECONDS.toFloat(),
+                    steps = AUTOMATION_GAS_PEDAL_NOR_DELAY_MAX_SECONDS -
+                        AUTOMATION_GAS_PEDAL_NOR_DELAY_MIN_SECONDS - 1,
+                    description = stringResource(
+                        R.string.new_settings_automation_gas_pedal_delay_desc,
+                    ),
+                    onValueChange = { value ->
+                        gasPedalDelaySlider = value.roundToInt()
+                            .coerceIn(
+                                AUTOMATION_GAS_PEDAL_NOR_DELAY_MIN_SECONDS,
+                                AUTOMATION_GAS_PEDAL_NOR_DELAY_MAX_SECONDS,
+                            )
+                            .toFloat()
+                    },
+                    onValueChangeFinished = {
+                        LauncherAppConfigStore.setAutomationGasPedalNorDelaySeconds(
+                            context,
+                            gasPedalDelaySlider.roundToInt(),
+                        )
+                    },
+                )
+            }
+        }
+        NewSettingsSectionCard {
+            NewSettingsToggleRow(
+                label = stringResource(R.string.new_settings_automation_parking_radar_title),
+                description = stringResource(R.string.new_settings_automation_parking_radar_desc),
+                active = parkingRadarStopEnabled,
+                onClick = {
+                    LauncherAppConfigStore.setAutomationParkingRadarStopEnabled(
+                        context,
+                        !parkingRadarStopEnabled,
+                    )
+                },
+            )
+        }
+    }
+}

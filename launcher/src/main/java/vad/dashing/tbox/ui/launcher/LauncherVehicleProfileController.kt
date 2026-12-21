@@ -1010,6 +1010,15 @@ internal object LauncherVehicleProfileController {
             previousSavedValues = previousSavedValues,
             onlyWhenLiveKnownAndMismatched = false,
         )
+        val appliesDriveMode = plan.canActions.any { action ->
+            val command = (action as? VehicleCanApplyAction.ExecuteCommand)?.command
+            command is MbCanCommand.SetProperty &&
+                (command.propertyId == MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE ||
+                    command.propertyId == MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE_6DCT_WET)
+        }
+        if (appliesDriveMode) {
+            LauncherGasPedalSportAutomation.onManualDriveModeSelection()
+        }
 
         if (plan.canActions.isEmpty()) {
             log(

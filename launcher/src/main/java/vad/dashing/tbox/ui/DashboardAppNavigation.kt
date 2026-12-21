@@ -240,6 +240,7 @@ internal fun sendToggleHvacAirRecirculation(context: Context) {
         if (now < hvacAirRecirculationToggleBlockedUntilMs) return
         hvacAirRecirculationToggleBlockedUntilMs = now + STEERING_HEAT_TOGGLE_LOCKOUT_MS
     }
+    vad.dashing.tbox.ui.launcher.LauncherRecirculationAutomation.onManualToggleRequested()
     sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.HVAC_AIR_RECIRCULATION)
 }
 
@@ -679,6 +680,11 @@ internal fun sendOpenCloseTrunk(context: Context) {
 }
 
 internal fun sendSetMbCanProperty(context: Context, propertyId: Int, value: Int) {
+    if (propertyId == MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE ||
+        propertyId == MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE_6DCT_WET
+    ) {
+        vad.dashing.tbox.ui.launcher.LauncherGasPedalSportAutomation.onManualDriveModeSelection()
+    }
     if (DclLogRecorder.isLoggingActive()) {
         DclLogRecorder.log("CanCmdSend", "sendSetMbCanProperty propId=$propertyId value=$value")
     }

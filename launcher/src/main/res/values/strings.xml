@@ -1865,6 +1865,35 @@
 
     <!-- New Settings Categories & Subcategories -->
     <string name="new_settings_category_launcher">Лаунчер</string>
+    <string name="new_settings_category_automations">Автоматизации</string>
+    <string name="new_settings_category_automations_desc">Базовые автоматизации климата и других функций автомобиля</string>
+    <string name="new_settings_automation_recirc_auto_off_title">Автоматическое выключение рециркуляции воздуха</string>
+    <string name="new_settings_automation_recirc_auto_off_desc">Если рециркуляция включилась сама (например, по датчику качества воздуха), автоматизация выключит её через заданную задержку. Включённую пользователем рециркуляцию автоматизация не трогает</string>
+    <string name="new_settings_automation_recirc_auto_off_delay_title">Задержка выключения</string>
+    <string name="new_settings_automation_recirc_auto_off_delay_desc">Сколько секунд ждать после автоматического включения рециркуляции перед выключением (от 1 до 10 секунд). Состояние отслеживается по событиям и раз в 5 секунд</string>
+    <string name="new_settings_automation_delay_value">%1$d с</string>
+    <string name="new_settings_automation_drive_mode_title">Автоматическое переключение режимов езды</string>
+    <string name="new_settings_automation_drive_mode_desc">При скорости выше порога включать NOR, при скорости ниже порога — ECO. Между порогами режим не меняется</string>
+    <string name="new_settings_automation_drive_mode_nor_title">Включение NOR при скорости выше</string>
+    <string name="new_settings_automation_drive_mode_nor_desc">Порог скорости, выше которого автоматизация переключает режим на NOR. Должен быть больше порога ECO</string>
+    <string name="new_settings_automation_drive_mode_eco_title">Включение ECO при скорости ниже</string>
+    <string name="new_settings_automation_drive_mode_eco_desc">Порог скорости, ниже которого автоматизация переключает режим на ECO. Должен быть меньше порога NOR</string>
+    <string name="new_settings_automation_drive_mode_only_eco_nor_title">Переключать режимы только если включён ECO или NOR</string>
+    <string name="new_settings_automation_drive_mode_only_eco_nor_desc">Если включено, автоматизация переключает режим по скорости только пока активен ECO или NOR. При ручном выборе SNOW, SPT, MUD и других режимов автоматическое переключение не сработает</string>
+    <string name="new_settings_automation_speed_value">%1$d км/ч</string>
+    <string name="new_settings_automation_percent_value">%1$d%%</string>
+    <string name="new_settings_automation_gas_pedal_title">Спорт по педали газа</string>
+    <string name="new_settings_automation_gas_pedal_desc">Автоматически включать SPORT при нажатии педали выше порога и переключать на NOR после отпускания педали с выбранной задержкой</string>
+    <string name="new_settings_automation_gas_pedal_only_eco_nor_title">Переключать режимы только если включён ECO или NOR</string>
+    <string name="new_settings_automation_gas_pedal_only_eco_nor_desc">Если включено, автоматизация работает только пока активен ECO или NOR. При ручном выборе SNOW, SPT и других режимов переключение по педали не сработает. Вручную включённый SPORT автоматизация не переключит в NOR</string>
+    <string name="new_settings_automation_gas_pedal_sport_title">Включение SPORT при нажатии выше</string>
+    <string name="new_settings_automation_gas_pedal_sport_desc">Процент нажатия педали газа, выше которого включается режим SPORT. Должен быть больше порога NOR</string>
+    <string name="new_settings_automation_gas_pedal_nor_title">Включение NOR при нажатии ниже</string>
+    <string name="new_settings_automation_gas_pedal_nor_desc">Процент нажатия педали газа, ниже которого включается режим NOR. Должен быть меньше порога SPORT</string>
+    <string name="new_settings_automation_gas_pedal_delay_title">Задержка переключения в NOR</string>
+    <string name="new_settings_automation_gas_pedal_delay_desc">Сколько секунд ждать после опускания педали ниже порога, прежде чем переключить режим на NOR (от 0 до 10 секунд)</string>
+    <string name="new_settings_automation_parking_radar_title">Автоматическое выключение парктроников при остановке</string>
+    <string name="new_settings_automation_parking_radar_desc">Выключать парктроники при остановке (скорость не выше 0,5 км/ч) и включать их, когда скорость становится больше 0,5 км/ч</string>
     <string name="new_settings_sub_launcher_general">Основное</string>
     <string name="new_settings_launcher_general_title">Основные настройки</string>
     <string name="new_settings_launcher_general_desc">Настройки внешнего вида панелей и управления лаунчером</string>

@@ -100,6 +100,10 @@ object CanDataRepository {
     private val _engineRPM = MutableStateFlow<Float?>(null)
     val engineRPM: StateFlow<Float?> = _engineRPM.asStateFlow()
 
+    private val _gasPedalPositionPercent = MutableStateFlow<Float?>(null)
+    /** Accelerator pedal position in percent (mbCAN `MBCanVehicleGaspedStatus.fGasPedalPosition`). */
+    val gasPedalPositionPercent: StateFlow<Float?> = _gasPedalPositionPercent.asStateFlow()
+
     private val _param5 = MutableStateFlow<Float?>(null)
     val param5: StateFlow<Float?> = _param5.asStateFlow()
 
@@ -948,6 +952,10 @@ object CanDataRepository {
 
     fun updateCcsCruiseStatus(newValue: Int?) {
         _ccsCruiseStatus.setIfChanged(newValue)
+    }
+
+    fun updateGasPedalPositionPercent(newValue: Float?) {
+        _gasPedalPositionPercent.setIfChanged(newValue)
     }
 
     fun updateWheelsSpeed(newValue: Wheels) {

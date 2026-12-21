@@ -942,6 +942,138 @@
 - Обычные периодические GPS-проверки не перезаписывают системные настройки, если
   прочитанная системная тема уже совпадает с рассчитанной.
 
+## Автоматизации
+
+- В новых настройках добавлен отдельный верхнеуровневый раздел
+  `NEW_SETTINGS_CATEGORY_AUTOMATIONS_ID = "automations"` («Автоматизации»,
+  краткое описание в `descriptionRes`), без подкатегорий: заголовок и описание
+  рисует общий заголовок раздела, содержимое —
+  `NewSettingsAutomationsSection` в
+  `LauncherNewSettingsAutomationsSection.kt`. Категория добавлена в
+  `NEW_SETTINGS_CATEGORIES` и в `when (categoryId)` экрана настроек; иконка —
+  `ic_widget_hvac_auto`. Каждая автоматизация — `NewSettingsSectionCard` с
+  `NewSettingsToggleRow`; её параметры показываются внутри той же карточки
+  только при включённом переключателе.
+- Первая автоматизация — «Автоматическое выключение рециркуляции воздуха».
+  Ключи `LauncherAppConfigStore`: `automation_recirc_auto_off_enabled`
+  (по умолчанию `false`) и `automation_recirc_auto_off_delay_seconds`
+  (`1..10`, по умолчанию `3`), общая ревизия
+  `automationsRevisionFlow`. Включённый переключатель показывает
+  `NewSettingsSliderRow` задержки (шаг 1 с, значение сохраняется по
+  `onValueChangeFinished`).
+- Рантайм `LauncherRecirculationAutomation.start()` вызывается из
+  `LauncherApplication.onCreate()`. Он слушает push-поток
+  `UniversalCanRepository.hvacAirRecirculationState` и дополнительно опрашивает
+  состояние раз в 5 секунд; при включённой автоматизации и переходе `Off ->
+  On` запускает таймер и по истечении задержки отправляет
+  `SetProperty(HVAC_AIR_RECIRCULATION, HVAC_AIR_RECIRCULATION_VALUE_OFF)`.
+  Каждый UI-путь ручного переключения рециркуляции
+  (`sendToggleHvacAirRecirculation` из нижнего дока, шторки, быстрых кнопок и
+  оверлея, а также `toggleProp(HVAC_AIR_RECIRCULATION)` в настройках авто)
+  перед CAN-командой вызывает
+  `LauncherRecirculationAutomation.onManualToggleRequested()`:
+  `RecirculationAutoOffStateMachine` помечает такое включение как
+  пользовательское (`userOwnedOn`) и не выключает его. После перехода
+  рециркуляции в `Off` пометка снимается, и следующее автоматическое
+  включение снова обрабатывается. Ручное выключение отменяет ожидающий
+  таймер; если состояние стало `Off`, отслеживание автоматического
+  включения возобновляется. `Unknown`/`Unavailable` сбрасывают таймер, не
+  меняя последнее известное `On/Off`. Физическая кнопка ГУ вне лаунчера
+  источник команды не сообщает и трактуется как автоматическое включение.
+  Логика покрыта `LauncherRecirculationAutomationTest` (авто-включение и
+  задержка, пользовательское включение и последующее ручное выключение,
+  автоматическое включение сразу после ручного выключения, выключенная
+  автоматизация и смена задержки).
+- Вторая автоматизация раздела — «Автоматическое переключение режимов езды»
+  (`automation_drive_mode_speed_enabled`, по умолчанию `false`). Под ней два
+  `NewSettingsSliderRow`: NOR при скорости выше
+  (`automation_drive_mode_nor_speed_kmh`, диапазон `5..100`, по умолчанию `20`)
+  и ECO при скорости ниже (`automation_drive_mode_eco_speed_kmh`, диапазон
+  `0..100`, по умолчанию `5`). `normalizeAutomationDriveModeSpeeds()`
+  нормализует пару и всегда держит NOR строго выше ECO: UI при движении
+  ползунка NOR ограничивает его снизу `eco + 1`, ползунок ECO — сверху
+  `nor - 1`, а `setAutomationDriveModeSpeedThresholds()` дополнительно
+  нормализует и сохраняет пару (ревизия — общий `automationsRevisionFlow`).
+  В блоке есть переключатель «Переключать режимы только если включён ECO или
+  NOR» (`automation_drive_mode_only_eco_nor`, по умолчанию `true`). При нём
+  `isDriveModeSwitchAllowedByMode()` разрешает автоматическую смену только
+  пока текущий режим — ECO или NOR; при ручном SPT, SNOW, MUD, SAND, SMART
+  (или неизвестном режиме) команды не отправляются. При выключенном
+  переключателе автоматизация может сменить любой режим по скорости.
+  Рантайм `LauncherDriveModeAutomation.start()` (из
+  `LauncherApplication.onCreate()`) раз в секунду читает скорость
+  (`carSpeedAccurate ?: carSpeed ?: UniversalCanRepository.carSpeedState`) и
+  `resolveSpeedDriveModeTarget()`: строго выше NOR-порога → NOR, строго ниже
+  ECO-порога → ECO, между порогами и на самих порогах — без действия.
+  Текущий режим определяется `resolveDriveModeDisplayLabel()` по std/wet
+  свойствам и типу КПП; если он уже равен целевому, команда не отправляется.
+  Иначе выставляются `VEHICLE_DRIVEMODE` (NOR=0, ECO=2) и, для не-ручной КПП,
+  `VEHICLE_DRIVEMODE_6DCT_WET` (NOR=2, ECO=1) — как в существующем
+  `LauncherDriveModeBar`; повтор одной цели ограничен кулдауном 3 с.
+  Проверяется `LauncherDriveModeAutomationTest` (пороги и гистерезисная зона,
+  нормализация пар, значения команд, ограничение ECO/NOR).
+- Третья автоматизация — «Спорт по педали газа»
+  (`automation_gas_pedal_sport_enabled`, по умолчанию `false`). Внутри две
+  процентные настройки порога педали (`0..100%`):
+  `automation_gas_pedal_sport_threshold_percent` (по умолчанию `70`, выше —
+  SPORT) и `automation_gas_pedal_nor_threshold_percent` (по умолчанию `20`,
+  ниже — NOR), задержка
+  `automation_gas_pedal_nor_delay_seconds` (`0..10` с, по умолчанию `5` с) и
+  переключатель только ECO/NOR `automation_gas_pedal_only_eco_nor` (по
+  умолчанию `true`). `normalizeAutomationGasPedalThresholds()` и UI-ограничение
+  аналогично скоростной автоматизации держат порог SPORT строго выше NOR:
+  SPORT нельзя опустить до `nor + 1` и ниже, NOR нельзя поднять выше
+  `sport - 1`. Все ключи используют общую `automationsRevisionFlow`.
+  Процент педали приходит из mbCAN `MBCanVehicleGaspedStatus`
+  (`getfGasPedalPosition`, `getnGasPedalPositionInvalidData == 0`, clamp
+  `0..100`) через уже существующий `IMBCanVehicleGaspedStatusCallback` в
+  `MbCanEngineFacade`; значение публикуется как
+  `CanDataRepository.gasPedalPositionPercent`. На Android 10 VHAL-пути такого
+  сигнала нет — автоматизация в этом режиме ничего не делает.
+  `LauncherGasPedalSportAutomation.start()` (из `LauncherApplication.onCreate()`)
+  раз в секунду вызывает `GasPedalSportStateMachine.evaluate()`: педаль строго
+  выше SPORT-порога → `SPT` (std=1, 6DCT wet=0), строго ниже NOR-порога в
+  течение задержки → `NOR` (std=0, wet=2), между порогами и на самих порогах
+  — без действия; рост педали/переход в другую полосу сбрасывает ожидающий
+  таймер. Если вручную выбран SPT, автоматизация его в NOR не возвращает;
+  если SPT включила она сама, то понижение педали обрабатывается штатно.
+  Ручной выбор любого режима (`onManualDriveModeSelection()`) сбрасывает
+  автоматическое владение SPT и даёт 2 с на обновление CAN-состояния; хуки
+  стоят в `sendSetMbCanProperty` (шторка/быстрые кнопки), `LauncherDriveModeBar`,
+  `LauncherCustomAdasPanelRenderer`, `setProp` настроек авто и в применении
+  профиля, если план действий содержит смену drive mode. Переключатель
+  ECO/NOR проверяет только вход в SPORT (через
+  `isDriveModeSwitchAllowedByMode()`); автоматически включённый SPORT всё равно
+  может вернуться в NOR по задержке. Проверяется
+  `LauncherGasPedalSportAutomationTest` (вход/выход по педали, отмена
+  задержки, ручной SPT, grace-период, ECO/NOR guard, нулевая задержка,
+  нормализация и значения команд). Переключение режима физической кнопкой вне
+  лаунчера через перечисленные хуки не проходит: если такой кнопкой заново
+  выбрать SPT, пока автоматизация владеет SPT, это намерение неотличимо от
+  текущего состояния.
+- Четвёртая автоматизация — «Автоматическое выключение парктроников при
+  остановке» (`automation_parking_radar_stop_enabled`, по умолчанию `false`).
+  Она не имеет дополнительных полей: карточка содержит только общий
+  переключатель. `LauncherParkingRadarStopAutomation.start()` (из
+  `LauncherApplication.onCreate()`) раз в секунду читает скорость
+  (`carSpeedAccurate ?: carSpeed ?: UniversalCanRepository.carSpeedState`) и
+  вызванным `resolveParkingRadarStopAction()` решает: при `|speed| > 0.5 км/ч`
+  парктроники должны быть включены, при `|speed| <= 0.5` (остановка с
+  погрешностью) — выключены. При уже совпадающем состоянии
+  `UniversalCanRepository.parkingRadarState` команда не отправляется; для
+  `Unknown/Unavailable` отправляется требуемое состояние. Команда —
+  `sendSetMbCanProperty(PARKING_RADAR_SWITCH, ...)`: значения
+  `PARKING_RADAR_SWITCH_VALUE_ON = 2` и
+  `PARKING_RADAR_SWITCH_VALUE_OFF = 1` (они же используются в
+  `ToggleBinary`-политике). Перед опросом проверяется доступность активного
+  CAN-бэкенда (Android 9 mbCAN или Android 10 VHAL). Повтор одинаковой команды
+  ограничен внутренним кулдауном 3 с; при отключённой автоматизации состояние
+  не меняется. Ручные переключатели парктроников не имеют отдельного
+  ownership-хука: при включённой автоматизации противоречащее скорости
+  состояние будет исправлено на следующем опросе. Проверяется
+  `LauncherParkingRadarStopAutomationTest` (порог 0,5 км/ч, граничное значение,
+  неизвестное состояние, отсутствие скорости и значения команд).
+
 ## Проверка перед эксплуатацией
 
 1. `compileRuDebugKotlin`.

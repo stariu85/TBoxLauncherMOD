@@ -1862,6 +1862,35 @@
 
     <!-- New Settings Categories & Subcategories -->
     <string name="new_settings_category_launcher">Launcher</string>
+    <string name="new_settings_category_automations">Automations</string>
+    <string name="new_settings_category_automations_desc">Basic automations for climate control and other car functions</string>
+    <string name="new_settings_automation_recirc_auto_off_title">Automatically turn off air recirculation</string>
+    <string name="new_settings_automation_recirc_auto_off_desc">If recirculation turns on by itself (for example, from the air quality sensor), the automation switches it off after the configured delay. Recirculation turned on by the user is left untouched</string>
+    <string name="new_settings_automation_recirc_auto_off_delay_title">Turn-off delay</string>
+    <string name="new_settings_automation_recirc_auto_off_delay_desc">How many seconds to wait after recirculation turns on automatically before switching it off (1 to 10 seconds). State is tracked by events and polled every 5 seconds</string>
+    <string name="new_settings_automation_delay_value">%1$d s</string>
+    <string name="new_settings_automation_drive_mode_title">Automatic drive mode switching</string>
+    <string name="new_settings_automation_drive_mode_desc">Switch to NOR when the speed is above the threshold and to ECO when it is below. The mode is unchanged between the thresholds</string>
+    <string name="new_settings_automation_drive_mode_nor_title">Switch to NOR above speed</string>
+    <string name="new_settings_automation_drive_mode_nor_desc">Speed threshold above which the automation switches the mode to NOR. It must be higher than the ECO threshold</string>
+    <string name="new_settings_automation_drive_mode_eco_title">Switch to ECO below speed</string>
+    <string name="new_settings_automation_drive_mode_eco_desc">Speed threshold below which the automation switches the mode to ECO. It must be lower than the NOR threshold</string>
+    <string name="new_settings_automation_drive_mode_only_eco_nor_title">Switch modes only when ECO or NOR is active</string>
+    <string name="new_settings_automation_drive_mode_only_eco_nor_desc">When enabled, the automation switches the mode by speed only while ECO or NOR is active. With a manually selected SNOW, SPT, MUD or another mode, automatic switching does not run</string>
+    <string name="new_settings_automation_speed_value">%1$d km/h</string>
+    <string name="new_settings_automation_percent_value">%1$d%%</string>
+    <string name="new_settings_automation_gas_pedal_title">Sport by accelerator pedal</string>
+    <string name="new_settings_automation_gas_pedal_desc">Automatically switch to SPORT when the accelerator pedal is pressed above the threshold and switch to NOR after releasing it with the selected delay</string>
+    <string name="new_settings_automation_gas_pedal_only_eco_nor_title">Switch modes only when ECO or NOR is active</string>
+    <string name="new_settings_automation_gas_pedal_only_eco_nor_desc">When enabled, the automation works only while ECO or NOR is active. With a manually selected SNOW, SPT or another mode, pedal-based switching does not run. A manually selected SPORT is never switched to NOR by the automation</string>
+    <string name="new_settings_automation_gas_pedal_sport_title">Switch to SPORT above pedal press</string>
+    <string name="new_settings_automation_gas_pedal_sport_desc">Accelerator pedal percentage above which the automation switches the mode to SPORT. It must be higher than the NOR threshold</string>
+    <string name="new_settings_automation_gas_pedal_nor_title">Switch to NOR below pedal press</string>
+    <string name="new_settings_automation_gas_pedal_nor_desc">Accelerator pedal percentage below which the automation switches the mode to NOR. It must be lower than the SPORT threshold</string>
+    <string name="new_settings_automation_gas_pedal_delay_title">Delay before switching to NOR</string>
+    <string name="new_settings_automation_gas_pedal_delay_desc">How many seconds to wait after the pedal drops below the threshold before switching the mode to NOR (0 to 10 seconds)</string>
+    <string name="new_settings_automation_parking_radar_title">Automatically turn off parking sensors when stopping</string>
+    <string name="new_settings_automation_parking_radar_desc">Turn parking sensors off at a stop (speed at most 0.5 km/h) and back on when the speed is above 0.5 km/h</string>
     <string name="new_settings_sub_launcher_general">General</string>
     <string name="new_settings_launcher_general_title">General settings</string>
     <string name="new_settings_launcher_general_desc">Panel appearance and launcher control settings</string>

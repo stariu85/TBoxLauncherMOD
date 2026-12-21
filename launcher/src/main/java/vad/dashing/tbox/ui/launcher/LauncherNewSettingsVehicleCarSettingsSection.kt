@@ -607,12 +607,20 @@ internal fun RenderVehicleCarSettingsNewSetting(
     }
 
     fun setProp(propertyId: Int, value: Int) {
+        if (propertyId == MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE ||
+            propertyId == MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE_6DCT_WET
+        ) {
+            LauncherGasPedalSportAutomation.onManualDriveModeSelection()
+        }
         coroutineScope.launch {
             UniversalCanRepository.execute(MbCanCommand.SetProperty(propertyId, value))
         }
     }
 
     fun toggleProp(propertyId: Int) {
+        if (propertyId == MbCanKnownVehiclePropertyId.HVAC_AIR_RECIRCULATION) {
+            LauncherRecirculationAutomation.onManualToggleRequested()
+        }
         coroutineScope.launch {
             UniversalCanRepository.execute(MbCanCommand.ToggleProperty(propertyId))
         }

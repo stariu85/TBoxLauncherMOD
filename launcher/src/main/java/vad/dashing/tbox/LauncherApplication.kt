@@ -46,6 +46,10 @@ class LauncherApplication : Application() {
         CanDataRepository.setGearboxType(
             vad.dashing.tbox.ui.launcher.LauncherAppConfigStore.gearboxType(this),
         )
+        vad.dashing.tbox.ui.launcher.LauncherRecirculationAutomation.start(this)
+        vad.dashing.tbox.ui.launcher.LauncherDriveModeAutomation.start(this)
+        vad.dashing.tbox.ui.launcher.LauncherGasPedalSportAutomation.start(this)
+        vad.dashing.tbox.ui.launcher.LauncherParkingRadarStopAutomation.start(this)
 
         val settings = SettingsManager(this)
         BootSessionTracker.onAppStart(this, appScope)

@@ -121,6 +121,7 @@ fun LauncherDriveModeBar(
     }
 
     val onSelectMode: (String) -> Unit = { mode ->
+        LauncherGasPedalSportAutomation.onManualDriveModeSelection()
         pendingMode = mode
         onModeSelected?.invoke(mode)
         scope.launch {

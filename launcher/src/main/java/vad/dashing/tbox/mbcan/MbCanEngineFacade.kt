@@ -1393,6 +1393,24 @@ object MbCanEngineFacade {
                                 if (cruiseStatus != null) {
                                     CanDataRepository.updateCcsCruiseStatus(cruiseStatus)
                                 }
+                                val gasPedalPercent = runCatching {
+                                    val raw = (getCachedZeroArgMethod(
+                                        info.javaClass,
+                                        "getfGasPedalPosition",
+                                    )?.invoke(info) as? Number)?.toFloat()
+                                    val invalid = (getCachedZeroArgMethod(
+                                        info.javaClass,
+                                        "getnGasPedalPositionInvalidData",
+                                    )?.invoke(info) as? Number)?.toInt()?.and(0xFF)
+                                    if (raw == null || !raw.isFinite()) {
+                                        null
+                                    } else if (invalid != null && invalid != 0) {
+                                        null
+                                    } else {
+                                        raw.coerceIn(0f, 100f)
+                                    }
+                                }.getOrNull()
+                                CanDataRepository.updateGasPedalPositionPercent(gasPedalPercent)
                             }
                         }
                     }
@@ -1511,4 +1529,3 @@ object MbCanEngineFacade {
         vehicleListenerProxy = null
     }
 }
-

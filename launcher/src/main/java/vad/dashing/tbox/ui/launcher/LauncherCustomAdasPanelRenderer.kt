@@ -806,6 +806,7 @@ internal fun AdasAtomicButtonView(
                 selected = selected,
                 activeColor = activeColor,
                 onClick = wrapAction {
+                    LauncherGasPedalSportAutomation.onManualDriveModeSelection()
                     scope.launch {
                         val (stdValue, wetValue) = when (code) {
                             "ECO" -> 2 to 1

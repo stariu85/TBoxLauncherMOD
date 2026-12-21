@@ -137,6 +137,10 @@ object MbCanKnownVehiclePropertyId {
     const val WIPER_SENSITIVITY = 191
     /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_SET_PAS_SWITCH]. */
     const val PARKING_RADAR_SWITCH = 218
+    /** [canSetVehicleParam] value: parking radar on. */
+    const val PARKING_RADAR_SWITCH_VALUE_ON = 2
+    /** Same property: parking radar off. */
+    const val PARKING_RADAR_SWITCH_VALUE_OFF = 1
     /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVHEICEL_FRONTWINDSCREEN_HEAT] */
     const val FRONT_WINDSCREEN_HEAT_SWITCH = 316
     /** [com.mengbo.mbCan.defines.MBVehicleProperty.eVEHICLE_PROPERTY_HVAC_DEFROSTER] — rear window + mirrors. */
@@ -563,9 +567,9 @@ object MbCanCommandRegistry {
         MbCanCommandSpec(
             propertyId = MbCanKnownVehiclePropertyId.PARKING_RADAR_SWITCH,
             policy = MbCanCommandPolicy.ToggleBinary(
-                offValue = 1,
-                onValue = 2,
-                unknownFallbackValue = 2
+                offValue = MbCanKnownVehiclePropertyId.PARKING_RADAR_SWITCH_VALUE_OFF,
+                onValue = MbCanKnownVehiclePropertyId.PARKING_RADAR_SWITCH_VALUE_ON,
+                unknownFallbackValue = MbCanKnownVehiclePropertyId.PARKING_RADAR_SWITCH_VALUE_ON
             ),
             refreshSignal = MbCanSignal.ParkingRadar
         ),

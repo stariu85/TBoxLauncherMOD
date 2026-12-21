@@ -52,6 +52,44 @@ private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = "exp_virtual_display_dp
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX = "exp_virtual_display_app_dpi_"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_DPI_PREFIX =
     "exp_virtual_display_program_window_dpi_"
+private const val KEY_AUTOMATION_RECIRC_AUTO_OFF_ENABLED = "automation_recirc_auto_off_enabled"
+private const val KEY_AUTOMATION_RECIRC_AUTO_OFF_DELAY_SECONDS =
+    "automation_recirc_auto_off_delay_seconds"
+internal const val AUTOMATION_RECIRC_AUTO_OFF_DELAY_MIN_SECONDS = 1
+internal const val AUTOMATION_RECIRC_AUTO_OFF_DELAY_MAX_SECONDS = 10
+internal const val AUTOMATION_RECIRC_AUTO_OFF_DELAY_DEFAULT_SECONDS = 3
+private const val KEY_AUTOMATION_DRIVE_MODE_SPEED_ENABLED =
+    "automation_drive_mode_speed_enabled"
+private const val KEY_AUTOMATION_DRIVE_MODE_ECO_SPEED_KMH =
+    "automation_drive_mode_eco_speed_kmh"
+private const val KEY_AUTOMATION_DRIVE_MODE_NOR_SPEED_KMH =
+    "automation_drive_mode_nor_speed_kmh"
+private const val KEY_AUTOMATION_DRIVE_MODE_ONLY_ECO_NOR =
+    "automation_drive_mode_only_eco_nor"
+internal const val AUTOMATION_DRIVE_MODE_ECO_SPEED_MIN_KMH = 0
+internal const val AUTOMATION_DRIVE_MODE_NOR_SPEED_MIN_KMH = 5
+internal const val AUTOMATION_DRIVE_MODE_SPEED_MAX_KMH = 100
+internal const val AUTOMATION_DRIVE_MODE_ECO_SPEED_DEFAULT_KMH = 5
+internal const val AUTOMATION_DRIVE_MODE_NOR_SPEED_DEFAULT_KMH = 20
+private const val KEY_AUTOMATION_GAS_PEDAL_SPORT_ENABLED =
+    "automation_gas_pedal_sport_enabled"
+private const val KEY_AUTOMATION_GAS_PEDAL_ONLY_ECO_NOR =
+    "automation_gas_pedal_only_eco_nor"
+private const val KEY_AUTOMATION_GAS_PEDAL_SPORT_THRESHOLD_PERCENT =
+    "automation_gas_pedal_sport_threshold_percent"
+private const val KEY_AUTOMATION_GAS_PEDAL_NOR_THRESHOLD_PERCENT =
+    "automation_gas_pedal_nor_threshold_percent"
+private const val KEY_AUTOMATION_GAS_PEDAL_NOR_DELAY_SECONDS =
+    "automation_gas_pedal_nor_delay_seconds"
+internal const val AUTOMATION_GAS_PEDAL_THRESHOLD_MIN_PERCENT = 0
+internal const val AUTOMATION_GAS_PEDAL_THRESHOLD_MAX_PERCENT = 100
+internal const val AUTOMATION_GAS_PEDAL_SPORT_THRESHOLD_DEFAULT_PERCENT = 70
+internal const val AUTOMATION_GAS_PEDAL_NOR_THRESHOLD_DEFAULT_PERCENT = 20
+internal const val AUTOMATION_GAS_PEDAL_NOR_DELAY_MIN_SECONDS = 0
+internal const val AUTOMATION_GAS_PEDAL_NOR_DELAY_MAX_SECONDS = 10
+internal const val AUTOMATION_GAS_PEDAL_NOR_DELAY_DEFAULT_SECONDS = 5
+private const val KEY_AUTOMATION_PARKING_RADAR_STOP_ENABLED =
+    "automation_parking_radar_stop_enabled"
 private const val KEY_VIRTUAL_DISPLAY_FREE_WINDOW_BOUNDS_PREFIX = "virtual_display_free_window_bounds_"
 private const val KEY_EXPERIMENTAL_FLOATING_UI = "exp_floating_ui"
 private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY = "floating_ui_panel_transparency"
@@ -926,6 +964,8 @@ internal object LauncherAppConfigStore {
     private val experimentalVirtualDisplayProgramWindowDpiRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplayProgramWindowDpiRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplayProgramWindowDpiRevision
+    private val automationsRevision = registeredRevisionFlow()
+    internal val automationsRevisionFlow: StateFlow<Int> = automationsRevision
     private val experimentalFloatingUiRevision = registeredRevisionFlow()
     internal val experimentalFloatingUiRevisionFlow: StateFlow<Int> =
         experimentalFloatingUiRevision
@@ -2084,6 +2124,214 @@ internal object LauncherAppConfigStore {
             .putInt(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_DPI_PREFIX + windowId, value)
             .apply()
         experimentalVirtualDisplayProgramWindowDpiRevision.update { it + 1 }
+    }
+
+    fun automationRecircAutoOffEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_RECIRC_AUTO_OFF_ENABLED, false)
+
+    fun setAutomationRecircAutoOffEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_RECIRC_AUTO_OFF_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationRecircAutoOffDelaySeconds(context: Context): Int =
+        prefs(context)
+            .getInt(
+                KEY_AUTOMATION_RECIRC_AUTO_OFF_DELAY_SECONDS,
+                AUTOMATION_RECIRC_AUTO_OFF_DELAY_DEFAULT_SECONDS,
+            )
+            .coerceIn(
+                AUTOMATION_RECIRC_AUTO_OFF_DELAY_MIN_SECONDS,
+                AUTOMATION_RECIRC_AUTO_OFF_DELAY_MAX_SECONDS,
+            )
+
+    fun setAutomationRecircAutoOffDelaySeconds(context: Context, seconds: Int) {
+        val clamped = seconds.coerceIn(
+            AUTOMATION_RECIRC_AUTO_OFF_DELAY_MIN_SECONDS,
+            AUTOMATION_RECIRC_AUTO_OFF_DELAY_MAX_SECONDS,
+        )
+        if (automationRecircAutoOffDelaySeconds(context) == clamped) return
+        prefs(context).edit()
+            .putInt(KEY_AUTOMATION_RECIRC_AUTO_OFF_DELAY_SECONDS, clamped)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    /**
+     * Keeps the NOR threshold strictly above the ECO threshold: range limits are 5..100
+     * for NOR and 0..100 for ECO. The returned pair is (ecoKmh, norKmh).
+     */
+    internal fun normalizeAutomationDriveModeSpeeds(
+        ecoKmh: Int,
+        norKmh: Int,
+    ): Pair<Int, Int> {
+        var eco = ecoKmh.coerceIn(
+            AUTOMATION_DRIVE_MODE_ECO_SPEED_MIN_KMH,
+            AUTOMATION_DRIVE_MODE_SPEED_MAX_KMH,
+        )
+        var nor = norKmh.coerceIn(
+            AUTOMATION_DRIVE_MODE_NOR_SPEED_MIN_KMH,
+            AUTOMATION_DRIVE_MODE_SPEED_MAX_KMH,
+        )
+        if (nor <= eco) {
+            nor = (eco + 1).coerceAtMost(AUTOMATION_DRIVE_MODE_SPEED_MAX_KMH)
+            if (nor <= eco) {
+                eco = (nor - 1).coerceAtLeast(AUTOMATION_DRIVE_MODE_ECO_SPEED_MIN_KMH)
+            }
+        }
+        return eco to nor
+    }
+
+    fun automationDriveModeSpeedEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_DRIVE_MODE_SPEED_ENABLED, false)
+
+    fun setAutomationDriveModeSpeedEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_DRIVE_MODE_SPEED_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationDriveModeOnlyEcoNor(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_DRIVE_MODE_ONLY_ECO_NOR, true)
+
+    fun setAutomationDriveModeOnlyEcoNor(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_DRIVE_MODE_ONLY_ECO_NOR, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationDriveModeSpeedThresholds(context: Context): Pair<Int, Int> =
+        normalizeAutomationDriveModeSpeeds(
+            ecoKmh = prefs(context).getInt(
+                KEY_AUTOMATION_DRIVE_MODE_ECO_SPEED_KMH,
+                AUTOMATION_DRIVE_MODE_ECO_SPEED_DEFAULT_KMH,
+            ),
+            norKmh = prefs(context).getInt(
+                KEY_AUTOMATION_DRIVE_MODE_NOR_SPEED_KMH,
+                AUTOMATION_DRIVE_MODE_NOR_SPEED_DEFAULT_KMH,
+            ),
+        )
+
+    fun setAutomationDriveModeSpeedThresholds(
+        context: Context,
+        ecoKmh: Int,
+        norKmh: Int,
+    ) {
+        val (eco, nor) = normalizeAutomationDriveModeSpeeds(ecoKmh, norKmh)
+        if (automationDriveModeSpeedThresholds(context) == eco to nor) return
+        prefs(context).edit()
+            .putInt(KEY_AUTOMATION_DRIVE_MODE_ECO_SPEED_KMH, eco)
+            .putInt(KEY_AUTOMATION_DRIVE_MODE_NOR_SPEED_KMH, nor)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    /**
+     * Keeps the SPORT pedal threshold strictly above the NOR threshold in percent.
+     * Returns (sportThresholdPercent, norThresholdPercent).
+     */
+    internal fun normalizeAutomationGasPedalThresholds(
+        sportPercent: Int,
+        norPercent: Int,
+    ): Pair<Int, Int> {
+        var sport = sportPercent.coerceIn(
+            AUTOMATION_GAS_PEDAL_THRESHOLD_MIN_PERCENT,
+            AUTOMATION_GAS_PEDAL_THRESHOLD_MAX_PERCENT,
+        )
+        var nor = norPercent.coerceIn(
+            AUTOMATION_GAS_PEDAL_THRESHOLD_MIN_PERCENT,
+            AUTOMATION_GAS_PEDAL_THRESHOLD_MAX_PERCENT,
+        )
+        if (sport <= nor) {
+            nor = (sport - 1).coerceAtLeast(AUTOMATION_GAS_PEDAL_THRESHOLD_MIN_PERCENT)
+            if (nor >= sport) {
+                sport = (nor + 1).coerceAtMost(AUTOMATION_GAS_PEDAL_THRESHOLD_MAX_PERCENT)
+            }
+        }
+        return sport to nor
+    }
+
+    fun automationGasPedalSportEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_GAS_PEDAL_SPORT_ENABLED, false)
+
+    fun setAutomationGasPedalSportEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_GAS_PEDAL_SPORT_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationGasPedalOnlyEcoNor(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_GAS_PEDAL_ONLY_ECO_NOR, true)
+
+    fun setAutomationGasPedalOnlyEcoNor(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_GAS_PEDAL_ONLY_ECO_NOR, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationGasPedalThresholds(context: Context): Pair<Int, Int> =
+        normalizeAutomationGasPedalThresholds(
+            sportPercent = prefs(context).getInt(
+                KEY_AUTOMATION_GAS_PEDAL_SPORT_THRESHOLD_PERCENT,
+                AUTOMATION_GAS_PEDAL_SPORT_THRESHOLD_DEFAULT_PERCENT,
+            ),
+            norPercent = prefs(context).getInt(
+                KEY_AUTOMATION_GAS_PEDAL_NOR_THRESHOLD_PERCENT,
+                AUTOMATION_GAS_PEDAL_NOR_THRESHOLD_DEFAULT_PERCENT,
+            ),
+        )
+
+    fun setAutomationGasPedalThresholds(
+        context: Context,
+        sportPercent: Int,
+        norPercent: Int,
+    ) {
+        val (sport, nor) = normalizeAutomationGasPedalThresholds(sportPercent, norPercent)
+        if (automationGasPedalThresholds(context) == sport to nor) return
+        prefs(context).edit()
+            .putInt(KEY_AUTOMATION_GAS_PEDAL_SPORT_THRESHOLD_PERCENT, sport)
+            .putInt(KEY_AUTOMATION_GAS_PEDAL_NOR_THRESHOLD_PERCENT, nor)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationGasPedalNorDelaySeconds(context: Context): Int =
+        prefs(context)
+            .getInt(
+                KEY_AUTOMATION_GAS_PEDAL_NOR_DELAY_SECONDS,
+                AUTOMATION_GAS_PEDAL_NOR_DELAY_DEFAULT_SECONDS,
+            )
+            .coerceIn(
+                AUTOMATION_GAS_PEDAL_NOR_DELAY_MIN_SECONDS,
+                AUTOMATION_GAS_PEDAL_NOR_DELAY_MAX_SECONDS,
+            )
+
+    fun setAutomationGasPedalNorDelaySeconds(context: Context, seconds: Int) {
+        val clamped = seconds.coerceIn(
+            AUTOMATION_GAS_PEDAL_NOR_DELAY_MIN_SECONDS,
+            AUTOMATION_GAS_PEDAL_NOR_DELAY_MAX_SECONDS,
+        )
+        if (automationGasPedalNorDelaySeconds(context) == clamped) return
+        prefs(context).edit()
+            .putInt(KEY_AUTOMATION_GAS_PEDAL_NOR_DELAY_SECONDS, clamped)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationParkingRadarStopEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_PARKING_RADAR_STOP_ENABLED, false)
+
+    fun setAutomationParkingRadarStopEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_PARKING_RADAR_STOP_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
     }
 
     fun interfaceStyleMode(context: Context): InterfaceStyleMode =
