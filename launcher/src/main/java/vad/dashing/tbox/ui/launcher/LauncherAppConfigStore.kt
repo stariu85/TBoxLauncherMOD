@@ -50,6 +50,8 @@ private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_SURFACE_VIEW = "exp_virtual_d
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_UNFOCUS_IME = "exp_virtual_display_unfocus_ime"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = "exp_virtual_display_dpi"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX = "exp_virtual_display_app_dpi_"
+private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_DPI_PREFIX =
+    "exp_virtual_display_program_window_dpi_"
 private const val KEY_VIRTUAL_DISPLAY_FREE_WINDOW_BOUNDS_PREFIX = "virtual_display_free_window_bounds_"
 private const val KEY_EXPERIMENTAL_FLOATING_UI = "exp_floating_ui"
 private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY = "floating_ui_panel_transparency"
@@ -161,6 +163,24 @@ internal fun resolveExperimentalVirtualDisplayDpi(
 } else {
     normalizeExperimentalVirtualDisplayDpi(globalDpi)
 }
+
+/**
+ * DPI for a desktop program-window widget. Its own value has priority; until it is set,
+ * the widget keeps inheriting the app/global DPI used by ordinary app shortcuts.
+ */
+internal fun resolveExperimentalVirtualDisplayProgramWindowDpi(
+    globalDpi: Int,
+    perAppDpi: Int?,
+    perWindowDpi: Int?,
+    usePerAppDpi: Boolean,
+): Int = if (usePerAppDpi && perWindowDpi != null &&
+    perWindowDpi in EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS
+) {
+    perWindowDpi
+} else {
+    resolveExperimentalVirtualDisplayDpi(globalDpi, perAppDpi, usePerAppDpi)
+}
+
 internal fun toggleNewSettingsFavoriteId(
     currentIds: List<String>,
     settingId: String,
@@ -903,6 +923,9 @@ internal object LauncherAppConfigStore {
     private val experimentalVirtualDisplayAppDpiRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplayAppDpiRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplayAppDpiRevision
+    private val experimentalVirtualDisplayProgramWindowDpiRevision = registeredRevisionFlow()
+    internal val experimentalVirtualDisplayProgramWindowDpiRevisionFlow: StateFlow<Int> =
+        experimentalVirtualDisplayProgramWindowDpiRevision
     private val experimentalFloatingUiRevision = registeredRevisionFlow()
     internal val experimentalFloatingUiRevisionFlow: StateFlow<Int> =
         experimentalFloatingUiRevision
@@ -2021,6 +2044,46 @@ internal object LauncherAppConfigStore {
             .putInt(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX + packageName, value)
             .apply()
         experimentalVirtualDisplayAppDpiRevision.update { it + 1 }
+    }
+
+    fun experimentalVirtualDisplayProgramWindowDpi(
+        context: Context,
+        windowId: String,
+        packageName: String,
+    ): Int {
+        val perWindowDpi = if (windowId.isBlank()) {
+            null
+        } else {
+            prefs(context)
+                .getInt(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_DPI_PREFIX + windowId, -1)
+                .takeIf { it != -1 }
+        }
+        val perAppDpi = if (packageName.isBlank()) {
+            null
+        } else {
+            prefs(context)
+                .getInt(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX + packageName, -1)
+                .takeIf { it != -1 }
+        }
+        return resolveExperimentalVirtualDisplayProgramWindowDpi(
+            globalDpi = experimentalVirtualDisplayDpi(context),
+            perAppDpi = perAppDpi,
+            perWindowDpi = perWindowDpi,
+            usePerAppDpi = experimentalVirtualDisplayOneAppPerDisplay(context),
+        )
+    }
+
+    fun setExperimentalVirtualDisplayProgramWindowDpi(
+        context: Context,
+        windowId: String,
+        dpi: Int,
+    ) {
+        if (windowId.isBlank()) return
+        val value = normalizeExperimentalVirtualDisplayDpi(dpi)
+        prefs(context).edit()
+            .putInt(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_DPI_PREFIX + windowId, value)
+            .apply()
+        experimentalVirtualDisplayProgramWindowDpiRevision.update { it + 1 }
     }
 
     fun interfaceStyleMode(context: Context): InterfaceStyleMode =

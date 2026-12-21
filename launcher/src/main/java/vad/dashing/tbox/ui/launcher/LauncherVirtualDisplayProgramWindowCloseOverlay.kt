@@ -10,51 +10,41 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import vad.dashing.tbox.LauncherHomeActivity
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.R
 import kotlin.math.roundToInt
 
 /**
- * Small close button for a desktop program window. It is a TYPE_APPLICATION_OVERLAY window:
- * the VD SurfaceView uses setZOrderOnTop(true), so an ordinary Compose child would be covered
- * by the application surface. It appears on window opening, hides after five seconds without
- * touch activity (the same inactivity policy as the split/free-window handles) and reappears
- * on the next touch inside the window.
+ * Window controls for a desktop program window: a close cross in the top-left corner and an
+ * "open in the work area" square in the top-right corner. They live in TYPE_APPLICATION_OVERLAY
+ * windows because the VD SurfaceView uses setZOrderOnTop(true), so ordinary Compose children
+ * would be covered by the application surface. They appear when the window opens, hide after
+ * five seconds without touch activity and reappear on the next touch inside the window.
  */
 internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
     private const val TAG = "VdProgramWindowClose"
     private const val INACTIVITY_HIDE_DELAY_MS = 5_000L
-    private const val WINDOW_SIZE_DP = 32f
-    private const val PAINT_SIZE_DP = 26f
-    private const val EDGE_MARGIN_DP = 6f
 
-    private data class Entry(
+    private class Entry(
         val windowId: String,
         val generation: Long,
         var activity: LauncherHomeActivity,
         var bounds: Rect,
         var useDarkTheme: Boolean,
     ) {
-        val window = ManagedComposeOverlayWindow("VdProgramWindowClose_${windowId.take(12)}")
+        val closeWindow = ManagedComposeOverlayWindow("VdProgramWindowClose_${windowId.take(12)}")
+        val expandWindow = ManagedComposeOverlayWindow("VdProgramWindowExpand_${windowId.take(12)}")
+
+        val isShowing: Boolean
+            get() = closeWindow.isShowing || expandWindow.isShowing
+
+        fun hide() {
+            closeWindow.hide()
+            expandWindow.hide()
+        }
     }
 
     private val entries = linkedMapOf<String, Entry>()
@@ -65,7 +55,7 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
     private var lastInteractionAtMs = 0L
 
     private val hideRunnable = Runnable {
-        entries.values.forEach { it.window.hide() }
+        entries.values.forEach { it.hide() }
     }
 
     fun updateWindow(
@@ -89,7 +79,7 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
             ?: return
         val existing = entries[windowId]
         if (existing == null || existing.generation != generation) {
-            existing?.window?.hide()
+            existing?.hide()
             val entry = Entry(
                 windowId = windowId,
                 generation = generation,
@@ -108,7 +98,7 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
         existing.activity = activity
         existing.bounds = Rect(bounds)
         existing.useDarkTheme = useDarkTheme
-        if (existing.window.isShowing) {
+        if (existing.isShowing) {
             updateEntryLayout(existing)
         }
         // Do not call showEntry() here: an update after the inactivity hide must not undo it.
@@ -116,7 +106,7 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
 
     fun hideForWindow(windowId: String) {
         val entry = entries.remove(windowId) ?: return
-        entry.window.hide()
+        entry.hide()
         if (entries.isEmpty()) {
             mainHandler.removeCallbacks(hideRunnable)
             lastInteractionAtMs = 0L
@@ -125,7 +115,7 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
 
     fun hideAll() {
         mainHandler.removeCallbacks(hideRunnable)
-        entries.values.forEach { it.window.hide() }
+        entries.values.forEach { it.hide() }
         entries.clear()
         closingGenerations.clear()
         lastInteractionAtMs = 0L
@@ -136,7 +126,7 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
         val now = SystemClock.uptimeMillis()
         if (!shouldResetSplitHandleInactivityTimer(
                 actionMasked = actionMasked,
-                currentlyVisible = entries.values.any { it.window.isShowing },
+                currentlyVisible = entries.values.any { it.isShowing },
                 elapsedSinceLastInteractionMs = now - lastInteractionAtMs,
             )
         ) {
@@ -156,58 +146,96 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
         lastInteractionAtMs = nowMs
         mainHandler.removeCallbacks(hideRunnable)
         entries.values.forEach { entry ->
-            if (!entry.window.isShowing) showEntry(entry)
+            if (!entry.isShowing) showEntry(entry)
         }
         mainHandler.postDelayed(hideRunnable, INACTIVITY_HIDE_DELAY_MS)
     }
 
     private fun showEntry(entry: Entry): Boolean {
-        val metrics = entry.activity.resources.displayMetrics
-        val (x, y, widthPx, heightPx) = computeGeometry(entry, metrics.density)
-        val params = createParams(widthPx, heightPx, x, y)
-        val shown = entry.window.show(
+        val density = entry.activity.resources.displayMetrics.density
+        val closeGeometry = computeGeometry(entry.bounds, density, alignEnd = false)
+        val expandGeometry = computeGeometry(entry.bounds, density, alignEnd = true)
+        val closeShown = entry.closeWindow.show(
             context = entry.activity,
-            params = params,
+            params = createParams(closeGeometry),
             viewModelStoreOwner = entry.activity,
             content = {
-                ProgramWindowCloseButtonContent(
+                ProgramWindowControlContent(
                     windowId = entry.windowId,
+                    control = VirtualDisplayWindowControl.CLOSE,
                     useDarkTheme = entry.useDarkTheme,
                 )
             },
         )
-        if (!shown) {
-            android.util.Log.w(TAG, "Failed to show close button for window=${entry.windowId}")
+        val expandShown = closeShown && entry.expandWindow.show(
+            context = entry.activity,
+            params = createParams(expandGeometry),
+            viewModelStoreOwner = entry.activity,
+            content = {
+                ProgramWindowControlContent(
+                    windowId = entry.windowId,
+                    control = VirtualDisplayWindowControl.OPEN_IN_WORK_AREA,
+                    useDarkTheme = entry.useDarkTheme,
+                )
+            },
+        )
+        if (!closeShown || !expandShown) {
+            android.util.Log.w(TAG, "Failed to show controls for window=${entry.windowId}")
+            entry.hide()
         }
-        return shown
+        return closeShown && expandShown
     }
 
     private fun updateEntryLayout(entry: Entry) {
-        val view = entry.window.composeView ?: return
+        val density = entry.activity.resources.displayMetrics.density
+        updateWindowLayout(
+            entry.closeWindow,
+            computeGeometry(entry.bounds, density, alignEnd = false),
+        )
+        updateWindowLayout(
+            entry.expandWindow,
+            computeGeometry(entry.bounds, density, alignEnd = true),
+        )
+    }
+
+    private fun updateWindowLayout(
+        window: ManagedComposeOverlayWindow,
+        geometry: ButtonGeometry,
+    ) {
+        val view = window.composeView ?: return
         val params = view.layoutParams as? WindowManager.LayoutParams ?: return
-        val metrics = entry.activity.resources.displayMetrics
-        val (x, y, widthPx, heightPx) = computeGeometry(entry, metrics.density)
-        if (params.x == x && params.y == y &&
-            params.width == widthPx && params.height == heightPx
+        if (params.x == geometry.x && params.y == geometry.y &&
+            params.width == geometry.width && params.height == geometry.height
         ) {
             return
         }
-        params.x = x
-        params.y = y
-        params.width = widthPx
-        params.height = heightPx
-        val wm = entry.activity.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        params.x = geometry.x
+        params.y = geometry.y
+        params.width = geometry.width
+        params.height = geometry.height
+        val wm = view.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         runCatching { wm.updateViewLayout(view, params) }
     }
 
-    private fun computeGeometry(entry: Entry, density: Float): ButtonGeometry {
-        val widthPx = (WINDOW_SIZE_DP * density).roundToInt().coerceAtLeast(1)
-        val marginPx = (EDGE_MARGIN_DP * density).roundToInt().coerceAtLeast(0)
-        val bounds = entry.bounds
-        val x = (bounds.left + marginPx)
-            .coerceAtMost((bounds.right - widthPx).coerceAtLeast(bounds.left))
-        val y = (bounds.top + marginPx)
-            .coerceAtMost((bounds.bottom - widthPx).coerceAtLeast(bounds.top))
+    private fun computeGeometry(
+        bounds: Rect,
+        density: Float,
+        alignEnd: Boolean,
+    ): ButtonGeometry {
+        val widthPx = (VIRTUAL_DISPLAY_WINDOW_CONTROL_WINDOW_DP * density)
+            .roundToInt()
+            .coerceAtLeast(1)
+        val marginPx = (VIRTUAL_DISPLAY_WINDOW_CONTROL_MARGIN_DP * density)
+            .roundToInt()
+            .coerceAtLeast(0)
+        val maxX = (bounds.right - widthPx).coerceAtLeast(bounds.left)
+        val x = if (alignEnd) {
+            (bounds.right - marginPx - widthPx).coerceIn(bounds.left, maxX)
+        } else {
+            (bounds.left + marginPx).coerceIn(bounds.left, maxX)
+        }
+        val maxY = (bounds.bottom - widthPx).coerceAtLeast(bounds.top)
+        val y = (bounds.top + marginPx).coerceIn(bounds.top, maxY)
         return ButtonGeometry(x, y, widthPx, widthPx)
     }
 
@@ -218,12 +246,7 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
         val height: Int,
     )
 
-    private fun createParams(
-        widthPx: Int,
-        heightPx: Int,
-        x: Int,
-        y: Int,
-    ): WindowManager.LayoutParams {
+    private fun createParams(geometry: ButtonGeometry): WindowManager.LayoutParams {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
@@ -231,8 +254,8 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
             WindowManager.LayoutParams.TYPE_PHONE
         }
         return WindowManager.LayoutParams(
-            widthPx,
-            heightPx,
+            geometry.width,
+            geometry.height,
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -241,8 +264,8 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            this.x = x
-            this.y = y
+            x = geometry.x
+            y = geometry.y
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         }
     }
@@ -251,56 +274,51 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
         val entry = entries.remove(windowId) ?: return
         closingGenerations[windowId] = entry.generation
         mainHandler.removeCallbacks(hideRunnable)
-        entry.window.hide()
+        entry.hide()
         if (entries.isEmpty()) {
             lastInteractionAtMs = 0L
         }
         LauncherVirtualDisplayManager.closeProgramWindow(windowId, dismissTask = true)
     }
 
+    private fun expandFromButton(windowId: String) {
+        val entry = entries[windowId] ?: return
+        if (!LauncherVirtualDisplayManager.openProgramWindowInWorkArea(windowId)) {
+            android.util.Log.w(TAG, "Could not open program window in work area window=$windowId")
+            return
+        }
+        closingGenerations[windowId] = entry.generation
+        entries.remove(windowId)
+        mainHandler.removeCallbacks(hideRunnable)
+        entry.hide()
+        if (entries.isEmpty()) {
+            lastInteractionAtMs = 0L
+        }
+    }
+
     @Composable
-    private fun ProgramWindowCloseButtonContent(
+    private fun ProgramWindowControlContent(
         windowId: String,
+        control: VirtualDisplayWindowControl,
         useDarkTheme: Boolean,
     ) {
-        val description = stringResource(R.string.program_window_close_app)
-        val latestWindowId by rememberUpdatedState(windowId)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .semantics { contentDescription = description }
-                .pointerInput(windowId) {
-                    detectTapGestures {
-                        closeFromButton(latestWindowId)
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(modifier = Modifier.size(PAINT_SIZE_DP.dp)) {
-                val centerPoint = center
-                val radius = size.minDimension / 2f
-                drawCircle(
-                    color = if (useDarkTheme) Color(0xD08A8F98) else Color(0xD0707680),
-                    radius = radius,
-                    center = centerPoint,
-                )
-                val arm = radius * 0.36f
-                val stroke = 2.2.dp.toPx()
-                drawLine(
-                    color = Color.White,
-                    start = Offset(centerPoint.x - arm, centerPoint.y - arm),
-                    end = Offset(centerPoint.x + arm, centerPoint.y + arm),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = Color.White,
-                    start = Offset(centerPoint.x + arm, centerPoint.y - arm),
-                    end = Offset(centerPoint.x - arm, centerPoint.y + arm),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
-                )
-            }
-        }
+        val description = stringResource(
+            when (control) {
+                VirtualDisplayWindowControl.CLOSE -> R.string.program_window_close_app
+                VirtualDisplayWindowControl.OPEN_IN_WORK_AREA ->
+                    R.string.program_window_open_in_work_area
+            },
+        )
+        VirtualDisplayWindowControlButton(
+            control = control,
+            useDarkTheme = useDarkTheme,
+            description = description,
+            onClick = {
+                when (control) {
+                    VirtualDisplayWindowControl.CLOSE -> closeFromButton(windowId)
+                    VirtualDisplayWindowControl.OPEN_IN_WORK_AREA -> expandFromButton(windowId)
+                }
+            },
+        )
     }
 }

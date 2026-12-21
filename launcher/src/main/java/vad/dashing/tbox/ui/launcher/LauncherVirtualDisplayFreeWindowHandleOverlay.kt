@@ -16,18 +16,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import vad.dashing.tbox.LauncherHomeActivity
 import vad.dashing.tbox.LauncherHomeActivityHolder
+import vad.dashing.tbox.R
 import vad.dashing.tbox.ui.theme.TboxAppTheme
 import kotlin.math.roundToInt
 
@@ -44,7 +48,7 @@ internal object LauncherVirtualDisplayFreeWindowHandleOverlay {
     private const val FADE_IN_DURATION_MS = 250
     private const val FADE_OUT_DURATION_MS = 350
 
-    private enum class HandleKind { MOVE, LEFT, RIGHT, BOTTOM }
+    private enum class HandleKind { MOVE, LEFT, RIGHT, BOTTOM, CLOSE, EXPAND }
 
     private data class HandleKey(val slot: VirtualDisplaySlot, val kind: HandleKind)
 
@@ -57,6 +61,8 @@ internal object LauncherVirtualDisplayFreeWindowHandleOverlay {
     }
 
     private val handles = linkedMapOf<HandleKey, HandleState>()
+    /** Slots whose close button was pressed: skip their handles until the state revision changes. */
+    private val closingSlots = mutableMapOf<VirtualDisplaySlot, Long>()
     private val gestureInProgress = MutableStateFlow(false)
     private val handlesVisible = MutableStateFlow(true)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -148,6 +154,7 @@ internal object LauncherVirtualDisplayFreeWindowHandleOverlay {
         } else {
             allEntries
         }
+        closingSlots.entries.removeAll { it.value != state.revision }
         if (state.mode != VirtualDisplayLayoutMode.FREE_WINDOW ||
             !state.hasAnyVisible ||
             entries.isEmpty() ||
@@ -155,6 +162,9 @@ internal object LauncherVirtualDisplayFreeWindowHandleOverlay {
             workAreaBounds.width() <= 0 ||
             workAreaBounds.height() <= 0
         ) {
+            if (state.mode != VirtualDisplayLayoutMode.FREE_WINDOW) {
+                closingSlots.clear()
+            }
             hide()
             return
         }
@@ -166,6 +176,7 @@ internal object LauncherVirtualDisplayFreeWindowHandleOverlay {
         val workWidth = state.freeWindowWorkWidth.takeIf { it > 0 } ?: workAreaBounds.width()
         val workHeight = state.freeWindowWorkHeight.takeIf { it > 0 } ?: workAreaBounds.height()
         val windows = entries.mapNotNull { entry ->
+            if (entry.slot in closingSlots) return@mapNotNull null
             if (entry.packageName.isBlank()) return@mapNotNull null
             val localBounds = resolveFreeWindowBounds(
                 bounds = entry.bounds,
@@ -260,6 +271,35 @@ internal object LauncherVirtualDisplayFreeWindowHandleOverlay {
             bottomX,
             bounds.bottom - bottomHeightPx,
         )
+
+        val controlSizePx = (VIRTUAL_DISPLAY_WINDOW_CONTROL_WINDOW_DP * density)
+            .roundToInt()
+            .coerceAtLeast(1)
+        val controlMarginPx = (VIRTUAL_DISPLAY_WINDOW_CONTROL_MARGIN_DP * density)
+            .roundToInt()
+            .coerceAtLeast(0)
+        val controlMaxX = (bounds.right - controlSizePx).coerceAtLeast(bounds.left)
+        val controlMaxY = (bounds.bottom - controlSizePx).coerceAtLeast(bounds.top)
+        val closeX = (bounds.left + controlMarginPx).coerceIn(bounds.left, controlMaxX)
+        val expandX = (bounds.right - controlMarginPx - controlSizePx)
+            .coerceIn(bounds.left, controlMaxX)
+        val controlY = (bounds.top + controlMarginPx).coerceIn(bounds.top, controlMaxY)
+        showOrUpdate(
+            activity,
+            handleFor(window.slot, HandleKind.CLOSE),
+            controlSizePx,
+            controlSizePx,
+            closeX,
+            controlY,
+        )
+        showOrUpdate(
+            activity,
+            handleFor(window.slot, HandleKind.EXPAND),
+            controlSizePx,
+            controlSizePx,
+            expandX,
+            controlY,
+        )
     }
 
     fun hide() {
@@ -275,6 +315,31 @@ internal object LauncherVirtualDisplayFreeWindowHandleOverlay {
         }
         if (wasDragging) {
             LauncherVirtualDisplayManager.abortFreeWindowTransform()
+        }
+    }
+
+    private fun closeFreeWindowFromButton(slot: VirtualDisplaySlot) {
+        val state = LauncherVirtualDisplayManager.uiState.value
+        if (state.mode != VirtualDisplayLayoutMode.FREE_WINDOW) return
+        if (state.freeWindowEntryForSlot(slot) == null) return
+        closingSlots[slot] = state.revision
+        hideSlotHandles(slot)
+        LauncherVirtualDisplayManager.closeFreeWindow(slot)
+    }
+
+    private fun expandFreeWindowToWorkArea(slot: VirtualDisplaySlot) {
+        if (!LauncherVirtualDisplayManager.openFreeWindowInWorkArea(slot)) return
+        hide()
+    }
+
+    private fun hideSlotHandles(slot: VirtualDisplaySlot) {
+        HandleKind.values().forEach { kind ->
+            val handle = handles[HandleKey(slot, kind)] ?: return@forEach
+            handle.dragging = false
+            handle.window.hide()
+        }
+        if (handles.values.none { it.window.isShowing }) {
+            mainHandler.removeCallbacks(hideHandlesRunnable)
         }
     }
 
@@ -360,6 +425,41 @@ internal object LauncherVirtualDisplayFreeWindowHandleOverlay {
             durationMillis = if (visible) FADE_IN_DURATION_MS else FADE_OUT_DURATION_MS,
             tickDivisor = 1,
         )
+        if (kind == HandleKind.CLOSE || kind == HandleKind.EXPAND) {
+            val description = stringResource(
+                if (kind == HandleKind.CLOSE) {
+                    R.string.program_window_close_app
+                } else {
+                    R.string.program_window_open_in_work_area
+                },
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(alpha),
+                contentAlignment = Alignment.Center,
+            ) {
+                VirtualDisplayWindowControlButton(
+                    control = if (kind == HandleKind.CLOSE) {
+                        VirtualDisplayWindowControl.CLOSE
+                    } else {
+                        VirtualDisplayWindowControl.OPEN_IN_WORK_AREA
+                    },
+                    useDarkTheme = LauncherThemeState.darkTheme,
+                    description = description,
+                    onClick = {
+                        if (!visible) {
+                            onUserInteraction(MotionEvent.ACTION_DOWN)
+                        } else if (kind == HandleKind.CLOSE) {
+                            closeFreeWindowFromButton(handle.slot)
+                        } else {
+                            expandFreeWindowToWorkArea(handle.slot)
+                        }
+                    },
+                )
+            }
+            return
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -473,6 +573,7 @@ internal object LauncherVirtualDisplayFreeWindowHandleOverlay {
                         color = color,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    HandleKind.CLOSE, HandleKind.EXPAND -> Unit
                 }
             }
         }
@@ -531,6 +632,8 @@ internal object LauncherVirtualDisplayFreeWindowHandleOverlay {
         HandleKind.LEFT -> FreeWindowTransform.LEFT
         HandleKind.RIGHT -> FreeWindowTransform.RIGHT
         HandleKind.BOTTOM -> FreeWindowTransform.BOTTOM
+        HandleKind.CLOSE, HandleKind.EXPAND ->
+            error("$this is not a free-window transform handle")
     }
 
     private fun freeWindowHandleColor(darkTheme: Boolean): Color = if (darkTheme) {

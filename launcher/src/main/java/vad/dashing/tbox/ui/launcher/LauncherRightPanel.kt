@@ -2305,88 +2305,11 @@ LauncherDarkAlertDialog(
                 }
             }
 
-            if (LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(context)) {
-                val globalDpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayDpiRevisionFlow
-                    .collectAsStateWithLifecycle()
-                val appDpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayAppDpiRevisionFlow
-                    .collectAsStateWithLifecycle()
-                val dpiOptions = EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS
-                val densityDpi = remember(
-                    context,
-                    settingsItem.packageName,
-                    globalDpiRevision,
-                    appDpiRevision,
-                ) {
-                    LauncherAppConfigStore.experimentalVirtualDisplayDpi(
-                        context,
-                        settingsItem.packageName,
-                    )
-                }
-                var dpiPosition by remember(
-                    settingsItem.packageName,
-                    settingsIndex,
-                    globalDpiRevision,
-                    appDpiRevision,
-                ) {
-                    mutableFloatStateOf(dpiOptions.indexOf(densityDpi).coerceAtLeast(0).toFloat())
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.launcher_icon_menu_virtual_display_dpi_title),
-                        color = LauncherColors.TextPrimary,
-                        fontSize = 14.sp,
-                    )
-                    Text(
-                        text = virtualDisplayDpiScaleWord(dpiOptions[dpiPosition.roundToInt()]),
-                        color = LauncherColors.TextSecondary,
-                        fontSize = 14.sp,
-                    )
-                }
-                Slider(
-                    value = dpiPosition,
-                    onValueChange = { dpiPosition = it.roundToInt().toFloat() },
-                    onValueChangeFinished = {
-                        val index = dpiPosition.roundToInt().coerceIn(dpiOptions.indices)
-                        LauncherAppConfigStore.setExperimentalVirtualDisplayDpi(
-                            context,
-                            settingsItem.packageName,
-                            dpiOptions[index],
-                        )
-                    },
-                    valueRange = 0f..dpiOptions.lastIndex.toFloat(),
-                    steps = dpiOptions.size - 2,
-                    colors = SliderDefaults.colors(
-                        thumbColor = LauncherColors.AccentCyan,
-                        activeTrackColor = LauncherColors.AccentCyan,
-                        inactiveTrackColor = LauncherColors.TextMuted,
-                    ),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    dpiOptions.forEach { optionDpi ->
-                        val isSelected = optionDpi == dpiOptions[dpiPosition.roundToInt()]
-                        Text(
-                            text = virtualDisplayDpiScaleWord(optionDpi),
-                            color = if (isSelected) LauncherColors.AccentCyan else LauncherColors.TextMuted,
-                            fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        )
-                    }
-                }
-                Text(
-                    text = stringResource(R.string.launcher_icon_menu_virtual_display_dpi_desc),
-                    color = LauncherColors.TextMuted,
-                    fontSize = 11.sp,
-                )
-            }
+            LauncherVirtualDisplayDpiSetting(
+                context = context,
+                packageName = settingsItem.packageName,
+                resetKey = settingsIndex,
+            )
 
             Text(
                 text = stringResource(R.string.launcher_icon_menu_change_app),
@@ -2407,6 +2330,124 @@ LauncherDarkAlertDialog(
         }
     },
 )
+}
+
+@Composable
+private fun LauncherVirtualDisplayDpiSetting(
+    context: Context,
+    packageName: String,
+    resetKey: Any?,
+    programWindowId: String? = null,
+) {
+    if (!LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(context)) return
+    val globalDpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayDpiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val appDpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayAppDpiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val programWindowDpiRevision by
+        LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowDpiRevisionFlow
+            .collectAsStateWithLifecycle()
+    val dpiOptions = EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS
+    val densityDpi = remember(
+        context,
+        packageName,
+        programWindowId,
+        globalDpiRevision,
+        appDpiRevision,
+        programWindowDpiRevision,
+    ) {
+        if (!programWindowId.isNullOrBlank()) {
+            LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowDpi(
+                context,
+                programWindowId,
+                packageName,
+            )
+        } else {
+            LauncherAppConfigStore.experimentalVirtualDisplayDpi(context, packageName)
+        }
+    }
+    var dpiPosition by remember(
+        packageName,
+        resetKey,
+        programWindowId,
+        globalDpiRevision,
+        appDpiRevision,
+        programWindowDpiRevision,
+    ) {
+        mutableFloatStateOf(dpiOptions.indexOf(densityDpi).coerceAtLeast(0).toFloat())
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.launcher_icon_menu_virtual_display_dpi_title),
+                color = LauncherColors.TextPrimary,
+                fontSize = 14.sp,
+            )
+            Text(
+                text = virtualDisplayDpiScaleWord(dpiOptions[dpiPosition.roundToInt()]),
+                color = LauncherColors.TextSecondary,
+                fontSize = 14.sp,
+            )
+        }
+        Slider(
+            value = dpiPosition,
+            onValueChange = { dpiPosition = it.roundToInt().toFloat() },
+            onValueChangeFinished = {
+                val index = dpiPosition.roundToInt().coerceIn(dpiOptions.indices)
+                if (!programWindowId.isNullOrBlank()) {
+                    LauncherAppConfigStore.setExperimentalVirtualDisplayProgramWindowDpi(
+                        context,
+                        programWindowId,
+                        dpiOptions[index],
+                    )
+                } else {
+                    LauncherAppConfigStore.setExperimentalVirtualDisplayDpi(
+                        context,
+                        packageName,
+                        dpiOptions[index],
+                    )
+                }
+            },
+            valueRange = 0f..dpiOptions.lastIndex.toFloat(),
+            steps = dpiOptions.size - 2,
+            colors = SliderDefaults.colors(
+                thumbColor = LauncherColors.AccentCyan,
+                activeTrackColor = LauncherColors.AccentCyan,
+                inactiveTrackColor = LauncherColors.TextMuted,
+            ),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            dpiOptions.forEach { optionDpi ->
+                val isSelected = optionDpi == dpiOptions[dpiPosition.roundToInt()]
+                Text(
+                    text = virtualDisplayDpiScaleWord(optionDpi),
+                    color = if (isSelected) LauncherColors.AccentCyan else LauncherColors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+        Text(
+            text = stringResource(
+                if (!programWindowId.isNullOrBlank()) {
+                    R.string.launcher_icon_menu_virtual_display_window_dpi_desc
+                } else {
+                    R.string.launcher_icon_menu_virtual_display_dpi_desc
+                },
+            ),
+            color = LauncherColors.TextMuted,
+            fontSize = 11.sp,
+        )
+    }
 }
 
 @Composable
@@ -2438,6 +2479,14 @@ private fun LauncherRightPanelContextMenu(
         title = { Text(stringResource(R.string.launcher_icon_menu_title), color = LauncherColors.TextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (item is LauncherHomeItem.ProgramWindow) {
+                    LauncherVirtualDisplayDpiSetting(
+                        context = context,
+                        packageName = item.packageName,
+                        resetKey = item.windowId,
+                        programWindowId = item.windowId,
+                    )
+                }
                 if (item is LauncherHomeItem.App) {
                     Text(
                         text = stringResource(R.string.launcher_icon_menu_configure),
@@ -2874,12 +2923,7 @@ private fun LauncherDesktopGridItemView(
     val baseHDp = with(density) { baseHPx.toDp() }
     val isCustomWidget = item is LauncherHomeItem.CustomWidget
     val isGridResizable = isCustomWidget || item is LauncherHomeItem.ProgramWindow
-    val isBuiltInWidget = customSpec?.isBuiltIn() == true
-    val itemCornerRadiusDp = if (isCustomWidget && !isBuiltInWidget) {
-        customSpec?.cornerRadiusDp ?: cornerRadiusDp
-    } else {
-        cornerRadiusDp
-    }
+    val itemCornerRadiusDp = cornerRadiusDp
 
     val baseIconSizePx = with(density) { 60.dp.toPx() }.coerceAtLeast(1f)
     val desiredIconPx = with(density) { (60f * iconScale).dp.toPx() }
@@ -3291,6 +3335,7 @@ private fun LauncherDesktopGridItemView(
                                 VirtualDisplaySurfaceHost(
                                 slot = session.slot,
                                 packageName = item.packageName,
+                                programWindowId = item.windowId,
                                 floatingUiEnabled = false,
                                 cardBorderEnabled = false,
                                 cornerRadius = cornerRadiusDp.dp,
@@ -3401,7 +3446,7 @@ private fun LauncherDesktopGridItemView(
                             spanY = spanY,
                             isDragOrEditMode = isDragMode,
                             borderEnabled = borderEnabled,
-                            cornerRadiusOverrideDp = if (isBuiltInWidget) cornerRadiusDp else null,
+                            cornerRadiusOverrideDp = cornerRadiusDp,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {

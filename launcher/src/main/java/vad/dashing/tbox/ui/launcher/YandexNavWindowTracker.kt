@@ -79,6 +79,16 @@ internal fun isYandexNavigationOnVirtualDisplay(state: VirtualDisplayUiState): B
 }
 
 /**
+ * True when a Yandex navigation app is running in a desktop program-window widget on the
+ * currently visible home page. [VirtualDisplayProgramWindowSession.suspended] is set while
+ * that widget's page is scrolled away, so the minimap and navigation widgets come back on
+ * other pages and hide again when the user returns to the navigator's page.
+ */
+internal fun isYandexNavigationInProgramWindow(
+    sessions: Collection<VirtualDisplayProgramWindowSession>,
+): Boolean = sessions.any { !it.suspended && isYandexNavigationPackage(it.packageName) }
+
+/**
  * Pure helper controlling whether a widget backed by Yandex Navigator broadcasts
  * is allowed to appear on screen.
  * Mirrors speed-limit and minimap behavior: visible only while Yandex Navigator is running

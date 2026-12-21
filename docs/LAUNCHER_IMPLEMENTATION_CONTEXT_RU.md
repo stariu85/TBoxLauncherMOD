@@ -42,7 +42,7 @@
   фактического `onDestroy` (экземпляр в состоянии pending-finish не считается
   живым для нового pause). При `onResume` активность проверяет фактический
   дисплей и немедленно завершается, если её задача оказалась не на целевом VD
-  (например, на display 0 после освобождения VirtualDisplay), чтобы чёрный
+  (например, на display 0 после освобождения VirtualDisplay), чтобы
   pause-экран не перекрыл рабочий стол лаунчера.
 - Окно `LauncherVdPauseActivity` выставляет флаги
   `FLAG_FULLSCREEN | FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE`, чтобы на
@@ -107,6 +107,23 @@
   парой `(slot, kind)` для каждого из до трёх окон; изменение размеров и
   позиции адресуется конкретному слоту. Выбор приложения по краям в этом
   режиме не открывается.
+- У каждого свободного окна в верхнем левом углу есть серая круглая кнопка с
+  крестиком, а в верхнем правом — такая же кнопка с контурным квадратом
+  «Открыть в рабочей области» (`VirtualDisplayWindowControlButton`, 32dp окно,
+  круг 26dp, отступ 6dp). Это дополнительные `HandleKind.CLOSE`/`EXPAND` в
+  `LauncherVirtualDisplayFreeWindowHandleOverlay`: они показываются и
+  скрываются вместе с ручками по тому же 5-секундному таймеру бездействия.
+  Пока ручки скрыты, первое касание кнопки только возвращает их. Крестик
+  вызывает `closeFreeWindow(slot)`: сначала `wm.dismiss` задачи приложения на
+  `displayId` этого слота, затем `releaseSlot(...)`; если закрыт primary,
+  самый новый extra становится primary
+  (`virtualDisplayStateAfterFreeWindowSlotsEmptied`), остальные окна остаются.
+  До завершения закрытия `closingSlots` скрывает ручки этого слота. Квадрат
+  вызывает `openFreeWindowInWorkArea(slot)`: состояние переходит в `EMBEDDED`
+  с тем же слотом/дисплеем/задачей без перезапуска,
+  `persistFreeWindowBounds()` сохраняет геометрию, остальные свободные окна
+  уходят из видимой раскладки и приостанавливаются через
+  `hideInactiveSurfaces()`.
 - Если объединение видимых свободных окон не покрывает всю измеренную рабочую
   зону (`isWorkAreaCoveredByFreeWindows()`),
   `VirtualDisplayUiState.isFreeWindowDesktopExposed == true`:
@@ -185,7 +202,7 @@
   фон/заглушка карточки уже были скруглены. В режиме TextureView этот же
   `cornerRadius` применяется обычным Compose `clip()`; отдельного пользовательского
   переключателя для окон программ не требуется.
-- Тот же верхний z-order `SurfaceView` давал чёрную `LauncherVdPauseActivity`
+- Тот же верхний z-order `SurfaceView` давал непрозрачную `LauncherVdPauseActivity`
   поверх зоны ADAS при перелистывании страниц. `LauncherRightPanel` на каждом
   кадре прокрутки считает левую границу элемента в координатах viewport:
   `programWindowPastViewportLeft = baseXPx + (pageIndex - currentHomePage -
@@ -274,6 +291,36 @@
   На период закрытия `closingGenerations` не даёт SideEffect снова показать
   кнопку до нового `generation`. При screen-off/уничтожении activity/смерти
   VdAgent/fallback оверлей закрывается вместе с остальными окнами ручек.
+- Справа сверху у окна программы есть вторая такая же кнопка с контурным
+  квадратом «Открыть в рабочей области» (общий `VirtualDisplayWindowControlButton`,
+  отдельное `TYPE_APPLICATION_OVERLAY`-окно). Она показывается по тем же
+  условиям и таймеру, что и крестик. Тап вызывает
+  `openProgramWindowInWorkArea(windowId)`: сессия окна программы снимается, а
+  её слот, `displayId` и живая задача переносятся в основной `_uiState` как
+  `EMBEDDED` (виджет сразу возвращается к заглушке) без перезапуска
+  приложения. После пересоздания поверхности на всю рабочую зону
+  `ensureTaskBoundsAfterWorkAreaExpand()` дожидается нового размера слота и
+  через `ensureProgramWindowTaskBounds()` возвращает задаче полные bounds.
+  Приостановленная (не на текущей странице) сессия для этой кнопки
+  недоступна.
+- DPI программы окна-виджета настраивается в том же диалоге, который
+  открывается по нажатию на окно в режиме редактирования: в него добавлен
+  общий блок `LauncherVirtualDisplayDpiSetting` (заголовок «Масштаб
+  приложения», слайдер 120/160/200/240 и слово масштаба), использующийся и в
+  `LauncherRightPanelAppSettingsDialog` для обычного ярлыка. Значение окна
+  хранится отдельным per-window ключом
+  `exp_virtual_display_program_window_dpi_<windowId>`
+  (`experimentalVirtualDisplayProgramWindowDpi(context, windowId, packageName)` /
+  `setExperimentalVirtualDisplayProgramWindowDpi()`) и не меняет per-app DPI
+  ярлыка этого же приложения. До первого изменения окно наследует per-app DPI
+  приложения, затем общий DPI. Выбор значения вынесен в
+  `resolveExperimentalVirtualDisplayProgramWindowDpi()` (проверяется в
+  `LauncherVirtualDisplayPolicyTest`); приоритет окна учитывается в
+  `VirtualDisplaySurfaceHost` (параметр `programWindowId`),
+  `densityDpiForSlot()` и `ensureSlotDensityDpiBeforeLaunch()`, а изменение
+  ревизии `experimentalVirtualDisplayProgramWindowDpiRevisionFlow` обновляет
+  SurfaceView. Настройка показывается при включённом режиме «одно приложение —
+  один экран».
 - Повторный запуск приложения с ярлыка, пока оно открыто в окне программы:- Повторный запуск приложения с ярлыка, пока оно открыто в окне программы:
   `launchSingleApp()` сначала вызывает
   `detachProgramWindowSessionForShortcutLaunch(packageName)`. Для живой сессии
@@ -300,20 +347,40 @@
   выполняется запасной `getLaunchIntentForPackage()` с
   `ActivityOptions.setLaunchDisplayId(displayId)`.
 - `VirtualDisplayUiState`/основные пути его видимости не меняются: окна
-  программ не считаются полноэкранным VD и не скрывают рабочий стол. Для
-  перелистывания добавлен `onDesktopPageScrollStarted()`: в момент начала
-  прокрутки (в том числе ручного длинного свайпа, где `dispatchRawDelta` сам
-  не выставляет `isScrollInProgress`) всем неспокойным сессиям выставляется
-  `suspended = true`, а их `displayId` накрываются `LauncherVdPauseActivity`
-  с новым `VdPauseReason.DESKTOP_PAGE_HIDDEN` — той же пустой чёрной
-  активностью, что используется для скрытых VD. `onDesktopPageSettled(page)`
-  после окончания анимации (или по `isScrollInProgress=false`) читает задачи:
-  если `displayId`, текущий пакет и задача на дисплее живы, снимается только
-  `DESKTOP_PAGE_HIDDEN` (`resumeDisplay`); если задача закрылась или VD
-  освобождён, сессия закрывается и приложение запускается заново в этом же
-  виджете. Сессии на других страницах остаются `suspended` и не запускаются.
-  Хуки стоят в `LauncherRightPanel`: `snapshotFlow { pagerState.isScrollInProgress }`
-  плюс явные вызовы в кастомном свайпе `LauncherHomePageSwipeTarget`.
+  программ не считаются полноэкранным VD и не скрывают рабочий стол. Хуки
+  перелистывания стоят в `LauncherRightPanel`:
+  `snapshotFlow { pagerState.isScrollInProgress }` плюс явные вызовы в
+  кастомном свайпе `LauncherHomePageSwipeTarget`.
+  `onDesktopPageScrollStarted()` теперь только сбрасывает
+  `desktopPageGeneration`: во время движения страницы окна-программы не
+  приостанавливаются и продолжают рисоваться вместе с ней. После полного
+  завершения перелистывания `onDesktopPageSettled(page)` через
+  `resolveProgramWindowPageSettle()` помечает `suspended = true` только
+  сессии, чей `pageIndex` не равен новой странице, и накрывает их
+  `LauncherVdPauseActivity` с `VdPauseReason.DESKTOP_PAGE_HIDDEN`
+  (`pauseDisplay`). Сессии на новой странице продолжают работать. Для
+  ранее приостановленных сессий этой страницы `onDesktopPageSettled()` читает
+  задачи: если `displayId`, текущий пакет и задача на дисплее живы, снимается
+  только `DESKTOP_PAGE_HIDDEN` (`resumeDisplay`) и `suspended = false`; если
+  задача закрылась или VD освобождён, сессия закрывается и приложение
+  запускается заново в этом же виджете. Сессии на других страницах остаются
+  `suspended` и не запускаются. Если пользователь начал листать и вернулся на
+  ту же страницу, ни одна сессия не приостанавливается.
+  `LauncherVdPauseActivity` больше не чёрная: фон — статичная матовая
+  подложка от фона (полноэкранный blur `fullScreenBlurBitmapState` из
+  `LauncherActiveAmbilightState`, `drawFloatingFrostedGlassBackground` с
+  `backdropAlpha = 1f` и текущим `floatingSurfaceAlphaState`, без анимации
+  прозрачности; при отсутствии blur — сплошной цвет базовой карточки).
+- Опция «Скрывать виджеты когда навигатор на экране»
+  (`navHideWidgetsOnScreen`, `hideYandexWidgets` в `LauncherLeftPanel`) теперь
+  учитывает и навигатор в окне программы: `isYandexNavigationInProgramWindow()`
+  смотрит `programWindowSessions` и считает только не приостановленные
+  (`suspended == false`) сессии Яндекса. Поэтому на странице, где в окне-виджете
+  работает навигатор, миникарта и остальные виджеты ведения скрыты; при
+  перелистывании на другую страницу `onDesktopPageSettled()` помечает сессию
+  `suspended`, и миникарта снова показывается; при возврате на страницу
+  с навигатором `onDesktopPageSettled()` снимает `suspended`, и они снова
+  скрываются.
 - Строки пункта меню, описания лимита, picker-заголовка и ошибок добавлены в
   оба flavor (`home_add_program_window*`, `home_program_window_*`). Общая
   документация: `launcher/README.md`. Новых пользовательских настроек нет.
@@ -696,6 +763,43 @@
   текста (`60%..200%`, ключи `builtin_*_text_scale` в
   `tbox_launcher_custom_widgets`), при этом удаление и дублирование из
   библиотеки отключены.
+  У стандартных карточек «Пробег», «Бензин» и «Температура»
+  (`LauncherStandardTwoMetricCard`) подпись и значение в каждой колонке
+  распределены по высоте весами 3:4:3 — 30% свободной высоты над подписью,
+  40% между подписью и значением и 30% под значением.
+- Шаблон конструктора `trip_report` («Отчёт по поездке») собирает
+  `CustomWidgetKind.LIST`: `4×6` по умолчанию, `internalCols = 1`,
+  `showHeader = false`, 21 METRIC-блок в порядке картинки (начало/окончание,
+  одометр на старте, пробег, времена движения/простоя/двигателя/парковки/общее,
+  запуски, макс. скорость и t° двигателя, мин./макс. t° улицы, средние скорости,
+  расход/израсходовано топлива, заправлено/стоимость заправленного/число
+  заправок). Для него добавлена категория пикера `CustomWidgetMetricCategory.
+  TRIP_REPORT` и 21 метрика `trip_report_*` с заголовками из существующих
+  строк `trips_*`; форматирование и ключи собраны в
+  `LauncherTripReportMetrics.kt`.
+- Значения отчёта публикуются `CanDataRepository.tripReportData:
+  StateFlow<TripReportData>` в `publishTripStatsLocked()`. В `TripStatsTracker`
+  добавлены и сохраняются в `tbox_can_data_persistence` окончание поездки
+  (`tripEndTimeMs` после глушения двигателя), время работы двигателя, число
+  запусков, мин./макс. температура улицы и литры/число заправок. Хуки:
+  переходы `updateEngineRPM` (`onEngineStarted`/`onEngineStopped`),
+  `applyOutsideTemperatureFromCan`/`updateOutsideTemperature` →
+  `onOutsideTemperatureSample`, результат `AverageFuelAccumulator.onFuelSample`
+  (теперь возвращает литры шага заправки) → `onRefuel`. «Время парковки» =
+  общее время (до окончания, иначе до now) минус время работы двигателя;
+  одометр на старте = текущий одометр минус пробег поездки; стоимость
+  заправленного = литры × текущая цена топлива; при сбросе автопоездки
+  (`resetLocalTripDistance`) учитывается, что двигатель уже запущен.
+- При глушении двигателя `LauncherTripReportExport.onEngineStopped()` проверяет,
+  что отчётный виджет реально стоит на одной из страниц рабочего стола или в
+  верхней шторке (`LauncherHomeStore.loadAllPagesItems`,
+  `LauncherTopShadeConfigStore.getTiles`), и на IO-потоке пишет текстовый файл
+  `PeterCockroaches_yyyyMMdd_HHmmss.txt` в `Download/DCLlogs` (через новый
+  `DclLogRecorder.getLogsDirectory()`, с существующими fallback-каталогами).
+  Содержимое повторяет строки виджета: первая строка — дата/время начала,
+  далее «подпись значение» для блоков в их порядке; при совпадении имени
+  файла добавляется суффикс `_2` и т. д. Если ни один такой виджет не
+  используется, экспорт не выполняется.
 - Сетка рабочего стола (`LauncherRightPanel.kt`, `LauncherAppConfigStore.kt`):
   размер по умолчанию `13×8`, допустимые границы — столбцы `6..16`, строки
   `4..14`. Крайние верхний/нижний ряды и крайние левый/правый столбцы ячеек
@@ -707,11 +811,20 @@
   по умолчанию `20 dp`) для вертикали и горизонтали, а ползунок масштаба
   переименован в «Размер иконок» (`launcher_grid_scale_label`, по умолчанию
   `180%`). Скругление иконок, плиток, встроенных виджетов стола (медиаплеер,
-  включая скругление обложки альбома, и 5 стандартных) и рамок/ячеек режима
-  редактирования подчиняется общей настройке скругления окон
-  `floating_ui_corner_radius` из вкладки «Тема» (`4..30 dp`, по умолчанию
-  `16 dp`); пользовательские виджеты сохраняют собственный `cornerRadiusDp` из
-  конструктора виджетов.
+  включая скругление обложки альбома, и 5 стандартных), пользовательских
+  виджетов конструктора и рамок/ячеек режима редактирования подчиняется общей
+  настройке скругления окон `floating_ui_corner_radius` из вкладки «Тема»
+  (`4..30 dp`, по умолчанию `16 dp`). `LauncherRightPanel` и превью
+  конструктора передают этот радиус как `cornerRadiusOverrideDp` и для
+  пользовательских виджетов; отдельный ползунок радиуса в стиле конструктора
+  убран. Внутренние элементы пользовательского виджета (ячейки, карточки
+  метрик/кнопок/макросов/часов, TPMS-ячейки, строки списка) получают радиус
+  через `resolveCustomWidgetCornerRadii()` от фактического внешнего радиуса:
+  база `12dp`/`8dp` плюс смещение по тому же правилу, что кнопки ADAS
+  (`resolveFloatingInnerCornerRadiusOffsetDp`: сверх `16dp` — половина
+  прибавки, ниже — 1:1, не ниже `0dp`). Круги остаются круглыми. Поле
+  `cornerRadiusDp` в `CustomWidgetSpec` оставлено только для совместимости
+  сохранённых данных.
   Для защиты текста и угловых элементов от выхода за дугу скругления используется
   `resolveCornerSafeHorizontalPaddingDp`. В режиме
   редактирования рабочего стола панель настроек сетки (`LauncherDesktopEditPanel`)

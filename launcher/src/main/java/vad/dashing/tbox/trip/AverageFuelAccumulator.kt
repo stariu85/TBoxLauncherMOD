@@ -69,24 +69,28 @@ internal class AverageFuelAccumulator {
         baselinePercentNow: Float,
         tankLiters: Float,
         source: AverageFuelSource,
-    ) {
-        if (!litersNow.isFinite() || litersNow < 0f || !tankLiters.isFinite() || tankLiters <= 0f) return
+    ): Float {
+        if (!litersNow.isFinite() || litersNow < 0f || !tankLiters.isFinite() || tankLiters <= 0f) return 0f
         val configurationChanged = lastFuelSource != source ||
             lastTankLiters == null ||
             kotlin.math.abs(lastTankLiters!! - tankLiters) > 0.01f
+        var refueledThisStep = 0f
         if (!requiresFuelRebase && !configurationChanged) {
-            consumedLiters = TripFuelAccounting.applyFuelCalibratedLitersStep(
+            val step = TripFuelAccounting.applyFuelCalibratedLitersStep(
                 currentConsumedLiters = consumedLiters,
                 lastCalibratedLiters = lastFuelLiters,
                 litersNow = litersNow,
                 baselinePercentNow = baselinePercentNow,
                 tankLiters = tankLiters,
-            ).consumedLiters
+            )
+            consumedLiters = step.consumedLiters
+            refueledThisStep = step.refueledLitersThisStep
         }
         lastFuelLiters = litersNow
         lastFuelSource = source
         lastTankLiters = tankLiters
         requiresFuelRebase = false
+        return refueledThisStep
     }
 
     fun onOdometerSample(newValue: UInt, nowElapsedMs: Long): Float {

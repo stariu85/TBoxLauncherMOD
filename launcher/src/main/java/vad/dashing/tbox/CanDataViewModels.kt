@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.StateFlow
+import vad.dashing.tbox.trip.TripReportData
 import kotlin.Boolean
 import kotlin.collections.List
 
@@ -75,6 +76,7 @@ class CanDataViewModel : ViewModel() {
     val manualTripAverageSpeedKmh: StateFlow<Float?> = CanDataRepository.manualTripAverageSpeedKmh
     val manualTripMaxSpeedKmh: StateFlow<Float?> = CanDataRepository.manualTripMaxSpeedKmh
     val manualTripFuelConsumedLiters: StateFlow<Float?> = CanDataRepository.manualTripFuelConsumedLiters
+    val tripReportData: StateFlow<TripReportData> = CanDataRepository.tripReportData
 }
 
 @StringRes

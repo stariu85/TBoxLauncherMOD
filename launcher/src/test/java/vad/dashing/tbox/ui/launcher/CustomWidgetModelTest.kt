@@ -242,6 +242,27 @@ class CustomWidgetModelTest {
     }
 
     @Test
+    fun customWidgetInnerCornerRadiiFollowTheInterfaceRadius() {
+        val default = resolveCustomWidgetCornerRadii(16f)
+        assertEquals(16f, default.outer, 0.001f)
+        assertEquals(12f, default.block, 0.001f)
+        assertEquals(8f, default.compactBlock, 0.001f)
+
+        val large = resolveCustomWidgetCornerRadii(30f)
+        assertEquals(30f, large.outer, 0.001f)
+        assertEquals(19f, large.block, 0.001f)
+        assertEquals(15f, large.compactBlock, 0.001f)
+
+        val small = resolveCustomWidgetCornerRadii(4f)
+        assertEquals(4f, small.outer, 0.001f)
+        assertEquals(0f, small.block, 0.001f)
+        assertEquals(0f, small.compactBlock, 0.001f)
+
+        // Top shade radii may exceed the interface range and are clamped like ADAS buttons.
+        assertEquals(19f, resolveCustomWidgetCornerRadii(80f).block, 0.001f)
+    }
+
+    @Test
     fun metricCatalogKeysAreUniqueAndCoverAllCategories() {
         val metrics = CustomWidgetMetricCatalog.metrics
         assertEquals(metrics.size, metrics.map { it.key }.toSet().size)
@@ -261,7 +282,7 @@ class CustomWidgetModelTest {
 
     @Test
     fun templatesBuildValidSpecsAndPassNormalization() {
-        assertEquals(8, CustomWidgetTemplates.all.size)
+        assertEquals(9, CustomWidgetTemplates.all.size)
         CustomWidgetTemplates.all.forEachIndexed { index, tpl ->
             val raw = tpl.build("id_$index", "Name $index", 1_000L)
             val normalized = normalizeCustomWidgetSpec(raw)
@@ -270,6 +291,26 @@ class CustomWidgetModelTest {
             assertTrue(raw.blocks.isNotEmpty())
             assertTrue(raw.supportsTopShade())
         }
+    }
+
+    @Test
+    fun tripReportTemplateIsAListWithAllScreenshotMetrics() {
+        val template = CustomWidgetTemplates.all.first { it.templateId == "trip_report" }
+        val spec = normalizeCustomWidgetSpec(template.build("trip_report_id", "Trip report", 1_000L))
+
+        assertEquals(CustomWidgetKind.LIST, spec.kind)
+        assertEquals(1, spec.internalCols)
+        assertEquals(21, spec.blocks.size)
+        assertEquals(21, spec.blocks.map { it.key }.toSet().size)
+        assertTrue(spec.blocks.all { it.type == CustomWidgetBlockType.METRIC })
+        assertTrue(spec.blocks.all { it.key in TRIP_REPORT_METRIC_KEYS })
+        assertFalse(spec.showHeader)
+        assertTrue(LauncherTripReportExport.isTripReportWidget(spec))
+        assertFalse(
+            LauncherTripReportExport.isTripReportWidget(
+                spec.copy(kind = CustomWidgetKind.TELEMETRY),
+            ),
+        )
     }
 
     @Test

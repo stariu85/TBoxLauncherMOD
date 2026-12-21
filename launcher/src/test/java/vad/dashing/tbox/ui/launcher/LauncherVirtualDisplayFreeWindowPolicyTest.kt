@@ -604,4 +604,109 @@ class LauncherVirtualDisplayFreeWindowPolicyTest {
         assertEquals(listOf("a", "b"), primaryFallback.additionalFreeWindows.map { it.packageName })
         assertEquals(bounds, primaryFallback.freeWindowBounds)
     }
+
+    @Test
+    fun expandingAFreeWindowTurnsThatSlotIntoTheWorkAreaLayout() {
+        val bounds = VirtualDisplayWindowBounds(100, 100, 500, 400)
+        val state = VirtualDisplayUiState(
+            mode = VirtualDisplayLayoutMode.FREE_WINDOW,
+            primaryPackage = "c",
+            primarySlot = VirtualDisplaySlot.APP_3,
+            freeWindowBounds = bounds,
+            freeWindowWorkWidth = 1000,
+            freeWindowWorkHeight = 600,
+            additionalFreeWindows = listOf(
+                VirtualDisplayFreeWindowEntry("a", VirtualDisplaySlot.PRIMARY, bounds),
+                VirtualDisplayFreeWindowEntry("b", VirtualDisplaySlot.SECONDARY, bounds),
+            ),
+        )
+
+        val expanded = virtualDisplayStateAfterFreeWindowExpanded(
+            state = state,
+            slot = VirtualDisplaySlot.SECONDARY,
+            revision = 14L,
+        )
+        requireNotNull(expanded)
+        assertEquals(VirtualDisplayLayoutMode.EMBEDDED, expanded.mode)
+        assertEquals("b", expanded.primaryPackage)
+        assertEquals(VirtualDisplaySlot.SECONDARY, expanded.primarySlot)
+        assertEquals(setOf(VirtualDisplaySlot.SECONDARY), expanded.visibleVirtualDisplaySlots())
+        assertTrue(expanded.additionalFreeWindows.isEmpty())
+        assertEquals(0, expanded.freeWindowWorkWidth)
+        assertEquals(14L, expanded.revision)
+
+        assertNull(
+            virtualDisplayStateAfterFreeWindowExpanded(
+                state = state,
+                slot = VirtualDisplaySlot.APP_4,
+                revision = 15L,
+            ),
+        )
+        assertNull(
+            virtualDisplayStateAfterFreeWindowExpanded(
+                state = state.copy(mode = VirtualDisplayLayoutMode.EMBEDDED),
+                slot = VirtualDisplaySlot.SECONDARY,
+                revision = 16L,
+            ),
+        )
+    }
+
+    @Test
+    fun expandingAProgramWindowReusesItsSlotInTheWorkAreaLayout() {
+        val session = VirtualDisplayProgramWindowSession(
+            windowId = "window-1",
+            packageName = "nav.app",
+            slot = VirtualDisplaySlot.APP_5,
+            pageIndex = 1,
+        )
+
+        val expanded = virtualDisplayStateAfterProgramWindowExpanded(
+            session = session,
+            revision = 21L,
+        )
+        assertEquals(VirtualDisplayLayoutMode.EMBEDDED, expanded.mode)
+        assertEquals("nav.app", expanded.primaryPackage)
+        assertEquals(VirtualDisplaySlot.APP_5, expanded.primarySlot)
+        assertEquals(setOf(VirtualDisplaySlot.APP_5), expanded.visibleVirtualDisplaySlots())
+        assertEquals(21L, expanded.revision)
+    }
+
+    @Test
+    fun settlingDesktopPageSuspendsOnlyAwayPageProgramWindows() {
+        fun session(id: String, page: Int, suspended: Boolean = false) =
+            VirtualDisplayProgramWindowSession(
+                windowId = id,
+                packageName = "pkg.$id",
+                slot = VirtualDisplaySlot.APP_3,
+                pageIndex = page,
+                suspended = suspended,
+            )
+
+        val sessions = mapOf(
+            "a" to session("a", 0),
+            "b" to session("b", 1, suspended = true),
+            "c" to session("c", 1),
+            "d" to session("d", 2),
+        )
+        val plan = resolveProgramWindowPageSettle(sessions, pageIndex = 1)
+        assertTrue(plan.hasResumableSessions)
+        assertEquals(
+            setOf("a", "d"),
+            plan.newlySuspendedSessions.map { it.windowId }.toSet(),
+        )
+        assertTrue(plan.sessions.getValue("a").suspended)
+        assertTrue(plan.sessions.getValue("d").suspended)
+        assertTrue(plan.sessions.getValue("b").suspended)
+        assertFalse(plan.sessions.getValue("c").suspended)
+
+        // Settling the same page without previously hidden widgets does not schedule a resume.
+        val ownPage = resolveProgramWindowPageSettle(sessions.filterKeys { it == "c" }, pageIndex = 1)
+        assertFalse(ownPage.hasResumableSessions)
+        assertTrue(ownPage.newlySuspendedSessions.isEmpty())
+        assertFalse(ownPage.sessions.getValue("c").suspended)
+
+        val returning = resolveProgramWindowPageSettle(sessions.filterKeys { it == "b" }, pageIndex = 1)
+        assertTrue(returning.hasResumableSessions)
+        assertTrue(returning.newlySuspendedSessions.isEmpty())
+    }
 }

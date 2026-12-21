@@ -266,6 +266,43 @@ class YandexNavWindowTrackerTest {
     }
 
     @Test
+    fun programWindowNavigatorHidesWidgetsOnlyOnItsVisiblePage() {
+        val navigator = VirtualDisplayProgramWindowSession(
+            windowId = "nav-window",
+            packageName = "ru.yandex.yandexnavi",
+            slot = VirtualDisplaySlot.APP_3,
+            pageIndex = 1,
+        )
+        val music = VirtualDisplayProgramWindowSession(
+            windowId = "music-window",
+            packageName = "ru.yandex.music",
+            slot = VirtualDisplaySlot.APP_4,
+            pageIndex = 1,
+        )
+        val pageAway = navigator.copy(suspended = true)
+
+        assertTrue(isYandexNavigationInProgramWindow(listOf(navigator)))
+        assertFalse(isYandexNavigationInProgramWindow(listOf(pageAway)))
+        assertFalse(isYandexNavigationInProgramWindow(listOf(music)))
+        assertFalse(isYandexNavigationInProgramWindow(emptyList()))
+
+        // With the option enabled, the minimap is hidden on the navigator's page and comes
+        // back as soon as that widget's page is scrolled away.
+        assertTrue(
+            shouldHideYandexNavWidgets(
+                hideWhenOnScreenEnabled = true,
+                isYandexWindowOnScreen = isYandexNavigationInProgramWindow(listOf(navigator)),
+            ),
+        )
+        assertFalse(
+            shouldHideYandexNavWidgets(
+                hideWhenOnScreenEnabled = true,
+                isYandexWindowOnScreen = isYandexNavigationInProgramWindow(listOf(pageAway)),
+            ),
+        )
+    }
+
+    @Test
     fun shouldShowYandexBroadcastWidget_hidesWhenNavigatorClosed() {
         // Navigator completely closed -> always hidden regardless of stale data
         assertFalse(shouldShowYandexBroadcastWidget(isYandexWindowOpen = false, hasData = true))

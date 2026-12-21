@@ -197,6 +197,7 @@
     <string name="launcher_icon_menu_mode_fullscreen_desc">Fullscreen over all panels</string>
     <string name="launcher_icon_menu_virtual_display_dpi_title">App scale</string>
     <string name="launcher_icon_menu_virtual_display_dpi_desc">Only for this app\'s virtual display. 120 makes the UI larger; 240 makes it smaller. The global DPI is used until changed here</string>
+    <string name="launcher_icon_menu_virtual_display_window_dpi_desc">Only for this program window\'s virtual display. 120 makes the UI larger; 240 makes it smaller. The window DPI is stored separately from the app shortcut and inherits the shortcut or global DPI until changed here</string>
     <string name="launcher_icon_menu_change_app">Change app</string>
     <string name="launcher_icon_menu_autostart">Launch on startup</string>
     <string name="launcher_wifi_ap_ssid">Network</string>
@@ -1654,7 +1655,7 @@
     <string name="launcher_content_saturation_dark_title">Text saturation adjustment for dark theme</string>
     <string name="launcher_content_saturation_desc" formatted="false">Adjusts the brightness of text, icons, colored elements, and widget borders in the top status bar, ADAS panels, bottom bar, and right workspace from −50% (darker) to +50% (lighter). Does not affect the new settings or the side indicators in the ADAS zone. Default is 0%</string>
     <string name="launcher_floating_ui_corner_radius_title">Window and ADAS corner radius</string>
-    <string name="launcher_floating_ui_corner_radius_desc">Corner radius of the ADAS panel, virtual display windows, other floating windows, as well as desktop icons and built-in widgets (4 to 30 dp). Applied to both rounding masks — overlay and GLES2 shader</string>
+    <string name="launcher_floating_ui_corner_radius_desc">Corner radius of the ADAS panel, virtual display windows, other floating windows, as well as desktop icons and all desktop widgets, including widgets built in the Widget Builder (4 to 30 dp). Widget internals round proportionally, like ADAS panel buttons. Applied to both rounding masks — overlay and GLES2 shader</string>
     <string name="launcher_floating_ui_corners_title">Rounded window corners (overlay)</string>
     <string name="launcher_floating_ui_corners_desc">Round the ADAS panel and virtual display cards in floating cards mode using a non-touchable corner mask window above SurfaceView</string>
     <string name="launcher_vs_exp_floating_corners_gles_title">Rounded corners: GLES2 shader (option 2)</string>
@@ -2491,6 +2492,7 @@
     <string name="home_program_window_no_space">Not enough space for a 2×3 window</string>
     <string name="home_program_window_open_failed">Could not open the program window</string>
     <string name="program_window_close_app">Close app in window</string>
+    <string name="program_window_open_in_work_area">Open in work area</string>
     <string name="home_add_widget_dialog_title">Add widget to desktop</string>
     <string name="home_add_widget_create_new">Create in Widget Builder</string>
     <string name="home_add_widget_android">Android widget (AppWidget)</string>
@@ -2505,6 +2507,7 @@
     <string name="widget_metric_cat_fuel">Fuel &amp; Range</string>
     <string name="widget_metric_cat_temps_climate">Temps &amp; Battery</string>
     <string name="widget_metric_cat_tires_system">Tires, TBM &amp; Nav</string>
+    <string name="widget_metric_cat_trip_report">Trip report</string>
 
     <string name="widget_metric_trip_auto_distance">Trip distance</string>
     <string name="widget_metric_trip_auto_duration">Total time</string>
@@ -2584,6 +2587,8 @@
     <!-- Templates -->
     <string name="widget_tpl_trip_pro_name">Trip Pro</string>
     <string name="widget_tpl_trip_pro_desc">Distance, duration, idle time, speeds, fuel &amp; cost</string>
+    <string name="widget_tpl_trip_report_name">Trip report</string>
+    <string name="widget_tpl_trip_report_desc">Detailed list: start and end, distance, time, speeds, temperatures, fuel and refuels. Saved to Download/DCLlogs when the engine is turned off</string>
     <string name="widget_tpl_trip_b_name">Trip B</string>
     <string name="widget_tpl_trip_b_desc">Manual trip counter with reset button</string>
     <string name="widget_tpl_powertrain_name">Powertrain &amp; Tires</string>

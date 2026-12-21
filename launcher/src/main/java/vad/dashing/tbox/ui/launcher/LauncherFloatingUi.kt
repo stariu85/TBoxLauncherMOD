@@ -133,6 +133,29 @@ internal fun applyFloatingInnerCornerRadiusOffset(
     (baseCornerRadiusDp.value + offsetDp).coerceAtLeast(0f).dp
 }
 
+internal data class CustomWidgetCornerRadii(
+    val outer: Float,
+    val block: Float,
+    val compactBlock: Float,
+)
+
+/**
+ * Derives custom widget block radii from the effective outer radius with the same inner-corner
+ * scaling as ADAS panel buttons: block radii grow by half of the increase above 16dp and
+ * shrink one-to-one below it, never going under zero.
+ */
+internal fun resolveCustomWidgetCornerRadii(outerCornerRadiusDp: Float): CustomWidgetCornerRadii {
+    val offset = resolveFloatingInnerCornerRadiusOffsetDp(
+        floatingUiEnabled = true,
+        windowCornerRadiusDp = outerCornerRadiusDp.roundToInt(),
+    )
+    return CustomWidgetCornerRadii(
+        outer = outerCornerRadiusDp.coerceAtLeast(0f),
+        block = (12f + offset).coerceAtLeast(0f),
+        compactBlock = (8f + offset).coerceAtLeast(0f),
+    )
+}
+
 @Composable
 internal fun rememberFloatingScaledCornerRadius(baseCornerRadiusDp: Dp): Dp =
     applyFloatingInnerCornerRadiusOffset(

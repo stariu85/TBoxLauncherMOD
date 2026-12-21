@@ -452,6 +452,7 @@
     <string name="launcher_icon_menu_mode_fullscreen_desc">Во весь экран поверх всех панелей</string>
     <string name="launcher_icon_menu_virtual_display_dpi_title">Масштаб приложения</string>
     <string name="launcher_icon_menu_virtual_display_dpi_desc">Только для виртуального дисплея этого приложения. 120 — крупнее интерфейс, 240 — мельче. До первого изменения используется общий DPI</string>
+    <string name="launcher_icon_menu_virtual_display_window_dpi_desc">Только для виртуального дисплея этого окна программы. 120 — крупнее интерфейс, 240 — мельче. DPI окна хранится отдельно от ярлыка приложения; до первого изменения используется DPI ярлыка или общий DPI</string>
     <string name="launcher_icon_menu_change_app">Сменить приложение</string>
     <string name="launcher_icon_menu_autostart">Автозапуск при старте</string>
     <string name="launcher_icon_menu_drag">Перетащить</string>
@@ -819,7 +820,7 @@
     <string name="launcher_content_saturation_dark_title">Регулировка насыщенности текста для темной темы</string>
     <string name="launcher_content_saturation_desc" formatted="false">Изменяет яркость текста, значков, цветных элементов и обводок виджетов в верхнем статус-баре, панелях ADAS, нижней панели и правой рабочей зоне: от −50% (темнее) до +50% (светлее). Не влияет на новые настройки и боковые индикаторы зоны ADAS. По умолчанию — 0%</string>
     <string name="launcher_floating_ui_corner_radius_title">Скругление углов окон и зоны ADAS</string>
-    <string name="launcher_floating_ui_corner_radius_desc">Радиус скругления углов панели ADAS, окон виртуальных дисплеев, других парящих окон, а также иконок и стандартных виджетов рабочего стола (от 4 до 30 dp). Учитывается в обеих масках скругления — оверлее и GLES2-шейдере</string>
+    <string name="launcher_floating_ui_corner_radius_desc">Радиус скругления углов панели ADAS, окон виртуальных дисплеев, других парящих окон, а также иконок и всех виджетов рабочего стола, включая созданные в конструкторе (от 4 до 30 dp). Внутренние элементы виджетов скругляются пропорционально, как кнопки в зоне ADAS. Учитывается в обеих масках скругления — оверлее и GLES2-шейдере</string>
     <string name="launcher_floating_ui_corners_title">Скругление углов окон (оверлей)</string>
     <string name="launcher_floating_ui_corners_desc">Скругление панели ADAS и окон виртуальных дисплеев в режиме парящих карточек с помощью некликабельной угловой маски поверх SurfaceView</string>
     <string name="launcher_vs_exp_floating_corners_gles_title">Скругление углов: GLES2-шейдер (вариант 2)</string>
@@ -2494,6 +2495,7 @@
     <string name="home_program_window_no_space">Недостаточно места для окна 2×3</string>
     <string name="home_program_window_open_failed">Не удалось открыть окно программы</string>
     <string name="program_window_close_app">Закрыть программу в окне</string>
+    <string name="program_window_open_in_work_area">Открыть в рабочей области</string>
     <string name="home_add_widget_dialog_title">Добавить виджет на стол</string>
     <string name="home_add_widget_create_new">Создать в конструкторе</string>
     <string name="home_add_widget_android">Android-виджет (AppWidget)</string>
@@ -2508,6 +2510,7 @@
     <string name="widget_metric_cat_fuel">Топливо и запас</string>
     <string name="widget_metric_cat_temps_climate">Температуры и АКБ</string>
     <string name="widget_metric_cat_tires_system">Шины, TBM и Нав</string>
+    <string name="widget_metric_cat_trip_report">Отчёт по поездке</string>
 
     <string name="widget_metric_trip_auto_distance">Пробег поездки</string>
     <string name="widget_metric_trip_auto_duration">Общее время</string>
@@ -2587,6 +2590,8 @@
     <!-- Шаблоны -->
     <string name="widget_tpl_trip_pro_name">Поездка Про</string>
     <string name="widget_tpl_trip_pro_desc">Пробег, время, простои, скорость, расход и стоимость</string>
+    <string name="widget_tpl_trip_report_name">Отчёт по поездке</string>
+    <string name="widget_tpl_trip_report_desc">Подробный список: начало и окончание, пробег, время, скорости, температуры, топливо и заправки. После глушения двигателя сохраняется в Download/DCLlogs</string>
     <string name="widget_tpl_trip_b_name">Поездка B</string>
     <string name="widget_tpl_trip_b_desc">Ручной счётчик поездки с кнопкой сброса</string>
     <string name="widget_tpl_powertrain_name">Двигатель и шины</string>

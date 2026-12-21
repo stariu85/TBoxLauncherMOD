@@ -14,9 +14,11 @@ import vad.dashing.tbox.trip.AverageFuelAccumulator
 import vad.dashing.tbox.trip.AverageFuelSnapshot
 import vad.dashing.tbox.trip.AverageFuelSource
 import vad.dashing.tbox.trip.TripRepository
+import vad.dashing.tbox.trip.TripReportData
 import vad.dashing.tbox.trip.TripStatsSnapshot
 import vad.dashing.tbox.trip.TripStatsTracker
 import vad.dashing.tbox.utils.InOutTemperatureNullDebounce
+import kotlin.math.roundToInt
 
 
 data class Wheels(
@@ -283,6 +285,9 @@ object CanDataRepository {
     private val _tripAverageFuelConsumption = MutableStateFlow<Float?>(null)
     val tripAverageFuelConsumption: StateFlow<Float?> = _tripAverageFuelConsumption.asStateFlow()
 
+    private val _tripReportData = MutableStateFlow(TripReportData())
+    val tripReportData: StateFlow<TripReportData> = _tripReportData.asStateFlow()
+
     private val _manualTripDurationSeconds = MutableStateFlow<Long>(0L)
     val manualTripDurationSeconds: StateFlow<Long> = _manualTripDurationSeconds.asStateFlow()
 
@@ -330,6 +335,13 @@ object CanDataRepository {
     private const val KEY_MANUAL_TRIP_MAX_SPEED = "saved_manual_trip_max_speed"
     private const val KEY_MANUAL_TRIP_START_OVERALL_FUEL = "saved_manual_trip_start_overall_fuel"
     private const val KEY_MANUAL_TRIP_START_IDLE_FUEL = "saved_manual_trip_start_idle_fuel"
+    private const val KEY_TRIP_END_TIME = "saved_trip_end_time"
+    private const val KEY_TRIP_ENGINE_RUNNING_MS = "saved_trip_engine_running_ms"
+    private const val KEY_TRIP_ENGINE_START_COUNT = "saved_trip_engine_start_count"
+    private const val KEY_TRIP_MIN_OUTSIDE_TEMP = "saved_trip_min_outside_temp"
+    private const val KEY_TRIP_MAX_OUTSIDE_TEMP = "saved_trip_max_outside_temp"
+    private const val KEY_TRIP_REFUELED_LITERS = "saved_trip_refueled_liters"
+    private const val KEY_TRIP_REFUEL_COUNT = "saved_trip_refuel_count"
 
     private const val MAX_CAN_FRAMES = 5
     private const val MAX_CAN_IDS = 500
@@ -431,6 +443,15 @@ object CanDataRepository {
                         manualTripMaxSpeedKmh = prefs.getFloat(KEY_MANUAL_TRIP_MAX_SPEED, -1f).takeIf { it >= 0f },
                         manualTripStartOverallFuelLiters = prefs.getFloat(KEY_MANUAL_TRIP_START_OVERALL_FUEL, 0f),
                         manualTripStartOverallIdleFuelLiters = prefs.getFloat(KEY_MANUAL_TRIP_START_IDLE_FUEL, 0f).toDouble(),
+                        tripEndTimeMs = prefs.getLong(KEY_TRIP_END_TIME, 0L),
+                        tripEngineRunningDurationMs = prefs.getLong(KEY_TRIP_ENGINE_RUNNING_MS, 0L),
+                        tripEngineStartCount = prefs.getInt(KEY_TRIP_ENGINE_START_COUNT, 0),
+                        tripMinOutsideTempC = prefs.getFloat(KEY_TRIP_MIN_OUTSIDE_TEMP, Float.NaN)
+                            .takeIf { it.isFinite() },
+                        tripMaxOutsideTempC = prefs.getFloat(KEY_TRIP_MAX_OUTSIDE_TEMP, Float.NaN)
+                            .takeIf { it.isFinite() },
+                        tripRefueledLiters = prefs.getFloat(KEY_TRIP_REFUELED_LITERS, 0f),
+                        tripRefuelCount = prefs.getInt(KEY_TRIP_REFUEL_COUNT, 0),
                     ),
                     fallbackNowWallMs = tripStartTimeMs,
                 )
@@ -461,6 +482,35 @@ object CanDataRepository {
         val manualDurSec = tripStatsTracker.manualTripDurationSeconds(nowWall)
         val snapshot = averageFuelAccumulator.snapshot()
         val ignoreIdle = shouldIgnoreIdleFuel()
+        val fuelConsumed = tripStatsTracker.tripFuelConsumedLiters(
+            overallConsumedFuelLiters = snapshot.consumedLiters,
+            overallIdleFuelLiters = snapshot.idleFuelLiters,
+            ignoreIdleFuel = ignoreIdle,
+            tripDistanceKm = accumulatedTripDistanceKm,
+            overallAvgFuelL100km = previousAvgConsumption,
+        )
+        val averageFuel = tripStatsTracker.tripAverageFuelL100km(
+            overallConsumedFuelLiters = snapshot.consumedLiters,
+            overallIdleFuelLiters = snapshot.idleFuelLiters,
+            ignoreIdleFuel = ignoreIdle,
+            tripDistanceKm = accumulatedTripDistanceKm,
+            overallAvgFuelL100km = previousAvgConsumption,
+        )
+        val reportEndMs = tripStatsTracker.tripEndTimeMs()
+        val reportTotalSeconds = (
+            (if (reportEndMs > 0L) reportEndMs else nowWall) -
+                tripStatsTracker.tripStartTimeMs()
+            ).coerceAtLeast(0L) / 1000L
+        val reportEngineRunningSeconds = tripStatsTracker.tripEngineRunningDurationSeconds()
+        val reportRefueledLiters = tripStatsTracker.tripRefueledLiters()
+        val reportRefueledCostRub = reportRefueledLiters * (
+            AppContextHolder.appContextOrNull?.let {
+                vad.dashing.tbox.ui.launcher.LauncherAppConfigStore.fuelPriceRub(it)
+            } ?: 0f
+            )
+        val odometerStartKm = _odometer.value?.let { odometer ->
+            (odometer.toFloat() - accumulatedTripDistanceKm).coerceAtLeast(0f).roundToInt()
+        }
 
         _tripStartTimestampMs.setIfChanged(tripStatsTracker.tripStartTimeMs())
         _tripMovingDurationSeconds.setIfChanged(movingSec)
@@ -475,27 +525,11 @@ object CanDataRepository {
         _tripMaxRpm.setIfChanged(tripStatsTracker.tripMaxRpm())
         _tripMaxEngineTemp.setIfChanged(tripStatsTracker.tripMaxEngineTemp())
         _tripMaxGearboxTemp.setIfChanged(tripStatsTracker.tripMaxGearboxTemp())
-        _tripFuelConsumedLiters.setIfChanged(
-            tripStatsTracker.tripFuelConsumedLiters(
-                overallConsumedFuelLiters = snapshot.consumedLiters,
-                overallIdleFuelLiters = snapshot.idleFuelLiters,
-                ignoreIdleFuel = ignoreIdle,
-                tripDistanceKm = accumulatedTripDistanceKm,
-                overallAvgFuelL100km = previousAvgConsumption,
-            ),
-        )
+        _tripFuelConsumedLiters.setIfChanged(fuelConsumed)
         _tripIdleFuelConsumedLiters.setIfChanged(
             tripStatsTracker.tripIdleFuelLiters(snapshot.idleFuelLiters),
         )
-        _tripAverageFuelConsumption.setIfChanged(
-            tripStatsTracker.tripAverageFuelL100km(
-                overallConsumedFuelLiters = snapshot.consumedLiters,
-                overallIdleFuelLiters = snapshot.idleFuelLiters,
-                ignoreIdleFuel = ignoreIdle,
-                tripDistanceKm = accumulatedTripDistanceKm,
-                overallAvgFuelL100km = previousAvgConsumption,
-            ),
-        )
+        _tripAverageFuelConsumption.setIfChanged(averageFuel)
         _manualTripDurationSeconds.setIfChanged(manualDurSec)
         _manualTripAverageSpeedKmh.setIfChanged(
             TripStatsTracker.averageSpeedKmh(accumulatedManualTripDistanceKm, manualDurSec),
@@ -508,6 +542,38 @@ object CanDataRepository {
                 ignoreIdleFuel = ignoreIdle,
                 manualTripDistanceKm = accumulatedManualTripDistanceKm,
                 overallAvgFuelL100km = previousAvgConsumption,
+            ),
+        )
+        _tripReportData.setIfChanged(
+            TripReportData(
+                startTimeMs = tripStatsTracker.tripStartTimeMs(),
+                endTimeMs = reportEndMs,
+                odometerStartKm = odometerStartKm,
+                distanceKm = accumulatedTripDistanceKm,
+                movingDurationSeconds = movingSec,
+                idleDurationSeconds = idleSec,
+                engineRunningDurationSeconds = reportEngineRunningSeconds,
+                parkingDurationSeconds = (reportTotalSeconds - reportEngineRunningSeconds)
+                    .coerceAtLeast(0L),
+                totalDurationSeconds = reportTotalSeconds,
+                engineStartCount = tripStatsTracker.tripEngineStartCount(),
+                maxSpeedKmh = tripStatsTracker.tripMaxSpeedKmh(),
+                maxEngineTempC = tripStatsTracker.tripMaxEngineTemp(),
+                minOutsideTempC = tripStatsTracker.tripMinOutsideTempC(),
+                maxOutsideTempC = tripStatsTracker.tripMaxOutsideTempC(),
+                movingAverageSpeedKmh = TripStatsTracker.averageSpeedKmh(
+                    accumulatedTripDistanceKm,
+                    movingSec,
+                ),
+                averageSpeedKmh = TripStatsTracker.averageSpeedKmh(
+                    accumulatedTripDistanceKm,
+                    reportTotalSeconds,
+                ),
+                fuelConsumedLiters = fuelConsumed,
+                fuelConsumptionL100Km = averageFuel,
+                refueledLiters = reportRefueledLiters,
+                refueledCostRub = reportRefueledCostRub,
+                refuelCount = tripStatsTracker.tripRefuelCount(),
             ),
         )
     }
@@ -555,6 +621,15 @@ object CanDataRepository {
                 ?: editor.remove(KEY_MANUAL_TRIP_MAX_SPEED)
             editor.putFloat(KEY_MANUAL_TRIP_START_OVERALL_FUEL, tripSnap.manualTripStartOverallFuelLiters)
             editor.putFloat(KEY_MANUAL_TRIP_START_IDLE_FUEL, tripSnap.manualTripStartOverallIdleFuelLiters.toFloat())
+            editor.putLong(KEY_TRIP_END_TIME, tripSnap.tripEndTimeMs)
+            editor.putLong(KEY_TRIP_ENGINE_RUNNING_MS, tripSnap.tripEngineRunningDurationMs)
+            editor.putInt(KEY_TRIP_ENGINE_START_COUNT, tripSnap.tripEngineStartCount)
+            tripSnap.tripMinOutsideTempC?.let { editor.putFloat(KEY_TRIP_MIN_OUTSIDE_TEMP, it) }
+                ?: editor.remove(KEY_TRIP_MIN_OUTSIDE_TEMP)
+            tripSnap.tripMaxOutsideTempC?.let { editor.putFloat(KEY_TRIP_MAX_OUTSIDE_TEMP, it) }
+                ?: editor.remove(KEY_TRIP_MAX_OUTSIDE_TEMP)
+            editor.putFloat(KEY_TRIP_REFUELED_LITERS, tripSnap.tripRefueledLiters)
+            editor.putInt(KEY_TRIP_REFUEL_COUNT, tripSnap.tripRefuelCount)
             editor.apply()
         }
     }
@@ -645,6 +720,7 @@ object CanDataRepository {
 
     fun resetLocalTripDistance() {
         loadPersistedStateIfNeeded()
+        val engineRunningAtReset = isEngineRunning()
         synchronized(tripFuelLock) {
             accumulatedTripDistanceKm = 0f
             _localTripDistanceKm.value = 0f
@@ -654,6 +730,7 @@ object CanDataRepository {
                 nowWallMs = tripStartTimeMs,
                 overallConsumedFuelLiters = snapshot.consumedLiters,
                 overallIdleFuelLiters = snapshot.idleFuelLiters,
+                engineRunningAtReset = engineRunningAtReset,
             )
             updateTripDurationLocked()
             publishTripStatsLocked()
@@ -792,12 +869,16 @@ object CanDataRepository {
         }
         val baselinePercent = currentPercent
             ?: (currentFuelLiters / tankLiters * 100f).coerceIn(0f, 100f)
-        averageFuelAccumulator.onFuelSample(
+        val refueledLiters = averageFuelAccumulator.onFuelSample(
             litersNow = currentFuelLiters,
             baselinePercentNow = baselinePercent,
             tankLiters = tankLiters,
             source = source,
         )
+        if (refueledLiters > 0f) {
+            tripStatsTracker.onRefuel(refueledLiters)
+            publishTripStatsLocked()
+        }
         publishAverageFuelConsumptionLocked()
         savePersistedStateLocked()
     }
@@ -890,6 +971,20 @@ object CanDataRepository {
         val isRunning = newValue > 300f
         if (wasRunning != isRunning) {
             TripRepository.setActiveTrip(isRunning)
+            synchronized(tripFuelLock) {
+                if (isRunning) {
+                    tripStatsTracker.onEngineStarted()
+                } else {
+                    tripStatsTracker.onEngineStopped(System.currentTimeMillis())
+                }
+                publishTripStatsLocked()
+                savePersistedStateLocked(immediate = true)
+            }
+            if (!isRunning) {
+                AppContextHolder.appContextOrNull?.let {
+                    vad.dashing.tbox.ui.launcher.LauncherTripReportExport.onEngineStopped(it)
+                }
+            }
         }
         val now = nowElapsedMs()
         if (newValue == current) {
@@ -1049,6 +1144,7 @@ object CanDataRepository {
 
     fun updateOutsideTemperature(newValue: Float?) {
         _outsideTemperature.setIfChanged(newValue)
+        trackTripOutsideTemperature(newValue)
     }
 
     fun applyOutsideTemperatureFromCan(
@@ -1065,6 +1161,15 @@ object CanDataRepository {
         )
         outsideTemperatureLastTimeNotNull = resolved.lastTimeNotNull
         _outsideTemperature.setIfChanged(resolved.value)
+        trackTripOutsideTemperature(resolved.value)
+    }
+
+    private fun trackTripOutsideTemperature(value: Float?) {
+        val temp = value?.takeIf { it.isFinite() } ?: return
+        synchronized(tripFuelLock) {
+            tripStatsTracker.onOutsideTemperatureSample(temp)
+            publishTripStatsLocked()
+        }
     }
 
     fun updateInsideTemperature(newValue: Float?) {

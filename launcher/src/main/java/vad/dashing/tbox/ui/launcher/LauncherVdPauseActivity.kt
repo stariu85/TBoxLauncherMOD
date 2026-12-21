@@ -1,17 +1,25 @@
 package vad.dashing.tbox.ui.launcher
 
-import android.app.Activity
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Display
-import android.view.View
 import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.LauncherHomeActivityHolder
 
@@ -356,12 +364,14 @@ internal object LauncherVdPauseController {
 /**
  * Super lightweight opaque Activity launched on secondary virtual displays (`displayId > 0`)
  * to push apps running inside hidden or AVM-covered virtual displays into `onStop()` on Android 9.
+ * Its background is a static frosted wallpaper (the same full-screen blur the floating panels
+ * draw), not black: the page-hide cover must not look like a black flash while paging.
  *
  * Refuses to stay open on [Display.DEFAULT_DISPLAY] (`0`) as a safety guard so it can never
  * accidentally cover the launcher desktop.
  */
 @Suppress("DEPRECATION")
-class LauncherVdPauseActivity : Activity() {
+class LauncherVdPauseActivity : ComponentActivity() {
 
     private var boundDisplayId: Int = Display.DEFAULT_DISPLAY
 
@@ -402,10 +412,11 @@ class LauncherVdPauseActivity : Activity() {
         // opaque pause window non-focusable/non-touchable so it still pushes covered VD apps
         // into onStop() without stealing global mCurrentFocus (and breaking IME) on display 0.
         window.addFlags(vdPauseActivityWindowFlags())
-        val bgView = View(this).apply {
-            setBackgroundColor(Color.BLACK)
+        // Avoid a black starting-window flash before the first Compose frame.
+        window.setBackgroundDrawable(ColorDrawable(LauncherColors.CardDarkElevated.toArgb()))
+        setContent {
+            VdPauseMatteBackground()
         }
-        setContentView(bgView)
         Log.i(TAG, "LauncherVdPauseActivity active on displayId=$actualDisplayId")
     }
 
@@ -490,4 +501,31 @@ class LauncherVdPauseActivity : Activity() {
     companion object {
         private const val TAG = "LauncherVdPauseAct"
     }
+}
+
+@Composable
+private fun VdPauseMatteBackground() {
+    val ambilight = LauncherActiveAmbilightState.currentState.value
+    val isDarkTheme = ambilight?.isDarkTheme ?: LauncherThemeState.darkTheme
+    val baseColor = if (isDarkTheme) LauncherColors.CardDarkElevated else Color.White
+    val blurBitmap = ambilight?.fullScreenBlurBitmapState?.value
+    val surfaceAlpha = ambilight?.floatingSurfaceAlphaState?.floatValue
+        ?: FLOATING_GLASS_SURFACE_ALPHA
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(baseColor)
+            .drawBehind {
+                drawFloatingFrostedGlassBackground(
+                    blurBitmap = blurBitmap,
+                    // Static cover: no fade with the panel transparency animation.
+                    backdropAlpha = 1f,
+                    baseColor = baseColor,
+                    isDarkTheme = isDarkTheme,
+                    panelBounds = null,
+                    screenBounds = null,
+                    targetSurfaceAlpha = surfaceAlpha,
+                )
+            },
+    )
 }

@@ -538,10 +538,15 @@ fun LauncherLeftPanel(
     }
     val isYandexOnScreen by YandexNavWindowTracker.isWindowOnScreen.collectAsStateWithLifecycle()
     val virtualDisplayState by LauncherVirtualDisplayManager.uiState.collectAsStateWithLifecycle()
+    val programWindowSessions by LauncherVirtualDisplayManager.programWindowSessions
+        .collectAsStateWithLifecycle()
     val isYandexOnVirtualDisplay = isYandexNavigationOnVirtualDisplay(virtualDisplayState)
+    val isYandexInProgramWindow = isYandexNavigationInProgramWindow(programWindowSessions.values)
     val hideYandexWidgets = shouldHideYandexNavWidgets(
         hideWhenOnScreenEnabled = navHideWidgetsOnScreen,
-        isYandexWindowOnScreen = isYandexOnScreen || isYandexOnVirtualDisplay,
+        isYandexWindowOnScreen = isYandexOnScreen ||
+            isYandexOnVirtualDisplay ||
+            isYandexInProgramWindow,
     )
     val smartPanelRevision by LauncherAppConfigStore.smartPanelRevisionFlow
         .collectAsStateWithLifecycle()

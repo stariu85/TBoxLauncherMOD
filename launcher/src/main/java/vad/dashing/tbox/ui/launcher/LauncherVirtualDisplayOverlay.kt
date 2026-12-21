@@ -578,6 +578,7 @@ internal fun VirtualDisplaySurfaceHost(
     maskBitmap: Bitmap?,
     maskBitmapIsPreCropped: Boolean,
     suppressCornerMask: Boolean,
+    programWindowId: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -586,6 +587,9 @@ internal fun VirtualDisplaySurfaceHost(
         .collectAsStateWithLifecycle()
     val appDpiRevision by LauncherAppConfigStore.experimentalVirtualDisplayAppDpiRevisionFlow
         .collectAsStateWithLifecycle()
+    val programWindowDpiRevision by
+        LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowDpiRevisionFlow
+            .collectAsStateWithLifecycle()
     val oneAppPerDisplayRevision by LauncherAppConfigStore.experimentalVirtualDisplayOneAppPerDisplayRevisionFlow
         .collectAsStateWithLifecycle()
     val splitResizeInProgress by LauncherVirtualDisplayManager.visibleSplitResizeInProgressFlow
@@ -593,14 +597,23 @@ internal fun VirtualDisplaySurfaceHost(
     val densityDpi = remember(
         context,
         packageName,
+        programWindowId,
         dpiRevision,
         appDpiRevision,
+        programWindowDpiRevision,
         oneAppPerDisplayRevision,
     ) {
-        if (packageName.isNullOrBlank()) {
-            LauncherAppConfigStore.experimentalVirtualDisplayDpi(context)
-        } else {
-            LauncherAppConfigStore.experimentalVirtualDisplayDpi(context, packageName)
+        when {
+            !programWindowId.isNullOrBlank() && !packageName.isNullOrBlank() ->
+                LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowDpi(
+                    context,
+                    programWindowId,
+                    packageName,
+                )
+            packageName.isNullOrBlank() ->
+                LauncherAppConfigStore.experimentalVirtualDisplayDpi(context)
+            else ->
+                LauncherAppConfigStore.experimentalVirtualDisplayDpi(context, packageName)
         }
     }
     val surfaceViewRevision by LauncherAppConfigStore.experimentalVirtualDisplaySurfaceViewRevisionFlow

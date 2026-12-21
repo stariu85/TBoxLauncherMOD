@@ -1142,6 +1142,12 @@ object DclLogRecorder {
         return appExtDir
     }
 
+    /**
+     * The same directory used by DCL log sessions (`Download/DCLlogs`, with the existing
+     * app-private fallbacks). Used by the PeterCockroaches trip-report export.
+     */
+    fun getLogsDirectory(context: Context): File = resolveLogsDir(context)
+
     private fun rotateLogFiles(dir: File) {
         if (!dir.exists()) return
         rotateFilesMatching(dir) { f -> f.isFile && (f.name.startsWith("dcl_log_") || f.name.startsWith("boot_")) }

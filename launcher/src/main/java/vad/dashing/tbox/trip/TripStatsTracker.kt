@@ -16,6 +16,13 @@ internal data class TripStatsSnapshot(
     val manualTripMaxSpeedKmh: Float? = null,
     val manualTripStartOverallFuelLiters: Float = 0f,
     val manualTripStartOverallIdleFuelLiters: Double = 0.0,
+    val tripEndTimeMs: Long = 0L,
+    val tripEngineRunningDurationMs: Long = 0L,
+    val tripEngineStartCount: Int = 0,
+    val tripMinOutsideTempC: Float? = null,
+    val tripMaxOutsideTempC: Float? = null,
+    val tripRefueledLiters: Float = 0f,
+    val tripRefuelCount: Int = 0,
 )
 
 internal class TripStatsTracker(nowWallMs: Long = System.currentTimeMillis()) {
@@ -28,6 +35,13 @@ internal class TripStatsTracker(nowWallMs: Long = System.currentTimeMillis()) {
     private var tripMaxGearboxTemp: Int? = null
     private var tripStartOverallFuelLiters: Float = 0f
     private var tripStartOverallIdleFuelLiters: Double = 0.0
+    private var tripEndTimeMs: Long = 0L
+    private var tripEngineRunningDurationMs: Long = 0L
+    private var tripEngineStartCount: Int = 0
+    private var tripMinOutsideTempC: Float? = null
+    private var tripMaxOutsideTempC: Float? = null
+    private var tripRefueledLiters: Float = 0f
+    private var tripRefuelCount: Int = 0
 
     private var manualTripStartTimeMs: Long = nowWallMs
     private var manualTripMovingDurationMs: Long = 0L
@@ -48,6 +62,13 @@ internal class TripStatsTracker(nowWallMs: Long = System.currentTimeMillis()) {
         tripMaxGearboxTemp = snapshot.tripMaxGearboxTemp
         tripStartOverallFuelLiters = snapshot.tripStartOverallFuelLiters.takeIf { it.isFinite() && it >= 0f } ?: 0f
         tripStartOverallIdleFuelLiters = snapshot.tripStartOverallIdleFuelLiters.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        tripEndTimeMs = snapshot.tripEndTimeMs.coerceAtLeast(0L)
+        tripEngineRunningDurationMs = snapshot.tripEngineRunningDurationMs.coerceAtLeast(0L)
+        tripEngineStartCount = snapshot.tripEngineStartCount.coerceAtLeast(0)
+        tripMinOutsideTempC = snapshot.tripMinOutsideTempC?.takeIf { it.isFinite() }
+        tripMaxOutsideTempC = snapshot.tripMaxOutsideTempC?.takeIf { it.isFinite() }
+        tripRefueledLiters = snapshot.tripRefueledLiters.takeIf { it.isFinite() && it >= 0f } ?: 0f
+        tripRefuelCount = snapshot.tripRefuelCount.coerceAtLeast(0)
 
         manualTripStartTimeMs = snapshot.manualTripStartTimeMs.takeIf { it > 0L } ?: tripStartTimeMs
         manualTripMovingDurationMs = snapshot.manualTripMovingDurationMs.coerceAtLeast(0L)
@@ -68,6 +89,13 @@ internal class TripStatsTracker(nowWallMs: Long = System.currentTimeMillis()) {
         tripMaxGearboxTemp = tripMaxGearboxTemp,
         tripStartOverallFuelLiters = tripStartOverallFuelLiters,
         tripStartOverallIdleFuelLiters = tripStartOverallIdleFuelLiters,
+        tripEndTimeMs = tripEndTimeMs,
+        tripEngineRunningDurationMs = tripEngineRunningDurationMs,
+        tripEngineStartCount = tripEngineStartCount,
+        tripMinOutsideTempC = tripMinOutsideTempC,
+        tripMaxOutsideTempC = tripMaxOutsideTempC,
+        tripRefueledLiters = tripRefueledLiters,
+        tripRefuelCount = tripRefuelCount,
         manualTripStartTimeMs = manualTripStartTimeMs,
         manualTripMovingDurationMs = manualTripMovingDurationMs,
         manualTripIdleDurationMs = manualTripIdleDurationMs,
@@ -80,6 +108,7 @@ internal class TripStatsTracker(nowWallMs: Long = System.currentTimeMillis()) {
         nowWallMs: Long,
         overallConsumedFuelLiters: Float,
         overallIdleFuelLiters: Double,
+        engineRunningAtReset: Boolean = false,
     ) {
         tripStartTimeMs = nowWallMs
         tripMovingDurationMs = 0L
@@ -90,6 +119,13 @@ internal class TripStatsTracker(nowWallMs: Long = System.currentTimeMillis()) {
         tripMaxGearboxTemp = null
         tripStartOverallFuelLiters = overallConsumedFuelLiters.coerceAtLeast(0f)
         tripStartOverallIdleFuelLiters = overallIdleFuelLiters.coerceAtLeast(0.0)
+        tripEndTimeMs = 0L
+        tripEngineRunningDurationMs = 0L
+        tripEngineStartCount = if (engineRunningAtReset) 1 else 0
+        tripMinOutsideTempC = null
+        tripMaxOutsideTempC = null
+        tripRefueledLiters = 0f
+        tripRefuelCount = 0
     }
 
     fun resetManualTrip(
@@ -129,6 +165,9 @@ internal class TripStatsTracker(nowWallMs: Long = System.currentTimeMillis()) {
                     tripIdleDurationMs += deltaMs
                     manualTripIdleDurationMs += deltaMs
                 }
+                if (isEngineRunning) {
+                    tripEngineRunningDurationMs += deltaMs
+                }
             }
         }
         lastSampleElapsedMs = nowElapsedMs
@@ -167,6 +206,29 @@ internal class TripStatsTracker(nowWallMs: Long = System.currentTimeMillis()) {
         }
     }
 
+    fun onEngineStarted() {
+        tripEngineStartCount += 1
+        tripEndTimeMs = 0L
+    }
+
+    fun onEngineStopped(nowWallMs: Long) {
+        tripEndTimeMs = nowWallMs.coerceAtLeast(0L)
+    }
+
+    fun onOutsideTemperatureSample(tempC: Float) {
+        if (!tempC.isFinite() || tempC !in -60f..70f) return
+        val min = tripMinOutsideTempC
+        if (min == null || tempC < min) tripMinOutsideTempC = tempC
+        val max = tripMaxOutsideTempC
+        if (max == null || tempC > max) tripMaxOutsideTempC = tempC
+    }
+
+    fun onRefuel(liters: Float) {
+        if (!liters.isFinite() || liters <= 0f) return
+        tripRefueledLiters += liters
+        tripRefuelCount += 1
+    }
+
     fun tripStartTimeMs(): Long = tripStartTimeMs
     fun tripMovingDurationSeconds(): Long = tripMovingDurationMs / 1000L
     fun tripIdleDurationSeconds(): Long = tripIdleDurationMs / 1000L
@@ -174,6 +236,13 @@ internal class TripStatsTracker(nowWallMs: Long = System.currentTimeMillis()) {
     fun tripMaxRpm(): Float? = tripMaxRpm
     fun tripMaxEngineTemp(): Float? = tripMaxEngineTemp
     fun tripMaxGearboxTemp(): Int? = tripMaxGearboxTemp
+    fun tripEndTimeMs(): Long = tripEndTimeMs
+    fun tripEngineRunningDurationSeconds(): Long = tripEngineRunningDurationMs / 1000L
+    fun tripEngineStartCount(): Int = tripEngineStartCount
+    fun tripMinOutsideTempC(): Float? = tripMinOutsideTempC
+    fun tripMaxOutsideTempC(): Float? = tripMaxOutsideTempC
+    fun tripRefueledLiters(): Float = tripRefueledLiters
+    fun tripRefuelCount(): Int = tripRefuelCount
 
     fun manualTripDurationSeconds(nowWallMs: Long): Long =
         ((nowWallMs - manualTripStartTimeMs) / 1000L).coerceAtLeast(0L)

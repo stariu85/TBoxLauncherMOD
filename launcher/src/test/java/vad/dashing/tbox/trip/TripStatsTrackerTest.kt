@@ -123,4 +123,52 @@ class TripStatsTrackerTest {
         restored.restore(original.snapshot(), fallbackNowWallMs = 999L)
         assertEquals(original.snapshot(), restored.snapshot())
     }
+
+    @Test
+    fun tripReportHooksTrackEngineStartsStopsOutsideTemperatureAndRefuels() {
+        val tracker = TripStatsTracker(nowWallMs = 1_000_000L)
+        tracker.onEngineStarted()
+        tracker.onMotionSample(1_000L, isEngineRunning = true, speedKmh = 0f, rpm = 800f)
+        tracker.onMotionSample(3_000L, isEngineRunning = true, speedKmh = 0f, rpm = 800f)
+        tracker.onMotionSample(5_000L, isEngineRunning = true, speedKmh = 30f, rpm = 1500f)
+        tracker.onEngineStopped(5_000_000L)
+        tracker.onOutsideTemperatureSample(18f)
+        tracker.onOutsideTemperatureSample(20.5f)
+        tracker.onOutsideTemperatureSample(17.25f)
+        tracker.onOutsideTemperatureSample(999f)
+        tracker.onRefuel(10f)
+        tracker.onRefuel(5.5f)
+        tracker.onRefuel(-1f)
+
+        assertEquals(1, tracker.tripEngineStartCount())
+        assertEquals(5_000_000L, tracker.tripEndTimeMs())
+        assertEquals(4L, tracker.tripEngineRunningDurationSeconds())
+        assertEquals(17.25f, tracker.tripMinOutsideTempC()!!, 0.001f)
+        assertEquals(20.5f, tracker.tripMaxOutsideTempC()!!, 0.001f)
+        assertEquals(15.5f, tracker.tripRefueledLiters(), 0.001f)
+        assertEquals(2, tracker.tripRefuelCount())
+
+        val restored = TripStatsTracker()
+        restored.restore(tracker.snapshot(), fallbackNowWallMs = 999L)
+        assertEquals(tracker.snapshot(), restored.snapshot())
+
+        // A new engine start clears the completed-trip timestamp and counts the new start.
+        tracker.onEngineStarted()
+        assertEquals(2, tracker.tripEngineStartCount())
+        assertEquals(0L, tracker.tripEndTimeMs())
+
+        // Resetting a trip while the engine is already running includes that start.
+        tracker.resetTrip(
+            nowWallMs = 2_000_000L,
+            overallConsumedFuelLiters = 50f,
+            overallIdleFuelLiters = 5.0,
+            engineRunningAtReset = true,
+        )
+        assertEquals(1, tracker.tripEngineStartCount())
+        assertEquals(0f, tracker.tripRefueledLiters(), 0.001f)
+        assertEquals(0, tracker.tripRefuelCount())
+        assertNull(tracker.tripMinOutsideTempC())
+        assertNull(tracker.tripMaxOutsideTempC())
+        assertEquals(0L, tracker.tripEndTimeMs())
+    }
 }

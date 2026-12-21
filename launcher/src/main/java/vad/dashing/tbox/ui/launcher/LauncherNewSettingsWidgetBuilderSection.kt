@@ -771,6 +771,12 @@ private fun WidgetBuilderEditorView(
     onUpdateWidget: (CustomWidgetSpec) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val cornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow
+        .collectAsStateWithLifecycle()
+    val previewCornerRadiusDp = remember(context, cornerRadiusRevision) {
+        LauncherAppConfigStore.floatingUiCornerRadiusDp(context)
+    }
     val isAppWidget = widget.kind == CustomWidgetKind.APP_WIDGET
     val isMediaPlayerWidget = widget.kind == CustomWidgetKind.MEDIA_PLAYER
     val isListWidget = widget.kind == CustomWidgetKind.LIST
@@ -956,6 +962,7 @@ private fun WidgetBuilderEditorView(
                         spanY = previewSpanY,
                         selectedBlockId = selectedBlockId,
                         onSelectBlock = onSelectBlock,
+                        cornerRadiusOverrideDp = previewCornerRadiusDp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(targetRatio, matchHeightConstraintsFirst = targetRatio < 1.6f),
@@ -1281,16 +1288,6 @@ private fun WidgetBuilderEditorView(
                                     selectedValue = widget.bgMode,
                                     singleRowSegmented = false,
                                     onSelect = { nextBg -> onUpdateWidget(widget.copy(bgMode = nextBg)) },
-                                )
-                                NewSettingsSliderRow(
-                                    label = stringResource(R.string.widget_builder_corner_radius),
-                                    value = widget.cornerRadiusDp.toFloat(),
-                                    valueText = "${widget.cornerRadiusDp}dp",
-                                    valueRange = 0f..32f,
-                                    steps = 31,
-                                    onValueChange = { next ->
-                                        onUpdateWidget(widget.copy(cornerRadiusDp = next.roundToInt().coerceIn(0, 32)))
-                                    },
                                 )
                                 NewSettingsSliderRow(
                                     label = stringResource(R.string.widget_builder_font_scale),

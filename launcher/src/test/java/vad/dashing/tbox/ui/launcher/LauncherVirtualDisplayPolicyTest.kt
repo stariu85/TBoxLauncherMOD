@@ -203,6 +203,67 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
+    fun experimentalVirtualDisplayProgramWindowDpi_isSeparateFromShortcutDpi() {
+        // A window override wins while the app shortcut keeps its own per-app value.
+        assertEquals(
+            120,
+            resolveExperimentalVirtualDisplayProgramWindowDpi(
+                globalDpi = 240,
+                perAppDpi = 200,
+                perWindowDpi = 120,
+                usePerAppDpi = true,
+            ),
+        )
+        assertEquals(
+            200,
+            resolveExperimentalVirtualDisplayDpi(
+                globalDpi = 240,
+                perAppDpi = 200,
+                usePerAppDpi = true,
+            ),
+        )
+        // Until a window value is set, the window keeps inheriting the app/global DPI.
+        assertEquals(
+            200,
+            resolveExperimentalVirtualDisplayProgramWindowDpi(
+                globalDpi = 240,
+                perAppDpi = 200,
+                perWindowDpi = null,
+                usePerAppDpi = true,
+            ),
+        )
+        // A window override also works when the app itself has no per-app override.
+        assertEquals(
+            120,
+            resolveExperimentalVirtualDisplayProgramWindowDpi(
+                globalDpi = 240,
+                perAppDpi = null,
+                perWindowDpi = 120,
+                usePerAppDpi = true,
+            ),
+        )
+        // Per-app DPI being disabled ignores both overrides; invalid values fall back.
+        assertEquals(
+            240,
+            resolveExperimentalVirtualDisplayProgramWindowDpi(
+                globalDpi = 240,
+                perAppDpi = 200,
+                perWindowDpi = 120,
+                usePerAppDpi = false,
+            ),
+        )
+        assertEquals(
+            200,
+            resolveExperimentalVirtualDisplayProgramWindowDpi(
+                globalDpi = 240,
+                perAppDpi = 200,
+                perWindowDpi = 777,
+                usePerAppDpi = true,
+            ),
+        )
+    }
+
+    @Test
     fun resolveVirtualDisplayGroup_splitsIntoNavigationPairAndFourOtherSlots() {
         assertEquals(
             listOf(VirtualDisplayGroup.NAVIGATION, VirtualDisplayGroup.OTHER),

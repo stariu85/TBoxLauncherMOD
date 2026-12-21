@@ -55,6 +55,7 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -158,6 +159,11 @@ internal fun LauncherCustomWidgetView(
 
     val cornerDp = (cornerRadiusOverrideDp ?: spec.cornerRadiusDp).dp
     val shape = RoundedCornerShape(cornerDp)
+    val customWidgetCornerRadii = remember(cornerDp) {
+        resolveCustomWidgetCornerRadii(cornerDp.value)
+    }
+    val blockCornerDp = customWidgetCornerRadii.block.dp
+    val compactBlockCornerDp = customWidgetCornerRadii.compactBlock.dp
     val effectiveBorder = borderEnabled && spec.showBorder
 
     val surfaceModifier = when {
@@ -447,6 +453,7 @@ internal fun LauncherCustomWidgetView(
                         compactMode = compactMode,
                         selectedBlockId = selectedBlockId,
                         onSelectBlock = onSelectBlock,
+                        rowCornerRadiusDp = compactBlockCornerDp,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -484,6 +491,8 @@ internal fun LauncherCustomWidgetView(
                                         isSelected = isSelected,
                                         onSelect = onSelectBlock?.let { cb -> { cb(block.id) } },
                                         onCloseShade = onCloseShade,
+                                        cornerRadiusDp = blockCornerDp,
+                                        compactCornerRadiusDp = compactBlockCornerDp,
                                         modifier = Modifier
                                             .weight(spanWeight)
                                             .fillMaxHeight(),
@@ -513,6 +522,7 @@ private fun ListWidgetContent(
     compactMode: Boolean,
     selectedBlockId: String?,
     onSelectBlock: ((String) -> Unit)?,
+    rowCornerRadiusDp: Dp,
     modifier: Modifier = Modifier,
 ) {
     val listColumns = remember(blocks, columns) { distributeListWidgetBlocks(blocks, columns) }
@@ -546,6 +556,7 @@ private fun ListWidgetContent(
                         fontScale = fontScale,
                         isSelected = selectedBlockId != null && selectedBlockId == block.id,
                         onSelect = onSelectBlock?.let { cb -> { cb(block.id) } },
+                        cornerRadiusDp = rowCornerRadiusDp,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -566,6 +577,7 @@ private fun ListWidgetRow(
     fontScale: Float,
     isSelected: Boolean,
     onSelect: (() -> Unit)?,
+    cornerRadiusDp: Dp,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -586,7 +598,7 @@ private fun ListWidgetRow(
         accentColor = resolved.accentColor
     }
 
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(cornerRadiusDp)
     val selectionModifier = if (isSelected) {
         Modifier
             .background(LauncherColors.AccentCyan.copy(alpha = 0.18f), shape)
@@ -668,9 +680,11 @@ private fun CustomWidgetBlockCell(
     isSelected: Boolean,
     onSelect: (() -> Unit)?,
     onCloseShade: () -> Unit,
+    cornerRadiusDp: Dp,
+    compactCornerRadiusDp: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val cellShape = RoundedCornerShape(12.dp)
+    val cellShape = RoundedCornerShape(cornerRadiusDp)
     val selectionBorder = if (isSelected) {
         Modifier.border(2.dp, LauncherColors.AccentCyan, cellShape)
     } else {
@@ -696,6 +710,7 @@ private fun CustomWidgetBlockCell(
                 isDark = isDark,
                 fontScale = fontScale,
                 interactive = !isDragOrEditMode && onSelect == null,
+                cornerRadiusDp = cornerRadiusDp,
             )
             CustomWidgetBlockType.ACTION -> ActionBlockView(
                 block = block,
@@ -705,15 +720,18 @@ private fun CustomWidgetBlockCell(
                 iconScale = iconScale,
                 interactive = !isDragOrEditMode && onSelect == null,
                 onCloseShade = onCloseShade,
+                cornerRadiusDp = cornerRadiusDp,
             )
             CustomWidgetBlockType.TPMS_QUAD -> TpmsQuadBlockView(
                 canViewModel = canViewModel,
                 isDark = isDark,
                 fontScale = fontScale,
+                cornerRadiusDp = compactCornerRadiusDp,
             )
             CustomWidgetBlockType.CLOCK_DATE -> ClockDateBlockView(
                 isDark = isDark,
                 fontScale = fontScale,
+                cornerRadiusDp = cornerRadiusDp,
             )
             CustomWidgetBlockType.MACRO -> MacroBlockView(
                 block = block,
@@ -722,6 +740,7 @@ private fun CustomWidgetBlockCell(
                 iconScale = iconScale,
                 interactive = !isDragOrEditMode && onSelect == null,
                 onCloseShade = onCloseShade,
+                cornerRadiusDp = cornerRadiusDp,
             )
         }
         // In widget builder preview mode, capture clicks on interactive blocks cleanly
@@ -749,6 +768,7 @@ private fun MetricBlockView(
     isDark: Boolean,
     fontScale: Float,
     interactive: Boolean,
+    cornerRadiusDp: Dp,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -781,7 +801,7 @@ private fun MetricBlockView(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(cardBg, RoundedCornerShape(12.dp))
+            .background(cardBg, RoundedCornerShape(cornerRadiusDp))
             .then(clickMod)
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
@@ -917,6 +937,7 @@ private fun ActionBlockView(
     iconScale: Float,
     interactive: Boolean,
     onCloseShade: () -> Unit,
+    cornerRadiusDp: Dp,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -962,8 +983,8 @@ private fun ActionBlockView(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(bgColor, RoundedCornerShape(12.dp))
-            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+            .background(bgColor, RoundedCornerShape(cornerRadiusDp))
+            .border(1.dp, borderColor, RoundedCornerShape(cornerRadiusDp))
             .then(
                 if (interactive && !useSlider && !isSeatAdjust) {
                     Modifier.clickable {
@@ -1158,6 +1179,7 @@ private fun TpmsQuadBlockView(
     canViewModel: CanDataViewModel,
     isDark: Boolean,
     fontScale: Float,
+    cornerRadiusDp: Dp,
 ) {
     val context = LocalContext.current
     val wheelsPressure by canViewModel.wheelsPressure.collectAsStateWithLifecycle()
@@ -1178,7 +1200,7 @@ private fun TpmsQuadBlockView(
         val tText = temp?.let { "${it.roundToInt()}°" } ?: ""
         Row(
             modifier = modifier
-                .background(cardBg, RoundedCornerShape(8.dp))
+                .background(cardBg, RoundedCornerShape(cornerRadiusDp))
                 .padding(horizontal = 6.dp, vertical = 3.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -1227,6 +1249,7 @@ private fun TpmsQuadBlockView(
 private fun ClockDateBlockView(
     isDark: Boolean,
     fontScale: Float,
+    cornerRadiusDp: Dp,
 ) {
     val (timeText, dateText) = rememberClockDateTexts()
 
@@ -1237,7 +1260,7 @@ private fun ClockDateBlockView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(cardBg, RoundedCornerShape(12.dp))
+            .background(cardBg, RoundedCornerShape(cornerRadiusDp))
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1285,6 +1308,7 @@ private fun MacroBlockView(
     iconScale: Float,
     interactive: Boolean,
     onCloseShade: () -> Unit,
+    cornerRadiusDp: Dp,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1296,8 +1320,8 @@ private fun MacroBlockView(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .background(bgColor, RoundedCornerShape(12.dp))
-            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+            .background(bgColor, RoundedCornerShape(cornerRadiusDp))
+            .border(1.dp, borderColor, RoundedCornerShape(cornerRadiusDp))
             .then(
                 if (interactive) {
                     Modifier.clickable {
@@ -1366,6 +1390,11 @@ private fun resolveMetricValue(
     val okText = if (isDark) Color(0xFF22C55E) else Color(0xFF15803D)
     val warnText = Color(0xFFF59E0B)
     val critText = Color(0xFFEF4444)
+
+    if (key in TRIP_REPORT_METRIC_KEYS) {
+        val report by canViewModel.tripReportData.collectAsStateWithLifecycle()
+        return ResolvedMetricValue(formatTripReportMetric(context, key, report) ?: "--")
+    }
 
     return when (key) {
         // 1. Auto trip
@@ -2047,7 +2076,8 @@ private fun LauncherStandardTwoMetricCard(
                     .fillMaxHeight(),
                 horizontalAlignment = Alignment.Start,
             ) {
-                Spacer(modifier = Modifier.weight(1f))
+                // Free height rhythm: 30% above the label, 40% between the lines, 30% below.
+                Spacer(modifier = Modifier.weight(3f))
                 Text(
                     text = leftLabel,
                     style = labelStyle,
@@ -2056,7 +2086,7 @@ private fun LauncherStandardTwoMetricCard(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.weight(2f))
+                Spacer(modifier = Modifier.weight(4f))
                 Text(
                     text = leftValue,
                     style = valueStyle,
@@ -2065,7 +2095,7 @@ private fun LauncherStandardTwoMetricCard(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.weight(3f))
             }
             Column(
                 modifier = Modifier
@@ -2073,7 +2103,7 @@ private fun LauncherStandardTwoMetricCard(
                     .fillMaxHeight(),
                 horizontalAlignment = Alignment.End,
             ) {
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.weight(3f))
                 Text(
                     text = rightLabel,
                     style = labelStyle,
@@ -2083,7 +2113,7 @@ private fun LauncherStandardTwoMetricCard(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.End,
                 )
-                Spacer(modifier = Modifier.weight(2f))
+                Spacer(modifier = Modifier.weight(4f))
                 Text(
                     text = rightValue,
                     style = valueStyle,
@@ -2093,7 +2123,7 @@ private fun LauncherStandardTwoMetricCard(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.End,
                 )
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.weight(3f))
             }
         }
     }
