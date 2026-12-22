@@ -54,6 +54,7 @@ class LauncherApplication : Application() {
         vad.dashing.tbox.ui.launcher.LauncherStartupHeatAutomation.start(this)
         vad.dashing.tbox.ui.launcher.LauncherSunshadeOnDriveAutomation.start(this)
         vad.dashing.tbox.ui.launcher.LauncherBrightScreenOnCameraAutomation.start(this)
+        vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.start(this)
 
         val settings = SettingsManager(this)
         BootSessionTracker.onAppStart(this, appScope)

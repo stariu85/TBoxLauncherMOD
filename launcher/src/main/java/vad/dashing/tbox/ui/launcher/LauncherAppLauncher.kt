@@ -245,7 +245,11 @@ internal fun launchLauncherApp(
     }
 }
 
-internal fun launchDestinationShortcut(context: Context, rawUrl: String) {
+internal fun launchDestinationShortcut(
+    context: Context,
+    rawUrl: String,
+    openInProgramWindow: Boolean = false,
+) {
     val normalizedUrl = normalizeDestinationLink(rawUrl)
     if (normalizedUrl == null) {
         Toast.makeText(context, R.string.launcher_destination_invalid_link, Toast.LENGTH_SHORT).show()
@@ -257,6 +261,23 @@ internal fun launchDestinationShortcut(context: Context, rawUrl: String) {
     val activity = LauncherHomeActivityHolder.instance
         ?.takeUnless { it.isFinishing || it.isDestroyed }
     val packages = listOf("ru.yandex.yandexnavi", "ru.yandex.yandexmaps")
+
+    if (openInProgramWindow && LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
+        val installedPackages = packages.filter { resolveLaunchIntent(context, it) != null }
+        val routedPackage = LauncherVirtualDisplayManager.launchDestinationInProgramWindow(
+            context = context,
+            packages = installedPackages,
+            resolveUrl = { pkg -> resolveDestinationUrlForPackage(context, pkg, normalizedUrl) },
+        )
+        if (routedPackage != null) {
+            LauncherHistoryTracker.recordLaunch(
+                context,
+                LaunchedTarget.SingleApp(routedPackage),
+                isExplicit = true,
+            )
+            return
+        }
+    }
 
     fun recordLaunch(packageName: String, intent: Intent, launchMode: LauncherAppLaunchMode) {
         LauncherHistoryTracker.recordLaunch(

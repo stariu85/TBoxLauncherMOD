@@ -28,6 +28,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,7 +59,7 @@ internal fun LauncherDestinationShortcutDialog(
     visible: Boolean,
     initialItem: LauncherHomeItem.Destination? = null,
     onDismiss: () -> Unit,
-    onSave: (iconName: String, title: String, url: String, colorHue: Float?) -> Unit,
+    onSave: (iconName: String, title: String, url: String, colorHue: Float?, openInProgramWindow: Boolean) -> Unit,
 ) {
     LauncherDestinationShortcutDialog(
         visible = visible,
@@ -65,6 +67,7 @@ internal fun LauncherDestinationShortcutDialog(
         initialUrl = initialItem?.url,
         initialIconName = initialItem?.iconName ?: "house",
         initialColorHue = initialItem?.colorHue,
+        initialOpenInProgramWindow = initialItem?.openInProgramWindow ?: false,
         onDismiss = onDismiss,
         onSave = onSave,
     )
@@ -77,8 +80,9 @@ internal fun LauncherDestinationShortcutDialog(
     initialUrl: String?,
     initialIconName: String = "house",
     initialColorHue: Float? = null,
+    initialOpenInProgramWindow: Boolean = false,
     onDismiss: () -> Unit,
-    onSave: (iconName: String, title: String, url: String, colorHue: Float?) -> Unit,
+    onSave: (iconName: String, title: String, url: String, colorHue: Float?, openInProgramWindow: Boolean) -> Unit,
 ) {
     if (!visible) return
     val defaultTitle = stringResource(R.string.launcher_destination_default_name)
@@ -106,6 +110,9 @@ internal fun LauncherDestinationShortcutDialog(
     }
     var url by remember(visible, initialUrl) {
         mutableStateOf(initialUrl ?: "")
+    }
+    var openInProgramWindow by remember(visible, initialOpenInProgramWindow) {
+        mutableStateOf(initialOpenInProgramWindow)
     }
     val normalizedUrl = normalizeDestinationLink(url)
     val canSave = title.isNotBlank() && normalizedUrl != null
@@ -306,13 +313,39 @@ internal fun LauncherDestinationShortcutDialog(
                         )
                     }
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(LauncherColors.CardDarkElevated.copy(alpha = 0.38f))
+                        .clickable { openInProgramWindow = !openInProgramWindow }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.launcher_destination_open_in_program_window),
+                        color = LauncherColors.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = openInProgramWindow,
+                        onCheckedChange = { openInProgramWindow = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = LauncherColors.AccentCyan,
+                            checkedTrackColor = LauncherColors.AccentCyan.copy(alpha = 0.35f),
+                        ),
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
                     val link = normalizedUrl ?: return@TextButton
-                    onSave(selectedIcon, title.trim(), link, colorHue)
+                    onSave(selectedIcon, title.trim(), link, colorHue, openInProgramWindow)
                 },
                 enabled = canSave,
             ) {

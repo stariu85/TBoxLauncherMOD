@@ -407,6 +407,7 @@
     <string name="launcher_destination_paste">Вставить</string>
     <string name="launcher_destination_link_hint">https://yandex.ru/maps/…</string>
     <string name="launcher_destination_invalid_link">Введите корректную ссылку на адрес</string>
+    <string name="launcher_destination_open_in_program_window">Отправлять адрес в окно виджет</string>
     <string name="launcher_destination_open_failed">Не удалось открыть Яндекс Навигатор или Яндекс Карты</string>
     <string name="launcher_home_add_tbm_automation">Автоматизации TBM</string>
     <string name="launcher_tbm_automations_title">Автоматизации TBox Monitor</string>
@@ -2520,6 +2521,11 @@
     <string name="widget_builder_grid_rows">Строк ориентир</string>
     <string name="widget_builder_list_columns">Колонок списка</string>
     <string name="widget_builder_list_hint">Только данные, без кнопок: название слева, значение справа. Несколько колонок разделяются полупрозрачной полосой.</string>
+    <string name="widget_builder_trip_report_reset_daily_title">Сброс данных виджета в конце дня</string>
+    <string name="widget_builder_trip_report_reset_daily_desc">Сбрасывать при загрузке системы в начале нового дня (не сбрасывает во время ночной поездки).</string>
+    <string name="widget_builder_trip_report_reset_monthly_title">Сброс данных виджета в конце месяца</string>
+    <string name="widget_builder_trip_report_reset_monthly_desc">Сбрасывать при загрузке системы в начале нового месяца (не сбрасывает во время поездки).</string>
+    <string name="widget_builder_trip_report_reset_manual_hint">Оба переключателя выключены: данные этого виджета сбрасываются по двойному тапу.</string>
     <string name="widget_builder_show_header">Показывать заголовок виджета</string>
     <string name="widget_builder_widget_padding">Внутренние отступы</string>
     <string name="widget_builder_block_span">Ширина блока</string>

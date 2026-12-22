@@ -43,6 +43,28 @@ object LauncherFirstInstallDefaults {
     internal const val KEY_FLOATING_UI_CARD_BORDER = "floating_ui_card_border"
     internal const val KEY_EXP_FLOATING_CORNERS_OVERLAY = "exp_floating_corners_overlay"
     internal const val KEY_EXP_FLOATING_CORNERS_GLES = "exp_floating_corners_gles"
+    internal const val KEY_MIGRATION_DISABLE_LEGACY_YANDEX_NAV_WIDGETS =
+        "legacy_yandex_nav_widgets_disable_v1"
+    internal val LEGACY_YANDEX_NAV_WIDGET_VISIBLE_KEYS = listOf(
+        "nav_bg_maneuver_visible",
+        "nav_bg_traffic_light_visible",
+        "nav_bg_next_turn_visible",
+        "nav_bg_lanes_visible",
+    )
+
+    internal fun applyDisableLegacyYandexNavWidgetsMigration(
+        getBoolean: (key: String, defaultValue: Boolean) -> Boolean,
+        putBoolean: (key: String, value: Boolean) -> Unit,
+    ): Boolean {
+        if (getBoolean(KEY_MIGRATION_DISABLE_LEGACY_YANDEX_NAV_WIDGETS, false)) {
+            return false
+        }
+        for (key in LEGACY_YANDEX_NAV_WIDGET_VISIBLE_KEYS) {
+            putBoolean(key, false)
+        }
+        putBoolean(KEY_MIGRATION_DISABLE_LEGACY_YANDEX_NAV_WIDGETS, true)
+        return true
+    }
 
     internal fun applyExpCpuAffinityReset084Migration(
         getBoolean: (key: String, defaultValue: Boolean) -> Boolean,
@@ -310,16 +332,16 @@ object LauncherFirstInstallDefaults {
         putIfMissing("tire_pressure_on_car_enabled", true)
         putIfMissing("tire_pressure_always_in_settings", true)
         putIfMissing("nav_traffic_light_visible", !isFirstInstall)
-        putIfMissing("nav_bg_maneuver_visible", !isFirstInstall)
+        putIfMissing("nav_bg_maneuver_visible", false)
         putIfMissing("nav_bg_maneuver_x_ratio", 0.22f)
         putIfMissing("nav_bg_maneuver_y_ratio", 0.16f)
         putIfMissing("nav_bg_eta_visible", !isFirstInstall)
         putIfMissing("nav_bg_eta_x_ratio", 0.22f)
         putIfMissing("nav_bg_eta_y_ratio", 0.82f)
-        putIfMissing("nav_bg_lanes_visible", !isFirstInstall)
+        putIfMissing("nav_bg_lanes_visible", false)
         putIfMissing("nav_bg_lanes_x_ratio", 0.50f)
         putIfMissing("nav_bg_lanes_y_ratio", 0.28f)
-        putIfMissing("nav_bg_traffic_light_visible", !isFirstInstall)
+        putIfMissing("nav_bg_traffic_light_visible", false)
         putIfMissing("nav_bg_traffic_light_x_ratio", 0.85f)
         putIfMissing("nav_bg_traffic_light_y_ratio", 0.35f)
         putIfMissing("nav_bg_next_turn_visible", false)
@@ -595,6 +617,16 @@ object LauncherFirstInstallDefaults {
                 getString = { key, defaultValue -> appConfig.getString(key, defaultValue) },
                 putString = { key, value -> appEditor.putString(key, value) },
                 hadExistingHomeConfig = hadExistingHomeConfig,
+            )
+        ) {
+            appChanged = true
+        }
+
+        // One-time migration turning off all legacy Yandex Navigator widget toggles
+        // under Service -> Legacy settings (users can still re-enable them manually later).
+        if (applyDisableLegacyYandexNavWidgetsMigration(
+                getBoolean = { key, defaultValue -> appConfig.getBoolean(key, defaultValue) },
+                putBoolean = { key, value -> appEditor.putBoolean(key, value) },
             )
         ) {
             appChanged = true

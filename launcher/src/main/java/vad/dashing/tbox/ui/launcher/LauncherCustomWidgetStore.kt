@@ -175,6 +175,7 @@ internal object LauncherCustomWidgetStore {
         val array = JSONArray()
         normalized.forEach { w -> array.put(encodeWidget(w)) }
         prefs(context).edit().putString(KEY_WIDGETS_JSON, array.toString()).apply()
+        TripReportWidgetsRepository.syncWidgets(context, normalized)
         notifyChanged()
     }
 
@@ -203,10 +204,14 @@ internal object LauncherCustomWidgetStore {
         )
         val current = loadWidgets(context).filterNot { it.isBuiltIn() }.toMutableList()
         val idx = current.indexOfFirst { it.id == clean.id }
+        val isNewWidget = idx < 0
         if (idx >= 0) {
             current[idx] = clean
         } else {
             current.add(clean)
+        }
+        if (isNewWidget && LauncherTripReportExport.isTripReportWidget(clean)) {
+            TripReportWidgetsRepository.initNewWidget(context, clean)
         }
         saveWidgets(context, current)
         return clean
@@ -253,6 +258,7 @@ internal object LauncherCustomWidgetStore {
             LauncherAppWidgetManager.deleteAppWidgetId(context, target.appWidgetId)
         }
         current.removeAll { it.id == widgetId }
+        TripReportWidgetsRepository.removeWidget(context, widgetId)
         saveWidgets(context, current)
 
         // Clean up desktop placements referencing this widget
@@ -380,6 +386,9 @@ internal object LauncherCustomWidgetStore {
                                 appWidgetProviderClass = obj.optString("appWidgetProviderClass", ""),
                                 appWidgetScale = obj.optDouble("appWidgetScale", 1.0).toFloat(),
                                 appWidgetDpi = obj.optInt("appWidgetDpi", APP_WIDGET_DPI_AUTO),
+                                tripReportResetMode = parseTripReportResetMode(
+                                    obj.optString("tripReportResetMode", TripReportResetMode.MANUAL.name),
+                                ),
                                 createdAtMs = obj.optLong("createdAtMs", 0L),
                                 updatedAtMs = obj.optLong("updatedAtMs", 0L),
                             ),
@@ -388,6 +397,12 @@ internal object LauncherCustomWidgetStore {
                 }
             }
         }.getOrDefault(emptyList())
+
+    internal fun parseTripReportResetMode(raw: String?): TripReportResetMode {
+        if (raw.isNullOrBlank()) return TripReportResetMode.MANUAL
+        return runCatching { TripReportResetMode.valueOf(raw) }
+            .getOrDefault(TripReportResetMode.MANUAL)
+    }
 
     private fun encodeWidget(w: CustomWidgetSpec): JSONObject {
         val blocksArr = JSONArray()
@@ -426,6 +441,7 @@ internal object LauncherCustomWidgetStore {
             .put("appWidgetProviderClass", w.appWidgetProviderClass)
             .put("appWidgetScale", w.appWidgetScale.toDouble())
             .put("appWidgetDpi", w.appWidgetDpi)
+            .put("tripReportResetMode", w.tripReportResetMode.name)
             .put("createdAtMs", w.createdAtMs)
             .put("updatedAtMs", w.updatedAtMs)
     }

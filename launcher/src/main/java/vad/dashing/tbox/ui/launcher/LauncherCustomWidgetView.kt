@@ -382,11 +382,29 @@ internal fun LauncherCustomWidgetView(
     }
     val paddingDp = spec.paddingDp.dp
     val cols = spec.internalCols.coerceIn(1, 6)
+    val isTripReport = remember(spec.kind, spec.blocks) {
+        LauncherTripReportExport.isTripReportWidget(spec)
+    }
+    val doubleTapResetModifier = if (
+        isTripReport &&
+        spec.tripReportResetMode == TripReportResetMode.MANUAL &&
+        !isDragOrEditMode &&
+        surface != CustomWidgetRenderSurface.PREVIEW
+    ) {
+        Modifier.pointerInput(spec.id, spec.tripReportResetMode) {
+            detectTapGestures(
+                onDoubleTap = { TripReportWidgetsRepository.resetWidget(context, spec.id) },
+            )
+        }
+    } else {
+        Modifier
+    }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .then(surfaceModifier),
+            .then(surfaceModifier)
+            .then(doubleTapResetModifier),
     ) {
         val safeHorizPad = resolveCornerSafeHorizontalPaddingDp(
             cornerRadiusDp = cornerDp.value,
@@ -449,6 +467,7 @@ internal fun LauncherCustomWidgetView(
                         selectedBlockId = selectedBlockId,
                         onSelectBlock = onSelectBlock,
                         rowCornerRadiusDp = compactBlockCornerDp,
+                        tripReportWidgetId = if (isTripReport) spec.id else null,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -518,6 +537,7 @@ private fun ListWidgetContent(
     selectedBlockId: String?,
     onSelectBlock: ((String) -> Unit)?,
     rowCornerRadiusDp: Dp,
+    tripReportWidgetId: String?,
     modifier: Modifier = Modifier,
 ) {
     val listColumns = remember(blocks, columns) { distributeListWidgetBlocks(blocks, columns) }
@@ -552,6 +572,7 @@ private fun ListWidgetContent(
                         isSelected = selectedBlockId != null && selectedBlockId == block.id,
                         onSelect = onSelectBlock?.let { cb -> { cb(block.id) } },
                         cornerRadiusDp = rowCornerRadiusDp,
+                        tripReportWidgetId = tripReportWidgetId,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -573,6 +594,7 @@ private fun ListWidgetRow(
     isSelected: Boolean,
     onSelect: (() -> Unit)?,
     cornerRadiusDp: Dp,
+    tripReportWidgetId: String?,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -588,7 +610,13 @@ private fun ListWidgetRow(
         label = block.customLabel.ifBlank {
             def?.let { stringResource(it.titleRes) } ?: block.key
         }
-        val resolved = resolveMetricValue(block.key, canViewModel, context, isDark)
+        val resolved = resolveMetricValue(
+            key = block.key,
+            canViewModel = canViewModel,
+            context = context,
+            isDark = isDark,
+            tripReportWidgetId = tripReportWidgetId,
+        )
         valueText = resolved.valueText
         accentColor = resolved.accentColor
     }
@@ -1371,6 +1399,7 @@ private fun resolveMetricValue(
     canViewModel: CanDataViewModel,
     context: Context,
     isDark: Boolean,
+    tripReportWidgetId: String? = null,
 ): ResolvedMetricValue {
     val km = stringResource(R.string.unit_km)
     val kmh = stringResource(R.string.unit_kmh)
@@ -1387,7 +1416,14 @@ private fun resolveMetricValue(
     val critText = Color(0xFFEF4444)
 
     if (key in TRIP_REPORT_METRIC_KEYS) {
-        val report by canViewModel.tripReportData.collectAsStateWithLifecycle()
+        val reportFlow = remember(tripReportWidgetId, canViewModel) {
+            if (tripReportWidgetId != null) {
+                TripReportWidgetsRepository.reportFlow(context, tripReportWidgetId)
+            } else {
+                canViewModel.tripReportData
+            }
+        }
+        val report by reportFlow.collectAsStateWithLifecycle()
         return ResolvedMetricValue(formatTripReportMetric(context, key, report) ?: "--")
     }
 

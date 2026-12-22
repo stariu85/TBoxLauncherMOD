@@ -312,7 +312,11 @@ private fun AdasContactButtonView(
                     if (previewMode) {
                         onPreviewClick?.invoke()
                     } else if (destPreset != null) {
-                        launchDestinationShortcut(context, destPreset.url)
+                        launchDestinationShortcut(
+                            context = context,
+                            rawUrl = destPreset.url,
+                            openInProgramWindow = destPreset.openInProgramWindow,
+                        )
                     } else if (phonePreset != null) {
                         dialPhoneNumberOrRequestPermission(context, phonePreset.number)
                     }

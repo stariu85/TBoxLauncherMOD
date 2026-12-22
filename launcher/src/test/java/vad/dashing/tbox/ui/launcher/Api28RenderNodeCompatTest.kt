@@ -228,4 +228,33 @@ class Api28RenderNodeCompatTest {
         assertFalse(secondRunChanged)
         assertFalse(prefs[LauncherFirstInstallDefaults.KEY_EXP_FLOATING_UI]!!)
     }
+
+    @Test
+    fun disableLegacyYandexNavWidgetsMigration_disablesAllFourOnceAndPreservesManualEnable() {
+        val prefs = LauncherFirstInstallDefaults.LEGACY_YANDEX_NAV_WIDGET_VISIBLE_KEYS
+            .associateWith { true }
+            .toMutableMap()
+
+        val firstRunChanged = LauncherFirstInstallDefaults.applyDisableLegacyYandexNavWidgetsMigration(
+            getBoolean = { key, defaultValue -> prefs[key] ?: defaultValue },
+            putBoolean = { key, value -> prefs[key] = value },
+        )
+
+        assertTrue(firstRunChanged)
+        assertTrue(prefs[LauncherFirstInstallDefaults.KEY_MIGRATION_DISABLE_LEGACY_YANDEX_NAV_WIDGETS]!!)
+        for (key in LauncherFirstInstallDefaults.LEGACY_YANDEX_NAV_WIDGET_VISIBLE_KEYS) {
+            assertFalse("Expected $key to be disabled", prefs[key]!!)
+        }
+
+        // User manually re-enables one widget after update
+        prefs["nav_bg_maneuver_visible"] = true
+
+        val secondRunChanged = LauncherFirstInstallDefaults.applyDisableLegacyYandexNavWidgetsMigration(
+            getBoolean = { key, defaultValue -> prefs[key] ?: defaultValue },
+            putBoolean = { key, value -> prefs[key] = value },
+        )
+
+        assertFalse(secondRunChanged)
+        assertTrue(prefs["nav_bg_maneuver_visible"]!!)
+    }
 }

@@ -157,6 +157,12 @@ internal enum class CustomWidgetMetricCategory(@param:StringRes val titleRes: In
     TRIP_REPORT(R.string.widget_metric_cat_trip_report),
 }
 
+internal enum class TripReportResetMode {
+    MANUAL,
+    END_OF_DAY,
+    END_OF_MONTH,
+}
+
 internal data class CustomWidgetBlockSpec(
     val id: String,
     val type: CustomWidgetBlockType,
@@ -189,6 +195,7 @@ internal data class CustomWidgetSpec(
     val appWidgetProviderClass: String = "",
     val appWidgetScale: Float = 1.0f,
     val appWidgetDpi: Int = APP_WIDGET_DPI_AUTO,
+    val tripReportResetMode: TripReportResetMode = TripReportResetMode.MANUAL,
     val createdAtMs: Long = 0L,
     val updatedAtMs: Long = 0L,
 ) {

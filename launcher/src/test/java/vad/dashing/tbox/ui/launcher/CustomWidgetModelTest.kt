@@ -584,4 +584,18 @@ class CustomWidgetModelTest {
         assertEquals(200, reducedDpi.reportHeightDp)
         assertEquals(0.75f, reducedDpi.totalScale, 0.001f)
     }
+
+    @Test
+    fun parseTripReportResetModeHandlesAllValuesAndLegacyFallback() {
+        assertEquals(TripReportResetMode.MANUAL, LauncherCustomWidgetStore.parseTripReportResetMode(null))
+        assertEquals(TripReportResetMode.MANUAL, LauncherCustomWidgetStore.parseTripReportResetMode(""))
+        assertEquals(TripReportResetMode.MANUAL, LauncherCustomWidgetStore.parseTripReportResetMode("MANUAL"))
+        assertEquals(TripReportResetMode.END_OF_DAY, LauncherCustomWidgetStore.parseTripReportResetMode("END_OF_DAY"))
+        assertEquals(TripReportResetMode.END_OF_MONTH, LauncherCustomWidgetStore.parseTripReportResetMode("END_OF_MONTH"))
+        assertEquals(TripReportResetMode.MANUAL, LauncherCustomWidgetStore.parseTripReportResetMode("UNKNOWN"))
+        assertEquals(
+            TripReportResetMode.MANUAL,
+            CustomWidgetSpec(id = "cw_default", name = "Default", kind = CustomWidgetKind.LIST).tripReportResetMode,
+        )
+    }
 }

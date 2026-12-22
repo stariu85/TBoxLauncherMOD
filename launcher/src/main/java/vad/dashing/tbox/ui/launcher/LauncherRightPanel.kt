@@ -464,12 +464,15 @@ fun LauncherRightPanel(
         initialUrl = editDestinationPreset?.url ?: editDestinationItem?.url,
         initialIconName = editDestinationPreset?.iconName ?: editDestinationItem?.iconName ?: "house",
         initialColorHue = editDestinationPreset?.colorHue ?: editDestinationItem?.colorHue,
+        initialOpenInProgramWindow = editDestinationPreset?.openInProgramWindow
+            ?: editDestinationItem?.openInProgramWindow
+            ?: false,
         onDismiss = {
             destinationDialogVisible = false
             destinationEditSlot = -1
             pickerSlotIndex = -1
         },
-        onSave = { iconName, title, url, colorHue ->
+        onSave = { iconName, title, url, colorHue, openInProgramWindow ->
             if (destinationEditSlot >= 0) {
                 val presetId = editDestinationItem?.presetId
                 if (!presetId.isNullOrBlank()) {
@@ -481,6 +484,7 @@ fun LauncherRightPanel(
                             url = url,
                             iconName = iconName,
                             colorHue = colorHue,
+                            openInProgramWindow = openInProgramWindow,
                         ),
                     )
                     LauncherHomeStore.syncDestinationPresetSnapshots(context, saved)
@@ -492,6 +496,7 @@ fun LauncherRightPanel(
                         url = url,
                         iconName = iconName,
                         colorHue = colorHue,
+                        openInProgramWindow = openInProgramWindow,
                         page = pickerPageIndex,
                     )
                 }
@@ -504,6 +509,7 @@ fun LauncherRightPanel(
                         url = url,
                         iconName = iconName,
                         colorHue = colorHue,
+                        openInProgramWindow = openInProgramWindow,
                     ),
                 )
                 LauncherHomeStore.addDestinationPreset(
@@ -3387,6 +3393,7 @@ private fun LauncherDesktopGridItemView(
                         url = livePreset.url,
                         iconName = livePreset.iconName,
                         colorHue = livePreset.colorHue,
+                        openInProgramWindow = livePreset.openInProgramWindow,
                     )
                 } else {
                     item
@@ -3400,7 +3407,11 @@ private fun LauncherDesktopGridItemView(
                     borderEnabled = borderEnabled,
                     onClick = {
                         if (!isDragMode) {
-                            launchDestinationShortcut(context, resolvedItem.url)
+                            launchDestinationShortcut(
+                                context = context,
+                                rawUrl = resolvedItem.url,
+                                openInProgramWindow = resolvedItem.openInProgramWindow,
+                            )
                         } else {
                             onOpenContextMenu()
                         }

@@ -243,7 +243,13 @@ internal fun NewSettingsContactsSection(
                                     label = stringResource(R.string.contacts_test_route_action),
                                     icon = Icons.Filled.PlayArrow,
                                     accent = NewSettingsDesign.AccentColor,
-                                    onClick = { launchDestinationShortcut(context, preset.url) },
+                                    onClick = {
+                                        launchDestinationShortcut(
+                                            context = context,
+                                            rawUrl = preset.url,
+                                            openInProgramWindow = preset.openInProgramWindow,
+                                        )
+                                    },
                                 )
                                 ContactsActionIconButton(
                                     icon = Icons.Filled.Edit,
@@ -369,11 +375,12 @@ internal fun NewSettingsContactsSection(
         initialUrl = editingDestination?.url,
         initialIconName = editingDestination?.iconName ?: "house",
         initialColorHue = editingDestination?.colorHue,
+        initialOpenInProgramWindow = editingDestination?.openInProgramWindow ?: false,
         onDismiss = {
             showDestinationDialog = false
             editingDestination = null
         },
-        onSave = { iconName, title, url, colorHue ->
+        onSave = { iconName, title, url, colorHue, openInProgramWindow ->
             val current = editingDestination
             val saved = LauncherDestinationPresetStore.upsertPreset(
                 context = context,
@@ -383,6 +390,7 @@ internal fun NewSettingsContactsSection(
                     url = url,
                     iconName = iconName,
                     colorHue = colorHue,
+                    openInProgramWindow = openInProgramWindow,
                 ),
             )
             LauncherHomeStore.syncDestinationPresetSnapshots(context, saved)

@@ -3,6 +3,7 @@ package vad.dashing.tbox.ui.launcher
 import android.content.Intent
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import vad.dashing.tbox.R
@@ -135,6 +136,88 @@ class LauncherDestinationShortcutTest {
 
         val relocated = moveHomeItems(listOf(destination(4)), fromSlot = 4, toSlot = 6, gridColumns = 6)
         assertEquals(6, relocated.filterIsInstance<LauncherHomeItem.Destination>().single().slotIndex)
+    }
+
+    @Test
+    fun destinationOpenInProgramWindow_defaultsToFalseAndTargetsCurrentPageOnly() {
+        assertFalse(destination().openInProgramWindow)
+        assertFalse(
+            LauncherDestinationPreset(
+                id = "dst_1",
+                title = "Дом",
+                url = "https://maps.yandex.ru/",
+            ).openInProgramWindow,
+        )
+
+        val packages = listOf("ru.yandex.yandexnavi", "ru.yandex.yandexmaps")
+        val naviWidget = LauncherHomeItem.ProgramWindow(
+            windowId = "win_navi",
+            packageName = "ru.yandex.yandexnavi",
+            col = 0,
+            row = 0,
+            slotIndex = 0,
+        )
+        val mapsSession = VirtualDisplayProgramWindowSession(
+            windowId = "win_maps",
+            packageName = "ru.yandex.yandexmaps",
+            slot = VirtualDisplaySlot.SECONDARY,
+            pageIndex = 1,
+        )
+
+        // Active session on current page wins over cold widget of higher-priority package.
+        assertEquals(
+            DestinationProgramWindowTarget.ActiveSession("win_maps", "ru.yandex.yandexmaps"),
+            resolveDestinationProgramWindowTarget(
+                packages = packages,
+                currentPage = 1,
+                mainCoversDesktop = false,
+                sessionsOnCurrentPage = listOf(mapsSession),
+                widgetsOnCurrentPage = listOf(naviWidget),
+            ),
+        )
+
+        // Cold widget on current page is selected when no active session exists.
+        assertEquals(
+            DestinationProgramWindowTarget.ColdWidget("win_navi", "ru.yandex.yandexnavi"),
+            resolveDestinationProgramWindowTarget(
+                packages = packages,
+                currentPage = 1,
+                mainCoversDesktop = false,
+                sessionsOnCurrentPage = emptyList(),
+                widgetsOnCurrentPage = listOf(naviWidget),
+            ),
+        )
+
+        // Covered desktop falls back to EMBEDDED (returns null).
+        assertNull(
+            resolveDestinationProgramWindowTarget(
+                packages = packages,
+                currentPage = 1,
+                mainCoversDesktop = true,
+                sessionsOnCurrentPage = listOf(mapsSession),
+                widgetsOnCurrentPage = listOf(naviWidget),
+            ),
+        )
+
+        // Session on another page or suspended session falls back (returns null).
+        assertNull(
+            resolveDestinationProgramWindowTarget(
+                packages = packages,
+                currentPage = 0,
+                mainCoversDesktop = false,
+                sessionsOnCurrentPage = listOf(mapsSession),
+                widgetsOnCurrentPage = emptyList(),
+            ),
+        )
+        assertNull(
+            resolveDestinationProgramWindowTarget(
+                packages = packages,
+                currentPage = 1,
+                mainCoversDesktop = false,
+                sessionsOnCurrentPage = listOf(mapsSession.copy(pageSuspended = true)),
+                widgetsOnCurrentPage = emptyList(),
+            ),
+        )
     }
 
     private fun destination(slot: Int = 0) = LauncherHomeItem.Destination(

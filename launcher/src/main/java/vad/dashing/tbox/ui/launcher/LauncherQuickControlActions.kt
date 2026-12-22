@@ -1036,7 +1036,11 @@ internal fun executeQuickControlAction(
                     val preset = presetId?.let { LauncherDestinationPresetStore.getPreset(context, it) }
                     if (preset != null) {
                         onClose()
-                        launchDestinationShortcut(context, preset.url)
+                        launchDestinationShortcut(
+                            context = context,
+                            rawUrl = preset.url,
+                            openInProgramWindow = preset.openInProgramWindow,
+                        )
                     }
                 }
                 phonePresetIdFromActionKey(actionKey) != null -> {

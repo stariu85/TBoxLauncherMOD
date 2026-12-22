@@ -3232,7 +3232,11 @@ private fun executeTileAction(
                     val preset = LauncherDestinationPresetStore.getPreset(context, destPresetId)
                     if (preset != null) {
                         onClose()
-                        launchDestinationShortcut(context, preset.url)
+                        launchDestinationShortcut(
+                            context = context,
+                            rawUrl = preset.url,
+                            openInProgramWindow = preset.openInProgramWindow,
+                        )
                     }
                 }
                 phonePresetId != null -> {

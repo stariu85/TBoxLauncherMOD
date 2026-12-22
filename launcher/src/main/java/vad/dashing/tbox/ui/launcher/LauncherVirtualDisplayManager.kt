@@ -221,6 +221,56 @@ internal fun shouldAutoLaunchProgramWindow(
     hasSession: Boolean,
 ): Boolean = autoLaunchEnabled && launcherFullyLoaded && desktopVisible && !hasSession
 
+internal sealed interface DestinationProgramWindowTarget {
+    data class ActiveSession(
+        val windowId: String,
+        val packageName: String,
+    ) : DestinationProgramWindowTarget
+
+    data class ColdWidget(
+        val windowId: String,
+        val packageName: String,
+    ) : DestinationProgramWindowTarget
+}
+
+/**
+ * Selects a program-window widget on [currentPage] to receive a destination route deep link.
+ * Returns null when the desktop is covered by a main VD or when no matching widget exists on
+ * [currentPage] (widgets on other pages intentionally fall back to the main work area).
+ */
+internal fun resolveDestinationProgramWindowTarget(
+    packages: List<String>,
+    currentPage: Int,
+    mainCoversDesktop: Boolean,
+    sessionsOnCurrentPage: List<VirtualDisplayProgramWindowSession>,
+    widgetsOnCurrentPage: List<LauncherHomeItem.ProgramWindow>,
+): DestinationProgramWindowTarget? {
+    if (mainCoversDesktop || packages.isEmpty()) return null
+    for (packageName in packages) {
+        val active = sessionsOnCurrentPage.firstOrNull { session ->
+            session.packageName == packageName &&
+                session.pageIndex == currentPage &&
+                !session.suspended
+        }
+        if (active != null) {
+            return DestinationProgramWindowTarget.ActiveSession(
+                windowId = active.windowId,
+                packageName = active.packageName,
+            )
+        }
+    }
+    for (packageName in packages) {
+        val widget = widgetsOnCurrentPage.firstOrNull { it.packageName == packageName }
+        if (widget != null) {
+            return DestinationProgramWindowTarget.ColdWidget(
+                windowId = widget.windowId,
+                packageName = widget.packageName,
+            )
+        }
+    }
+    return null
+}
+
 internal fun resolveVirtualDisplayStateAfterAvm(
     savedState: VirtualDisplayUiState?,
     currentState: VirtualDisplayUiState,
@@ -1240,6 +1290,7 @@ internal object LauncherVirtualDisplayManager {
         windowId: String,
         packageName: String,
         pageIndex: Int,
+        viewUri: String? = null,
     ): Boolean {
         if (windowId.isBlank() || packageName.isBlank()) return false
         val appCtx = context.applicationContext
@@ -1272,7 +1323,7 @@ internal object LauncherVirtualDisplayManager {
             val token = seqGen.incrementAndGet()
             holder.packages[packageName] = PackageTaskState(packageName, token)
             holder.currentPackage = packageName
-            holder.pendingLaunch = PendingLaunch(token, packageName, null, null)
+            holder.pendingLaunch = PendingLaunch(token, packageName, null, viewUri)
             holder.activeLaunchJob?.cancel()
             holder.activeLaunchJob = null
             _programWindowSessions.value =
@@ -1295,6 +1346,148 @@ internal object LauncherVirtualDisplayManager {
             ensureTaskMonitor(appCtx)
         }
         return created
+    }
+
+    /**
+     * Attempts to deliver a destination route deep link directly into a matching program-window
+     * widget on the currently settled desktop page (either an already running session or a cold
+     * widget on that page). Returns the target package name on success, or null when the caller
+     * should fall back to launching the navigator in the main work area (EMBEDDED).
+     */
+    fun launchDestinationInProgramWindow(
+        context: Context,
+        packages: List<String>,
+        resolveUrl: (packageName: String) -> String,
+    ): String? {
+        if (packages.isEmpty()) return null
+        val appCtx = context.applicationContext
+        if (!isVirtualDisplayModeEffective(appCtx)) return null
+        appContext = appCtx
+        val mainCoversDesktop = _uiState.value.let {
+            it.hasAnyVisible && !it.isFreeWindowDesktopExposed
+        }
+        val currentPage = (
+            programWindowPageIndex.takeIf { it >= 0 }
+                ?: LauncherAppConfigStore.homeCurrentPage(appCtx)
+            ).coerceIn(0, HOME_PAGE_COUNT - 1)
+        val widgetsOnCurrentPage = LauncherHomeStore.loadItems(appCtx, page = currentPage)
+            .filterIsInstance<LauncherHomeItem.ProgramWindow>()
+        val sessionsOnCurrentPage = synchronized(lock) {
+            _programWindowSessions.value.values.filter { session ->
+                session.pageIndex == currentPage &&
+                    slots.getValue(session.slot).let { holder ->
+                        holder.currentPackage == session.packageName && holder.displayId > 0
+                    }
+            }
+        }
+        val target = resolveDestinationProgramWindowTarget(
+            packages = packages,
+            currentPage = currentPage,
+            mainCoversDesktop = mainCoversDesktop,
+            sessionsOnCurrentPage = sessionsOnCurrentPage,
+            widgetsOnCurrentPage = widgetsOnCurrentPage,
+        ) ?: return null
+
+        return when (target) {
+            is DestinationProgramWindowTarget.ActiveSession -> {
+                val (slot, displayId) = synchronized(lock) {
+                    val session = _programWindowSessions.value[target.windowId] ?: return@synchronized null
+                    if (session.suspended || session.packageName != target.packageName) {
+                        return@synchronized null
+                    }
+                    val holder = slots.getValue(session.slot)
+                    if (holder.currentPackage != target.packageName || holder.displayId <= 0) {
+                        return@synchronized null
+                    }
+                    session.slot to holder.displayId
+                } ?: return null
+                val packageUrl = resolveUrl(target.packageName)
+                val intent = buildDestinationViewIntent(target.packageName, packageUrl)
+                LauncherVdPauseController.resumeDisplay(
+                    displayId = displayId,
+                    reason = null,
+                    source = "destination_program_window:${target.packageName}",
+                )
+                val options = ActivityOptions.makeBasic()
+                    .setLaunchDisplayId(displayId)
+                    .toBundle()
+                val launched = runCatching {
+                    appCtx.startActivity(intent, options)
+                    true
+                }.onFailure { error ->
+                    Log.w(
+                        TAG,
+                        "launchDestinationInProgramWindow failed window=${target.windowId} " +
+                            "slot=$slot displayId=$displayId pkg=${target.packageName}: ${error.message}",
+                    )
+                }.getOrDefault(false)
+                if (!launched) return null
+                synchronized(lock) {
+                    lastTouchedSlot = slot
+                }
+                requestDisplayFocus(
+                    displayId = displayId,
+                    slot = slot,
+                    reason = "destination_program_window:${target.packageName}",
+                )
+                Log.w(
+                    TAG,
+                    "launchDestinationInProgramWindow delivered window=${target.windowId} " +
+                        "slot=$slot displayId=$displayId pkg=${target.packageName}",
+                )
+                DclLogRecorder.log(
+                    "VD",
+                    "launchDestinationInProgramWindow window=${target.windowId} " +
+                        "slot=$slot displayId=$displayId pkg=${target.packageName}",
+                )
+                target.packageName
+            }
+            is DestinationProgramWindowTarget.ColdWidget -> {
+                val packageUrl = resolveUrl(target.packageName)
+                val updatedPending = synchronized(lock) {
+                    val existing = _programWindowSessions.value[target.windowId] ?: return@synchronized null
+                    if (existing.packageName != target.packageName || existing.suspended) {
+                        return@synchronized false
+                    }
+                    val holder = slots.getValue(existing.slot)
+                    val pending = holder.pendingLaunch
+                    if (holder.displayId <= 0 && pending != null) {
+                        holder.pendingLaunch = pending.copy(viewUri = packageUrl)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (updatedPending == true) {
+                    return target.packageName
+                }
+                if (updatedPending == false) {
+                    return null
+                }
+                val opened = openProgramWindow(
+                    context = appCtx,
+                    windowId = target.windowId,
+                    packageName = target.packageName,
+                    pageIndex = currentPage,
+                    viewUri = packageUrl,
+                )
+                if (opened) {
+                    Log.w(
+                        TAG,
+                        "launchDestinationInProgramWindow cold-opened window=${target.windowId} " +
+                            "pkg=${target.packageName} page=$currentPage",
+                    )
+                    DclLogRecorder.log(
+                        "VD",
+                        "launchDestinationInProgramWindow cold-opened window=${target.windowId} " +
+                            "pkg=${target.packageName} page=$currentPage",
+                    )
+                    target.packageName
+                } else {
+                    null
+                }
+            }
+        }
     }
 
     /**

@@ -969,6 +969,31 @@
   далее «подпись значение» для блоков в их порядке; при совпадении имени
   файла добавляется суффикс `_2` и т. д. Если ни один такой виджет не
   используется, экспорт не выполняется.
+- Для каждого виджета отчёта по поездке (`LauncherTripReportExport.isTripReportWidget`)
+  добавлен независимый режим сброса `CustomWidgetSpec.tripReportResetMode:
+  TripReportResetMode` (`MANUAL`, `END_OF_DAY`, `END_OF_MONTH`) с сохранением в
+  `LauncherCustomWidgetStore` (по умолчанию `MANUAL` для совместимости со
+  старыми виджетами). Во вкладке «Блоки» конструктора виджетов
+  (`WidgetBuilderBlocksInspector`) показываются два взаимоисключающих
+  переключателя: «Сброс данных виджета в конце дня» и «Сброс данных виджета в
+  конце месяца». Независимые данные каждого экземпляра (`TripStatsTracker`,
+  пробег, `lastPeriodKey`, `lastCheckedBootId`) хранятся в
+  `TripReportWidgetsRepository` (`tbox_trip_report_widgets`) и получают события
+  из `CanDataRepository` вне `tripFuelLock`; глобальный
+  `CanDataRepository.tripReportData` и экспорт `LauncherTripReportExport`
+  продолжают работать без изменений. Политика сброса вынесена в
+  `TripReportResetPolicy`: сброс выполняется при старте системы (или при
+  получении валидного времени `>= 2024` после старта, через
+  `ACTION_TIME_CHANGED`/`TIME_SET`/`ACTION_TIMEZONE_CHANGED`), таймеров на
+  полночь нет — ночная поездка в процессе не сбрасывается. На свежей загрузке
+  (сменился `boot_id`) дневной/месячный виджет сбрасывается сразу при наступлении
+  нового календарного дня/месяца (даже если двигатель уже успел запуститься во
+  время загрузки ГУ); внутри той же загрузки при активной поездке сброс
+  откладывается. Если оба переключателя выключены (`MANUAL`), данные конкретного
+  виджета сбрасываются по двойному тапу на нём (`LauncherCustomWidgetView`),
+  кроме режима превью и перетаскивания. При создании или дублировании нового
+  отчётного виджета ему выделяется отдельное чистое состояние; при удалении —
+  очищается.
 - Сетка рабочего стола (`LauncherRightPanel.kt`, `LauncherAppConfigStore.kt`):
   размер по умолчанию `13×8`, допустимые границы — столбцы `6..16`, строки
   `4..14`. Крайние верхний/нижний ряды и крайние левый/правый столбцы ячеек
@@ -1054,6 +1079,26 @@
   `LauncherTopShadeConfigStore.kt`), а также в конструкторе панелей ADAS-зоны
   (`AdasButtonCategory.CONTACTS`, `AdasCustomPanelModels.kt`,
   `LauncherNewSettingsAdasBuilderSection.kt`, `LauncherCustomAdasPanelRenderer.kt`).
+- В настройках каждой карточки адреса (`LauncherDestinationShortcutDialog`) есть
+  переключатель «Отправлять адрес в окно виджет» (`openInProgramWindow` в
+  `LauncherDestinationPreset` и `LauncherHomeItem.Destination`, по умолчанию
+  `false`, JSON-ключ `open_in_program_window`). Когда он включён и активен режим
+  Virtual Display, `launchDestinationShortcut()` вызывает
+  `LauncherVirtualDisplayManager.launchDestinationInProgramWindow()`:
+  при открытом рабочем столе и наличии окна-виджета `ProgramWindow` с
+  Яндекс Навигатором/Картами на **текущей** странице маршрут отправляется прямо
+  в него (через `ACTION_VIEW` с `setLaunchDisplayId` для живой сессии или через
+  `openProgramWindow(..., viewUri)` для ещё не запущенного виджета); если
+  виджет находится на другой странице или рабочий стол перекрыт основным
+  приложением, выполняется обычный фолбэк в `EMBEDDED` на текущей странице.
+- В разделе «Сервис → Старые настройки → Виджеты Яндекс Навигатора»
+  (`YandexNavSettingsContent`: `nav_bg_maneuver_visible`,
+  `nav_bg_traffic_light_visible`, `nav_bg_next_turn_visible`,
+  `nav_bg_lanes_visible`) все четыре пункта выключены по умолчанию в
+  `LauncherFirstInstallDefaults`; одноразовая миграция
+  `legacy_yandex_nav_widgets_disable_v1`
+  (`applyDisableLegacyYandexNavWidgetsMigration`) выключает их и при обновлении
+  со старой версии, сохраняя последующие ручные изменения пользователя.
 - Исходящий быстрый набор реализован в пакете `vad.dashing.tbox.phone`
   (`PhoneCallStateRepository`, `LauncherPhoneDialer`, `PhoneDialCallActivity`):
   использует немедленный `Intent.ACTION_CALL` (`tel:`) через Telecom и

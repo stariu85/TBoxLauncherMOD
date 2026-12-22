@@ -69,11 +69,18 @@ internal fun launchAutostartShortcut(context: Context) {
                 .filterIsInstance<LauncherHomeItem.Destination>()
                 .firstOrNull { it.key == key }
             val url = preset?.url ?: destItem?.url
+            val openInProgramWindow =
+                preset?.openInProgramWindow ?: destItem?.openInProgramWindow ?: false
             if (url.isNullOrBlank()) {
                 LauncherHomeStore.setAutostartKey(launchContext, null)
             } else {
-                runCatching { launchDestinationShortcut(launchContext, url) }
-                    .onFailure { Log.w(TAG, "autostart dest_preset failed ${it.message}") }
+                runCatching {
+                    launchDestinationShortcut(
+                        context = launchContext,
+                        rawUrl = url,
+                        openInProgramWindow = openInProgramWindow,
+                    )
+                }.onFailure { Log.w(TAG, "autostart dest_preset failed ${it.message}") }
             }
         }
         key.startsWith("destination@") -> {
@@ -83,8 +90,13 @@ internal fun launchAutostartShortcut(context: Context) {
             if (destination == null) {
                 LauncherHomeStore.setAutostartKey(launchContext, null)
             } else {
-                runCatching { launchDestinationShortcut(launchContext, destination.url) }
-                    .onFailure { Log.w(TAG, "autostart destination failed ${it.message}") }
+                runCatching {
+                    launchDestinationShortcut(
+                        context = launchContext,
+                        rawUrl = destination.url,
+                        openInProgramWindow = destination.openInProgramWindow,
+                    )
+                }.onFailure { Log.w(TAG, "autostart destination failed ${it.message}") }
             }
         }
         key.startsWith(PHONE_DIAL_ACTION_PREFIX) -> {

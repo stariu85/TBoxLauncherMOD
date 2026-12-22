@@ -1381,6 +1381,39 @@ private fun WidgetBuilderBlocksInspector(
     if (isListWidget) {
         NewSettingsHelperText(text = stringResource(R.string.widget_builder_list_hint))
     }
+    if (LauncherTripReportExport.isTripReportWidget(widget)) {
+        NewSettingsToggleRow(
+            label = stringResource(R.string.widget_builder_trip_report_reset_daily_title),
+            description = stringResource(R.string.widget_builder_trip_report_reset_daily_desc),
+            active = widget.tripReportResetMode == TripReportResetMode.END_OF_DAY,
+            onClick = {
+                val nextMode = if (widget.tripReportResetMode == TripReportResetMode.END_OF_DAY) {
+                    TripReportResetMode.MANUAL
+                } else {
+                    TripReportResetMode.END_OF_DAY
+                }
+                onUpdateWidget(widget.copy(tripReportResetMode = nextMode))
+            },
+        )
+        NewSettingsToggleRow(
+            label = stringResource(R.string.widget_builder_trip_report_reset_monthly_title),
+            description = stringResource(R.string.widget_builder_trip_report_reset_monthly_desc),
+            active = widget.tripReportResetMode == TripReportResetMode.END_OF_MONTH,
+            onClick = {
+                val nextMode = if (widget.tripReportResetMode == TripReportResetMode.END_OF_MONTH) {
+                    TripReportResetMode.MANUAL
+                } else {
+                    TripReportResetMode.END_OF_MONTH
+                }
+                onUpdateWidget(widget.copy(tripReportResetMode = nextMode))
+            },
+        )
+        if (widget.tripReportResetMode == TripReportResetMode.MANUAL) {
+            NewSettingsHelperText(
+                text = stringResource(R.string.widget_builder_trip_report_reset_manual_hint),
+            )
+        }
+    }
 
     val activeBlock = widget.blocks.firstOrNull { it.id == selectedBlockId } ?: widget.blocks.first()
     val activeIdx = widget.blocks.indexOfFirst { it.id == activeBlock.id }.coerceAtLeast(0)

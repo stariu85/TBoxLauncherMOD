@@ -1457,6 +1457,7 @@
     <string name="launcher_destination_paste">Paste</string>
     <string name="launcher_destination_link_hint">https://yandex.com/maps/…</string>
     <string name="launcher_destination_invalid_link">Enter a valid address link</string>
+    <string name="launcher_destination_open_in_program_window">Send address to widget window</string>
     <string name="launcher_destination_open_failed">Could not open Yandex Navigator or Yandex Maps</string>
     <string name="launcher_home_add_tbm_automation">TBM Automations</string>
     <string name="launcher_home_add_title">Add</string>
@@ -2517,6 +2518,11 @@
     <string name="widget_builder_grid_rows">Rows hint</string>
     <string name="widget_builder_list_columns">List columns</string>
     <string name="widget_builder_list_hint">Data only, no buttons: name on the left, value on the right. Multiple columns are separated by a translucent bar.</string>
+    <string name="widget_builder_trip_report_reset_daily_title">Reset widget data at end of day</string>
+    <string name="widget_builder_trip_report_reset_daily_desc">Reset on system boot at the start of a new day (does not reset during an overnight trip).</string>
+    <string name="widget_builder_trip_report_reset_monthly_title">Reset widget data at end of month</string>
+    <string name="widget_builder_trip_report_reset_monthly_desc">Reset on system boot at the start of a new month (does not reset during an active trip).</string>
+    <string name="widget_builder_trip_report_reset_manual_hint">Both switches are off: double-tap this widget to reset its data.</string>
     <string name="widget_builder_show_header">Show widget header</string>
     <string name="widget_builder_widget_padding">Inner padding</string>
     <string name="widget_builder_block_span">Block width</string>

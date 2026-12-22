@@ -494,7 +494,11 @@ internal fun executeEdgeGesture(context: Context, actionKey: String) {
                         val presetId = key.removePrefix(DESTINATION_PRESET_ACTION_PREFIX).substringBefore("@")
                         val preset = LauncherDestinationPresetStore.getPreset(context, presetId)
                         if (preset != null) {
-                            launchDestinationShortcut(context, preset.url)
+                            launchDestinationShortcut(
+                                context = context,
+                                rawUrl = preset.url,
+                                openInProgramWindow = preset.openInProgramWindow,
+                            )
                         }
                     }
                     key.startsWith(PHONE_DIAL_ACTION_PREFIX) -> {
@@ -525,7 +529,11 @@ private fun launchHomeItem(context: Context, item: LauncherHomeItem) {
         }
         is LauncherHomeItem.Destination -> {
             val livePreset = item.presetId?.let { LauncherDestinationPresetStore.getPreset(context, it) }
-            launchDestinationShortcut(context, livePreset?.url ?: item.url)
+            launchDestinationShortcut(
+                context = context,
+                rawUrl = livePreset?.url ?: item.url,
+                openInProgramWindow = livePreset?.openInProgramWindow ?: item.openInProgramWindow,
+            )
         }
         is LauncherHomeItem.PhoneContact -> {
             val livePreset = LauncherPhonePresetStore.getPreset(context, item.presetId)

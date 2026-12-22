@@ -582,6 +582,38 @@ object CanDataRepository {
         )
     }
 
+    private fun buildTripFuelContextLocked(): vad.dashing.tbox.ui.launcher.TripFuelContext {
+        val snapshot = averageFuelAccumulator.snapshot()
+        return vad.dashing.tbox.ui.launcher.TripFuelContext(
+            overallConsumedFuelLiters = snapshot.consumedLiters,
+            overallIdleFuelLiters = snapshot.idleFuelLiters,
+            ignoreIdleFuel = shouldIgnoreIdleFuel(),
+            overallAvgFuelL100km = previousAvgConsumption,
+            fuelPriceRub = AppContextHolder.appContextOrNull?.let {
+                vad.dashing.tbox.ui.launcher.LauncherAppConfigStore.fuelPriceRub(it)
+            } ?: 0f,
+            odometerKm = _odometer.value,
+        )
+    }
+
+    internal fun currentTripFuelContext(): vad.dashing.tbox.ui.launcher.TripFuelContext {
+        loadPersistedStateIfNeeded()
+        return synchronized(tripFuelLock) {
+            buildTripFuelContextLocked()
+        }
+    }
+
+    internal fun currentTripSeed(): vad.dashing.tbox.ui.launcher.TripSeedSnapshot {
+        loadPersistedStateIfNeeded()
+        return synchronized(tripFuelLock) {
+            vad.dashing.tbox.ui.launcher.TripSeedSnapshot(
+                trackerSnapshot = tripStatsTracker.snapshot(),
+                accumulatedDistanceKm = accumulatedTripDistanceKm,
+                fuelContext = buildTripFuelContextLocked(),
+            )
+        }
+    }
+
     private var lastSavePersistedStateMs: Long = 0L
     private const val SAVE_PERSISTED_STATE_MIN_INTERVAL_MS = 15_000L
 
@@ -699,9 +731,11 @@ object CanDataRepository {
     fun updateOdometer(newValue: UInt) {
         loadPersistedStateIfNeeded()
         _odometer.setIfChanged(newValue)
+        var deltaKm = 0f
+        val fuelContext: vad.dashing.tbox.ui.launcher.TripFuelContext
         synchronized(tripFuelLock) {
             updateTripDurationLocked()
-            val deltaKm = averageFuelAccumulator.onOdometerSample(newValue, nowElapsedMs())
+            deltaKm = averageFuelAccumulator.onOdometerSample(newValue, nowElapsedMs())
             if (deltaKm > 0f) {
                 accumulatedTripDistanceKm += deltaKm
                 accumulatedManualTripDistanceKm += deltaKm
@@ -709,7 +743,11 @@ object CanDataRepository {
             _localTripDistanceKm.value = accumulatedTripDistanceKm
             _manualTripDistanceKm.value = accumulatedManualTripDistanceKm
             publishAverageFuelConsumptionLocked()
+            fuelContext = buildTripFuelContextLocked()
             savePersistedStateLocked()
+        }
+        if (deltaKm > 0f) {
+            vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.onOdometerDelta(deltaKm, fuelContext)
         }
     }
 
@@ -744,6 +782,7 @@ object CanDataRepository {
 
     fun resetOverallAverageFuelConsumption() {
         loadPersistedStateIfNeeded()
+        val fuelContext: vad.dashing.tbox.ui.launcher.TripFuelContext
         synchronized(tripFuelLock) {
             averageFuelAccumulator.reset()
             tripStatsTracker.onOverallAccumulatorReset()
@@ -752,8 +791,10 @@ object CanDataRepository {
             _averageFuelConsumption.value = null
             recalculateLocalAverageFuelConsumptionLocked()
             publishTripStatsLocked()
+            fuelContext = buildTripFuelContextLocked()
             savePersistedStateLocked(immediate = true)
         }
+        vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.onOverallAccumulatorReset(fuelContext)
     }
 
     fun resetManualTripDistance() {
@@ -773,10 +814,13 @@ object CanDataRepository {
     }
 
     fun updateTripDuration() {
+        val fuelContext: vad.dashing.tbox.ui.launcher.TripFuelContext
         synchronized(tripFuelLock) {
             updateTripDurationLocked()
             publishTripStatsLocked()
+            fuelContext = buildTripFuelContextLocked()
         }
+        vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.refreshDurations(fuelContext)
     }
 
     private fun updateTripDurationLocked() {
@@ -805,14 +849,30 @@ object CanDataRepository {
         return speed < 1.0f
     }
 
+    private data class MotionSampleDispatch(
+        val nowElapsedMs: Long,
+        val isRunning: Boolean,
+        val speedKmh: Float?,
+        val rpm: Float?,
+        val fuelContext: vad.dashing.tbox.ui.launcher.TripFuelContext,
+    )
+
     private fun updateIdleFuelTracking() {
+        val dispatch: MotionSampleDispatch
         synchronized(tripFuelLock) {
-            updateIdleFuelTrackingLocked()
+            dispatch = updateIdleFuelTrackingLocked()
             publishTripStatsLocked()
         }
+        vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.onMotionSample(
+            nowElapsedMs = dispatch.nowElapsedMs,
+            isEngineRunning = dispatch.isRunning,
+            speedKmh = dispatch.speedKmh,
+            rpm = dispatch.rpm,
+            fuelContext = dispatch.fuelContext,
+        )
     }
 
-    private fun updateIdleFuelTrackingLocked() {
+    private fun updateIdleFuelTrackingLocked(): MotionSampleDispatch {
         val now = nowElapsedMs()
         val isRunning = isEngineRunning()
         val isStationary = isVehicleStationary()
@@ -845,17 +905,51 @@ object CanDataRepository {
         } else {
             lastIdleCheckMs = 0L
         }
+        return MotionSampleDispatch(
+            nowElapsedMs = now,
+            isRunning = isRunning,
+            speedKmh = currentSpeed,
+            rpm = currentRpm,
+            fuelContext = buildTripFuelContextLocked(),
+        )
     }
 
     private fun recalculateLocalAverageFuelConsumption() {
         loadPersistedStateIfNeeded()
+        var motionDispatch: MotionSampleDispatch? = null
+        var refueledLiters = 0f
+        var refuelFuelContext: vad.dashing.tbox.ui.launcher.TripFuelContext? = null
         synchronized(tripFuelLock) {
-            recalculateLocalAverageFuelConsumptionLocked()
+            val result = recalculateLocalAverageFuelConsumptionLocked()
+            motionDispatch = result.first
+            refueledLiters = result.second
+            refuelFuelContext = result.third
+        }
+        motionDispatch?.let { dispatch ->
+            vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.onMotionSample(
+                nowElapsedMs = dispatch.nowElapsedMs,
+                isEngineRunning = dispatch.isRunning,
+                speedKmh = dispatch.speedKmh,
+                rpm = dispatch.rpm,
+                fuelContext = dispatch.fuelContext,
+            )
+        }
+        if (refueledLiters > 0f) {
+            refuelFuelContext?.let { fuelCtx ->
+                vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.onRefuel(
+                    refueledLiters = refueledLiters,
+                    fuelContext = fuelCtx,
+                )
+            }
         }
     }
 
-    private fun recalculateLocalAverageFuelConsumptionLocked() {
-        updateIdleFuelTrackingLocked()
+    private fun recalculateLocalAverageFuelConsumptionLocked(): Triple<
+        MotionSampleDispatch,
+        Float,
+        vad.dashing.tbox.ui.launcher.TripFuelContext?,
+        > {
+        val motionDispatch = updateIdleFuelTrackingLocked()
         val tankLiters = getTankCapacityLiters()
         val currentPercent = getEffectiveFuelPercentage()
         val calibratedActual = _fuelLevelCalibratedLitersActual.value
@@ -865,7 +959,7 @@ object CanDataRepository {
         val currentFuelLiters = calibratedActual
             ?: calibratedStandard
             ?: currentPercent?.let { it * (tankLiters / 100f) }
-            ?: return
+            ?: return Triple(motionDispatch, 0f, null)
         val source = when {
             calibratedActual != null -> AverageFuelSource.CalibratedActual
             calibratedStandard != null -> AverageFuelSource.CalibratedStandard
@@ -879,12 +973,15 @@ object CanDataRepository {
             tankLiters = tankLiters,
             source = source,
         )
+        var fuelContext: vad.dashing.tbox.ui.launcher.TripFuelContext? = null
         if (refueledLiters > 0f) {
             tripStatsTracker.onRefuel(refueledLiters)
             publishTripStatsLocked()
+            fuelContext = buildTripFuelContextLocked()
         }
         publishAverageFuelConsumptionLocked()
         savePersistedStateLocked()
+        return Triple(motionDispatch, refueledLiters, fuelContext)
     }
 
     fun onIgnoreIdleFuelSettingChanged() {
@@ -979,16 +1076,22 @@ object CanDataRepository {
         val isRunning = newValue > 300f
         if (wasRunning != isRunning) {
             TripRepository.setActiveTrip(isRunning)
+            val eventTimeMs = System.currentTimeMillis()
+            val fuelContext: vad.dashing.tbox.ui.launcher.TripFuelContext
             synchronized(tripFuelLock) {
                 if (isRunning) {
                     tripStatsTracker.onEngineStarted()
                 } else {
-                    tripStatsTracker.onEngineStopped(System.currentTimeMillis())
+                    tripStatsTracker.onEngineStopped(eventTimeMs)
                 }
                 publishTripStatsLocked()
+                fuelContext = buildTripFuelContextLocked()
                 savePersistedStateLocked(immediate = true)
             }
-            if (!isRunning) {
+            if (isRunning) {
+                vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.onEngineStarted(fuelContext)
+            } else {
+                vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.onEngineStopped(eventTimeMs, fuelContext)
                 AppContextHolder.appContextOrNull?.let {
                     vad.dashing.tbox.ui.launcher.LauncherTripReportExport.onEngineStopped(it)
                 }
@@ -1057,6 +1160,7 @@ object CanDataRepository {
             tripStatsTracker.onEngineTemperatureSample(newValue)
             _tripMaxEngineTemp.setIfChanged(tripStatsTracker.tripMaxEngineTemp())
         }
+        vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.onEngineTemperatureSample(newValue)
     }
 
     fun updateGearBoxMode(newValue: String) {
@@ -1081,6 +1185,7 @@ object CanDataRepository {
             tripStatsTracker.onGearboxTemperatureSample(newValue)
             _tripMaxGearboxTemp.setIfChanged(tripStatsTracker.tripMaxGearboxTemp())
         }
+        vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.onGearboxTemperatureSample(newValue)
     }
 
     fun updateGearBoxDriveMode(newValue: String) {
@@ -1174,10 +1279,13 @@ object CanDataRepository {
 
     private fun trackTripOutsideTemperature(value: Float?) {
         val temp = value?.takeIf { it.isFinite() } ?: return
+        val fuelContext: vad.dashing.tbox.ui.launcher.TripFuelContext
         synchronized(tripFuelLock) {
             tripStatsTracker.onOutsideTemperatureSample(temp)
             publishTripStatsLocked()
+            fuelContext = buildTripFuelContextLocked()
         }
+        vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.onOutsideTemperatureSample(temp, fuelContext)
     }
 
     fun updateInsideTemperature(newValue: Float?) {

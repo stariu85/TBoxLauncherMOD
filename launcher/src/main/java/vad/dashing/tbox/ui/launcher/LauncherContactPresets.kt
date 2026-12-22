@@ -39,6 +39,7 @@ internal data class LauncherDestinationPreset(
     val url: String,
     val iconName: String = "house",
     val colorHue: Float? = null,
+    val openInProgramWindow: Boolean = false,
 )
 
 internal data class LauncherPhonePreset(
@@ -172,6 +173,7 @@ internal object LauncherDestinationPresetStore {
                             url = url,
                             iconName = icon,
                             colorHue = colorHue,
+                            openInProgramWindow = obj.optBoolean("open_in_program_window", false),
                         ),
                     )
                 }
@@ -187,7 +189,8 @@ internal object LauncherDestinationPresetStore {
                     .put("title", preset.title)
                     .put("url", preset.url)
                     .put("icon", preset.iconName)
-                    .put("color_hue", preset.colorHue?.toDouble() ?: JSONObject.NULL),
+                    .put("color_hue", preset.colorHue?.toDouble() ?: JSONObject.NULL)
+                    .put("open_in_program_window", preset.openInProgramWindow),
             )
         }
         return array.toString()

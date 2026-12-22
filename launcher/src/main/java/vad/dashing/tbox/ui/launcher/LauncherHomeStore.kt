@@ -34,6 +34,7 @@ sealed class LauncherHomeItem {
         override val slotIndex: Int,
         val colorHue: Float? = null,
         val presetId: String? = null,
+        val openInProgramWindow: Boolean = false,
     ) : LauncherHomeItem() {
         override val key: String =
             if (!presetId.isNullOrBlank()) "dest_preset:$presetId@$slotIndex" else "destination@$slotIndex"
@@ -591,6 +592,7 @@ internal object LauncherHomeStore {
                         .put("icon", item.iconName)
                         .put("color_hue", item.colorHue?.toDouble() ?: JSONObject.NULL)
                         .put("presetId", item.presetId ?: JSONObject.NULL)
+                        .put("open_in_program_window", item.openInProgramWindow)
                         .put("slot", item.slotIndex),
                 )
                 is LauncherHomeItem.PhoneContact -> array.put(
@@ -712,6 +714,7 @@ internal object LauncherHomeStore {
         iconName: String,
         colorHue: Float? = null,
         presetId: String? = null,
+        openInProgramWindow: Boolean = false,
         targetSlot: Int = -1,
         page: Int = LauncherAppConfigStore.homeCurrentPage(context),
     ) {
@@ -730,6 +733,7 @@ internal object LauncherHomeStore {
                 slotIndex = slot,
                 colorHue = colorHue,
                 presetId = presetId?.takeIf { it.isNotBlank() },
+                openInProgramWindow = openInProgramWindow,
             ),
         )
         saveItems(context, items, page = normalizedPage)
@@ -748,6 +752,7 @@ internal object LauncherHomeStore {
             iconName = preset.iconName,
             colorHue = preset.colorHue,
             presetId = preset.id,
+            openInProgramWindow = preset.openInProgramWindow,
             targetSlot = targetSlot,
             page = page,
         )
@@ -908,6 +913,7 @@ internal object LauncherHomeStore {
         url: String,
         iconName: String,
         colorHue: Float?,
+        openInProgramWindow: Boolean = false,
         page: Int = LauncherAppConfigStore.homeCurrentPage(context),
     ) {
         val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
@@ -920,6 +926,7 @@ internal object LauncherHomeStore {
                 url = url.trim(),
                 iconName = iconName,
                 colorHue = colorHue,
+                openInProgramWindow = openInProgramWindow,
             )
             saveItems(context, items, page = normalizedPage)
         }
@@ -937,6 +944,7 @@ internal object LauncherHomeStore {
                         url = preset.url,
                         iconName = preset.iconName,
                         colorHue = preset.colorHue,
+                        openInProgramWindow = preset.openInProgramWindow,
                     )
                 } else {
                     item
@@ -1239,6 +1247,7 @@ internal object LauncherHomeStore {
                                             null
                                         },
                                         presetId = presetId,
+                                        openInProgramWindow = obj.optBoolean("open_in_program_window", false),
                                     ),
                                 )
                             }
