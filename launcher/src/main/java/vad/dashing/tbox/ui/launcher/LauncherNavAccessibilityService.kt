@@ -80,6 +80,7 @@ class LauncherNavAccessibilityService : AccessibilityService() {
         instance = this
         super.onServiceConnected()
         updateImeWindowState("service_connected")
+        LauncherExternalFullscreenAdoption.onAccessibilityServiceConnected(applicationContext)
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
@@ -179,6 +180,7 @@ class LauncherNavAccessibilityService : AccessibilityService() {
                 packageName = pkg,
                 className = className,
             )
+            LauncherExternalFullscreenAdoption.onWindowStateChanged(applicationContext, pkg)
             if (shouldClearFullscreenOnAccessibilityWindow(
                     windowPackage = pkg,
                     windowClassName = className,

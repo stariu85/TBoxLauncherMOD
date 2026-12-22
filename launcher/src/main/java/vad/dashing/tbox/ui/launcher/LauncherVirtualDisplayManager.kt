@@ -21,6 +21,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
 import android.widget.Toast
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -30,10 +31,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import vad.dashing.dclwm.Client as DclwmClient
 import vad.dashing.dclwm.Protocol
 import vad.dashing.dclwm.VdAgentInputClient
@@ -201,9 +204,21 @@ internal data class VirtualDisplayProgramWindowSession(
     val packageName: String,
     val slot: VirtualDisplaySlot,
     val pageIndex: Int,
-    val suspended: Boolean = false,
+    val pageSuspended: Boolean = false,
+    val coveredByMainApp: Boolean = false,
     val generation: Long = 0L,
-)
+) {
+    /** The widget is hidden: its desktop page is away or a main-app VD covers the desktop. */
+    val suspended: Boolean
+        get() = pageSuspended || coveredByMainApp
+}
+
+internal fun shouldAutoLaunchProgramWindow(
+    autoLaunchEnabled: Boolean,
+    launcherFullyLoaded: Boolean,
+    desktopVisible: Boolean,
+    hasSession: Boolean,
+): Boolean = autoLaunchEnabled && launcherFullyLoaded && desktopVisible && !hasSession
 
 internal fun resolveVirtualDisplayStateAfterAvm(
     savedState: VirtualDisplayUiState?,
@@ -350,6 +365,8 @@ internal fun classifySlotTasksOnDisplay(
 internal object LauncherVirtualDisplayManager {
 
     private const val VD_PAUSE_DETACH_DELAY_MS = 150L
+    private const val PROGRAM_WINDOW_RESUME_FOCUS_DELAY_MS = 350L
+    private const val PROGRAM_WINDOW_RESUME_FOCUS_TIMEOUT_MS = 2_000L
 
     private data class PendingLaunch(
         val token: Long,
@@ -547,6 +564,7 @@ internal object LauncherVirtualDisplayManager {
         vdBinder?.takeIf { it.isBinderAlive && vdBinderVersion == Protocol.VERSION }
     }.apply {
         setFocusResultListener { displayId, ok, details ->
+            programWindowFocusWaiters.remove(displayId)?.complete(ok)
             val msg = "focusResult displayId=$displayId ok=$ok $details"
             if (ok) {
                 Log.i(TAG, msg)
@@ -645,6 +663,9 @@ internal object LauncherVirtualDisplayManager {
     private var lastFocusedDisplayId: Int = -1
 
     private val dirtyFocusCacheDisplays = ConcurrentHashMap.newKeySet<Int>()
+    private val programWindowFocusWaiters = ConcurrentHashMap<Int, CompletableDeferred<Boolean>>()
+    @Volatile
+    private var programWindowWakeJob: Job? = null
 
     @Volatile
     private var appContext: Context? = null
@@ -686,7 +707,27 @@ internal object LauncherVirtualDisplayManager {
     val programWindowSessions: StateFlow<Map<String, VirtualDisplayProgramWindowSession>> =
         _programWindowSessions.asStateFlow()
     @Volatile
-    private var desktopPageGeneration: Long = 0L
+    private var programWindowPageIndex: Int = -1
+    @Volatile
+    private var programWindowReconcileGeneration: Long = 0L
+    @Volatile
+    private var programWindowAutoLaunchReady: Boolean = false
+
+    init {
+        scope.launch {
+            var lastMainCovered: Boolean? = null
+            _uiState.collect { state ->
+                val mainCovered = state.hasAnyVisible && !state.isFreeWindowDesktopExposed
+                if (mainCovered != lastMainCovered) {
+                    val ctx = appContext ?: return@collect
+                    lastMainCovered = mainCovered
+                    mainHandler.post {
+                        reconcileProgramWindowVisibility(ctx, source = "main_vd_coverage")
+                    }
+                }
+            }
+        }
+    }
 
     fun isFreeformFallbackActive(): Boolean = freeformFallbackActive
 
@@ -1170,7 +1211,7 @@ internal object LauncherVirtualDisplayManager {
         if (_programWindowSessions.value.isNotEmpty()) {
             _programWindowSessions.value = emptyMap()
         }
-        desktopPageGeneration++
+        programWindowReconcileGeneration++
     }
 
     private fun chooseProgramWindowSlotLocked(): VirtualDisplaySlot? {
@@ -1233,7 +1274,6 @@ internal object LauncherVirtualDisplayManager {
                         packageName = packageName,
                         slot = candidate,
                         pageIndex = pageIndex,
-                        suspended = false,
                         generation = token,
                     )
                     )
@@ -1510,13 +1550,13 @@ internal object LauncherVirtualDisplayManager {
                 val candidate = candidatesByPackage[packageName]
                     ?.firstOrNull { it.windowId !in usedWindowIds }
                     ?: return@forEach
-                val suspended = candidate.pageIndex != currentPage
+                val pageSuspended = candidate.pageIndex != currentPage
                 val session = VirtualDisplayProgramWindowSession(
                     windowId = candidate.windowId,
                     packageName = packageName,
                     slot = slot,
                     pageIndex = candidate.pageIndex,
-                    suspended = suspended,
+                    pageSuspended = pageSuspended,
                     generation = seqGen.incrementAndGet(),
                 )
                 _programWindowSessions.value =
@@ -1524,7 +1564,7 @@ internal object LauncherVirtualDisplayManager {
                 usedWindowIds += candidate.windowId
                 occupiedSlots += slot
                 adoptedSessions += session
-                if (suspended) displayIdsToPause += holder.displayId
+                if (pageSuspended) displayIdsToPause += holder.displayId
             }
         }
         if (adoptedSessions.isEmpty()) return 0
@@ -1575,64 +1615,226 @@ internal object LauncherVirtualDisplayManager {
 
     /**
      * Called as soon as desktop paging starts. Program-window widgets are intentionally not
-     * paused here: they keep rendering while the page slides. The pause happens in
-     * [onDesktopPageSettled] when the page has fully turned and the away-page widgets must be
-     * hidden; only the invalidation token for pending settle work is bumped here.
+     * paused here: they keep rendering while the page slides. Visibility is reconciled after
+     * [onDesktopPageSettled] and whenever main-VD coverage changes.
      */
     fun onDesktopPageScrollStarted(context: Context) {
-        val appCtx = context.applicationContext
-        appContext = appCtx
-        desktopPageGeneration++
+        appContext = context.applicationContext
     }
 
     /**
-     * Called when the pager has fully settled on [pageIndex]. Only now are the widgets of
-     * other pages suspended and covered by [LauncherVdPauseActivity]; the widgets of the
-     * page being left stay visible while the page slides. For suspended sessions on
-     * [pageIndex]: if the VD and its app task still exist, remove the page pause reason and
-     * reuse the running task; if either disappeared, close that session and launch the app
-     * again in its widget.
+     * Called when the pager has fully settled on [pageIndex]. Reconciles page visibility
+     * together with main-VD coverage: away-page widgets and widgets under a main app are
+     * paused, while widgets that become visible again are task-checked and resumed (or
+     * relaunched if their task has died).
      */
     fun onDesktopPageSettled(context: Context, pageIndex: Int) {
         val appCtx = context.applicationContext
         appContext = appCtx
-        val generation = ++desktopPageGeneration
-        val settlePlan = synchronized(lock) {
-            val plan = resolveProgramWindowPageSettle(
-                sessions = _programWindowSessions.value,
+        Log.w(
+            TAG,
+            "onDesktopPageSettled page=$pageIndex prev=$programWindowPageIndex " +
+                "sessions=" + _programWindowSessions.value.values.joinToString(
+                    prefix = "[",
+                    postfix = "]",
+                ) { session ->
+                    "${session.windowId.take(8)}:${session.pageIndex}:" +
+                        "pageSusp=${session.pageSuspended}:covered=${session.coveredByMainApp}:" +
+                        "susp=${session.suspended}"
+                },
+        )
+        programWindowPageIndex = pageIndex
+        reconcileProgramWindowVisibility(appCtx, source = "desktop_page_settled:$pageIndex")
+    }
+
+    /**
+     * Called once the launcher finishes its staged warmup (stage 3). Enabled program-window
+     * widgets on the startup page are launched only from this point, not while booting.
+     */
+    fun onLauncherStartupStage3(context: Context) {
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        if (programWindowAutoLaunchReady) return
+        programWindowAutoLaunchReady = true
+        autoLaunchProgramWindowsOnVisibleDesktop(appCtx, source = "startup_stage3")
+    }
+
+    /**
+     * Starts enabled program-window widgets whose desktop page is currently visible.
+     * Deferred while a main VD covers the desktop and until stage 3 of launcher startup.
+     */
+    private fun autoLaunchProgramWindowsOnVisibleDesktop(appCtx: Context, source: String) {
+        if (programWindowPageIndex < 0) {
+            programWindowPageIndex = LauncherAppConfigStore.homeCurrentPage(appCtx)
+                .coerceIn(0, HOME_PAGE_COUNT - 1)
+        }
+        val pageIndex = programWindowPageIndex
+        val mainCoversDesktop = _uiState.value.let {
+            it.hasAnyVisible && !it.isFreeWindowDesktopExposed
+        }
+        if (!programWindowAutoLaunchReady || mainCoversDesktop) return
+        val windows = LauncherHomeStore.loadItems(appCtx, page = pageIndex)
+            .filterIsInstance<LauncherHomeItem.ProgramWindow>()
+        windows.forEach { window ->
+            val autoLaunchEnabled =
+                LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowAutoLaunch(
+                    appCtx,
+                    window.windowId,
+                )
+            val hasSession = _programWindowSessions.value.containsKey(window.windowId)
+            if (!shouldAutoLaunchProgramWindow(
+                    autoLaunchEnabled = autoLaunchEnabled,
+                    launcherFullyLoaded = programWindowAutoLaunchReady,
+                    desktopVisible = !mainCoversDesktop,
+                    hasSession = hasSession,
+                )
+            ) {
+                return@forEach
+            }
+            val opened = openProgramWindow(
+                context = appCtx,
+                windowId = window.windowId,
+                packageName = window.packageName,
                 pageIndex = pageIndex,
             )
-            if (plan.sessions != _programWindowSessions.value) {
-                _programWindowSessions.value = plan.sessions
-            }
-            plan
-        }
-        val displayIdsToPause = synchronized(lock) {
-            settlePlan.newlySuspendedSessions.mapNotNull { session ->
-                val holder = slots.getValue(session.slot)
-                holder.displayId.takeIf {
-                    it > 0 && holder.currentPackage == session.packageName
-                }
-            }
-        }
-        displayIdsToPause.distinct().forEach { displayId ->
-            LauncherVdPauseController.pauseDisplay(
-                context = appCtx,
-                displayId = displayId,
-                reason = VdPauseReason.DESKTOP_PAGE_HIDDEN,
-                source = "desktop_page_settled:$pageIndex",
-            )
-        }
-        if (!settlePlan.hasResumableSessions) return
-        scope.launch {
-            val tasks = runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull()
-            mainHandler.post {
-                if (generation != desktopPageGeneration) return@post
-                resumeProgramWindowsOnPage(appCtx, pageIndex, tasks)
+            if (opened) {
+                Log.w(
+                    TAG,
+                    "autoLaunchProgramWindow window=${window.windowId} pkg=${window.packageName} " +
+                        "page=$pageIndex source=$source",
+                )
+                DclLogRecorder.log(
+                    "VD",
+                    "autoLaunchProgramWindow window=${window.windowId} pkg=${window.packageName} " +
+                        "page=$pageIndex source=$source",
+                )
             }
         }
     }
 
+    /**
+     * Reconciles the two independent reasons a program-window widget is hidden:
+     * - its page is not the settled desktop page (`pageSuspended`);
+     * - a main VD covers the desktop (`coveredByMainApp`).
+     *
+     * Runs on the main thread. Visibility flags and VdPause reasons are updated together;
+     * widgets that become visible are task-checked asynchronously and relaunched if needed.
+     */
+    private fun reconcileProgramWindowVisibility(appCtx: Context, source: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { reconcileProgramWindowVisibility(appCtx, source) }
+            return
+        }
+        appContext = appCtx
+        if (programWindowPageIndex < 0) {
+            programWindowPageIndex = LauncherAppConfigStore.homeCurrentPage(appCtx)
+                .coerceIn(0, HOME_PAGE_COUNT - 1)
+        }
+        val pageIndex = programWindowPageIndex
+        val mainCoversDesktop = _uiState.value.let {
+            it.hasAnyVisible && !it.isFreeWindowDesktopExposed
+        }
+        val newlyPageSuspended = mutableListOf<VirtualDisplayProgramWindowSession>()
+        val newlyPageResumed = mutableListOf<VirtualDisplayProgramWindowSession>()
+        val newlyCovered = mutableListOf<VirtualDisplayProgramWindowSession>()
+        val newlyUncovered = mutableListOf<VirtualDisplayProgramWindowSession>()
+        val becameVisible = mutableListOf<VirtualDisplayProgramWindowSession>()
+        val changed = synchronized(lock) {
+            val old = _programWindowSessions.value
+            if (old.isEmpty()) return@synchronized false
+            val pagePlan = resolveProgramWindowPageSettle(old, pageIndex)
+            val updated = pagePlan.sessions.mapValues { (_, session) ->
+                session.copy(coveredByMainApp = mainCoversDesktop)
+            }
+            if (updated == old) return@synchronized false
+            old.values.forEach { before ->
+                val after = updated[before.windowId] ?: return@forEach
+                if (!before.pageSuspended && after.pageSuspended) newlyPageSuspended += before
+                if (before.pageSuspended && !after.pageSuspended) newlyPageResumed += before
+                if (!before.coveredByMainApp && after.coveredByMainApp) newlyCovered += before
+                if (before.coveredByMainApp && !after.coveredByMainApp) newlyUncovered += before
+                if (before.suspended && !after.suspended) becameVisible += before
+            }
+            _programWindowSessions.value = updated
+            true
+        }
+        if (!changed) {
+            autoLaunchProgramWindowsOnVisibleDesktop(appCtx, source)
+            return
+        }
+
+        val generation = ++programWindowReconcileGeneration
+        programWindowWakeJob?.cancel()
+
+        fun displayIdFor(session: VirtualDisplayProgramWindowSession): Int = synchronized(lock) {
+            val holder = slots.getValue(session.slot)
+            holder.displayId.takeIf {
+                it > 0 && holder.currentPackage == session.packageName
+            } ?: -1
+        }
+
+        // Add new reasons before removing old ones so a display never loses its pause cover
+        // in between (for example when the page changes while a main VD is visible).
+        newlyPageSuspended.forEach { session ->
+            val displayId = displayIdFor(session)
+            if (displayId > 0) {
+                LauncherVdPauseController.pauseDisplay(
+                    context = appCtx,
+                    displayId = displayId,
+                    reason = VdPauseReason.DESKTOP_PAGE_HIDDEN,
+                    source = source,
+                )
+            }
+        }
+        newlyCovered.forEach { session ->
+            val displayId = displayIdFor(session)
+            if (displayId > 0) {
+                LauncherVdPauseController.pauseDisplay(
+                    context = appCtx,
+                    displayId = displayId,
+                    reason = VdPauseReason.MAIN_VD_VISIBLE,
+                    source = source,
+                )
+            }
+        }
+        newlyPageResumed.forEach { session ->
+            val displayId = displayIdFor(session)
+            if (displayId > 0) {
+                LauncherVdPauseController.resumeDisplay(
+                    displayId = displayId,
+                    reason = VdPauseReason.DESKTOP_PAGE_HIDDEN,
+                    source = source,
+                )
+            }
+        }
+        newlyUncovered.forEach { session ->
+            val displayId = displayIdFor(session)
+            if (displayId > 0) {
+                LauncherVdPauseController.resumeDisplay(
+                    displayId = displayId,
+                    reason = VdPauseReason.MAIN_VD_VISIBLE,
+                    source = source,
+                )
+            }
+        }
+
+        if (becameVisible.isNotEmpty()) {
+            scope.launch {
+                val tasks = runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull()
+                mainHandler.post {
+                    if (generation != programWindowReconcileGeneration) return@post
+                    resumeProgramWindowsOnPage(appCtx, pageIndex, tasks)
+                }
+            }
+        }
+        autoLaunchProgramWindowsOnVisibleDesktop(appCtx, source)
+    }
+
+    /**
+     * Validates currently visible program-window tasks on [pageIndex]. A live task on its VD
+     * is reused (bounds restored, display focused); a task that disappeared (e.g. killed
+     * while its page/main app was hidden) is recreated in the same widget.
+     */
     private fun resumeProgramWindowsOnPage(
         appCtx: Context,
         pageIndex: Int,
@@ -1640,12 +1842,13 @@ internal object LauncherVirtualDisplayManager {
     ) {
         val candidates = synchronized(lock) {
             _programWindowSessions.value.values.filter {
-                it.pageIndex == pageIndex && it.suspended
+                it.pageIndex == pageIndex && !it.suspended
             }
         }
         if (candidates.isEmpty()) return
         val canVerifyTasks = !tasks.isNullOrEmpty()
         val toRelaunch = mutableListOf<VirtualDisplayProgramWindowSession>()
+        val resumedTargets = mutableListOf<Pair<VirtualDisplaySlot, Int>>()
         candidates.forEach { session ->
             val snapshot = synchronized(lock) {
                 val holder = slots.getValue(session.slot)
@@ -1662,27 +1865,13 @@ internal object LauncherVirtualDisplayManager {
             val (displayId, valid) = snapshot
             if (valid) {
                 if (displayId > 0) {
-                    LauncherVdPauseController.resumeDisplay(
-                        displayId = displayId,
-                        reason = VdPauseReason.DESKTOP_PAGE_HIDDEN,
-                        source = "desktop_page_settled:$pageIndex",
-                    )
                     ensureProgramWindowTaskBounds(
                         appCtx = appCtx,
                         slot = session.slot,
                         displayId = displayId,
                         packageName = session.packageName,
                     )
-                }
-                synchronized(lock) {
-                    lastFocusedDisplayId = -1
-                    val current = _programWindowSessions.value[session.windowId]
-                    if (current != null && current.slot == session.slot) {
-                        _programWindowSessions.value =
-                            _programWindowSessions.value + (
-                                session.windowId to current.copy(suspended = false)
-                                )
-                    }
+                    resumedTargets += session.slot to displayId
                 }
             } else {
                 toRelaunch += session
@@ -1696,6 +1885,59 @@ internal object LauncherVirtualDisplayManager {
                 packageName = session.packageName,
                 pageIndex = pageIndex,
             )
+        }
+        if (resumedTargets.isNotEmpty()) {
+            synchronized(lock) { lastFocusedDisplayId = -1 }
+            wakeProgramWindowsOnResumedPage(pageIndex, resumedTargets)
+        }
+    }
+
+    /**
+     * On Android 9 only the focused activity stays RESUMED. After a pause cover finishes
+     * (page switch or main-app close), a program-window task can stay invisible (a black
+     * widget) until a tap moves display focus to it. Focus every resumed window once so
+     * each task resumes and draws a frame; the window touched last on this page ends up
+     * focused.
+     */
+    private fun wakeProgramWindowsOnResumedPage(
+        pageIndex: Int,
+        targets: List<Pair<VirtualDisplaySlot, Int>>,
+    ) {
+        val preferred = targets.firstOrNull { it.first == lastTouchedSlot } ?: targets.first()
+        lastTouchedSlot = preferred.first
+        val order = targets.filterNot { it == preferred } + preferred
+        programWindowWakeJob?.cancel()
+        programWindowWakeJob = scope.launch {
+            // Let the finishing LauncherVdPauseActivity leave the top of the display first.
+            delay(PROGRAM_WINDOW_RESUME_FOCUS_DELAY_MS)
+            order.forEachIndexed { index, (slot, displayId) ->
+                val focused = requestProgramWindowFocusAndAwait(
+                    displayId = displayId,
+                    slot = slot,
+                    reason = "program_window_resume:$pageIndex",
+                )
+                Log.w(
+                    TAG,
+                    "program_window resume focus page=$pageIndex slot=$slot display=$displayId " +
+                        "ok=$focused index=$index",
+                )
+                delay(PROGRAM_WINDOW_RESUME_FOCUS_DELAY_MS)
+            }
+        }
+    }
+
+    private suspend fun requestProgramWindowFocusAndAwait(
+        displayId: Int,
+        slot: VirtualDisplaySlot,
+        reason: String,
+    ): Boolean {
+        val waiter = CompletableDeferred<Boolean>()
+        programWindowFocusWaiters[displayId] = waiter
+        return try {
+            requestDisplayFocus(displayId = displayId, slot = slot, reason = reason)
+            withTimeoutOrNull(PROGRAM_WINDOW_RESUME_FOCUS_TIMEOUT_MS) { waiter.await() } ?: false
+        } finally {
+            programWindowFocusWaiters.remove(displayId, waiter)
         }
     }
 
@@ -4487,6 +4729,7 @@ internal object LauncherVirtualDisplayManager {
         val scaleX = vdWidth.toFloat() / viewWidth.toFloat()
         val scaleY = vdHeight.toFloat() / viewHeight.toFloat()
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            programWindowWakeJob?.cancel()
             val slotChanged = lastTouchedSlot != slot
             lastTouchedSlot = slot
             if (shouldRequestDisplayFocusOnTouch(slotChanged, lastFocusedDisplayId, displayId)) {
@@ -5802,10 +6045,12 @@ internal fun selectVirtualDisplaySlotsForGroupSplit(
 }
 
 /**
- * Decision taken when the desktop page settles on [pageIndex]: program-window widgets that
- * are no longer on the visible page become [VirtualDisplayProgramWindowSession.suspended]
- * (they are paused only now, not while the page is still sliding); widgets on the settled
- * page keep rendering, and previously suspended ones are candidates for a resume.
+ * Page-only part of the program-window visibility reconciliation for a settled [pageIndex]:
+ * sessions of other pages get `pageSuspended = true`, sessions of the settled page have it
+ * cleared. [ProgramWindowPageSettlePlan.hasResumableSessions] tells the caller that at least
+ * one page reason was removed and the task should be validated before it is shown again.
+ * `coveredByMainApp` is deliberately left untouched here; [reconcileProgramWindowVisibility]
+ * combines both reasons.
  */
 internal data class ProgramWindowPageSettlePlan(
     val sessions: Map<String, VirtualDisplayProgramWindowSession>,
@@ -5819,9 +6064,12 @@ internal fun resolveProgramWindowPageSettle(
 ): ProgramWindowPageSettlePlan {
     val newlySuspended = mutableListOf<VirtualDisplayProgramWindowSession>()
     val updated = sessions.mapValues { (_, session) ->
-        if (!session.suspended && session.pageIndex != pageIndex) {
+        val shouldSuspendForPage = session.pageIndex != pageIndex
+        if (!session.pageSuspended && shouldSuspendForPage) {
             newlySuspended += session
-            session.copy(suspended = true)
+            session.copy(pageSuspended = true)
+        } else if (session.pageSuspended && !shouldSuspendForPage) {
+            session.copy(pageSuspended = false)
         } else {
             session
         }
@@ -5830,7 +6078,7 @@ internal fun resolveProgramWindowPageSettle(
         sessions = updated,
         newlySuspendedSessions = newlySuspended,
         hasResumableSessions = sessions.values.any {
-            it.pageIndex == pageIndex && it.suspended
+            it.pageIndex == pageIndex && it.pageSuspended
         },
     )
 }

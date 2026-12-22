@@ -264,6 +264,50 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
+    fun programWindowAutoLaunchRequiresStage3VisibleDesktopAndNoLiveSession() {
+        assertTrue(
+            shouldAutoLaunchProgramWindow(
+                autoLaunchEnabled = true,
+                launcherFullyLoaded = true,
+                desktopVisible = true,
+                hasSession = false,
+            ),
+        )
+        assertFalse(
+            shouldAutoLaunchProgramWindow(
+                autoLaunchEnabled = false,
+                launcherFullyLoaded = true,
+                desktopVisible = true,
+                hasSession = false,
+            ),
+        )
+        assertFalse(
+            shouldAutoLaunchProgramWindow(
+                autoLaunchEnabled = true,
+                launcherFullyLoaded = false,
+                desktopVisible = true,
+                hasSession = false,
+            ),
+        )
+        assertFalse(
+            shouldAutoLaunchProgramWindow(
+                autoLaunchEnabled = true,
+                launcherFullyLoaded = true,
+                desktopVisible = false,
+                hasSession = false,
+            ),
+        )
+        assertFalse(
+            shouldAutoLaunchProgramWindow(
+                autoLaunchEnabled = true,
+                launcherFullyLoaded = true,
+                desktopVisible = true,
+                hasSession = true,
+            ),
+        )
+    }
+
+    @Test
     fun resolveVirtualDisplayGroup_splitsIntoNavigationPairAndFourOtherSlots() {
         assertEquals(
             listOf(VirtualDisplayGroup.NAVIGATION, VirtualDisplayGroup.OTHER),

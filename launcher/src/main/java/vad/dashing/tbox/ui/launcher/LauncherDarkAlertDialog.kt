@@ -39,7 +39,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -230,6 +232,9 @@ private fun isOverlayMode(): Boolean {
  * (above all overlays and independent of nested panes/scroll containers), falling back to
  * [LocalLauncherDialogPortalHost] or an in-tree overlay Box when overlay permission is unavailable.
  */
+internal val LAUNCHER_ENLARGED_DIALOG_MAX_WIDTH = 520.dp * 1.3f
+internal const val LAUNCHER_DIALOG_TEXT_SCALE = 1.3f
+
 @Composable
 internal fun LauncherDarkAlertDialog(
     onDismissRequest: () -> Unit,
@@ -241,6 +246,7 @@ internal fun LauncherDarkAlertDialog(
     text: @Composable (() -> Unit)? = null,
     properties: DialogProperties = DialogProperties(),
     maxWidth: Dp = 520.dp,
+    textScale: Float = 1f,
 ) {
     if (isOverlayMode()) {
         val context = LocalContext.current
@@ -269,6 +275,7 @@ internal fun LauncherDarkAlertDialog(
                     text = text,
                     properties = properties,
                     maxWidth = maxWidth,
+                    textScale = textScale,
                 )
             }
         }
@@ -328,6 +335,7 @@ internal fun LauncherDarkAlertDialog(
                     text = text,
                     properties = properties,
                     maxWidth = maxWidth,
+                    textScale = textScale,
                 )
             }
         }
@@ -367,6 +375,7 @@ internal fun LauncherDarkAlertDialog(
                 text = text,
                 properties = properties,
                 maxWidth = maxWidth,
+                textScale = textScale,
             )
         }
     }
@@ -383,6 +392,7 @@ private fun LauncherDarkOverlayDialogContent(
     text: @Composable (() -> Unit)?,
     properties: DialogProperties,
     maxWidth: Dp = 520.dp,
+    textScale: Float = 1f,
 ) {
     if (properties.dismissOnBackPress) {
         BackHandler(onBack = onDismissRequest)
@@ -414,6 +424,7 @@ private fun LauncherDarkOverlayDialogContent(
             color = LauncherColors.CardDark,
             shadowElevation = 12.dp,
         ) {
+            LauncherDialogTextScale(textScale) {
             Column(
                 modifier = Modifier.padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -448,6 +459,27 @@ private fun LauncherDarkOverlayDialogContent(
                     confirmButton()
                 }
             }
+            }
         }
+    }
+}
+
+@Composable
+private fun LauncherDialogTextScale(
+    textScale: Float,
+    content: @Composable () -> Unit,
+) {
+    if (textScale == 1f) {
+        content()
+        return
+    }
+    val density = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides Density(
+            density = density.density,
+            fontScale = density.fontScale * textScale,
+        ),
+    ) {
+        content()
     }
 }

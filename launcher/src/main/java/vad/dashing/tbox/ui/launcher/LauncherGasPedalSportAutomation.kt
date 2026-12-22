@@ -40,6 +40,9 @@ internal fun gasPedalCommandValuesFor(action: GasPedalSportAction): DriveModeCom
  * - Once the automation has entered SPORT itself, a low pedal starts the NOR delay.
  *   SPORT found without automation ownership is a manual choice and is never
  *   switched back to NOR automatically.
+ * - NOR is requested by a one-shot pedal release edge: the pedal must cross from
+ *   at/above the lower threshold to below it. Holding the pedal below the threshold
+ *   or selecting ECO again while the pedal is still low does not re-arm the edge.
  * - The "only ECO/NOR" guard applies to entering SPORT; an automatic SPORT is still
  *   allowed to return to NOR after the delay.
  * - A short grace period after a manual mode selection covers the CAN state update lag,
@@ -51,6 +54,8 @@ internal class GasPedalSportStateMachine {
     private var sportCommandAtMs = 0L
     private var norDeadlineAtMs: Long? = null
     private var manualGraceUntilMs = 0L
+    private var pedalAtOrAboveNorThreshold = false
+    private var norReleasePending = false
 
     val nextNorDeadlineElapsedMs: Long?
         get() = norDeadlineAtMs
@@ -59,6 +64,7 @@ internal class GasPedalSportStateMachine {
         autoSportOwned = false
         autoSportObserved = false
         norDeadlineAtMs = null
+        norReleasePending = false
         manualGraceUntilMs = nowElapsedMs + MANUAL_SELECTION_GRACE_MS
     }
 
@@ -77,10 +83,28 @@ internal class GasPedalSportStateMachine {
             autoSportObserved = false
             sportCommandAtMs = 0L
             norDeadlineAtMs = null
+            pedalAtOrAboveNorThreshold = false
+            norReleasePending = false
             return GasPedalSportAction.NONE
         }
-        if (nowElapsedMs < manualGraceUntilMs) return GasPedalSportAction.NONE
         if (pedalPercent == null || !pedalPercent.isFinite()) {
+            norDeadlineAtMs = null
+            return GasPedalSportAction.NONE
+        }
+
+        // NOR is requested by a one-shot release edge: the pedal must cross from
+        // at/above the lower threshold to below it. The pending edge is consumed by
+        // the NOR command (or by a manual mode selection); holding the pedal below
+        // the threshold does not re-arm it. It survives the SPORT observation lag.
+        val pedalBelowNorThreshold = pedalPercent < norThresholdPercent
+        if (pedalBelowNorThreshold) {
+            if (pedalAtOrAboveNorThreshold) norReleasePending = true
+        } else {
+            norReleasePending = false
+        }
+        pedalAtOrAboveNorThreshold = !pedalBelowNorThreshold
+
+        if (nowElapsedMs < manualGraceUntilMs) {
             norDeadlineAtMs = null
             return GasPedalSportAction.NONE
         }
@@ -105,27 +129,19 @@ internal class GasPedalSportStateMachine {
             if (!autoSportOwned) {
                 // SPORT was selected manually: never switch it back to NOR automatically.
                 norDeadlineAtMs = null
+                norReleasePending = false
                 return GasPedalSportAction.NONE
             }
-            if (pedalPercent < norThresholdPercent) {
-                val due = norDeadlineAtMs ?: (
-                    nowElapsedMs + norDelaySeconds.coerceIn(
-                        AUTOMATION_GAS_PEDAL_NOR_DELAY_MIN_SECONDS,
-                        AUTOMATION_GAS_PEDAL_NOR_DELAY_MAX_SECONDS,
-                    ) * 1000L
-                    ).also { norDeadlineAtMs = it }
-                if (nowElapsedMs >= due) {
-                    norDeadlineAtMs = null
-                    return GasPedalSportAction.TURN_ON_NOR
-                }
-            } else {
-                norDeadlineAtMs = null
-            }
-            return GasPedalSportAction.NONE
+            return evaluateNorRelease(
+                pedalBelowNorThreshold = pedalBelowNorThreshold,
+                nowElapsedMs = nowElapsedMs,
+                norDelaySeconds = norDelaySeconds,
+            )
         }
 
         if (!isDriveModeSwitchAllowedByMode(modeLabel, onlyEcoNor)) {
             norDeadlineAtMs = null
+            norReleasePending = false
             return GasPedalSportAction.NONE
         }
 
@@ -137,21 +153,45 @@ internal class GasPedalSportStateMachine {
             return GasPedalSportAction.TURN_ON_SPORT
         }
 
-        if (pedalPercent < norThresholdPercent && modeLabel != "NOR") {
-            val due = norDeadlineAtMs ?: (
+        if (pedalBelowNorThreshold && modeLabel != "NOR") {
+            return evaluateNorRelease(
+                pedalBelowNorThreshold = pedalBelowNorThreshold,
+                nowElapsedMs = nowElapsedMs,
+                norDelaySeconds = norDelaySeconds,
+            )
+        }
+
+        norDeadlineAtMs = null
+        norReleasePending = false
+        return GasPedalSportAction.NONE
+    }
+
+    private fun evaluateNorRelease(
+        pedalBelowNorThreshold: Boolean,
+        nowElapsedMs: Long,
+        norDelaySeconds: Int,
+    ): GasPedalSportAction {
+        if (!pedalBelowNorThreshold) {
+            norDeadlineAtMs = null
+            norReleasePending = false
+            return GasPedalSportAction.NONE
+        }
+        val due = norDeadlineAtMs ?: if (norReleasePending) {
+            (
                 nowElapsedMs + norDelaySeconds.coerceIn(
                     AUTOMATION_GAS_PEDAL_NOR_DELAY_MIN_SECONDS,
                     AUTOMATION_GAS_PEDAL_NOR_DELAY_MAX_SECONDS,
                 ) * 1000L
                 ).also { norDeadlineAtMs = it }
-            if (nowElapsedMs >= due) {
-                norDeadlineAtMs = null
-                return GasPedalSportAction.TURN_ON_NOR
-            }
+        } else {
+            // The release edge has already been consumed; wait for the pedal to rise back.
             return GasPedalSportAction.NONE
         }
-
-        norDeadlineAtMs = null
+        if (nowElapsedMs >= due) {
+            norDeadlineAtMs = null
+            norReleasePending = false
+            return GasPedalSportAction.TURN_ON_NOR
+        }
         return GasPedalSportAction.NONE
     }
 

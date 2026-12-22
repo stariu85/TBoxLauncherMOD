@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
+import android.util.Log
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -645,7 +646,9 @@ internal fun VirtualDisplaySurfaceHost(
         )
     }
     DisposableEffect(slot, useSurfaceView, useGlesShader) {
+        Log.w("VDSurfaceHost", "host attach slot=$slot window=$programWindowId")
         onDispose {
+            Log.w("VDSurfaceHost", "host dispose slot=$slot window=$programWindowId")
             surfaceViewHolder[0]?.setHostActive(false)
             surfaceViewHolder[0] = null
             LauncherVirtualDisplayCornerMaskOverlay.hideSlot(slot)

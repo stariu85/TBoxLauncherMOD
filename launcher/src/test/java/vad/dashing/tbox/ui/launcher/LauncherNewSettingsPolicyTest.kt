@@ -676,6 +676,35 @@ class LauncherNewSettingsPolicyTest {
                 headUnitCanMode = HeadUnitCanMode.Android10Vhal,
             ),
         )
+        // The built-in media widget has its own startup autoplay switch: it works
+        // even when the ADAS player panel (and its autoplay switch) is disabled.
+        assertTrue(
+            isStartupAutoplayEligible(
+                safeModeActive = false,
+                miniPlayerVisible = false,
+                autoplayEnabled = false,
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+                mediaWidgetAutoplayEnabled = true,
+            ),
+        )
+        assertFalse(
+            isStartupAutoplayEligible(
+                safeModeActive = true,
+                miniPlayerVisible = true,
+                autoplayEnabled = false,
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+                mediaWidgetAutoplayEnabled = true,
+            ),
+        )
+        assertFalse(
+            isStartupAutoplayEligible(
+                safeModeActive = false,
+                miniPlayerVisible = false,
+                autoplayEnabled = false,
+                headUnitCanMode = HeadUnitCanMode.Android10Vhal,
+                mediaWidgetAutoplayEnabled = true,
+            ),
+        )
 
         assertEquals(
             STOCK_RADIO_MEDIA_PACKAGE,

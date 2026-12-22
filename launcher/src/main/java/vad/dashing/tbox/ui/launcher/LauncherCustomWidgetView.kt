@@ -139,11 +139,6 @@ internal fun LauncherCustomWidgetView(
             scale = spec.appWidgetScale,
             dpi = spec.appWidgetDpi,
             isDragMode = isDragOrEditMode,
-            onActivityLaunched = {
-                if (surface == CustomWidgetRenderSurface.TOP_SHADE) {
-                    onCloseShade()
-                }
-            },
             modifier = modifier,
         )
         return

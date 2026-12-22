@@ -1,7 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
-import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +48,44 @@ internal fun resolveSpeedDriveModeTarget(
     }
 }
 
+/**
+ * Edge-triggered wrapper around [resolveSpeedDriveModeTarget].
+ *
+ * The first valid observation after creation or [reset] applies the current speed band once.
+ * After that, a target is returned only when the band changes: entering the NOR band returns
+ * [SpeedDriveModeTarget.NOR], entering the ECO band returns [SpeedDriveModeTarget.ECO].
+ * Staying in the same band, the hysteresis band, and invalid readings return NONE; invalid
+ * readings keep the last known band.
+ */
+internal class SpeedDriveModeStateMachine {
+    private var lastTarget: SpeedDriveModeTarget? = null
+
+    fun reset() {
+        lastTarget = null
+    }
+
+    fun evaluate(
+        speedKmh: Float?,
+        ecoThresholdKmh: Int,
+        norThresholdKmh: Int,
+    ): SpeedDriveModeTarget {
+        if (speedKmh == null || !speedKmh.isFinite() || speedKmh < 0f) {
+            return SpeedDriveModeTarget.NONE
+        }
+        if (ecoThresholdKmh >= norThresholdKmh) {
+            lastTarget = SpeedDriveModeTarget.NONE
+            return SpeedDriveModeTarget.NONE
+        }
+        val target = resolveSpeedDriveModeTarget(speedKmh, ecoThresholdKmh, norThresholdKmh)
+        val previous = lastTarget
+        lastTarget = target
+        if (target == SpeedDriveModeTarget.NONE || target == previous) {
+            return SpeedDriveModeTarget.NONE
+        }
+        return target
+    }
+}
+
 internal fun driveModeCommandValuesFor(target: SpeedDriveModeTarget): DriveModeCommandValues? =
     when (target) {
         SpeedDriveModeTarget.NOR -> DriveModeCommandValues(standard = 0, wet6Dct = 2)
@@ -66,25 +103,19 @@ internal fun isDriveModeSwitchAllowedByMode(
 
 /**
  * Speed-based NOR/ECO drive-mode automation. Started from [vad.dashing.tbox.LauncherApplication].
- * The state is evaluated once per second; the CAN command is sent only when the resolved current
- * mode differs from the required target.
+ * The state is evaluated once per second. A CAN command is sent only for a fresh crossing of a
+ * speed threshold (or the first observation after enabling) when the current mode differs.
  */
 internal object LauncherDriveModeAutomation {
     private const val TAG = "DriveModeAutomation"
     private const val POLL_INTERVAL_MS = 1_000L
-    private const val RETRY_COOLDOWN_MS = 3_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val started = AtomicBoolean(false)
+    private val stateMachine = SpeedDriveModeStateMachine()
 
     @Volatile
     private var appContext: Context? = null
-
-    @Volatile
-    private var lastCommandTarget: SpeedDriveModeTarget = SpeedDriveModeTarget.NONE
-
-    @Volatile
-    private var lastCommandAtUptimeMs: Long = 0L
 
     fun start(context: Context) {
         if (!started.compareAndSet(false, true)) return
@@ -101,8 +132,7 @@ internal object LauncherDriveModeAutomation {
     private suspend fun evaluateOnce() {
         val context = appContext ?: return
         if (!LauncherAppConfigStore.automationDriveModeSpeedEnabled(context)) {
-            lastCommandTarget = SpeedDriveModeTarget.NONE
-            lastCommandAtUptimeMs = 0L
+            stateMachine.reset()
             return
         }
         val (ecoThreshold, norThreshold) =
@@ -110,7 +140,7 @@ internal object LauncherDriveModeAutomation {
         val speed = CanDataRepository.carSpeedAccurate.value
             ?: CanDataRepository.carSpeed.value
             ?: UniversalCanRepository.carSpeedState.value
-        val target = resolveSpeedDriveModeTarget(speed, ecoThreshold, norThreshold)
+        val target = stateMachine.evaluate(speed, ecoThreshold, norThreshold)
         if (target == SpeedDriveModeTarget.NONE) return
 
         val currentModeLabel = resolveDriveModeDisplayLabel(
@@ -123,13 +153,7 @@ internal object LauncherDriveModeAutomation {
         val onlyEcoNor = LauncherAppConfigStore.automationDriveModeOnlyEcoNor(context)
         if (!isDriveModeSwitchAllowedByMode(currentModeLabel, onlyEcoNor)) return
 
-        val now = SystemClock.uptimeMillis()
-        if (lastCommandTarget == target && now - lastCommandAtUptimeMs < RETRY_COOLDOWN_MS) {
-            return
-        }
         val command = driveModeCommandValuesFor(target) ?: return
-        lastCommandTarget = target
-        lastCommandAtUptimeMs = now
         UniversalCanRepository.execute(
             MbCanCommand.SetProperty(
                 MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE,

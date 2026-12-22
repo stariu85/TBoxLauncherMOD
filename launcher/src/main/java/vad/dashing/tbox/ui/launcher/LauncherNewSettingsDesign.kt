@@ -151,6 +151,7 @@ internal object NewSettingsDesign {
     val ScreenTitleSize = 28.sp
     val HeaderVersionSize = 11.2.sp
     val CategoryTitleSize = 20.sp
+    val CategoryTitleMinSize = 12.sp
     val TabTitleSize = 18.sp
     val BreadcrumbSize = 16.sp
     val SubcategoryTitleSize = 25.sp

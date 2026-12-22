@@ -20,6 +20,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import vad.dashing.tbox.R
@@ -43,6 +45,8 @@ import vad.dashing.tbox.ui.LaunchableAppEntry
 import vad.dashing.tbox.ui.theme.tboxCaption
 import java.util.UUID
 import kotlin.math.roundToInt
+
+private const val APP_PICKER_LIST_SCALE = 1.3f
 
 @Composable
 internal fun LauncherAppPickerMultiSelectDialog(
@@ -146,49 +150,57 @@ internal fun LauncherAppPickerDialog(
     if (!visible) return
     LauncherDarkAlertDialog(
         onDismissRequest = onDismiss,
+        maxWidth = LAUNCHER_ENLARGED_DIALOG_MAX_WIDTH,
         title = { Text(title) },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            CompositionLocalProvider(
+                LocalDensity provides Density(
+                    density = LocalDensity.current.density * APP_PICKER_LIST_SCALE,
+                    fontScale = LocalDensity.current.fontScale,
+                ),
             ) {
-                apps.forEach { app ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                onPick(app)
-                                onDismiss()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    apps.forEach { app ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onPick(app)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (app.icon != null) {
+                                Image(
+                                    bitmap = app.icon,
+                                    contentDescription = app.label,
+                                    modifier = Modifier.size(32.dp),
+                                    contentScale = ContentScale.Fit,
+                                )
                             }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (app.icon != null) {
-                            Image(
-                                bitmap = app.icon,
-                                contentDescription = app.label,
-                                modifier = Modifier.size(32.dp),
-                                contentScale = ContentScale.Fit,
+                            Text(
+                                text = app.label,
+                                color = LauncherColors.TextPrimary,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Text(
-                            text = app.label,
-                            color = LauncherColors.TextPrimary,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
+                Text(stringResource(R.string.action_done))
             }
         },
     )
@@ -247,6 +259,7 @@ internal fun LauncherSplitPresetCreateDialog(
 
     LauncherDarkAlertDialog(
         onDismissRequest = onDismiss,
+        textScale = LAUNCHER_DIALOG_TEXT_SCALE,
         title = {
             Text(
                 if (initialPreset != null) stringResource(R.string.launcher_split_edit_preset)
@@ -351,6 +364,7 @@ internal fun LauncherSplitPresetsDialog(
 
         LauncherDarkAlertDialog(
             onDismissRequest = { editing = null },
+            textScale = LAUNCHER_DIALOG_TEXT_SCALE,
             title = { Text(stringResource(R.string.launcher_split_edit_preset)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -398,6 +412,7 @@ internal fun LauncherSplitPresetsDialog(
 
     LauncherDarkAlertDialog(
         onDismissRequest = onDismiss,
+        textScale = LAUNCHER_DIALOG_TEXT_SCALE,
         title = { Text(stringResource(R.string.launcher_split_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -484,6 +499,7 @@ internal fun LauncherSplitModeDialog(
 
     LauncherDarkAlertDialog(
         onDismissRequest = onDismiss,
+        textScale = LAUNCHER_DIALOG_TEXT_SCALE,
         title = { Text(stringResource(R.string.launcher_split_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

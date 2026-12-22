@@ -97,4 +97,79 @@ class LauncherDriveModeAutomationTest {
         assertTrue(isDriveModeSwitchAllowedByMode("SNOW", onlyEcoNor = false))
         assertTrue(isDriveModeSwitchAllowedByMode("", onlyEcoNor = false))
     }
+
+    @Test
+    fun speedStateMachineSwitchesOncePerThresholdCrossing() {
+        val machine = SpeedDriveModeStateMachine()
+
+        // The first observation applies the current speed band once.
+        assertEquals(SpeedDriveModeTarget.NOR, machine.evaluate(60f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(60f, 30, 50))
+
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(40f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.ECO, machine.evaluate(20f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(20f, 30, 50))
+
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(40f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NOR, machine.evaluate(60f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(60f, 30, 50))
+
+        // A direct jump across both thresholds takes the direction of travel.
+        assertEquals(SpeedDriveModeTarget.ECO, machine.evaluate(10f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NOR, machine.evaluate(90f, 30, 50))
+    }
+
+    @Test
+    fun speedStateMachineUsesExclusiveBoundariesForCrossings() {
+        val machine = SpeedDriveModeStateMachine()
+        assertEquals(SpeedDriveModeTarget.NOR, machine.evaluate(60f, 30, 50))
+
+        // Touching a threshold enters the hysteresis band and does not switch.
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(50f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NOR, machine.evaluate(50.1f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(30f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.ECO, machine.evaluate(29.9f, 30, 50))
+        // Staying inside the same band does nothing; touching the boundary leaves it.
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(29.9f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(30f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.ECO, machine.evaluate(29.9f, 30, 50))
+    }
+
+    @Test
+    fun speedStateMachineStaysQuietInTheSameBandAfterManualOverride() {
+        val machine = SpeedDriveModeStateMachine()
+        assertEquals(SpeedDriveModeTarget.NOR, machine.evaluate(60f, 30, 50))
+
+        // The user or another automation selected ECO while the speed did not change.
+        repeat(100) {
+            assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(60f, 30, 50))
+        }
+
+        // Only a fresh crossing can request NOR again.
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(50f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NOR, machine.evaluate(50.1f, 30, 50))
+    }
+
+    @Test
+    fun invalidSpeedKeepsLastBandAndResetReappliesCurrentBandOnce() {
+        val machine = SpeedDriveModeStateMachine()
+        assertEquals(SpeedDriveModeTarget.NOR, machine.evaluate(60f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(null, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(Float.NaN, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(-1f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(60f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.ECO, machine.evaluate(20f, 30, 50))
+
+        machine.reset()
+        assertEquals(SpeedDriveModeTarget.NOR, machine.evaluate(60f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(60f, 30, 50))
+    }
+
+    @Test
+    fun thresholdChangeIntoCurrentSpeedBandTriggersOnce() {
+        val machine = SpeedDriveModeStateMachine()
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(40f, 30, 50))
+        assertEquals(SpeedDriveModeTarget.NOR, machine.evaluate(40f, 30, 35))
+        assertEquals(SpeedDriveModeTarget.NONE, machine.evaluate(40f, 30, 35))
+    }
 }

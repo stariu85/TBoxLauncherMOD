@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -75,8 +76,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1261,6 +1264,14 @@ fun LauncherNewSettingsScreen(
                                     color = if (isSelected) NewSettingsDesign.TextPrimaryColor else NewSettingsDesign.TextSecondaryColor,
                                     fontSize = NewSettingsDesign.CategoryTitleSize,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    autoSize = TextAutoSize.StepBased(
+                                        minFontSize = NewSettingsDesign.CategoryTitleMinSize,
+                                        maxFontSize = NewSettingsDesign.CategoryTitleSize,
+                                        stepSize = 0.25.sp,
+                                    ),
                                     modifier = Modifier
                                         .weight(1f)
                                         .padding(vertical = NewSettingsDesign.SidebarItemPaddingVertical),

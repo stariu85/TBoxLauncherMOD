@@ -279,10 +279,12 @@ class YandexNavWindowTrackerTest {
             slot = VirtualDisplaySlot.APP_4,
             pageIndex = 1,
         )
-        val pageAway = navigator.copy(suspended = true)
+        val pageAway = navigator.copy(pageSuspended = true)
+        val coveredByMainApp = navigator.copy(coveredByMainApp = true)
 
         assertTrue(isYandexNavigationInProgramWindow(listOf(navigator)))
         assertFalse(isYandexNavigationInProgramWindow(listOf(pageAway)))
+        assertFalse(isYandexNavigationInProgramWindow(listOf(coveredByMainApp)))
         assertFalse(isYandexNavigationInProgramWindow(listOf(music)))
         assertFalse(isYandexNavigationInProgramWindow(emptyList()))
 
@@ -298,6 +300,12 @@ class YandexNavWindowTrackerTest {
             shouldHideYandexNavWidgets(
                 hideWhenOnScreenEnabled = true,
                 isYandexWindowOnScreen = isYandexNavigationInProgramWindow(listOf(pageAway)),
+            ),
+        )
+        assertFalse(
+            shouldHideYandexNavWidgets(
+                hideWhenOnScreenEnabled = true,
+                isYandexWindowOnScreen = isYandexNavigationInProgramWindow(listOf(coveredByMainApp)),
             ),
         )
     }

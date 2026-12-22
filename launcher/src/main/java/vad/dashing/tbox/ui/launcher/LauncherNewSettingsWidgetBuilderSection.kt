@@ -777,6 +777,11 @@ private fun WidgetBuilderEditorView(
     val previewCornerRadiusDp = remember(context, cornerRadiusRevision) {
         LauncherAppConfigStore.floatingUiCornerRadiusDp(context)
     }
+    val mediaWidgetAutoplayRevision by LauncherAppConfigStore.mediaWidgetAutoPlayOnStartRevisionFlow
+        .collectAsStateWithLifecycle()
+    val mediaWidgetAutoplayEnabled = remember(context, mediaWidgetAutoplayRevision) {
+        LauncherAppConfigStore.mediaWidgetAutoPlayOnStart(context)
+    }
     val isAppWidget = widget.kind == CustomWidgetKind.APP_WIDGET
     val isMediaPlayerWidget = widget.kind == CustomWidgetKind.MEDIA_PLAYER
     val isListWidget = widget.kind == CustomWidgetKind.LIST
@@ -1021,6 +1026,21 @@ private fun WidgetBuilderEditorView(
                                 val percent = next.roundToInt().coerceIn(0, 100)
                                 onUpdateWidget(
                                     widget.copy(iconScale = mediaPlayerPercentToScale(percent)),
+                                )
+                            },
+                        )
+                        NewSettingsToggleRow(
+                            label = stringResource(
+                                R.string.widget_builder_media_autoplay_on_start_title,
+                            ),
+                            description = stringResource(
+                                R.string.widget_builder_media_autoplay_on_start_desc,
+                            ),
+                            active = mediaWidgetAutoplayEnabled,
+                            onClick = {
+                                LauncherAppConfigStore.setMediaWidgetAutoPlayOnStart(
+                                    context,
+                                    !mediaWidgetAutoplayEnabled,
                                 )
                             },
                         )

@@ -160,6 +160,19 @@
   память `+ → Окно программы`) появился пункт «Окно программы» над «Виджет».
   Под ним мелким текстом указан лимит «Максимум 4 окна». Выбор открывает
   общий `LauncherAppPickerDialog` со списком установленных приложений.
+- Окна добавления элемента, настройки ярлыка/окна-программы и выбора
+  приложения используют увеличенную ширину
+  `LAUNCHER_ENLARGED_DIALOG_MAX_WIDTH` (520dp × 1.3 = 676dp). У общего
+  `LauncherAppPickerDialog` список дополнительно масштабируется через
+  `LocalDensity` с коэффициентом `APP_PICKER_LIST_SCALE = 1.3f`, поэтому
+  иконки, шрифт, отступы и строки списка тоже на 30% больше. Кнопки закрытия
+  этих окон подписаны `action_done` («Готово»/«Done») вместо «Отмена»/«Закрыть»
+  (включая подменю выбора назначения, контакта и пользовательского виджета).
+  Текст диалогов настройки окна-программы, ярлыка приложения и сплит-пресета
+  масштабируется через `textScale = LAUNCHER_DIALOG_TEXT_SCALE` (1.3):
+  `LauncherDialogTextScale` подменяет только `LocalDensity.fontScale`
+  (отступы/`dp` не меняются), поэтому надписи и подписи кнопок этих
+  `LauncherDarkAlertDialog` на 30% больше.
 - Новый элемент рабочего стола — `LauncherHomeItem.ProgramWindow(windowId,
   packageName, col, row, spanX = 2, spanY = 3, slotIndex)`. Ключ
   `program_window:<windowId>@<slot>`, JSON-тип `program_window`. Он хранится в
@@ -172,22 +185,30 @@
   размером 2×3 (сначала рядом с нажатой пустой ячейкой), а при отсутствии
   места или `MAX_PROGRAM_WINDOWS == 4` возвращает `false`; UI показывает
   соответствующий toast. Предел считается по всем трём страницам.
-- В покое виджет рисует только значок приложения по центру, без подписи.
-  Значок (39dp × `effectiveSquareIconScale`) размещён в плитке 60dp
-  (`LauncherProgramWindowPlaceholderIcon`) со скруглением `cornerRadiusDp`.
-  Цвета плитки как у иконок приложений рабочего стола: тёмная тема —
-  `CardDarkElevated` с alpha 0.24 и рамка `Color.White` с alpha 0.12;
-  светлая — `Color.White` с alpha 0.50 и рамка `#0F172A` с alpha 0.09.
-  И заливка, и рамка (при `borderEnabled`) рисуются `Brush.radialGradient`
-  с прозрачностью к краю (`fadeRadius = 0.68 * maxDimension`): альфа плавно
-  снижается уже от центра (0.34 → 0.72 → 1), поэтому переход от рамки к фону
-  виджета почти незаметен и не даёт жёсткого квадрата. Если у приложения нет
-  иконки, в плитке показывается круглая буквенная заглушка. Фон самой карточки
-  в этом состоянии почти прозрачный: в тёмной теме —
+- В покое виджет по умолчанию рисует по центру название приложения вместо
+  значка и плитки. `LauncherProgramWindowPlaceholderTitle` берёт `label` из `LaunchableAppEntry`
+  (при пустом label — `packageName`), рисует его по центру жирным
+  `FontWeight.Black` шрифтом 24sp, не более двух строк с
+  `TextOverflow.Ellipsis`. Прозрачность задаёт
+  `resolveProgramWindowPlaceholderTitleAlpha` через `graphicsLayer` всей надписи:
+  в современном стиле она использует 40% прозрачности панелей текущей темы по
+  той же формуле, что и кнопки (`1 − (1 − floatingSurfaceAlpha) × 0.40`), чтобы
+  надпись оставалась менее прозрачной, чем подложки; в классическом стиле — 1.0.
+- При включённой настройке «Показывать иконку» вместо надписи рисуется прежняя
+  заглушка-плитка `LauncherProgramWindowPlaceholderIcon` 60dp × `iconScale` со
+  значком 39dp × `iconScale` (как у иконок рабочего стола), скруглением
+  `cornerRadiusDp` и радиальным градиентом к краю.
+- По умолчанию фон placeholder прозрачный: в тёмной теме —
   `LauncherColors.CardDark.copy(alpha = 0.06f)`, в светлой — лёгкая белая
   вуаль `Color.White.copy(alpha = 0.18f)`, вместо `0.88f` у окна с запущенным
   приложением (и в edit-режиме, когда показывается та же заглушка).
-  На рабочем столе остаётся только значок без подписи. Нажатие вызывает
+  Если настройка «Прозрачный фон» выключена, placeholder получает тот же матовый
+  фон, что и другие виджеты: `floatingDesktopCardSurface(...)` с frosted-glass
+  blur и `floatingSurfaceAlphaState` (общая «Прозрачность панелей») в современном
+  стиле, а в классическом — `resolveRightPanelTopWidgetBgColor(...)` со
+  стандартной альфой и рамкой. Запущенное окно с `VirtualDisplaySurfaceHost`
+  этот фон не меняет.
+  Нажатие вызывает
   `LauncherVirtualDisplayManager.openProgramWindow(windowId, packageName,
   pageIndex)`. Пока окно запущено, вместо заглушки показывается
   `VirtualDisplaySurfaceHost` (сделан `internal`) с `floatingUiEnabled=false`;
@@ -202,6 +223,14 @@
   фон/заглушка карточки уже были скруглены. В режиме TextureView этот же
   `cornerRadius` применяется обычным Compose `clip()`; отдельного пользовательского
   переключателя для окон программ не требуется.
+- `VirtualDisplaySurfaceHost` окна-программы показывается только при
+  `programWindowOverlayAllowed` (страница текущая и основной VD не перекрывает
+  рабочий стол). После внешнего полноэкранного запуска из виджета (например,
+  обложка Яндекс.Музыки) и его adoption в рабочую зону старая страница могла
+  ещё удерживаться в композиции, а её top-z `SurfaceView` оставался поверх
+  любой страницы — окна висели на всех страницах и продолжали рендериться.
+  Теперь неактивная страница не рисует SurfaceView (только обычный placeholder
+  в Compose), пока страница снова не станет текущей.
 - Тот же верхний z-order `SurfaceView` давал непрозрачную `LauncherVdPauseActivity`
   поверх зоны ADAS при перелистывании страниц. `LauncherRightPanel` на каждом
   кадре прокрутки считает левую границу элемента в координатах viewport:
@@ -219,7 +248,9 @@
   pager-анимации) обеспечивает скрытие **до** захода в зону ADAS.
 - Время жизни окна отдельное от основного `VirtualDisplayUiState`:
   `VirtualDisplayProgramWindowSession(windowId, packageName, slot, pageIndex,
-  suspended, generation)` в `LauncherVirtualDisplayManager.programWindowSessions`.
+  pageSuspended, coveredByMainApp, generation)` в
+  `LauncherVirtualDisplayManager.programWindowSessions`; вычисляемый
+  `suspended = pageSuspended || coveredByMainApp`.
   `openProgramWindow()` занимает слот, которого нет ни в
   `visibleVirtualDisplaySlots()` основного режима, ни у других окон программ,
   кладёт пакет в слот как `pendingLaunch`, добавляет in-memory сессию и
@@ -230,7 +261,9 @@
   `selectVirtualDisplaySlotForGroupSingleLaunch(..., excludedSlots)`,
   `selectVirtualDisplaySlotsForGroupSplit(..., excludedSlots)` и
   `selectFreeWindowSlotForLaunch(reservedSlots)`. `hideInactiveSurfaces()`
-  не отцепляет SurfaceView этих окон, `hideAll()` пропускает их слоты, а
+  не отцепляет SurfaceView этих окон, `hideAll()` пропускает их слоты (отдельный
+  reconcile при перекрытии рабочего стола основным VD паузит их через
+  `MAIN_VD_VISIBLE`), а
   `minimizeForeignFreeformTasksViaDclwm()`, `moveForeignFreeformTasksToBackViaDclwm()`
   и `switchForeignFreeformTasksToFullscreenViaDclwmDetailed()` исключают
   дисплеи `isProgramWindowDisplay(displayId)`, иначе фоновая уборка лаунчера
@@ -321,6 +354,34 @@
   ревизии `experimentalVirtualDisplayProgramWindowDpiRevisionFlow` обновляет
   SurfaceView. Настройка показывается при включённом режиме «одно приложение —
   один экран».
+- В настройке окна программы (контекстное меню в режиме редактирования) над
+  ползунком масштаба добавлен тумблер «Запускать приложение автоматически».
+  Значение хранится отдельно для каждого `windowId` в
+  `exp_virtual_display_program_window_auto_launch_<windowId>`, по умолчанию
+  выключено; `experimentalVirtualDisplayProgramWindowAutoLaunchRevisionFlow`
+  обновляет UI. `LauncherVirtualDisplayManager` читает его через
+  `experimentalVirtualDisplayProgramWindowAutoLaunch` и при
+  `shouldAutoLaunchProgramWindow(enabled, launcherFullyLoaded, desktopVisible,
+  hasSession)` (включено, Stage 3 пройден, рабочий стол не перекрыт основным
+  VD, сессии ещё нет) вызывает `openProgramWindow()` для виджетов текущей
+  страницы. Запуск выполняется в `reconcileProgramWindowVisibility()` при
+  переходе на страницу и при снятии перекрытия основным VD; при старте
+  `LauncherHomeActivity` вызывает `onLauncherStartupStage3()` в Stage 3 (после
+  autostart-ярлыка). Пока основной VD перекрывает рабочий стол — в том числе
+  если ярлык основного приложения автоматически переключил страницу на ту, где
+  есть окно-виджет, — автозапуск отложен; после скрытия основной программы он
+  срабатывает для текущей страницы. Уже существующая сессия не запускается
+  повторно. Открытый `FREE_WINDOW`, не перекрывающий рабочий стол, считается
+  видимым рабочим столом.
+- Там же добавлены переключатели внешнего вида placeholder:
+  «Показывать иконку» (`exp_virtual_display_program_window_show_icon_<windowId>`,
+  по умолчанию `false`,
+  `experimentalVirtualDisplayProgramWindowShowIconRevisionFlow`) и
+  «Прозрачный фон»
+  (`exp_virtual_display_program_window_transparent_background_<windowId>`,
+  по умолчанию `true`,
+  `experimentalVirtualDisplayProgramWindowTransparentBackgroundRevisionFlow`).
+  Оба значения читаются в ветке `LauncherHomeItem.ProgramWindow` по `windowId`.
 - Повторный запуск приложения с ярлыка, пока оно открыто в окне программы:- Повторный запуск приложения с ярлыка, пока оно открыто в окне программы:
   `launchSingleApp()` сначала вызывает
   `detachProgramWindowSessionForShortcutLaunch(packageName)`. Для живой сессии
@@ -351,21 +412,34 @@
   перелистывания стоят в `LauncherRightPanel`:
   `snapshotFlow { pagerState.isScrollInProgress }` плюс явные вызовы в
   кастомном свайпе `LauncherHomePageSwipeTarget`.
-  `onDesktopPageScrollStarted()` теперь только сбрасывает
-  `desktopPageGeneration`: во время движения страницы окна-программы не
-  приостанавливаются и продолжают рисоваться вместе с ней. После полного
-  завершения перелистывания `onDesktopPageSettled(page)` через
-  `resolveProgramWindowPageSettle()` помечает `suspended = true` только
-  сессии, чей `pageIndex` не равен новой странице, и накрывает их
-  `LauncherVdPauseActivity` с `VdPauseReason.DESKTOP_PAGE_HIDDEN`
-  (`pauseDisplay`). Сессии на новой странице продолжают работать. Для
-  ранее приостановленных сессий этой страницы `onDesktopPageSettled()` читает
-  задачи: если `displayId`, текущий пакет и задача на дисплее живы, снимается
-  только `DESKTOP_PAGE_HIDDEN` (`resumeDisplay`) и `suspended = false`; если
-  задача закрылась или VD освобождён, сессия закрывается и приложение
-  запускается заново в этом же виджете. Сессии на других страницах остаются
-  `suspended` и не запускаются. Если пользователь начал листать и вернулся на
-  ту же страницу, ни одна сессия не приостанавливается.
+  `onDesktopPageScrollStarted()` не меняет видимость: во время движения
+  страницы окна-программы не приостанавливаются и продолжают рисоваться вместе
+  с ней. После полного завершения перелистывания `onDesktopPageSettled(page)`
+  обновляет `programWindowPageIndex` и вызывает
+  `reconcileProgramWindowVisibility()`.
+  У сессии два независимых признака скрытия: `pageSuspended` (её `pageIndex`
+  не равен текущей странице) и `coveredByMainApp` (основной VD видим и
+  перекрывает рабочий стол: `hasAnyVisible && !isFreeWindowDesktopExposed`).
+  Тот же reconcile подписан на `_uiState`, поэтому срабатывает и когда открывается
+  или закрывается основная программа, и когда `FREE_WINDOW` перестаёт/начинает
+  перекрывать весь рабочий стол; если desktop остаётся открытым, окна-программы
+  не приостанавливаются.
+  Для сессий, скрывшихся из-за страницы, добавляется pause-reason
+  `DESKTOP_PAGE_HIDDEN`, для скрытых основным VD — `MAIN_VD_VISIBLE`; новые
+  причины добавляются до снятия старых, чтобы накрытие не мигало. Сессии на
+  других страницах и на текущей странице под основной программой остаются
+  закрытыми `LauncherVdPauseActivity`. Когда обе причины сняты, сессия снова
+  видима; задачи проверяются через `wm` — живая задача переиспользуется
+  (`displayId`, пакет и задача на дисплее живы), а пропавшая закрывается и
+  запускается заново в этом же виджете.
+  После снятия pause-накрытия Android 9 сам не возвращает фокус задаче окна
+  программы, поэтому она может остаться невидимой (чёрный виджет) до касания.
+  `resumeProgramWindowsOnPage()` затем по очереди запрашивает фокус для каждого
+  возобновлённого окна (`program_window_resume:<page>`), дожидаясь
+  `focusResult` и давая задаче нарисовать кадр; последним фокусируется окно,
+  которое трогали последним на этой странице (иначе первое). Касание окна
+  (`dispatchTouch`) или settle другой страницы отменяют серию; свайп,
+  вернувшийся на ту же страницу, её не прерывает.
   `LauncherVdPauseActivity` больше не чёрная: фон — статичная матовая
   подложка от фона (полноэкранный blur `fullScreenBlurBitmapState` из
   `LauncherActiveAmbilightState`, `drawFloatingFrostedGlassBackground` с
@@ -377,10 +451,10 @@
   смотрит `programWindowSessions` и считает только не приостановленные
   (`suspended == false`) сессии Яндекса. Поэтому на странице, где в окне-виджете
   работает навигатор, миникарта и остальные виджеты ведения скрыты; при
-  перелистывании на другую страницу `onDesktopPageSettled()` помечает сессию
-  `suspended`, и миникарта снова показывается; при возврате на страницу
-  с навигатором `onDesktopPageSettled()` снимает `suspended`, и они снова
-  скрываются.
+  перелистывании на другую страницу или открытии основного VD поверх рабочего
+  стола сессия получает `pageSuspended`/`coveredByMainApp` (`suspended=true`),
+  и миникарта снова показывается; при возврате на страницу с навигатором или
+  закрытии основного VD обе причины снимаются, и виджеты снова скрываются.
 - Строки пункта меню, описания лимита, picker-заголовка и ошибок добавлены в
   оба flavor (`home_add_program_window*`, `home_program_window_*`). Общая
   документация: `launcher/README.md`. Новых пользовательских настроек нет.
@@ -642,44 +716,46 @@
   целевого DPI `appWidgetDpi` (`0` = авто/системный или `120..480 dpi`) с
   пересчётом логического размера `dp` и центрированного layout-контейнера
   `AppWidgetScaleContainer` в настройках конструктора и меню виджета на рабочем столе.
-- Перехват кликов реализован через `AppWidgetInterceptContextWrapper` +
-  `LauncherAppWidgetClickInterceptor`, оборачивающий `Context` при создании
-  `AppWidgetHostView`:
-  - `IntentSender.getTarget()` + `IActivityManager.isIntentSenderAnActivity`
-    разделяет фоновые кнопки (`Broadcast`/`Service`, например Play/Pause/Next в
-    Яндекс.Музыке — пропускаются без вмешательства) и запуск `Activity`
-    (например, обложка альбома или виджет Яндекс.Навигатора);
-  - `Broadcast`/`Service`-клики по-прежнему пересылаются системе без изменения
-    (управляющие кнопки не должны открывать приложение), но для них запускается
-    пост-клик watcher: если приложение само поднимает Activity на дисплее 0
-    (например, Glance-виджет Яндекс.Музыки открывает `MainScreenActivity` из
-    callback), задача переносится в рабочий VD-слот через
-    `adoptPackageFromDefaultDisplay` или получает freeform-границы. Для пакетов
-    с режимом `FULLSCREEN` watcher не запускается; перенос выполняется только
-    после того, как приложение реально вышло на передний план, чтобы не
-    перемещать ещё стартующую задачу. Если пакет уже находится в скрытом
-    VD-слоте (например, после нажатия «Домой»), клик только «взводит»
-    `LauncherHiddenVdRevealGate`; слот показывается заново через
-    `revealHiddenDisplayForPackage` только когда `LauncherNavAccessibilityService`
-    получает `TYPE_WINDOW_STATE_CHANGED` от Activity этого пакета. Кнопки
-    управления (Play/Pause/Next/Like) окно не создают, поэтому скрытый слот не
-    открывают;
-  - для `Activity` соблюдается режим пакета `LauncherAppConfigStore.appLaunchMode`
-    (`EMBEDDED` / `FREE_WINDOW` / `FULL_WIDTH` / `FULLSCREEN`);
-  - в режиме виртуальных экранов заранее подготавливается VD-слот
-    (`LauncherVirtualDisplayManager.prepareDisplayForExternalLaunch`) с инъекцией
-    `launchDisplayId`, а пост-клик watcher подхватывает задачи, открывшиеся на
-    дисплее 0 (первый запуск VD или `singleTask` на экране 0), через
-    `adoptPackageFromDefaultDisplay` → `RootSvcWmBridge.movePackageToDisplay`
-    (`rootsvc:vd.move_package` → fallback `dclwm:MOVE_PKG_TO_DISPLAY`). Для
-    нового слота ожидается появление `displayId` после attachSurface
-    (`awaitExternalLaunchDisplayId`), а watcher не завершается после неудачного
-    переноса временной задачи: приложение может открывать настоящий экран через
-    trampoline-Activity (`LaunchActivity` Яндекс.Навигатора), поэтому перенос
-    повторяется на следующих итерациях, когда появляется финальная задача;
-  - в режиме freeform инжектируются `launchBounds` + `WINDOWING_MODE_FREEFORM`
-    с восстановлением свернутых задач и пост-клик коррекцией границ через
-    `RootSvcWmBridge.restoreFreeformTask` / `resizeTask` → `dclwm`.
+- Клики сторонних `AppWidget` не перехватываются и не отслеживаются:
+  `LauncherAppWidgetManager.createHostView` создаёт `AppWidgetHostView`
+  со штатным `Context`, без `AppWidgetInterceptContextWrapper`. Нажатия на
+  кнопки (`Play/Pause/Next` Яндекс.Музыки и т.п.) и запуск `Activity`
+  (`Яндекс.Навигатор`, обложка альбома и т.п.) обрабатывает сам виджет и
+  система. Лаунчер не подменяет `startActivity`/`startIntentSender`, не
+  запускает пост-клик watcher'ы, не переносит задачи из виджетов в VD или
+  freeform и не применяет к ним `LauncherAppConfigStore.appLaunchMode`.
+
+## Внешние полноэкранные приложения на дисплее 0
+
+- `LauncherExternalFullscreenAdoption` отслеживает приложения, которые
+  открылись на дисплее 0 в полноэкранном режиме в обход лаунчера, и переносит
+  их в рабочую VD-зону через
+  `LauncherVirtualDisplayManager.adoptPackageFromDefaultDisplay()`. Это не
+  зависит от виджетов: точка входа —
+  `LauncherNavAccessibilityService.onAccessibilityEvent()` для
+  `TYPE_WINDOW_STATE_CHANGED` (сервис уже включён для кнопки «Назад»). При
+  подключении/переподключении сервиса `onAccessibilityServiceConnected()`
+  один раз читает `RootSvcWmBridge.listTasks()` и подхватывает уже открытое
+  полноэкранное приложение, для которого события могли быть пропущены.
+- Кандидат берётся из `RootSvcWmBridge.listTasks()` только при
+  `displayId == 0`, `visible == true` и `mode == "fullscreen"` для нужного
+  пакета. Системные пакеты (`FLAG_SYSTEM`, `FLAG_UPDATED_SYSTEM_APP`, системный
+  UID, `SYSTEM_PROTECTED_PACKAGES`, собственный/root/dclwm-пакеты) и
+  приложения с режимом запуска `FULLSCREEN` не трогаются. Дополнительно
+  исключается полноэкранный запуск самого лаунчера через
+  `LauncherActiveAppTracker` (`activeAppPackage == packageName` и
+  `launchMode == FULLSCREEN`), даже если режим приложения не `FULLSCREEN`.
+- Целевая раскладка выбирается по `LauncherAppConfigStore.appLaunchMode`:
+  `EMBEDDED` → обычная рабочая зона, `FULL_WIDTH` → `fullWidth`,
+  `FREE_WINDOW` → `freeWindow`, `FULLSCREEN` — пропуск. Работает только при
+  активном VD-режиме (`isVirtualDisplayModeEffective`), не в safe mode и не
+  при активном AVM. После нескольких задержек-повторов (150/350/700/1200 мс,
+  чтобы задача успела появиться в списке) вызывается
+  `adoptPackageFromDefaultDisplay()`; одновременные попытки сериализованы
+  `Mutex`, а повторные события для уже обрабатываемого пакета дедуплицируются.
+  Само перемещение по-прежнему выполняет `RootSvcWmBridge.movePackageToDisplay`.
+  Проверяется `LauncherExternalFullscreenAdoptionTest` (отбор задачи,
+  системные пакеты, полноэкранный режим лаунчера, выбор раскладки).
 
 ## Кастомные виджеты и управление сиденьями
 
@@ -701,14 +777,24 @@
   верхнюю шторку с размером по умолчанию `3×2`. Он не поддерживает дублирование
   и удаление из библиотеки конструктора (`isBuiltIn()`, `isDeletable()`,
   `isDuplicatable()`), но доступен для редактирования (`isEditable() == true`):
-  редактор показывает только два ползунка — размер текста (`fontScale`) и
+  редактор показывает два ползунка — размер текста (`fontScale`) и
   размер элементов управления (`iconScale`) в диапазоне `0%..100%`, где `0%`
   соответствует текущему базовому размеру (`1.0f`), а `100%` — увеличению в
-  2 раза (`2.0f`). Масштабы сохраняются в `tbox_launcher_custom_widgets` под
-  ключами `builtin_media_player_text_scale` и
+  2 раза (`2.0f`), — и тумблер **«Автоматически включать музыку после старта»**
+  (`media_widget_autoplay_on_start`, по умолчанию выключен) в
+  `LauncherAppConfigStore.mediaWidgetAutoPlayOnStart`. Масштабы сохраняются в
+  `tbox_launcher_custom_widgets` под ключами `builtin_media_player_text_scale` и
   `builtin_media_player_controls_scale` через
   `LauncherCustomWidgetStore.updateBuiltinMediaPlayerScales` (также
   вызывается из `upsertWidget`).
+  Если включён тумблер ADAS-панели (`media_autoplay_on_start` при видимой
+  `media_mini_player_visible`) или тумблер стандартного виджета,
+  `scheduleStartupMediaAutoplay` после полной загрузки лаунчера через 3 с
+  запускает выбранный плеер; `isStartupAutoplayEligible` учитывает оба
+  независимых источника, поэтому виджет работает и при скрытой панели плеера
+  ADAS. Для Bluetooth ожидание подключения телефона — до 2 минут; на Android 10
+  автозапуск не выполняется (как и для настройки ADAS). Safe-mode сброс
+  выключает оба тумблера.
 - В `LauncherCustomWidgetView` виджет рендерит `LauncherMediaMiniPlayer` с
   `adaptiveLayout = true`, `textScale = spec.fontScale` и
   `controlsScale = spec.iconScale`: в стандартной горизонтальной форме повторяет
@@ -837,6 +923,10 @@
   `HorizontalPager` с переключением только по длинному горизонтальному свайпу
   (`maxOf(160.dp, pageWidth * 0.22f)`, `resolveHomePageSwipeTarget`) или кликом
   по индикатору страниц снизу / кнопкам `1..3` в режиме редактирования.
+  Индикатор страниц снизу по центру показывается при старте и появляется
+  (или остаётся видимым) после каждого переключения страницы — свайпом,
+  кликом по индикатору, автопереключением или из редактора, — а через 5 секунд
+  без нового переключения плавно скрывается.
   Последняя активная страница сохраняется синхронно (`commit()`) в
   `home_current_page`, поэтому после выключения и повторной загрузки система
   открывается на той же странице. Страница 1 (`index = 0`) сохраняет прежние
@@ -1003,15 +1093,25 @@
   Рантайм `LauncherDriveModeAutomation.start()` (из
   `LauncherApplication.onCreate()`) раз в секунду читает скорость
   (`carSpeedAccurate ?: carSpeed ?: UniversalCanRepository.carSpeedState`) и
+  передаёт её в `SpeedDriveModeStateMachine.evaluate()` — обёртку над
   `resolveSpeedDriveModeTarget()`: строго выше NOR-порога → NOR, строго ниже
-  ECO-порога → ECO, между порогами и на самих порогах — без действия.
+  ECO-порога → ECO, между порогами и на самих порогах — без действия. Цель
+  выдаётся только при смене полосы скорости: первое валидное значение после
+  включения применяется один раз, затем — однократно при пересечении границы
+  (вход в NOR-полосу сверху или в ECO-полосу снизу). Пока скорость остаётся в
+  той же полосе, повторных команд нет — в том числе если режим после этого
+  сменён вручную или другой автоматизацией. Невалидная скорость сохраняет
+  последнюю известную полосу; при выключенной автоматизации `reset()`
+  сбрасывает состояние.
   Текущий режим определяется `resolveDriveModeDisplayLabel()` по std/wet
   свойствам и типу КПП; если он уже равен целевому, команда не отправляется.
   Иначе выставляются `VEHICLE_DRIVEMODE` (NOR=0, ECO=2) и, для не-ручной КПП,
   `VEHICLE_DRIVEMODE_6DCT_WET` (NOR=2, ECO=1) — как в существующем
-  `LauncherDriveModeBar`; повтор одной цели ограничен кулдауном 3 с.
+  `LauncherDriveModeBar`. Кулдауна повтора нет: каждая новая граница даёт
+  ровно одну попытку команды.
   Проверяется `LauncherDriveModeAutomationTest` (пороги и гистерезисная зона,
-  нормализация пар, значения команд, ограничение ECO/NOR).
+  нормализация пар, значения команд, ограничение ECO/NOR, однократность
+  переключения при пересечении границ и отсутствие повтора в той же полосе).
 - Третья автоматизация — «Спорт по педали газа»
   (`automation_gas_pedal_sport_enabled`, по умолчанию `false`). Внутри две
   процентные настройки порога педали (`0..100%`):
@@ -1037,6 +1137,14 @@
   — без действия; рост педали/переход в другую полосу сбрасывает ожидающий
   таймер. Если вручную выбран SPT, автоматизация его в NOR не возвращает;
   если SPT включила она сама, то понижение педали обрабатывается штатно.
+  Переход в NOR — однократный триггер по отпусканию педали: он срабатывает
+  только при пересечении NOR-порога сверху вниз (предыдущее значение было
+  не ниже порога) и расходуется отправкой команды NOR или ручным выбором
+  режима. Пока педаль остаётся ниже порога, в том числе после ручного
+  возврата на ECO или смены режима скоростной автоматизацией, повторного
+  переключения в NOR нет. Наблюдённый фронт отпускания сохраняется, пока
+  CAN ещё не показал включённый автоматизацией SPT, чтобы не потерять
+  возврат в NOR из-за задержки обновления состояния.
   Ручной выбор любого режима (`onManualDriveModeSelection()`) сбрасывает
   автоматическое владение SPT и даёт 2 с на обновление CAN-состояния; хуки
   стоят в `sendSetMbCanProperty` (шторка/быстрые кнопки), `LauncherDriveModeBar`,
@@ -1047,6 +1155,7 @@
   может вернуться в NOR по задержке. Проверяется
   `LauncherGasPedalSportAutomationTest` (вход/выход по педали, отмена
   задержки, ручной SPT, grace-период, ECO/NOR guard, нулевая задержка,
+  одноразовый фронт отпускания и отсутствие повторного NOR в ECO,
   нормализация и значения команд). Переключение режима физической кнопкой вне
   лаунчера через перечисленные хуки не проходит: если такой кнопкой заново
   выбрать SPT, пока автоматизация владеет SPT, это намерение неотличимо от

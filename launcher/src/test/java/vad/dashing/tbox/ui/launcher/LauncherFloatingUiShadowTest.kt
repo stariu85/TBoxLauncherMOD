@@ -164,6 +164,16 @@ class LauncherFloatingUiShadowTest {
     }
 
     @Test
+    fun resolveProgramWindowPlaceholderTitleAlpha_usesFortyPercentOfPanelTransparencyInFloatingUi() {
+        assertEquals(1f, resolveProgramWindowPlaceholderTitleAlpha(false, 0.50f), 1e-4f)
+        assertEquals(0.96f, resolveProgramWindowPlaceholderTitleAlpha(true, 0.90f), 1e-4f)
+        assertEquals(0.80f, resolveProgramWindowPlaceholderTitleAlpha(true, 0.50f), 1e-4f)
+        assertEquals(0.64f, resolveProgramWindowPlaceholderTitleAlpha(true, 0.10f), 1e-4f)
+        assertEquals(0.96f, resolveProgramWindowPlaceholderTitleAlpha(true, 1.50f), 1e-4f)
+        assertEquals(0.60f, resolveProgramWindowPlaceholderTitleAlpha(true, -0.20f), 1e-4f)
+    }
+
+    @Test
     fun resolveFloatingInnerCornerRadiusOffsetDp_scalesHalfUpAndOneToOneDownOnlyInModernUi() {
         assertEquals(0f, resolveFloatingInnerCornerRadiusOffsetDp(floatingUiEnabled = false, windowCornerRadiusDp = 30), 1e-4f)
         assertEquals(0f, resolveFloatingInnerCornerRadiusOffsetDp(floatingUiEnabled = false, windowCornerRadiusDp = 4), 1e-4f)

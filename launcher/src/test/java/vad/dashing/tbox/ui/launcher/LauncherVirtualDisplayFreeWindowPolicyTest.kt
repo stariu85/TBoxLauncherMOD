@@ -673,18 +673,18 @@ class LauncherVirtualDisplayFreeWindowPolicyTest {
 
     @Test
     fun settlingDesktopPageSuspendsOnlyAwayPageProgramWindows() {
-        fun session(id: String, page: Int, suspended: Boolean = false) =
+        fun session(id: String, page: Int, pageSuspended: Boolean = false) =
             VirtualDisplayProgramWindowSession(
                 windowId = id,
                 packageName = "pkg.$id",
                 slot = VirtualDisplaySlot.APP_3,
                 pageIndex = page,
-                suspended = suspended,
+                pageSuspended = pageSuspended,
             )
 
         val sessions = mapOf(
             "a" to session("a", 0),
-            "b" to session("b", 1, suspended = true),
+            "b" to session("b", 1, pageSuspended = true),
             "c" to session("c", 1),
             "d" to session("d", 2),
         )
@@ -696,7 +696,9 @@ class LauncherVirtualDisplayFreeWindowPolicyTest {
         )
         assertTrue(plan.sessions.getValue("a").suspended)
         assertTrue(plan.sessions.getValue("d").suspended)
-        assertTrue(plan.sessions.getValue("b").suspended)
+        // The page reason is cleared for the returning page; the caller then validates its task.
+        assertFalse(plan.sessions.getValue("b").pageSuspended)
+        assertFalse(plan.sessions.getValue("b").suspended)
         assertFalse(plan.sessions.getValue("c").suspended)
 
         // Settling the same page without previously hidden widgets does not schedule a resume.
@@ -708,5 +710,32 @@ class LauncherVirtualDisplayFreeWindowPolicyTest {
         val returning = resolveProgramWindowPageSettle(sessions.filterKeys { it == "b" }, pageIndex = 1)
         assertTrue(returning.hasResumableSessions)
         assertTrue(returning.newlySuspendedSessions.isEmpty())
+    }
+
+    @Test
+    fun mainAppCoverSuspendsProgramWindowIndependentlyOfItsPage() {
+        val session = VirtualDisplayProgramWindowSession(
+            windowId = "window",
+            packageName = "nav.app",
+            slot = VirtualDisplaySlot.APP_3,
+            pageIndex = 1,
+        )
+        val covered = session.copy(coveredByMainApp = true)
+        val pageAway = session.copy(pageSuspended = true)
+
+        assertFalse(session.suspended)
+        assertTrue(covered.suspended)
+        assertFalse(covered.pageSuspended)
+        assertTrue(pageAway.suspended)
+        assertTrue(pageAway.copy(coveredByMainApp = true).suspended)
+
+        // A page settle only clears the page reason; the main-app coverage stays in place.
+        val plan = resolveProgramWindowPageSettle(
+            sessions = mapOf("window" to covered),
+            pageIndex = 1,
+        )
+        assertFalse(plan.hasResumableSessions)
+        assertTrue(plan.sessions.getValue("window").coveredByMainApp)
+        assertTrue(plan.sessions.getValue("window").suspended)
     }
 }

@@ -27,7 +27,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -158,23 +157,22 @@ internal object LauncherAppWidgetManager {
         return spanX to spanY
     }
 
+    /**
+     * Creates a host view with the caller's context unchanged. Clicks and activity
+     * launches from third-party AppWidgets are handled by the widget/system and are
+     * not intercepted by the launcher.
+     */
     fun createHostView(
         context: Context,
         appWidgetId: Int,
-        onActivityLaunched: (() -> Unit)? = null,
     ): AppWidgetHostView? {
         if (appWidgetId <= 0 || LauncherSafeMode.isActive) return null
         val appCtx = context.applicationContext
         val awm = runCatching { AppWidgetManager.getInstance(appCtx) }.getOrNull() ?: return null
         val info = runCatching { awm.getAppWidgetInfo(appWidgetId) }.getOrNull() ?: return null
-        val wrappedContext = AppWidgetInterceptContextWrapper(
-            base = context,
-            providerPackage = info.provider?.packageName,
-            onActivityLaunched = onActivityLaunched,
-        )
         return runCatching {
             startListening(appCtx)
-            host(appCtx).createView(wrappedContext, appWidgetId, info)?.apply {
+            host(appCtx).createView(context, appWidgetId, info)?.apply {
                 setAppWidget(appWidgetId, info)
             }
         }.onFailure { err ->
@@ -373,12 +371,10 @@ internal fun LauncherAppWidgetHostView(
     scale: Float = 1.0f,
     dpi: Int = APP_WIDGET_DPI_AUTO,
     isDragMode: Boolean = false,
-    onActivityLaunched: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val composeDensity = LocalDensity.current
-    val currentOnActivityLaunched by rememberUpdatedState(onActivityLaunched)
 
     if (LauncherSafeMode.isActive) {
         AppWidgetFallbackBox(
@@ -393,7 +389,6 @@ internal fun LauncherAppWidgetHostView(
             LauncherAppWidgetManager.createHostView(
                 context = context,
                 appWidgetId = appWidgetId,
-                onActivityLaunched = { currentOnActivityLaunched?.invoke() },
             ),
         )
     }
@@ -404,7 +399,6 @@ internal fun LauncherAppWidgetHostView(
             hostView = LauncherAppWidgetManager.createHostView(
                 context = context,
                 appWidgetId = appWidgetId,
-                onActivityLaunched = { currentOnActivityLaunched?.invoke() },
             )
         }
         onDispose { }

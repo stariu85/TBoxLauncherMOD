@@ -328,6 +328,7 @@ class LauncherHomeActivity : ComponentActivity() {
                 Log.i(TAG, "Triggering autostart shortcut with Activity context after desktop is fully ready")
                 launchAutostartShortcut(this@LauncherHomeActivity)
             }
+            LauncherVirtualDisplayManager.onLauncherStartupStage3(appCtx)
 
             vad.dashing.tbox.ui.launcher.LauncherHistoryTracker.clearHistory(appCtx)
             minimizeForeignFreeformTasks(appCtx)

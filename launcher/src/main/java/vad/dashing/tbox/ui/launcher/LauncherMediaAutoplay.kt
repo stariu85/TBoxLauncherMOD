@@ -70,10 +70,10 @@ internal fun isStartupAutoplayEligible(
     miniPlayerVisible: Boolean,
     autoplayEnabled: Boolean,
     headUnitCanMode: HeadUnitCanMode,
+    mediaWidgetAutoplayEnabled: Boolean = false,
 ): Boolean {
     return !safeModeActive &&
-        miniPlayerVisible &&
-        autoplayEnabled &&
+        ((miniPlayerVisible && autoplayEnabled) || mediaWidgetAutoplayEnabled) &&
         headUnitCanMode == HeadUnitCanMode.Android9MbCan
 }
 
@@ -310,6 +310,7 @@ internal fun scheduleStartupMediaAutoplay(
         miniPlayerVisible = LauncherAppConfigStore.mediaMiniPlayerVisible(appContext),
         autoplayEnabled = LauncherAppConfigStore.mediaAutoPlayOnStart(appContext),
         headUnitCanMode = LauncherAppConfigStore.headUnitCanMode(appContext),
+        mediaWidgetAutoplayEnabled = LauncherAppConfigStore.mediaWidgetAutoPlayOnStart(appContext),
     )
     if (!initiallyEligible) return
     if (!TboxRepository.tryConsumeMediaAutoPlayOnce()) return
@@ -425,5 +426,6 @@ private fun isCurrentlyEligible(appContext: Context): Boolean {
         miniPlayerVisible = LauncherAppConfigStore.mediaMiniPlayerVisible(appContext),
         autoplayEnabled = LauncherAppConfigStore.mediaAutoPlayOnStart(appContext),
         headUnitCanMode = LauncherAppConfigStore.headUnitCanMode(appContext),
+        mediaWidgetAutoplayEnabled = LauncherAppConfigStore.mediaWidgetAutoPlayOnStart(appContext),
     )
 }

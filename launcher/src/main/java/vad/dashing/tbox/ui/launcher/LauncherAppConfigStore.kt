@@ -26,6 +26,7 @@ private const val KEY_MEDIA_CARD_ALPHA = "media_card_alpha"
 private const val KEY_MEDIA_CARD_HEIGHT_SCALE = "media_card_height_scale"
 private const val KEY_MEDIA_MINI_PLAYER_VISIBLE = "media_mini_player_visible"
 private const val KEY_MEDIA_AUTOPLAY_ON_START = "media_autoplay_on_start"
+private const val KEY_MEDIA_WIDGET_AUTOPLAY_ON_START = "media_widget_autoplay_on_start"
 private const val KEY_MEDIA_RADIO_SWITCH_STATION_ON_START = "media_radio_switch_station_on_start"
 private const val KEY_SHOW_PLAYER_NAME_IN_WIDGET = "show_player_name_in_widget"
 private const val KEY_ENABLE_MEDIA_TEXT_ANIMATION = "enable_media_text_animation"
@@ -52,6 +53,12 @@ private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = "exp_virtual_display_dp
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX = "exp_virtual_display_app_dpi_"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_DPI_PREFIX =
     "exp_virtual_display_program_window_dpi_"
+private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_AUTO_LAUNCH_PREFIX =
+    "exp_virtual_display_program_window_auto_launch_"
+private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_SHOW_ICON_PREFIX =
+    "exp_virtual_display_program_window_show_icon_"
+private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_TRANSPARENT_BACKGROUND_PREFIX =
+    "exp_virtual_display_program_window_transparent_background_"
 private const val KEY_AUTOMATION_RECIRC_AUTO_OFF_ENABLED = "automation_recirc_auto_off_enabled"
 private const val KEY_AUTOMATION_RECIRC_AUTO_OFF_DELAY_SECONDS =
     "automation_recirc_auto_off_delay_seconds"
@@ -899,6 +906,9 @@ internal object LauncherAppConfigStore {
     internal val mediaMiniPlayerRevisionFlow: StateFlow<Int> = mediaMiniPlayerRevision
     private val mediaAutoPlayOnStartRevision = registeredRevisionFlow()
     internal val mediaAutoPlayOnStartRevisionFlow: StateFlow<Int> = mediaAutoPlayOnStartRevision
+    private val mediaWidgetAutoPlayOnStartRevision = registeredRevisionFlow()
+    internal val mediaWidgetAutoPlayOnStartRevisionFlow: StateFlow<Int> =
+        mediaWidgetAutoPlayOnStartRevision
     private val mediaRadioSwitchStationOnStartRevision = registeredRevisionFlow()
     internal val mediaRadioSwitchStationOnStartRevisionFlow: StateFlow<Int> =
         mediaRadioSwitchStationOnStartRevision
@@ -964,6 +974,15 @@ internal object LauncherAppConfigStore {
     private val experimentalVirtualDisplayProgramWindowDpiRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplayProgramWindowDpiRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplayProgramWindowDpiRevision
+    private val experimentalVirtualDisplayProgramWindowAutoLaunchRevision = registeredRevisionFlow()
+    internal val experimentalVirtualDisplayProgramWindowAutoLaunchRevisionFlow: StateFlow<Int> =
+        experimentalVirtualDisplayProgramWindowAutoLaunchRevision
+    private val experimentalVirtualDisplayProgramWindowShowIconRevision = registeredRevisionFlow()
+    internal val experimentalVirtualDisplayProgramWindowShowIconRevisionFlow: StateFlow<Int> =
+        experimentalVirtualDisplayProgramWindowShowIconRevision
+    private val experimentalVirtualDisplayProgramWindowTransparentBackgroundRevision = registeredRevisionFlow()
+    internal val experimentalVirtualDisplayProgramWindowTransparentBackgroundRevisionFlow: StateFlow<Int> =
+        experimentalVirtualDisplayProgramWindowTransparentBackgroundRevision
     private val automationsRevision = registeredRevisionFlow()
     internal val automationsRevisionFlow: StateFlow<Int> = automationsRevision
     private val experimentalFloatingUiRevision = registeredRevisionFlow()
@@ -1709,6 +1728,15 @@ internal object LauncherAppConfigStore {
         mediaAutoPlayOnStartRevision.value++
     }
 
+    /** Startup autoplay configured in the built-in media player widget editor. */
+    fun mediaWidgetAutoPlayOnStart(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MEDIA_WIDGET_AUTOPLAY_ON_START, false)
+
+    fun setMediaWidgetAutoPlayOnStart(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_MEDIA_WIDGET_AUTOPLAY_ON_START, enabled).apply()
+        mediaWidgetAutoPlayOnStartRevision.value++
+    }
+
     fun mediaRadioSwitchStationOnStart(context: Context): Boolean =
         prefs(context).getBoolean(KEY_MEDIA_RADIO_SWITCH_STATION_ON_START, false)
 
@@ -2124,6 +2152,85 @@ internal object LauncherAppConfigStore {
             .putInt(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_DPI_PREFIX + windowId, value)
             .apply()
         experimentalVirtualDisplayProgramWindowDpiRevision.update { it + 1 }
+    }
+
+    fun experimentalVirtualDisplayProgramWindowAutoLaunch(
+        context: Context,
+        windowId: String,
+    ): Boolean {
+        if (windowId.isBlank()) return false
+        return prefs(context).getBoolean(
+            KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_AUTO_LAUNCH_PREFIX + windowId,
+            false,
+        )
+    }
+
+    fun setExperimentalVirtualDisplayProgramWindowAutoLaunch(
+        context: Context,
+        windowId: String,
+        enabled: Boolean,
+    ) {
+        if (windowId.isBlank()) return
+        prefs(context).edit()
+            .putBoolean(
+                KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_AUTO_LAUNCH_PREFIX + windowId,
+                enabled,
+            )
+            .apply()
+        experimentalVirtualDisplayProgramWindowAutoLaunchRevision.update { it + 1 }
+    }
+
+    fun experimentalVirtualDisplayProgramWindowShowIcon(
+        context: Context,
+        windowId: String,
+    ): Boolean {
+        if (windowId.isBlank()) return false
+        return prefs(context).getBoolean(
+            KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_SHOW_ICON_PREFIX + windowId,
+            false,
+        )
+    }
+
+    fun setExperimentalVirtualDisplayProgramWindowShowIcon(
+        context: Context,
+        windowId: String,
+        enabled: Boolean,
+    ) {
+        if (windowId.isBlank()) return
+        prefs(context).edit()
+            .putBoolean(
+                KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_SHOW_ICON_PREFIX + windowId,
+                enabled,
+            )
+            .apply()
+        experimentalVirtualDisplayProgramWindowShowIconRevision.update { it + 1 }
+    }
+
+    fun experimentalVirtualDisplayProgramWindowTransparentBackground(
+        context: Context,
+        windowId: String,
+    ): Boolean {
+        if (windowId.isBlank()) return true
+        return prefs(context).getBoolean(
+            KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_TRANSPARENT_BACKGROUND_PREFIX + windowId,
+            true,
+        )
+    }
+
+    fun setExperimentalVirtualDisplayProgramWindowTransparentBackground(
+        context: Context,
+        windowId: String,
+        enabled: Boolean,
+    ) {
+        if (windowId.isBlank()) return
+        prefs(context).edit()
+            .putBoolean(
+                KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_TRANSPARENT_BACKGROUND_PREFIX +
+                    windowId,
+                enabled,
+            )
+            .apply()
+        experimentalVirtualDisplayProgramWindowTransparentBackgroundRevision.update { it + 1 }
     }
 
     fun automationRecircAutoOffEnabled(context: Context): Boolean =
