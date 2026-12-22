@@ -1,0 +1,500 @@
+package vad.dashing.tbox.ui.launcher
+
+import android.content.Context
+import android.util.Log
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import vad.dashing.tbox.CanDataRepository
+import vad.dashing.tbox.DclLogRecorder
+import vad.dashing.tbox.LauncherHomeActivityHolder
+import vad.dashing.tbox.mbcan.MbCanBinaryState
+import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
+import vad.dashing.tbox.mbcan.MbCanSeatModeState
+import vad.dashing.tbox.mbcan.MbCanSeatSlot
+import vad.dashing.tbox.mbcan.MbCanSignal
+import vad.dashing.tbox.mbcan.UniversalCanRepository
+import vad.dashing.tbox.ui.sendSetMbCanProperty
+
+internal const val STARTUP_HEAT_ENGINE_RPM_THRESHOLD = 100f
+internal const val STARTUP_HEAT_ENGINE_START_DELAY_MS = 5_000L
+internal const val STARTUP_HEAT_BINARY_ON_VALUE = 2
+internal const val SEAT_HEAT_RAW_LEVEL_3 = 4
+
+internal enum class StartupHeatTarget {
+    FRONT_WINDSCREEN,
+    REAR_WINDOW_AND_MIRRORS,
+    SEAT_FRONT_LEFT,
+    SEAT_FRONT_RIGHT,
+    SEAT_REAR_LEFT,
+    SEAT_REAR_RIGHT,
+}
+
+internal data class StartupHeatConfig(
+    val windscreenEnabled: Boolean,
+    val rearMirrorsEnabled: Boolean,
+    val seatFlEnabled: Boolean,
+    val seatFrEnabled: Boolean,
+    val seatRlEnabled: Boolean,
+    val seatRrEnabled: Boolean,
+    val seatOutsideThresholdC: Int,
+    val seatInsideThresholdC: Int,
+    val glassOutsideThresholdC: Int,
+) {
+    val anyGlassEnabled: Boolean
+        get() = windscreenEnabled || rearMirrorsEnabled
+
+    val anySeatEnabled: Boolean
+        get() = seatFlEnabled || seatFrEnabled || seatRlEnabled || seatRrEnabled
+
+    val anyElementEnabled: Boolean
+        get() = anyGlassEnabled || anySeatEnabled
+
+    fun clamped(): StartupHeatConfig = copy(
+        seatOutsideThresholdC = seatOutsideThresholdC.coerceIn(
+            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C,
+            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C,
+        ),
+        seatInsideThresholdC = seatInsideThresholdC.coerceIn(
+            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C,
+            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C,
+        ),
+        glassOutsideThresholdC = glassOutsideThresholdC.coerceIn(
+            AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MIN_C,
+            AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MAX_C,
+        ),
+    )
+}
+
+internal enum class StartupHeatPhase {
+    WAITING_LAUNCHER_READY,
+    WAITING_INITIAL_RPM,
+    WAITING_ENGINE_START,
+    ENGINE_START_DELAY,
+    READY_TO_APPLY,
+    COMPLETED,
+}
+
+internal data class StartupHeatEvaluation(
+    val targetsToEnable: List<StartupHeatTarget> = emptyList(),
+    val startEngineDelayTimer: Boolean = false,
+    val cancelEngineDelayTimer: Boolean = false,
+    val completed: Boolean = false,
+)
+
+/**
+ * Pure event-driven state machine for enabling selected heaters once at system startup.
+ *
+ * Scenarios:
+ * - If the launcher finishes loading while the engine is already running (`rpm > 100`),
+ *   heaters are enabled immediately once the required temperature readings arrive.
+ * - If the launcher finishes loading before the engine starts (`rpm <= 100`), it waits for
+ *   `rpm > 100`, waits [STARTUP_HEAT_ENGINE_START_DELAY_MS] (5 s), and then enables heaters
+ *   once the required temperature readings arrive.
+ * - Each group (glass/mirrors and seats) is evaluated at most once per startup session.
+ */
+internal class StartupHeatStateMachine {
+    var phase: StartupHeatPhase = StartupHeatPhase.WAITING_LAUNCHER_READY
+        private set
+
+    private var glassEvaluated: Boolean = false
+    private var seatsEvaluated: Boolean = false
+
+    fun reset() {
+        phase = StartupHeatPhase.WAITING_LAUNCHER_READY
+        glassEvaluated = false
+        seatsEvaluated = false
+    }
+
+    fun evaluate(
+        firstDrawComplete: Boolean,
+        rpm: Float?,
+        outsideTempC: Float?,
+        insideTempC: Float?,
+        config: StartupHeatConfig,
+    ): StartupHeatEvaluation {
+        if (phase == StartupHeatPhase.COMPLETED) {
+            return StartupHeatEvaluation(completed = true)
+        }
+        val clamped = config.clamped()
+        if (!clamped.anyElementEnabled) {
+            return StartupHeatEvaluation()
+        }
+
+        val validRpm = rpm?.takeIf { it.isFinite() && it >= 0f }
+        val engineRunning = validRpm != null && validRpm > STARTUP_HEAT_ENGINE_RPM_THRESHOLD
+
+        if (phase == StartupHeatPhase.WAITING_LAUNCHER_READY) {
+            if (!firstDrawComplete) return StartupHeatEvaluation()
+            phase = StartupHeatPhase.WAITING_INITIAL_RPM
+        }
+
+        if (phase == StartupHeatPhase.WAITING_INITIAL_RPM) {
+            if (validRpm == null) return StartupHeatEvaluation()
+            phase = if (engineRunning) {
+                StartupHeatPhase.READY_TO_APPLY
+            } else {
+                StartupHeatPhase.WAITING_ENGINE_START
+            }
+        }
+
+        if (phase == StartupHeatPhase.WAITING_ENGINE_START) {
+            if (!engineRunning) return StartupHeatEvaluation()
+            phase = StartupHeatPhase.ENGINE_START_DELAY
+            return StartupHeatEvaluation(startEngineDelayTimer = true)
+        }
+
+        if (phase == StartupHeatPhase.ENGINE_START_DELAY) {
+            if (validRpm != null && !engineRunning) {
+                phase = StartupHeatPhase.WAITING_ENGINE_START
+                return StartupHeatEvaluation(cancelEngineDelayTimer = true)
+            }
+            return StartupHeatEvaluation()
+        }
+
+        val targets = mutableListOf<StartupHeatTarget>()
+        val validOutside = outsideTempC?.takeIf { it.isFinite() }
+        val validInside = insideTempC?.takeIf { it.isFinite() }
+
+        if (!glassEvaluated) {
+            if (!clamped.anyGlassEnabled) {
+                glassEvaluated = true
+            } else if (validOutside != null) {
+                glassEvaluated = true
+                if (validOutside < clamped.glassOutsideThresholdC) {
+                    if (clamped.windscreenEnabled) targets.add(StartupHeatTarget.FRONT_WINDSCREEN)
+                    if (clamped.rearMirrorsEnabled) {
+                        targets.add(StartupHeatTarget.REAR_WINDOW_AND_MIRRORS)
+                    }
+                }
+            }
+        }
+
+        if (!seatsEvaluated) {
+            if (!clamped.anySeatEnabled) {
+                seatsEvaluated = true
+            } else if (validOutside != null && validInside != null) {
+                seatsEvaluated = true
+                if (validOutside < clamped.seatOutsideThresholdC &&
+                    validInside < clamped.seatInsideThresholdC
+                ) {
+                    if (clamped.seatFlEnabled) targets.add(StartupHeatTarget.SEAT_FRONT_LEFT)
+                    if (clamped.seatFrEnabled) targets.add(StartupHeatTarget.SEAT_FRONT_RIGHT)
+                    if (clamped.seatRlEnabled) targets.add(StartupHeatTarget.SEAT_REAR_LEFT)
+                    if (clamped.seatRrEnabled) targets.add(StartupHeatTarget.SEAT_REAR_RIGHT)
+                }
+            }
+        }
+
+        val finished = glassEvaluated && seatsEvaluated
+        if (finished) {
+            phase = StartupHeatPhase.COMPLETED
+        }
+        return StartupHeatEvaluation(
+            targetsToEnable = targets,
+            completed = finished,
+        )
+    }
+
+    fun onEngineStartDelayCompleted(
+        outsideTempC: Float?,
+        insideTempC: Float?,
+        config: StartupHeatConfig,
+    ): StartupHeatEvaluation {
+        if (phase != StartupHeatPhase.ENGINE_START_DELAY) {
+            return StartupHeatEvaluation(completed = phase == StartupHeatPhase.COMPLETED)
+        }
+        phase = StartupHeatPhase.READY_TO_APPLY
+        return evaluate(
+            firstDrawComplete = true,
+            rpm = null,
+            outsideTempC = outsideTempC,
+            insideTempC = insideTempC,
+            config = config,
+        )
+    }
+}
+
+/**
+ * Event-driven runtime for "Enable heaters on startup".
+ *
+ * Subscribes to launcher ready state, engine RPM, and outside/inside temperature flows only while
+ * the automation is enabled and has not completed for the current startup session.
+ */
+internal object LauncherStartupHeatAutomation {
+    private const val TAG = "StartupHeatAutomation"
+    private const val SOURCE_INTEREST_ID = "automation_startup_heat"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val started = AtomicBoolean(false)
+    private val lock = Any()
+    private val stateMachine = StartupHeatStateMachine()
+    private val observerJobs = mutableListOf<Job>()
+    private var engineDelayJob: Job? = null
+    private var observersActive = false
+    private var registeredSignals: Set<MbCanSignal> = emptySet()
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var enabled: Boolean = false
+
+    @Volatile
+    private var config: StartupHeatConfig = StartupHeatConfig(
+        windscreenEnabled = false,
+        rearMirrorsEnabled = false,
+        seatFlEnabled = false,
+        seatFrEnabled = false,
+        seatRlEnabled = false,
+        seatRrEnabled = false,
+        seatOutsideThresholdC = AUTOMATION_STARTUP_HEAT_SEAT_OUTSIDE_TEMP_DEFAULT_C,
+        seatInsideThresholdC = AUTOMATION_STARTUP_HEAT_SEAT_INSIDE_TEMP_DEFAULT_C,
+        glassOutsideThresholdC = AUTOMATION_STARTUP_HEAT_GLASS_OUTSIDE_TEMP_DEFAULT_C,
+    )
+
+    fun start(context: Context) {
+        if (!started.compareAndSet(false, true)) return
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        applyCurrentSettings(appCtx)
+
+        scope.launch {
+            LauncherAppConfigStore.automationsRevisionFlow.collect {
+                applyCurrentSettings(appCtx)
+            }
+        }
+    }
+
+    private fun readConfig(context: Context): StartupHeatConfig = StartupHeatConfig(
+        windscreenEnabled = LauncherAppConfigStore.automationStartupHeatWindscreenEnabled(context),
+        rearMirrorsEnabled = LauncherAppConfigStore.automationStartupHeatRearMirrorsEnabled(context),
+        seatFlEnabled = LauncherAppConfigStore.automationStartupHeatSeatFlEnabled(context),
+        seatFrEnabled = LauncherAppConfigStore.automationStartupHeatSeatFrEnabled(context),
+        seatRlEnabled = LauncherAppConfigStore.automationStartupHeatSeatRlEnabled(context),
+        seatRrEnabled = LauncherAppConfigStore.automationStartupHeatSeatRrEnabled(context),
+        seatOutsideThresholdC = LauncherAppConfigStore.automationStartupHeatSeatOutsideTempC(context),
+        seatInsideThresholdC = LauncherAppConfigStore.automationStartupHeatSeatInsideTempC(context),
+        glassOutsideThresholdC =
+            LauncherAppConfigStore.automationStartupHeatGlassOutsideTempC(context),
+    ).clamped()
+
+    private fun requiredSignals(cfg: StartupHeatConfig): Set<MbCanSignal> {
+        if (!cfg.anyElementEnabled) return emptySet()
+        val signals = mutableSetOf(MbCanSignal.EngineRpm)
+        if (cfg.windscreenEnabled) signals.add(MbCanSignal.FrontWindscreenHeat)
+        if (cfg.rearMirrorsEnabled) signals.add(MbCanSignal.HvacDefroster)
+        if (cfg.seatFlEnabled) signals.add(MbCanSignal.FrontLeftSeatMode)
+        if (cfg.seatFrEnabled) signals.add(MbCanSignal.FrontRightSeatMode)
+        if (cfg.seatRlEnabled) signals.add(MbCanSignal.RearLeftSeatMode)
+        if (cfg.seatRrEnabled) signals.add(MbCanSignal.RearRightSeatMode)
+        return signals
+    }
+
+    private fun applyCurrentSettings(context: Context) {
+        val nextEnabled = LauncherAppConfigStore.automationStartupHeatEnabled(context)
+        val nextConfig = readConfig(context)
+        var evaluation: StartupHeatEvaluation? = null
+        var signalsToRegister: Set<MbCanSignal>? = null
+        var shouldStartObservers = false
+
+        synchronized(lock) {
+            val wasEnabled = enabled
+            enabled = nextEnabled
+            config = nextConfig
+
+            if (!nextEnabled) {
+                stopObserversLocked()
+                stateMachine.reset()
+                if (registeredSignals.isNotEmpty()) {
+                    registeredSignals = emptySet()
+                    signalsToRegister = emptySet()
+                }
+                return@synchronized
+            }
+
+            if (!wasEnabled) {
+                stateMachine.reset()
+            }
+
+            if (stateMachine.phase == StartupHeatPhase.COMPLETED || !nextConfig.anyElementEnabled) {
+                stopObserversLocked()
+                if (registeredSignals.isNotEmpty()) {
+                    registeredSignals = emptySet()
+                    signalsToRegister = emptySet()
+                }
+                return@synchronized
+            }
+
+            val desiredSignals = requiredSignals(nextConfig)
+            if (desiredSignals != registeredSignals) {
+                registeredSignals = desiredSignals
+                signalsToRegister = desiredSignals
+            }
+            if (!observersActive) {
+                shouldStartObservers = true
+            }
+            evaluation = evaluateLocked()
+        }
+
+        signalsToRegister?.let(::registerSourceInterest)
+        if (shouldStartObservers) {
+            startObservers()
+        }
+        evaluation?.let(::handleEvaluation)
+    }
+
+    private fun registerSourceInterest(signals: Set<MbCanSignal>) {
+        scope.launch {
+            runCatching {
+                UniversalCanRepository.setSourceSignals(SOURCE_INTEREST_ID, signals)
+            }.onFailure { err ->
+                Log.w(TAG, "setSourceSignals failed: ${err.message}", err)
+            }
+        }
+    }
+
+    private fun startObservers() {
+        synchronized(lock) {
+            if (!enabled || stateMachine.phase == StartupHeatPhase.COMPLETED) return
+            stopObserversLocked()
+            observersActive = true
+            observerJobs += scope.launch {
+                LauncherHomeActivityHolder.firstDrawFlow.collect { onSignalChanged() }
+            }
+            observerJobs += scope.launch {
+                CanDataRepository.engineRPM.collect { onSignalChanged() }
+            }
+            observerJobs += scope.launch {
+                UniversalCanRepository.engineRpmState.collect { onSignalChanged() }
+            }
+            observerJobs += scope.launch {
+                CanDataRepository.outsideTemperature.collect { onSignalChanged() }
+            }
+            observerJobs += scope.launch {
+                CanDataRepository.insideTemperature.collect { onSignalChanged() }
+            }
+        }
+    }
+
+    private fun onSignalChanged() {
+        val evaluation = synchronized(lock) {
+            if (!enabled || stateMachine.phase == StartupHeatPhase.COMPLETED) return
+            evaluateLocked()
+        }
+        handleEvaluation(evaluation)
+    }
+
+    /** Caller must hold [lock]. */
+    private fun evaluateLocked(): StartupHeatEvaluation {
+        val rpm = CanDataRepository.engineRPM.value
+            ?: UniversalCanRepository.engineRpmState.value
+        val evaluation = stateMachine.evaluate(
+            firstDrawComplete = LauncherHomeActivityHolder.isFirstDrawComplete,
+            rpm = rpm,
+            outsideTempC = CanDataRepository.outsideTemperature.value,
+            insideTempC = CanDataRepository.insideTemperature.value,
+            config = config,
+        )
+        if (evaluation.cancelEngineDelayTimer) {
+            engineDelayJob?.cancel()
+            engineDelayJob = null
+        }
+        if (evaluation.startEngineDelayTimer) {
+            engineDelayJob?.cancel()
+            engineDelayJob = scope.launch {
+                delay(STARTUP_HEAT_ENGINE_START_DELAY_MS)
+                onEngineDelayTimerFinished()
+            }
+        }
+        return evaluation
+    }
+
+    private fun onEngineDelayTimerFinished() {
+        val evaluation = synchronized(lock) {
+            if (!enabled) return
+            engineDelayJob = null
+            stateMachine.onEngineStartDelayCompleted(
+                outsideTempC = CanDataRepository.outsideTemperature.value,
+                insideTempC = CanDataRepository.insideTemperature.value,
+                config = config,
+            )
+        }
+        handleEvaluation(evaluation)
+    }
+
+    private fun handleEvaluation(evaluation: StartupHeatEvaluation) {
+        val context = appContext
+        if (context != null && evaluation.targetsToEnable.isNotEmpty()) {
+            evaluation.targetsToEnable.forEach { target ->
+                enableTargetIfNeeded(context, target)
+            }
+        }
+        if (evaluation.completed) {
+            val shouldClearSignals = synchronized(lock) {
+                stopObserversLocked()
+                val hadSignals = registeredSignals.isNotEmpty()
+                registeredSignals = emptySet()
+                hadSignals
+            }
+            if (shouldClearSignals) {
+                registerSourceInterest(emptySet())
+            }
+        }
+    }
+
+    private fun enableTargetIfNeeded(context: Context, target: StartupHeatTarget) {
+        val (propertyId, value, alreadyOn) = when (target) {
+            StartupHeatTarget.FRONT_WINDSCREEN -> Triple(
+                MbCanKnownVehiclePropertyId.FRONT_WINDSCREEN_HEAT_SWITCH,
+                STARTUP_HEAT_BINARY_ON_VALUE,
+                UniversalCanRepository.frontWindscreenHeatState.value is MbCanBinaryState.On,
+            )
+            StartupHeatTarget.REAR_WINDOW_AND_MIRRORS -> Triple(
+                MbCanKnownVehiclePropertyId.HVAC_DEFROSTER_SWITCH,
+                STARTUP_HEAT_BINARY_ON_VALUE,
+                UniversalCanRepository.hvacDefrosterState.value is MbCanBinaryState.On,
+            )
+            StartupHeatTarget.SEAT_FRONT_LEFT -> Triple(
+                MbCanSeatSlot.FrontLeft.propertyId,
+                SEAT_HEAT_RAW_LEVEL_3,
+                isAlreadyMaxHeat(UniversalCanRepository.frontLeftSeatModeState.value),
+            )
+            StartupHeatTarget.SEAT_FRONT_RIGHT -> Triple(
+                MbCanSeatSlot.FrontRight.propertyId,
+                SEAT_HEAT_RAW_LEVEL_3,
+                isAlreadyMaxHeat(UniversalCanRepository.frontRightSeatModeState.value),
+            )
+            StartupHeatTarget.SEAT_REAR_LEFT -> Triple(
+                MbCanSeatSlot.RearLeft.propertyId,
+                SEAT_HEAT_RAW_LEVEL_3,
+                isAlreadyMaxHeat(UniversalCanRepository.rearLeftSeatModeState.value),
+            )
+            StartupHeatTarget.SEAT_REAR_RIGHT -> Triple(
+                MbCanSeatSlot.RearRight.propertyId,
+                SEAT_HEAT_RAW_LEVEL_3,
+                isAlreadyMaxHeat(UniversalCanRepository.rearRightSeatModeState.value),
+            )
+        }
+        if (alreadyOn) return
+        sendSetMbCanProperty(context, propertyId, value)
+        Log.i(TAG, "enabled $target (propertyId=$propertyId value=$value)")
+        DclLogRecorder.log("AUTOMATION", "startupHeat $target prop=$propertyId val=$value")
+    }
+
+    private fun isAlreadyMaxHeat(state: MbCanSeatModeState): Boolean =
+        state is MbCanSeatModeState.Heat && state.level == SEAT_HEAT_MAX_LEVEL
+
+    /** Caller must hold [lock]. */
+    private fun stopObserversLocked() {
+        observersActive = false
+        observerJobs.forEach { it.cancel() }
+        observerJobs.clear()
+        engineDelayJob?.cancel()
+        engineDelayJob = null
+    }
+}

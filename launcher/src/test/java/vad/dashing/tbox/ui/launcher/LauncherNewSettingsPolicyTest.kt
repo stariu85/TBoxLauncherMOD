@@ -844,6 +844,56 @@ class LauncherNewSettingsPolicyTest {
                 headUnitCanMode = HeadUnitCanMode.Android10Vhal,
             ),
         )
+        assertTrue(
+            shouldSwitchRadioStationOnStart(
+                switchStationOnStart = false,
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+                mediaWidgetSwitchStationOnStart = true,
+            ),
+        )
+        assertFalse(
+            shouldSwitchRadioStationOnStart(
+                switchStationOnStart = false,
+                headUnitCanMode = HeadUnitCanMode.Android10Vhal,
+                mediaWidgetSwitchStationOnStart = true,
+            ),
+        )
+        assertTrue(
+            shouldSwitchRadioStationOnStartup(
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+                adasAutoplayActive = false,
+                adasSwitchStationOnStart = false,
+                widgetAutoplayActive = true,
+                widgetSwitchStationOnStart = true,
+            ),
+        )
+        assertFalse(
+            shouldSwitchRadioStationOnStartup(
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+                adasAutoplayActive = true,
+                adasSwitchStationOnStart = false,
+                widgetAutoplayActive = false,
+                widgetSwitchStationOnStart = true,
+            ),
+        )
+        assertTrue(
+            shouldSwitchRadioStationOnStartup(
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+                adasAutoplayActive = true,
+                adasSwitchStationOnStart = true,
+                widgetAutoplayActive = false,
+                widgetSwitchStationOnStart = false,
+            ),
+        )
+        assertFalse(
+            shouldSwitchRadioStationOnStartup(
+                headUnitCanMode = HeadUnitCanMode.Android10Vhal,
+                adasAutoplayActive = true,
+                adasSwitchStationOnStart = true,
+                widgetAutoplayActive = true,
+                widgetSwitchStationOnStart = true,
+            ),
+        )
     }
 
     @Test

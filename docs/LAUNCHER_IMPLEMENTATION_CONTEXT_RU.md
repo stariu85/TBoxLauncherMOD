@@ -64,6 +64,10 @@
   отступов современного интерфейса); изначально окно занимает всю эту зону.
   Приоритет режима в настройках ярлыка: `FULLSCREEN`, затем `FREE_WINDOW`,
   затем `FULL_WIDTH`, иначе `EMBEDDED`. Старые режимы не меняют поведение.
+  В пользовательском меню выбора режима запуска (`LauncherRightPanelAppSettingsDialog`)
+  пункт `FREE_WINDOW` временно скрыт через `SHOW_FREE_WINDOW_LAUNCH_MODE_OPTION = false`
+  (`visibleAppLaunchModes()`), при этом сама реализация режима и строковые
+  ресурсы сохранены в коде.
 - Одновременно можно держать до `MAX_FREE_WINDOW_DISPLAYS == 3` свободных
   окон. При запуске нового приложения в этом режиме старое `FREE_WINDOW`
   окно остаётся видимым, только если его текущие `freeWindowBounds` уже
@@ -230,22 +234,42 @@
   ещё удерживаться в композиции, а её top-z `SurfaceView` оставался поверх
   любой страницы — окна висели на всех страницах и продолжали рендериться.
   Теперь неактивная страница не рисует SurfaceView (только обычный placeholder
-  в Compose), пока страница снова не станет текущей.
+  в Compose), пока страница снова не станет текущей. Кроме того, на Android 9
+  (API 28) вызов `visibility = GONE` непосредственно перед отсоединением
+  `SurfaceView` переносит `mSurfaceControl` в `mDeferredDestroySurfaceControl`,
+  который `SurfaceView.onDetachedFromWindow()` на API 28 не уничтожает, оставляя
+  «осиротевший» top-z слой в SurfaceFlinger поверх всех страниц. Поэтому
+  `VirtualDisplaySurfaceHost` больше не выставляет `GONE` в `DisposableEffect.onDispose`,
+  а освобождает хост через `AndroidView.onRelease` (`onHostReleased()`) и
+  `VirtualDisplaySurfaceView.onDetachedFromWindow()` (с очисткой GL-поверхности
+  до прозрачного кадра в `VdRoundedGlRenderer.detachOutputSurfaceBlocking()`,
+  API 28 cleanup для `mDeferredDestroySurfaceControl`/`mSurfaceControl`/`mBackgroundControl`
+  и `hostRoot?.postInvalidateOnAnimation()` для сброса отложенных SurfaceControl-транзакций).
 - Тот же верхний z-order `SurfaceView` давал непрозрачную `LauncherVdPauseActivity`
   поверх зоны ADAS при перелистывании страниц. `LauncherRightPanel` на каждом
   кадре прокрутки считает левую границу элемента в координатах viewport:
   `programWindowPastViewportLeft = baseXPx + (pageIndex - currentHomePage -
   pagerState.currentPageOffsetFraction) * maxWidthPx < 0f` (плюс fallback по
   измеренным `closeButtonBounds`/`LauncherEmbeddedBoundsState.embeddedZoneBounds.left`).
-  Когда левая граница уходит за viewport, `VirtualDisplaySurfaceHost` заменяется
-  на обычный Compose-блок `Color.Black` того же размера. Он участвует в обычном
-  порядке отрисовки и обрезается/перекрывается зоной ADAS вместе с остальной
-  страницей, поэтому чёрная накрывашка больше не проезжает по ADAS. При
-  возврате внутрь рабочей области (обратный свайп до отпускания) хост
-  создаётся снова и показывает уже приостановленный VD; на settle срабатывает
-  обычный resume. Вычисление по `currentPageOffsetFraction` (а не только по
-  `onGloballyPositioned`, который не обновляется каждый кадр во время
-  pager-анимации) обеспечивает скрытие **до** захода в зону ADAS.
+  Когда левая граница уходит за viewport (или окно на паузе `session.suspended`,
+  или в режиме перетаскивания), `VirtualDisplaySurfaceHost` не монтируется —
+  вместо чёрного `Box` на карточке поверх матовой подложки (`floatingDesktopCardSurface`)
+  отображается последний захваченный реальный кадр из
+  `LauncherProgramWindowSnapshotStore` (или `LauncherProgramWindowPlaceholder`
+  при холодном запуске до первого кадра). Он участвует в обычном порядке
+  отрисовки Compose и плавно уходит под зону ADAS вместе с остальной страницей.
+  Захват последнего кадра выполняется в `VdRoundedGlRenderer` через offscreen FBO
+  (и в `VirtualDisplayTextureView` через `getBitmap`) при первом реальном кадре,
+  периодически (~1.5 с) и синхронно перед `detachOutputSurfaceBlocking()`;
+  до прихода первого реального нечёрного кадра (`holdFirstRealFrame`, проверка
+  `isRgbaBufferNonBlack` с защитным таймаутом 2 с) `SurfaceView` остаётся
+  прозрачным (а `TextureView` с `alpha = 0f`), поэтому последний снимок (или
+  матовая карточка с иконкой) не сменяется чёрным кадром при открытии или
+  возврате на страницу. При закрытии/переносе окна снимок очищается.
+  Проверяется `LauncherProgramWindowSnapshotStoreTest`. Вычисление по
+  `currentPageOffsetFraction` (а не только по `onGloballyPositioned`, который
+  не обновляется каждый кадр во время pager-анимации) обеспечивает скрытие
+  **до** захода в зону ADAS.
 - Время жизни окна отдельное от основного `VirtualDisplayUiState`:
   `VirtualDisplayProgramWindowSession(windowId, packageName, slot, pageIndex,
   pageSuspended, coveredByMainApp, generation)` в
@@ -321,6 +345,11 @@
   Тап по кнопке вызывает `closeProgramWindow(windowId, dismissTask=true)`:
   задача приложения закрывается через `wm.dismiss` (с уже существующим
   fallback-путём), сессия удаляется, виджет возвращает иконку и название.
+  При старте перелистывания страниц рабочего стола (`onDesktopPageScrollStarted`)
+  обе кнопки (крестик и квадрат) сразу скрываются через
+  `setDesktopPageScrolling(true)` и не показываются снова на `ACTION_MOVE`/
+  `ACTION_UP`/`updateWindow()`, пока прокрутка не завершится
+  (`onDesktopPageSettled` → `setDesktopPageScrolling(false)`).
   На период закрытия `closingGenerations` не даёт SideEffect снова показать
   кнопку до нового `generation`. При screen-off/уничтожении activity/смерти
   VdAgent/fallback оверлей закрывается вместе с остальными окнами ручек.
@@ -440,11 +469,13 @@
   которое трогали последним на этой странице (иначе первое). Касание окна
   (`dispatchTouch`) или settle другой страницы отменяют серию; свайп,
   вернувшийся на ту же страницу, её не прерывает.
-  `LauncherVdPauseActivity` больше не чёрная: фон — статичная матовая
-  подложка от фона (полноэкранный blur `fullScreenBlurBitmapState` из
-  `LauncherActiveAmbilightState`, `drawFloatingFrostedGlassBackground` с
-  `backdropAlpha = 1f` и текущим `floatingSurfaceAlphaState`, без анимации
-  прозрачности; при отсутствии blur — сплошной цвет базовой карточки).
+  `LauncherVdPauseActivity` больше не чёрная и не использует Jetpack Compose:
+  наследуется напрямую от `android.app.Activity` и рендерит статичную матовую
+  подложку через лёгкий нативный `VdPauseMatteView` (однократный снимок
+  `fullScreenBlurBitmapState` из `LauncherActiveAmbilightState` в `onCreate` +
+  наложение `computeVdPauseTintOverlayArgb()`, без `Recomposer` и подписок на
+  Compose-состояния на скрытых дисплеях без `Surface`; при отсутствии blur —
+  сплошной цвет базовой карточки).
 - Опция «Скрывать виджеты когда навигатор на экране»
   (`navHideWidgetsOnScreen`, `hideYandexWidgets` в `LauncherLeftPanel`) теперь
   учитывает и навигатор в окне программы: `isYandexNavigationInProgramWindow()`
@@ -725,37 +756,80 @@
   запускает пост-клик watcher'ы, не переносит задачи из виджетов в VD или
   freeform и не применяет к ним `LauncherAppConfigStore.appLaunchMode`.
 
-## Внешние полноэкранные приложения на дисплее 0
+## Внешние полноэкранные приложения на дисплее 0 и пробуждение скрытых VD
 
-- `LauncherExternalFullscreenAdoption` отслеживает приложения, которые
-  открылись на дисплее 0 в полноэкранном режиме в обход лаунчера, и переносит
-  их в рабочую VD-зону через
-  `LauncherVirtualDisplayManager.adoptPackageFromDefaultDisplay()`. Это не
-  зависит от виджетов: точка входа —
-  `LauncherNavAccessibilityService.onAccessibilityEvent()` для
-  `TYPE_WINDOW_STATE_CHANGED` (сервис уже включён для кнопки «Назад»). При
-  подключении/переподключении сервиса `onAccessibilityServiceConnected()`
-  один раз читает `RootSvcWmBridge.listTasks()` и подхватывает уже открытое
-  полноэкранное приложение, для которого события могли быть пропущены.
-- Кандидат берётся из `RootSvcWmBridge.listTasks()` только при
-  `displayId == 0`, `visible == true` и `mode == "fullscreen"` для нужного
-  пакета. Системные пакеты (`FLAG_SYSTEM`, `FLAG_UPDATED_SYSTEM_APP`, системный
-  UID, `SYSTEM_PROTECTED_PACKAGES`, собственный/root/dclwm-пакеты) и
-  приложения с режимом запуска `FULLSCREEN` не трогаются. Дополнительно
-  исключается полноэкранный запуск самого лаунчера через
-  `LauncherActiveAppTracker` (`activeAppPackage == packageName` и
-  `launchMode == FULLSCREEN`), даже если режим приложения не `FULLSCREEN`.
+- `LauncherExternalFullscreenAdoption` отслеживает пользовательские приложения,
+  которые открылись в обход лаунчера (например, из стороннего `AppWidget` или
+  уведомления) в двух случаях:
+  1. задача открылась на дисплее 0 в полноэкранном режиме → переносится в
+     рабочую VD-зону через
+     `LauncherVirtualDisplayManager.adoptPackageFromDefaultDisplay()`;
+  2. задача уже живёт на скрытом не-`ProgramWindow` VD-дисплее (`displayId > 0`)
+     и поднялась над `LauncherVdPauseActivity` (`visible == true` на этом
+     скрытом дисплее) → лаунчер снимает паузу и показывает существующий слот
+     через `LauncherVirtualDisplayManager.revealHiddenDisplayForPackage()`.
+     Это предотвращает ситуацию на Android 9, когда повторный запуск из виджета
+     поднимает `Activity` на скрытом VD без `Surface` (`setSurface(null)`),
+     уводит `mFocusedStack` на скрытый дисплей и запускает зацикливание
+     `WTL_ActivityStackPlugs` в `system_server`.
+- Точка входа — `LauncherNavAccessibilityService.onAccessibilityEvent()` для
+  `TYPE_WINDOW_STATE_CHANGED` (без перехвата кликов `AppWidget`, неиспользуемый
+  `LauncherHiddenVdRevealGate` удалён). При подключении/переподключении сервиса
+  `onAccessibilityServiceConnected()` один раз читает `RootSvcWmBridge.listTasks()`
+  и подхватывает как открытое полноэкранное приложение на дисплее 0, так и уже
+  проснувшееся приложение на скрытом VD. Дополнительно как страховка работает
+  регулярный poll `LauncherVirtualDisplayManager.reconcileClosedDisplaysLocked()`
+  (если на Android 9 не пришло accessibility-событие со скрытого дисплея без
+  `Surface`).
+- Для дисплея 0 кандидат берётся из `RootSvcWmBridge.listTasks()` только при
+  `displayId == 0`, `visible == true` и `mode == "fullscreen"`. Для скрытого VD
+  `isHiddenVirtualDisplayTaskAwake()` требует `visible == true` у задачи пакета
+  на его скрытом `displayId > 0` поверх `LauncherVdPauseActivity` (либо после
+  окна стабилизации `HIDDEN_VD_PAUSE_ABSENT_GRACE_MS = 600 мс`, если pause-задача
+  отсутствует), поэтому кнопки управления воспроизведением на виджете
+  (`Play/Pause/Next`), не поднимающие `Activity`, и свежий `hideAll` никогда не
+  открывают приложение ложно. Слоты `ProgramWindow` и дисплеи на паузе `AVM`/
+  `SCREEN_OFF` исключены. Системные пакеты (`FLAG_SYSTEM`,
+  `FLAG_UPDATED_SYSTEM_APP`, системный UID, `SYSTEM_PROTECTED_PACKAGES`,
+  собственный/root/dclwm-пакеты), приложения с режимом запуска `FULLSCREEN` и
+  полноэкранный запуск самого лаунчера через `LauncherActiveAppTracker`
+  (`activeAppPackage == packageName` и `launchMode == FULLSCREEN`) не трогаются.
 - Целевая раскладка выбирается по `LauncherAppConfigStore.appLaunchMode`:
   `EMBEDDED` → обычная рабочая зона, `FULL_WIDTH` → `fullWidth`,
   `FREE_WINDOW` → `freeWindow`, `FULLSCREEN` — пропуск. Работает только при
-  активном VD-режиме (`isVirtualDisplayModeEffective`), не в safe mode и не
-  при активном AVM. После нескольких задержек-повторов (150/350/700/1200 мс,
-  чтобы задача успела появиться в списке) вызывается
-  `adoptPackageFromDefaultDisplay()`; одновременные попытки сериализованы
-  `Mutex`, а повторные события для уже обрабатываемого пакета дедуплицируются.
-  Само перемещение по-прежнему выполняет `RootSvcWmBridge.movePackageToDisplay`.
-  Проверяется `LauncherExternalFullscreenAdoptionTest` (отбор задачи,
-  системные пакеты, полноэкранный режим лаунчера, выбор раскладки).
+  активном VD-режиме (`isVirtualDisplayModeEffective`), не в safe mode, не при
+  активном AVM и не при экране выключения (`LauncherScreenOffActivity`). После
+  нескольких задержек-повторов (150/350/700/1200 мс) выполняется
+  `adoptPackageFromDefaultDisplay()` или `revealHiddenDisplayForPackage()`;
+  одновременные попытки сериализованы `Mutex`, а повторные события для уже
+  обрабатываемого пакета дедуплицируются. Проверяется
+  `LauncherExternalFullscreenAdoptionTest` (отбор задачи на дисплее 0,
+  пробуждение скрытого VD, системные пакеты, полноэкранный режим лаунчера,
+  выбор раскладки).
+- Для защиты UI-потока и дескрипторов `/dev/ashmem/Parcel` от штормов обновлений
+  сторонних `AppWidget` (например, 10–20 `updateAppWidget/с` у виджета Яндекс.Музыки
+  с тяжёлыми `Bitmap` после серии нажатий Next/Play/Pause) в
+  `MonitoringAppWidgetHostView` (`LauncherAppWidgetManager.kt`) добавлено
+  latest-wins объединение обновлений (`AppWidgetUpdateThrottlePolicy`: 250 мс в
+  обычном режиме, 600 мс при шторме `>= 8` обновлений/сек, отложенное применение
+  при `!isAttachedToWindow` до `onAttachedToWindow`), освобождение `Bitmap`
+  отброшенных промежуточных `RemoteViews` (`DroppedRemoteViewsCleaner`:
+  `mBitmapCache.mBitmaps` best-effort на API <= 29 + фоновый rate-limited GC-hint
+  при `>= 20` отброшенных обновлений без прямой утилизации) и кэширование
+  `lastReportedSizeByWidgetId` в `updateHostViewSize()`, чтобы перелистывание
+  страниц не рассылало повторные `ACTION_APPWIDGET_OPTIONS_CHANGED`.
+  Проверяется `LauncherAppWidgetThrottleTest`.
+- Для диагностики редких всплесков Binder/ashmem-нагрузки добавлен тихий по
+  умолчанию монитор `LauncherBinderStormMonitor` (`BurstRateTracker`, порог
+  `>= 10` событий за 1000 мс, вехи 100/500/1000+ и итог окна, тег logcat
+  `BinderStorm`, запись в `DclLogRecorder` как `BINDER_STORM`), подключённый к
+  `MonitoringAppWidgetHostView.updateAppWidget` (без обёртки `Context` и без
+  перехвата кликов виджетов), `SharedMediaControlService`
+  (`onMetadataChanged`/`onPlaybackStateChanged`),
+  `MediaControlNotificationListenerService.onNotificationPosted`,
+  `LauncherNavAccessibilityService.onAccessibilityEvent` и
+  `LauncherVdPauseActivity` (`onCreate`/`onResume`). Проверяется
+  `LauncherBinderStormMonitorTest`.
 
 ## Кастомные виджеты и управление сиденьями
 
@@ -782,7 +856,10 @@
   соответствует текущему базовому размеру (`1.0f`), а `100%` — увеличению в
   2 раза (`2.0f`), — и тумблер **«Автоматически включать музыку после старта»**
   (`media_widget_autoplay_on_start`, по умолчанию выключен) в
-  `LauncherAppConfigStore.mediaWidgetAutoPlayOnStart`. Масштабы сохраняются в
+  `LauncherAppConfigStore.mediaWidgetAutoPlayOnStart`, а также тумблер
+  **«Переключать волну при старте»**
+  (`media_widget_radio_switch_station_on_start`, по умолчанию выключен) в
+  `LauncherAppConfigStore.mediaWidgetRadioSwitchStationOnStart`. Масштабы сохраняются в
   `tbox_launcher_custom_widgets` под ключами `builtin_media_player_text_scale` и
   `builtin_media_player_controls_scale` через
   `LauncherCustomWidgetStore.updateBuiltinMediaPlayerScales` (также
@@ -792,9 +869,15 @@
   `scheduleStartupMediaAutoplay` после полной загрузки лаунчера через 3 с
   запускает выбранный плеер; `isStartupAutoplayEligible` учитывает оба
   независимых источника, поэтому виджет работает и при скрытой панели плеера
-  ADAS. Для Bluetooth ожидание подключения телефона — до 2 минут; на Android 10
-  автозапуск не выполняется (как и для настройки ADAS). Safe-mode сброс
-  выключает оба тумблера.
+  ADAS. Для штатного радио на Android 9 `shouldSwitchRadioStationOnStartup`
+  проверяет флаг переключения волны только для активного источника автозапуска
+  (`media_radio_switch_station_on_start` для ADAS и
+  `media_widget_radio_switch_station_on_start` для виджета) и после
+  переключения источника на радио отправляет `SEEK_UP`; при ручном запуске
+  радио `shouldSwitchRadioStationOnStart` учитывает оба флага. Для Bluetooth
+  ожидание подключения телефона — до 2 минут; на Android 10 автозапуск не
+  выполняется (как и для настройки ADAS). Safe-mode сброс выключает оба
+  тумблера автовоспроизведения.
 - В `LauncherCustomWidgetView` виджет рендерит `LauncherMediaMiniPlayer` с
   `adaptiveLayout = true`, `textScale = spec.fontScale` и
   `controlsScale = spec.iconScale`: в стандартной горизонтальной форме повторяет
@@ -1052,11 +1135,15 @@
   `NewSettingsSliderRow` задержки (шаг 1 с, значение сохраняется по
   `onValueChangeFinished`).
 - Рантайм `LauncherRecirculationAutomation.start()` вызывается из
-  `LauncherApplication.onCreate()`. Он слушает push-поток
-  `UniversalCanRepository.hvacAirRecirculationState` и дополнительно опрашивает
-  состояние раз в 5 секунд; при включённой автоматизации и переходе `Off ->
-  On` запускает таймер и по истечении задержки отправляет
-  `SetProperty(HVAC_AIR_RECIRCULATION, HVAC_AIR_RECIRCULATION_VALUE_OFF)`.
+  `LauncherApplication.onCreate()`. Он полностью событийный (без периодического
+  опроса): при включённой автоматизации регистрирует source-interest
+  `UniversalCanRepository.setSourceSignals("automation_recirc_auto_off", setOf(MbCanSignal.HvacAirRecirculation))`,
+  подписывается на `UniversalCanRepository.hvacAirRecirculationState` и при
+  выключении отписывается и снимает интерес. При переходе `Off -> On` запускает
+  одноразовый таймер на заданную задержку и по истечении отправляет
+  `SetProperty(HVAC_AIR_RECIRCULATION, HVAC_AIR_RECIRCULATION_VALUE_OFF)` (без
+  резервного опроса в простое; при изменении задержки на лету ожидающий дедлайн
+  пересчитывается).
   Каждый UI-путь ручного переключения рециркуляции
   (`sendToggleHvacAirRecirculation` из нижнего дока, шторки, быстрых кнопок и
   оверлея, а также `toggleProp(HVAC_AIR_RECIRCULATION)` в настройках авто)
@@ -1091,9 +1178,14 @@
   (или неизвестном режиме) команды не отправляются. При выключенном
   переключателе автоматизация может сменить любой режим по скорости.
   Рантайм `LauncherDriveModeAutomation.start()` (из
-  `LauncherApplication.onCreate()`) раз в секунду читает скорость
-  (`carSpeedAccurate ?: carSpeed ?: UniversalCanRepository.carSpeedState`) и
-  передаёт её в `SpeedDriveModeStateMachine.evaluate()` — обёртку над
+  `LauncherApplication.onCreate()`) полностью событийный (без периодического
+  опроса): при включённой автоматизации регистрирует source-interest
+  `UniversalCanRepository.setSourceSignals("automation_drive_mode_speed", setOf(MbCanSignal.CarSpeed, MbCanSignal.CarSettingsVehicleParams))`,
+  подписывается на `combine` потоков скорости
+  (`carSpeedAccurate ?: carSpeed ?: UniversalCanRepository.carSpeedState`) с
+  `distinctUntilChanged()` и также переоценивает текущую скорость при изменении
+  порогов. При выключении отписывается, снимает интерес и вызывает `reset()`.
+  Полученная скорость передаётся в `SpeedDriveModeStateMachine.evaluate()` — обёртку над
   `resolveSpeedDriveModeTarget()`: строго выше NOR-порога → NOR, строго ниже
   ECO-порога → ECO, между порогами и на самих порогах — без действия. Цель
   выдаётся только при смене полосы скорости: первое валидное значение после
@@ -1131,12 +1223,20 @@
   `CanDataRepository.gasPedalPositionPercent`. На Android 10 VHAL-пути такого
   сигнала нет — автоматизация в этом режиме ничего не делает.
   `LauncherGasPedalSportAutomation.start()` (из `LauncherApplication.onCreate()`)
-  раз в секунду вызывает `GasPedalSportStateMachine.evaluate()`: педаль строго
+  полностью событийный (без цикла опроса): при включённой автоматизации
+  регистрирует source-interest
+  `UniversalCanRepository.setSourceSignals("automation_gas_pedal_sport", setOf(MbCanSignal.CarSettingsVehicleParams))`,
+  подписывается на `combine` доступности mbCAN,
+  `CanDataRepository.gasPedalPositionPercent` и текущего режима езды
+  (`distinctUntilChanged()`), а при выключении отписывается, снимает интерес,
+  отменяет таймер и сбрасывает машину состояний. При изменении входов или
+  настроек вызывается `GasPedalSportStateMachine.evaluate()`: педаль строго
   выше SPORT-порога → `SPT` (std=1, 6DCT wet=0), строго ниже NOR-порога в
-  течение задержки → `NOR` (std=0, wet=2), между порогами и на самих порогах
-  — без действия; рост педали/переход в другую полосу сбрасывает ожидающий
-  таймер. Если вручную выбран SPT, автоматизация его в NOR не возвращает;
-  если SPT включила она сама, то понижение педали обрабатывается штатно.
+  течение задержки → `NOR` (std=0, wet=2) через одноразовый таймер дедлайна,
+  между порогами и на самих порогах — без действия; рост педали/переход в другую
+  полосу или ручной выбор режима сбрасывает ожидающий таймер. Если вручную
+  выбран SPT, автоматизация его в NOR не возвращает; если SPT включила она сама,
+  то понижение педали обрабатывается штатно.
   Переход в NOR — однократный триггер по отпусканию педали: он срабатывает
   только при пересечении NOR-порога сверху вниз (предыдущее значение было
   не ниже порога) и расходуется отправкой команды NOR или ручным выбором
@@ -1163,25 +1263,118 @@
 - Четвёртая автоматизация — «Автоматическое выключение парктроников при
   остановке» (`automation_parking_radar_stop_enabled`, по умолчанию `false`).
   Она не имеет дополнительных полей: карточка содержит только общий
-  переключатель. `LauncherParkingRadarStopAutomation.start()` (из
-  `LauncherApplication.onCreate()`) раз в секунду читает скорость
-  (`carSpeedAccurate ?: carSpeed ?: UniversalCanRepository.carSpeedState`) и
-  вызванным `resolveParkingRadarStopAction()` решает: при `|speed| > 0.5 км/ч`
-  парктроники должны быть включены, при `|speed| <= 0.5` (остановка с
-  погрешностью) — выключены. При уже совпадающем состоянии
+  переключатель.  `LauncherParkingRadarStopAutomation.start()` (из
+  `LauncherApplication.onCreate()`) полностью событийный (без периодического
+  опроса): при включённой автоматизации регистрирует source-interest
+  `UniversalCanRepository.setSourceSignals("automation_parking_radar_stop", setOf(MbCanSignal.CarSpeed, MbCanSignal.ParkingRadar))`,
+  подписывается на `combine` доступности активного CAN-бэкенда (Android 9 mbCAN
+  или Android 10 VHAL), скорости (`carSpeedAccurate ?: carSpeed ?: UniversalCanRepository.carSpeedState`)
+  и `UniversalCanRepository.parkingRadarState` с `distinctUntilChanged()`. При
+  выключении отписывается, снимает интерес и сбрасывает состояние кулдауна.
+  При каждом новом снимке `resolveParkingRadarStopAction()` решает: при
+  `|speed| > 0.5 км/ч` парктроники должны быть включены, при `|speed| <= 0.5`
+  (остановка с погрешностью) — выключены. При уже совпадающем состоянии
   `UniversalCanRepository.parkingRadarState` команда не отправляется; для
   `Unknown/Unavailable` отправляется требуемое состояние. Команда —
   `sendSetMbCanProperty(PARKING_RADAR_SWITCH, ...)`: значения
   `PARKING_RADAR_SWITCH_VALUE_ON = 2` и
   `PARKING_RADAR_SWITCH_VALUE_OFF = 1` (они же используются в
-  `ToggleBinary`-политике). Перед опросом проверяется доступность активного
-  CAN-бэкенда (Android 9 mbCAN или Android 10 VHAL). Повтор одинаковой команды
-  ограничен внутренним кулдауном 3 с; при отключённой автоматизации состояние
-  не меняется. Ручные переключатели парктроников не имеют отдельного
-  ownership-хука: при включённой автоматизации противоречащее скорости
-  состояние будет исправлено на следующем опросе. Проверяется
-  `LauncherParkingRadarStopAutomationTest` (порог 0,5 км/ч, граничное значение,
-  неизвестное состояние, отсутствие скорости и значения команд).
+  `ToggleBinary`-политике). Повтор одинаковой команды ограничен внутренним
+  антидребезг-кулдауном 3 с; при отключённой автоматизации состояние не меняется.
+  Ручные переключатели парктроников не имеют отдельного ownership-хука: при
+  включённой автоматизации противоречащее скорости состояние будет исправлено
+  при следующем событии скорости или `parkingRadarState` (с учётом кулдауна).
+  Проверяется `LauncherParkingRadarStopAutomationTest` (порог 0,5 км/ч,
+  граничное значение, неизвестное состояние, отсутствие скорости и значения
+  команд).
+- Пятая автоматизация — «Автоматическое снижение обогревов сидений»
+  (`automation_seat_heat_step_down_enabled`, по умолчанию `false`). При
+  включении внутри карточки появляются три слайдера задержек (`1..30` мин, по
+  умолчанию `10`): `automation_seat_heat_step_down_to_2_minutes` («Сбавить на 2
+  через»), `automation_seat_heat_step_down_to_1_minutes` («Сбавить на 1 через»,
+  отсчёт от сбавления на 2 мощность) и
+  `automation_seat_heat_step_down_to_off_minutes` («Выключить через»). Все ключи
+  обновляют общий `automationsRevisionFlow`.
+  Рантайм `LauncherSeatHeatStepDownAutomation.start()` (из
+  `LauncherApplication.onCreate()`) полностью событийный и не содержит цикла
+  опроса: при выключенной автоматизации он не регистрирует source-interest и не
+  подписывается на потоки сидений. При включении регистрирует
+  `UniversalCanRepository.setSourceSignals("automation_seat_heat_step_down", ...)`
+  и слушает `frontLeftSeatModeState`, `frontRightSeatModeState`,
+  `rearLeftSeatModeState`, `rearRightSeatModeState` независимо по каждому
+  сиденью. `SeatHeatStepDownStateMachine` запускает одноразовый таймер строго
+  по переходу в `MbCanSeatModeState.Heat(3)` и далее последовательно выполняет
+  `3 → 2 → 1 → Off` через `sendSetMbCanProperty(slot.propertyId, raw)` (raw
+  `3`/`2`/`1`). Окно ожидания эха (5 с) не даёт запоздавшему повтору `Heat(3)`
+  перезапустить цикл, а пришедшее эхо целевого уровня не отменяет таймер
+  следующей ступени. Повторы одинакового состояния и `Unknown`/`Unavailable`
+  игнорируются; ручное переключение на любой другой режим отменяет таймер
+  сиденья (а повторное включение `Heat(3)` запускает новую последовательность).
+  Отключение автоматизации снимает подписки, `setSourceSignals` и отменяет все
+  активные таймеры; от гонки старых `Job` защищает счётчик `generation` на
+  каждое сиденье. Проверяется `LauncherSeatHeatStepDownAutomationTest`.
+- Шестая автоматизация — «Включение обогревов при старте»
+  (`automation_startup_heat_enabled`, по умолчанию `false`). Внутри отдельные
+  переключатели для переднего стекла (электрообогрев), зеркал и заднего стекла,
+  а также четырёх сидений (водительское, пассажирское, заднее левое, заднее
+  правое). Ползунки температур показываются только когда включён хотя бы один
+  элемент соответствующей группы: пороги наружной и внутренней температуры для
+  сидений (`0..20 °C`, по умолчанию `10` и `15`) и порог наружной температуры
+  для стёкол и зеркал (`-10..+10 °C`, по умолчанию `3`). Все ключи обновляют
+  `automationsRevisionFlow`.
+  Рантайм `LauncherStartupHeatAutomation.start()` (из
+  `LauncherApplication.onCreate()`) полностью событийный: слушает
+  `LauncherHomeActivityHolder.firstDrawFlow`, `CanDataRepository.engineRPM`,
+  `UniversalCanRepository.engineRpmState`, `CanDataRepository.outsideTemperature`
+  и `CanDataRepository.insideTemperature` только пока автоматизация включена и
+  не завершила запуск для текущей сессии (`COMPLETED`). Пока активен, держит
+  `UniversalCanRepository.setSourceSignals("automation_startup_heat", ...)` для
+  `EngineRpm` и включённых элементов обогрева.
+  `StartupHeatStateMachine` реализует оба сценария: если после полной загрузки
+  лаунчера двигатель уже работает (`rpm > 100`), группы включаются сразу по
+  мере прихода нужных температур; если лаунчер загрузился до старта (`rpm <=
+  100`), автоматизация ждёт `rpm > 100`, выдерживает одноразовую задержку 5 с
+  и затем включает элементы после получения температур. Условие строгое (`<`),
+  для сидений требуются обе температуры ниже порогов, для стёкол/зеркал —
+  только наружная; каждая группа оценивается однократно за запуск. Команды:
+  `FRONT_WINDSCREEN_HEAT_SWITCH = 2`, `HVAC_DEFROSTER_SWITCH = 2`, сиденья —
+  raw `4` (`Heat(3)`), если элемент ещё не включён в нужное состояние. После
+  завершения или выключения автоматизации подписки и `setSourceSignals`
+  снимаются. Проверяется `LauncherStartupHeatAutomationTest`.
+- Седьмая автоматизация — «Открытие шторки при D»
+  (`automation_sunshade_open_on_drive_enabled`, по умолчанию `false`). При
+  включении рантайм `LauncherSunshadeOnDriveAutomation.start()` (из
+  `LauncherApplication.onCreate()`) подписывается на
+  `CanDataRepository.gearBoxMode`, `CanDataRepository.gearBoxCurrentGear` и
+  `LauncherDevVehicleState.gearSlotOverrideFlow`, а также регистрирует
+  `MbCanSignal.BodyComfort` через
+  `UniversalCanRepository.setSourceSignals("automation_sunshade_on_drive", ...)`.
+  `SunshadeOnDriveStateMachine` срабатывает строго на переход `P`/`R`/`N` →
+  `D` (начальное значение, дубликаты `D`, `null` и `M → D` игнорируются).
+  Если шторка ещё не открыта на 100% (`bodyComfortRaw.sunshade != 100`),
+  отправляется `sendSetMbCanProperty(SUNSHADE_POS, BodyComfortDomain.percentToWrite(100))`
+  (raw `11`). При выключении автоматизации подписки и `setSourceSignals`
+  снимаются. Проверяется `LauncherSunshadeOnDriveAutomationTest`.
+- Восьмая автоматизация — «Яркий экран при камерах»
+  (`automation_bright_screen_on_camera_enabled`, по умолчанию `false`). При
+  включении событийный рантайм `LauncherBrightScreenOnCameraAutomation.start()`
+  (из `LauncherApplication.onCreate()`) вызывает
+  `LauncherAvmRepository.startObserving()` и подписывается на
+  `combine(LauncherAvmRepository.isAvmActive, CamdCameraRepository.isReverseCamerasOpen)`
+  (`avmActive || camdReverseOpen` с `distinctUntilChanged()`). Камеры по
+  повороту руля и поворотникам не влияют на `isReverseCamerasOpen` и яркость не
+  меняют. При переходе `false → true` проверяется
+  `HeadUnitBrightnessRepository.canWrite()`, запоминается текущее состояние
+  через `readAutoBrightness()` / `readBrightnessUiLevel()` (если включена
+  автояркость — выключается и запоминается `Auto`; иначе запоминается ручной
+  уровень `< 10`), затем выставляется максимум
+  `HeadUnitBrightnessDomain.UI_MAX` (`10`) с `recordInProfile = false`. При
+  переходе `true → false` или выключении автоматизации во время активной сессии
+  сохранённое состояние восстанавливается (`writeAutoBrightness(true)` для `Auto`
+  или `writeBrightnessUiLevel(level)` для ручного уровня, также с
+  `recordInProfile = false`). Перекрывающиеся сессии штатного 360 и camd не
+  перезаписывают снимок. Проверяется
+  `LauncherBrightScreenOnCameraAutomationTest`.
 
 ## Проверка перед эксплуатацией
 

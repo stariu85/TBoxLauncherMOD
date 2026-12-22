@@ -5,14 +5,16 @@ import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.mbcan.MbCanCommand
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
+import vad.dashing.tbox.mbcan.MbCanSignal
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.resolveDriveModeDisplayLabel
 
@@ -103,44 +105,138 @@ internal fun isDriveModeSwitchAllowedByMode(
 
 /**
  * Speed-based NOR/ECO drive-mode automation. Started from [vad.dashing.tbox.LauncherApplication].
- * The state is evaluated once per second. A CAN command is sent only for a fresh crossing of a
- * speed threshold (or the first observation after enabling) when the current mode differs.
+ * Strictly event-driven: subscribes to speed flows and registers [MbCanSignal.CarSpeed] /
+ * [MbCanSignal.CarSettingsVehicleParams] only while enabled. A CAN command is sent only for a
+ * fresh crossing of a speed threshold (or the first observation after enabling / threshold change)
+ * when the current mode differs.
  */
 internal object LauncherDriveModeAutomation {
     private const val TAG = "DriveModeAutomation"
-    private const val POLL_INTERVAL_MS = 1_000L
+    private const val SOURCE_INTEREST_ID = "automation_drive_mode_speed"
+    private val REQUIRED_SIGNALS = setOf(
+        MbCanSignal.CarSpeed,
+        MbCanSignal.CarSettingsVehicleParams,
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val started = AtomicBoolean(false)
+    private val lock = Any()
     private val stateMachine = SpeedDriveModeStateMachine()
+    private var speedObserverJob: Job? = null
 
     @Volatile
     private var appContext: Context? = null
 
+    @Volatile
+    private var enabled: Boolean = false
+
+    @Volatile
+    private var ecoThreshold: Int = 0
+
+    @Volatile
+    private var norThreshold: Int = 0
+
+    @Volatile
+    private var onlyEcoNor: Boolean = true
+
     fun start(context: Context) {
         if (!started.compareAndSet(false, true)) return
-        appContext = context.applicationContext
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        applyCurrentSettings(appCtx)
+
         scope.launch {
-            while (isActive) {
-                runCatching { evaluateOnce() }
-                    .onFailure { err -> Log.w(TAG, "evaluate failed: ${err.message}", err) }
-                delay(POLL_INTERVAL_MS)
+            LauncherAppConfigStore.automationsRevisionFlow.collect {
+                applyCurrentSettings(appCtx)
             }
         }
     }
 
-    private suspend fun evaluateOnce() {
-        val context = appContext ?: return
-        if (!LauncherAppConfigStore.automationDriveModeSpeedEnabled(context)) {
-            stateMachine.reset()
-            return
+    private fun applyCurrentSettings(context: Context) {
+        val nextEnabled = LauncherAppConfigStore.automationDriveModeSpeedEnabled(context)
+        val nextThresholds = LauncherAppConfigStore.automationDriveModeSpeedThresholds(context)
+        val nextOnlyEcoNor = LauncherAppConfigStore.automationDriveModeOnlyEcoNor(context)
+        val shouldStart: Boolean
+        val shouldStop: Boolean
+        val thresholdsChanged: Boolean
+        synchronized(lock) {
+            val wasEnabled = enabled
+            val prevThresholds = ecoThreshold to norThreshold
+            enabled = nextEnabled
+            ecoThreshold = nextThresholds.first
+            norThreshold = nextThresholds.second
+            onlyEcoNor = nextOnlyEcoNor
+            shouldStart = !wasEnabled && nextEnabled
+            shouldStop = wasEnabled && !nextEnabled
+            thresholdsChanged = wasEnabled && nextThresholds != prevThresholds
+            if (shouldStop) {
+                speedObserverJob?.cancel()
+                speedObserverJob = null
+                stateMachine.reset()
+            }
         }
-        val (ecoThreshold, norThreshold) =
-            LauncherAppConfigStore.automationDriveModeSpeedThresholds(context)
-        val speed = CanDataRepository.carSpeedAccurate.value
+
+        if (shouldStart) {
+            registerSourceInterest(REQUIRED_SIGNALS)
+            startSpeedObserver()
+        } else if (shouldStop) {
+            registerSourceInterest(emptySet())
+        } else if (thresholdsChanged) {
+            scope.launch {
+                runCatching { evaluateSpeed(currentSpeed()) }
+                    .onFailure { err -> Log.w(TAG, "evaluate failed: ${err.message}", err) }
+            }
+        }
+    }
+
+    private fun registerSourceInterest(signals: Set<MbCanSignal>) {
+        scope.launch {
+            runCatching {
+                UniversalCanRepository.setSourceSignals(SOURCE_INTEREST_ID, signals)
+            }.onFailure { err ->
+                Log.w(TAG, "setSourceSignals failed: ${err.message}", err)
+            }
+        }
+    }
+
+    private fun startSpeedObserver() {
+        synchronized(lock) {
+            if (!enabled) return
+            speedObserverJob?.cancel()
+            speedObserverJob = scope.launch {
+                combine(
+                    CanDataRepository.carSpeedAccurate,
+                    CanDataRepository.carSpeed,
+                    UniversalCanRepository.carSpeedState,
+                ) { accurate, speed, hu ->
+                    accurate ?: speed ?: hu
+                }
+                    .distinctUntilChanged()
+                    .collect { speed ->
+                        runCatching { evaluateSpeed(speed) }
+                            .onFailure { err -> Log.w(TAG, "evaluate failed: ${err.message}", err) }
+                    }
+            }
+        }
+    }
+
+    private fun currentSpeed(): Float? =
+        CanDataRepository.carSpeedAccurate.value
             ?: CanDataRepository.carSpeed.value
             ?: UniversalCanRepository.carSpeedState.value
-        val target = stateMachine.evaluate(speed, ecoThreshold, norThreshold)
+
+    private suspend fun evaluateSpeed(speed: Float?) {
+        val target: SpeedDriveModeTarget
+        val eco: Int
+        val nor: Int
+        val guardOnlyEcoNor: Boolean
+        synchronized(lock) {
+            if (!enabled) return
+            eco = ecoThreshold
+            nor = norThreshold
+            guardOnlyEcoNor = onlyEcoNor
+            target = stateMachine.evaluate(speed, eco, nor)
+        }
         if (target == SpeedDriveModeTarget.NONE) return
 
         val currentModeLabel = resolveDriveModeDisplayLabel(
@@ -150,8 +246,7 @@ internal object LauncherDriveModeAutomation {
             is6DCT = CanDataRepository.is6DctGearbox.value,
         )
         if (currentModeLabel == target.name) return
-        val onlyEcoNor = LauncherAppConfigStore.automationDriveModeOnlyEcoNor(context)
-        if (!isDriveModeSwitchAllowedByMode(currentModeLabel, onlyEcoNor)) return
+        if (!isDriveModeSwitchAllowedByMode(currentModeLabel, guardOnlyEcoNor)) return
 
         val command = driveModeCommandValuesFor(target) ?: return
         UniversalCanRepository.execute(
@@ -170,11 +265,11 @@ internal object LauncherDriveModeAutomation {
         }
         Log.i(
             TAG,
-            "speed mode -> $target speed=$speed eco=$ecoThreshold nor=$norThreshold",
+            "speed mode -> $target speed=$speed eco=$eco nor=$nor",
         )
         DclLogRecorder.log(
             "AUTOMATION",
-            "driveMode $target speed=$speed eco=$ecoThreshold nor=$norThreshold",
+            "driveMode $target speed=$speed eco=$eco nor=$nor",
         )
     }
 }

@@ -738,4 +738,25 @@ class LauncherVirtualDisplayFreeWindowPolicyTest {
         assertTrue(plan.sessions.getValue("window").coveredByMainApp)
         assertTrue(plan.sessions.getValue("window").suspended)
     }
+
+    @Test
+    fun appLaunchModeMenu_hidesFreeWindowByDefaultWhileKeepingImplementation() {
+        assertEquals(
+            listOf(
+                LauncherAppLaunchMode.EMBEDDED,
+                LauncherAppLaunchMode.FULL_WIDTH,
+                LauncherAppLaunchMode.FULLSCREEN,
+            ),
+            visibleAppLaunchModes(),
+        )
+        assertEquals(
+            listOf(
+                LauncherAppLaunchMode.EMBEDDED,
+                LauncherAppLaunchMode.FULL_WIDTH,
+                LauncherAppLaunchMode.FREE_WINDOW,
+                LauncherAppLaunchMode.FULLSCREEN,
+            ),
+            visibleAppLaunchModes(includeFreeWindow = true),
+        )
+    }
 }

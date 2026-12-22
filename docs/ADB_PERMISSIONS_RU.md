@@ -42,7 +42,7 @@ pm grant ras.dashing.tbox.launcher android.permission.WRITE_SECURE_SETTINGS; app
 | Часть команды | Зачем |
 |---------------|--------|
 | `WRITE_SECURE_SETTINGS` | Freeform, immersive, режим темы ГУ, авто-включение сервиса «Назад» |
-| `WRITE_SETTINGS allow` | `DAY_NIGHT_STATUS` и яркость ГУ на Android 9 |
+| `WRITE_SETTINGS allow` | `DAY_NIGHT_STATUS`, яркость и автояркость ГУ на Android 9 |
 | `MANAGE_ACTIVITY_STACKS` | Home закрывает freeform, управление стеком задач |
 | `ACTIVITY_EMBEDDING` | Запуск приложений в freeform-окнах |
 | `READ_LOGS` | QR Wi‑Fi SoftAP в настройках авто |

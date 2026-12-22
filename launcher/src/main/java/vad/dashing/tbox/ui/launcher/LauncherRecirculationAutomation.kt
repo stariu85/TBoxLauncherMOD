@@ -9,11 +9,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.mbcan.MbCanBinaryState
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
+import vad.dashing.tbox.mbcan.MbCanSignal
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.ui.sendSetMbCanProperty
 
@@ -112,15 +112,17 @@ internal class RecirculationAutoOffStateMachine {
 }
 
 /**
- * Runs the configured basic automations while the launcher process is alive.
+ * Runs the "auto-off recirculation" automation while the launcher process is alive.
  *
- * The first automation watches air recirculation using both a push path
- * ([UniversalCanRepository.hvacAirRecirculationState]) and the 5-second polling fallback.
- * Manual toggles are reported by [onManualToggleRequested] from every launcher UI path.
+ * Strictly event-driven: subscribes to [UniversalCanRepository.hvacAirRecirculationState] and
+ * registers [MbCanSignal.HvacAirRecirculation] only while enabled. Uses a single one-shot timer
+ * only while waiting for the configured delay deadline. Manual toggles are reported by
+ * [onManualToggleRequested] from every launcher UI path.
  */
 internal object LauncherRecirculationAutomation {
     private const val TAG = "RecircAutomation"
-    private const val POLL_INTERVAL_MS = 5_000L
+    private const val SOURCE_INTEREST_ID = "automation_recirc_auto_off"
+    private val REQUIRED_SIGNALS = setOf(MbCanSignal.HvacAirRecirculation)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val started = AtomicBoolean(false)
@@ -137,33 +139,20 @@ internal object LauncherRecirculationAutomation {
     private var delaySeconds: Int =
         AUTOMATION_RECIRC_AUTO_OFF_DELAY_DEFAULT_SECONDS
 
+    private var observerJob: Job? = null
     private var timerJob: Job? = null
 
     fun start(context: Context) {
         if (!started.compareAndSet(false, true)) return
         val appCtx = context.applicationContext
         appContext = appCtx
-        refreshSettings(appCtx)
+        applyCurrentSettings(appCtx)
 
         scope.launch {
-            UniversalCanRepository.hvacAirRecirculationState.collect { state ->
-                onRecirculationState(
-                    when (state) {
-                        is MbCanBinaryState.On -> true
-                        is MbCanBinaryState.Off -> false
-                        else -> null
-                    },
-                )
-            }
-        }
-        scope.launch {
             LauncherAppConfigStore.automationsRevisionFlow.collect {
-                refreshSettings(appCtx)
-                onSettingsChanged()
+                applyCurrentSettings(appCtx)
             }
         }
-        // Run one evaluation immediately and arm the polling timer.
-        onSettingsChanged()
     }
 
     /**
@@ -171,38 +160,95 @@ internal object LauncherRecirculationAutomation {
      * before sending the CAN command, so the following On state can be attributed to the user.
      */
     fun onManualToggleRequested() {
-        if (!started.get()) return
+        if (!started.get() || !enabled) return
         val now = SystemClock.uptimeMillis()
         val currentlyOn = currentRecirculationOn()
         synchronized(lock) {
+            if (!enabled) return
             stateMachine.noteManualToggle(now, currentlyOn)
             evaluateLocked(currentlyOn, now)
         }
     }
 
-    private fun refreshSettings(context: Context) {
-        enabled = LauncherAppConfigStore.automationRecircAutoOffEnabled(context)
-        delaySeconds = LauncherAppConfigStore.automationRecircAutoOffDelaySeconds(context)
+    private fun applyCurrentSettings(context: Context) {
+        val nextEnabled = LauncherAppConfigStore.automationRecircAutoOffEnabled(context)
+        val nextDelay = LauncherAppConfigStore.automationRecircAutoOffDelaySeconds(context)
+        val shouldStart: Boolean
+        val shouldStop: Boolean
+        val action: RecirculationAutomationAction
+        synchronized(lock) {
+            val wasEnabled = enabled
+            val prevDelay = delaySeconds
+            enabled = nextEnabled
+            delaySeconds = nextDelay
+            shouldStart = !wasEnabled && nextEnabled
+            shouldStop = wasEnabled && !nextEnabled
+            action = when {
+                shouldStop -> {
+                    observerJob?.cancel()
+                    observerJob = null
+                    timerJob?.cancel()
+                    timerJob = null
+                    stateMachine.invalidateDeadline()
+                    RecirculationAutomationAction.NONE
+                }
+                wasEnabled && prevDelay != nextDelay -> {
+                    stateMachine.invalidateDeadline()
+                    evaluateLocked(currentRecirculationOn(), SystemClock.uptimeMillis())
+                }
+                else -> RecirculationAutomationAction.NONE
+            }
+        }
+
+        if (shouldStart) {
+            registerSourceInterest(REQUIRED_SIGNALS)
+            startObserver()
+        } else if (shouldStop) {
+            registerSourceInterest(emptySet())
+        }
+        if (action == RecirculationAutomationAction.TURN_OFF) {
+            turnOffRecirculation()
+        }
     }
 
-    private fun currentRecirculationOn(): Boolean? =
-        when (UniversalCanRepository.hvacAirRecirculationState.value) {
+    private fun registerSourceInterest(signals: Set<MbCanSignal>) {
+        scope.launch {
+            runCatching {
+                UniversalCanRepository.setSourceSignals(SOURCE_INTEREST_ID, signals)
+            }.onFailure { err ->
+                Log.w(TAG, "setSourceSignals failed: ${err.message}", err)
+            }
+        }
+    }
+
+    private fun startObserver() {
+        synchronized(lock) {
+            if (!enabled) return
+            observerJob?.cancel()
+            observerJob = scope.launch {
+                UniversalCanRepository.hvacAirRecirculationState
+                    .collect { state ->
+                        onRecirculationState(toBinaryOnOrNull(state))
+                    }
+            }
+        }
+    }
+
+    private fun toBinaryOnOrNull(state: MbCanBinaryState): Boolean? =
+        when (state) {
             is MbCanBinaryState.On -> true
             is MbCanBinaryState.Off -> false
             else -> null
         }
 
+    private fun currentRecirculationOn(): Boolean? =
+        toBinaryOnOrNull(UniversalCanRepository.hvacAirRecirculationState.value)
+
     private fun onRecirculationState(isOn: Boolean?) {
         val now = SystemClock.uptimeMillis()
-        val action = synchronized(lock) { evaluateLocked(isOn, now) }
-        if (action == RecirculationAutomationAction.TURN_OFF) turnOffRecirculation()
-    }
-
-    private fun onSettingsChanged() {
-        val now = SystemClock.uptimeMillis()
         val action = synchronized(lock) {
-            stateMachine.invalidateDeadline()
-            evaluateLocked(currentRecirculationOn(), now)
+            if (!enabled) return
+            evaluateLocked(isOn, now)
         }
         if (action == RecirculationAutomationAction.TURN_OFF) turnOffRecirculation()
     }
@@ -217,12 +263,9 @@ internal object LauncherRecirculationAutomation {
     /** Caller must hold [lock]. */
     private fun scheduleNextLocked(nowElapsedMs: Long) {
         timerJob?.cancel()
-        val deadline = stateMachine.nextDeadlineElapsedMs
-        val waitMs = if (deadline != null) {
-            (deadline - nowElapsedMs).coerceAtLeast(1L)
-        } else {
-            POLL_INTERVAL_MS
-        }
+        timerJob = null
+        val deadline = stateMachine.nextDeadlineElapsedMs ?: return
+        val waitMs = (deadline - nowElapsedMs).coerceAtLeast(1L)
         timerJob = scope.launch {
             delay(waitMs)
             onTimerTick()
@@ -230,9 +273,9 @@ internal object LauncherRecirculationAutomation {
     }
 
     private fun onTimerTick() {
-        appContext?.let(::refreshSettings)
         val now = SystemClock.uptimeMillis()
         val action = synchronized(lock) {
+            if (!enabled) return
             evaluateLocked(currentRecirculationOn(), now)
         }
         if (action == RecirculationAutomationAction.TURN_OFF) turnOffRecirculation()

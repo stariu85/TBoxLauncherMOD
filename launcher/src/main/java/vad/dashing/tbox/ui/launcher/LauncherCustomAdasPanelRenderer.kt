@@ -46,7 +46,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -355,6 +358,15 @@ private fun AdasContactButtonView(
             }
         } else {
             val compact4 = buttonCount >= 4
+            val labelFontSize = if (compact4) 11.sp else 12.5.sp
+            val subtitleFontSize = if (compact4) 9.sp else 10.sp
+            val tightTextStyle = TextStyle(
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                lineHeightStyle = LineHeightStyle(
+                    alignment = LineHeightStyle.Alignment.Center,
+                    trim = LineHeightStyle.Trim.Both,
+                ),
+            )
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -365,19 +377,25 @@ private fun AdasContactButtonView(
                     tint = contentColor,
                     modifier = Modifier.size(if (compact4) 19.dp else 22.dp),
                 )
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = label,
                     color = contentColor,
-                    fontSize = if (compact4) 11.sp else 12.5.sp,
+                    fontSize = labelFontSize,
+                    lineHeight = labelFontSize * 1.15f,
                     fontWeight = FontWeight.SemiBold,
+                    style = tightTextStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (!subtitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(1.dp))
                     Text(
                         text = subtitle,
                         color = contentColor.copy(alpha = 0.78f),
-                        fontSize = if (compact4) 9.sp else 10.sp,
+                        fontSize = subtitleFontSize,
+                        lineHeight = subtitleFontSize * 1.15f,
+                        style = tightTextStyle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

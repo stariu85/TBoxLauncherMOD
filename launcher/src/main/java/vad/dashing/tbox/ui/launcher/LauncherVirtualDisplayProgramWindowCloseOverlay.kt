@@ -54,6 +54,9 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
     @Volatile
     private var lastInteractionAtMs = 0L
 
+    @Volatile
+    private var desktopPageScrolling = false
+
     private val hideRunnable = Runnable {
         entries.values.forEach { it.hide() }
     }
@@ -88,10 +91,12 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
                 useDarkTheme = useDarkTheme,
             )
             entries[windowId] = entry
-            if (showEntry(entry)) {
-                revealAndScheduleHide()
-            } else {
-                entries.remove(windowId)
+            if (!desktopPageScrolling) {
+                if (showEntry(entry)) {
+                    revealAndScheduleHide()
+                } else {
+                    entries.remove(windowId)
+                }
             }
             return
         }
@@ -113,7 +118,25 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
         }
     }
 
+    fun setDesktopPageScrolling(scrolling: Boolean) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            applyDesktopPageScrolling(scrolling)
+        } else {
+            mainHandler.post { applyDesktopPageScrolling(scrolling) }
+        }
+    }
+
+    private fun applyDesktopPageScrolling(scrolling: Boolean) {
+        if (desktopPageScrolling == scrolling) return
+        desktopPageScrolling = scrolling
+        if (scrolling) {
+            mainHandler.removeCallbacks(hideRunnable)
+            entries.values.forEach { it.hide() }
+        }
+    }
+
     fun hideAll() {
+        desktopPageScrolling = false
         mainHandler.removeCallbacks(hideRunnable)
         entries.values.forEach { it.hide() }
         entries.clear()
@@ -122,7 +145,7 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
     }
 
     fun onUserInteraction(actionMasked: Int = MotionEvent.ACTION_DOWN) {
-        if (entries.isEmpty()) return
+        if (desktopPageScrolling || entries.isEmpty()) return
         val now = SystemClock.uptimeMillis()
         if (!shouldResetSplitHandleInactivityTimer(
                 actionMasked = actionMasked,
@@ -136,13 +159,15 @@ internal object LauncherVirtualDisplayProgramWindowCloseOverlay {
             revealAndScheduleHide(now)
         } else {
             mainHandler.post {
-                if (entries.isNotEmpty()) revealAndScheduleHide(SystemClock.uptimeMillis())
+                if (!desktopPageScrolling && entries.isNotEmpty()) {
+                    revealAndScheduleHide(SystemClock.uptimeMillis())
+                }
             }
         }
     }
 
     private fun revealAndScheduleHide(nowMs: Long = SystemClock.uptimeMillis()) {
-        if (entries.isEmpty()) return
+        if (desktopPageScrolling || entries.isEmpty()) return
         lastInteractionAtMs = nowMs
         mainHandler.removeCallbacks(hideRunnable)
         entries.values.forEach { entry ->

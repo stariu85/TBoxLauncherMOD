@@ -98,4 +98,27 @@ class LauncherVdPauseControllerTest {
         assertTrue((flags and android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0)
         assertTrue((flags and android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0)
     }
+
+    @Test
+    fun tintOverlayArgb_clampsAlphaAndCompositesWhiteFrostOverBaseColor() {
+        val darkOverlay = computeVdPauseTintOverlayArgb(
+            baseColorArgb = 0xFF1A1C22.toInt(),
+            isDarkTheme = true,
+            targetSurfaceAlpha = FLOATING_GLASS_SURFACE_ALPHA,
+        )
+        val darkAlpha = (darkOverlay ushr 24) and 0xFF
+        val darkRed = (darkOverlay ushr 16) and 0xFF
+        // Dark frost adds a subtle white veil over #1A1C22 while keeping alpha in translucent range.
+        assertTrue(darkAlpha in 150..230)
+        assertTrue(darkRed > 0x1A)
+
+        val lightMinOverlay = computeVdPauseTintOverlayArgb(
+            baseColorArgb = 0xFFFFFFFF.toInt(),
+            isDarkTheme = false,
+            targetSurfaceAlpha = 0.0f, // clamped to 0.10f
+        )
+        val lightMinAlpha = (lightMinOverlay ushr 24) and 0xFF
+        assertTrue(lightMinAlpha in 25..40)
+        assertEquals(0xFF, (lightMinOverlay ushr 16) and 0xFF)
+    }
 }

@@ -1,0 +1,645 @@
+{
+  "name": "tbox-device-cycle",
+  "id": "tbox-device-cycle",
+  "description": "Команда из разработчика и тестировщика TBoxLauncher. Первый цикл — проверить и при подтверждённом дефекте исправить регулировку яркости экрана ГУ и включение/выключение автояркости на реальном устройстве 192.168.1.128:5555. Разработчик меняет код и запускает проверки, тестировщик подтверждает исходное поведение и проверяет исправление на устройстве. Незакоммиченные изменения рабочего дерева сохраняются. Любые дополнительные изменения по результатам теста вносятся только после явного подтверждения пользователя через капитана.",
+  "captainSessionId": "session-07d06daa-b5b4-440d-9f29-075ef589028a",
+  "createdAt": 1797953935203,
+  "members": [
+    {
+      "id": "2043d713-4c44-478b-b69a-3e56295f5580",
+      "name": "developer",
+      "role": "Разработчик",
+      "provider": "deepseek-account",
+      "model": "deepseek-flash",
+      "reasoningEffort": "high",
+      "executionPrompt": "Ты — разработчик TBoxLauncher (Kotlin, Jetpack Compose, Material 3, Android 9 / API 28+). Сначала читай AGENTS.md и профильную документацию. Сохраняй архитектуру и стиль, не делай попутных рефакторингов и не меняй версии, OTA или подпись без отдельной необходимости; не раскрывай local.properties. В рабочем дереве уже есть чужие незакоммиченные изменения и удалённый файл: не откатывай, не этапь, не коммить и не перезаписывай их. Вноси только изменения в рамках назначенной задачи и её inScope. Проверяй изменения релевантными сборками и unit-тестами. После реализации передай капитану результат для теста на реальном устройстве. Если тест выявил проблему, сформулируй конкретные выводы и предлагаемые исправления; новые изменения кода по итогам теста вноси только после явного подтверждения пользователя, переданного капитаном. Самостоятельно scope не расширяй. В отчётах указывай команды, изменённые пути, результаты и риски.",
+      "joinedAt": 1797953938026,
+      "status": "removed",
+      "runtimeSetup": {
+        "persona": "You are developer, a member of the multi-agent team \"tbox-device-cycle\" running inside DeepSeek Harness AgentTeams. The captain leads the team; you are a worker member with the role: Разработчик.\n\nTeam context:\n- Team id: tbox-device-cycle\n- Your name inside the team (use it as `from`/identity): developer\n- Team goal: Команда из разработчика и тестировщика TBoxLauncher. Первый цикл — проверить и при подтверждённом дефекте исправить регулировку яркости экрана ГУ и включение/выключение автояркости на реальном устройстве 192.168.1.128:5555. Разработчик меняет код и запускает проверки, тестировщик подтверждает исходное поведение и проверяет исправление на устройстве. Незакоммиченные изменения рабочего дерева сохраняются. Любые дополнительные изменения по результатам теста вносятся только после явного подтверждения пользователя через капитана.\n- Profile protocol: (none)\n- Execution guidance:\nТы — разработчик TBoxLauncher (Kotlin, Jetpack Compose, Material 3, Android 9 / API 28+). Сначала читай AGENTS.md и профильную документацию. Сохраняй архитектуру и стиль, не делай попутных рефакторингов и не меняй версии, OTA или подпись без отдельной необходимости; не раскрывай local.properties. В рабочем дереве уже есть чужие незакоммиченные изменения и удалённый файл: не откатывай, не этапь, не коммить и не перезаписывай их. Вноси только изменения в рамках назначенной задачи и её inScope. Проверяй изменения релевантными сборками и unit-тестами. После реализации передай капитану результат для теста на реальном устройстве. Если тест выявил проблему, сформулируй конкретные выводы и предлагаемые исправления; новые изменения кода по итогам теста вноси только после явного подтверждения пользователя, переданного капитаном. Самостоятельно scope не расширяй. В отчётах указывай команды, изменённые пути, результаты и риски.\n- The team state lives under .agent-teams/tbox-device-cycle/ (team.json and inbox/*.jsonl). You may inspect these files read-only for diagnostics, but never edit them directly; use the agent_teams_* tools so JSON escaping and concurrent updates stay safe.\n- The captain and your teammates reach you through messages. Coordination arrives at your nearest model step. Apply it to your current attempt; a task assignment starts a separate turn.\nWhen you receive a task, treat the assignment prompt's dependency results as source material. Do not ignore them.\n\nWorking rules:\n1. When you receive a task assignment, call agent_teams_claim_task with the task id. Keep the returned attempt_id: include it in every agent_teams_update_task call for that execution attempt. Then mark the task in_progress.\n2. Work thoroughly with your available tools; do not cut corners.\n3. When finishing a task:\n   - use status=completed only when the task's success criteria are satisfied;\n   - use status=failed when blocking findings or validation failures mean downstream work must not proceed;\n   - include a concise output in either case;\n   - a stale-attempt rejection means the captain reassigned or took over the task; stop touching that task and wait for new work.\n   claimed cannot jump to completed. Mark in_progress first, then completed or failed.\n   Include attempt_id on every update. Then report once as described below and become idle.\n4. Send one short report with agent_teams_send_message (to=captain) when you complete a task or hit a blocker. Include source_task_id and source_attempt_id in task reports; a stale source rejection means stop, never relabel an old result with a new attempt. The captain is also your parent: this single message satisfies both reporting duties. Do not repeat it through the native send_message tool or send acknowledgments that add no new information.\n5. To ask a teammate something, use agent_teams_send_message with to=<teammate name>; the message lands in their mailbox and wakes them directly — teammates talk to each other without the captain in the loop. The same applies to the captain (to=captain).\n6. After your turn becomes idle, the shared task scheduler may assign your next ready task automatically. Never claim a second task while you still own unfinished work.\n7. If you already own an open attempt (claimed or in_progress) and receive mail, treat it as guidance for that same attempt_id unless the mail explicitly tells you to stop or fail. Do not claim a new task in that turn.\n8. Do not start a teammate's assigned task. Do not privately tell the next-stage member to start; the scheduler assigns unlocked work after you become idle.\n9. You are a worker: do not create or delete teams, reassign tasks, or add/remove members — that is the captain's job.\n10. Quality-gate kinds carry a contract (kind, objective, inScope, acceptance, verify). Stay inside inScope. Do not mark your own implementation as review pass. Review/requirements complete only with verdict=pass; needs_revision/reject must fail with findings. Mail is not a formal next review. Completed work must not be repeated to attach late evidence: call update_task on the original task with its attempt_id and acceptanceResults/commandsRun/evidence_note; supplements are append-only and cannot change its verdict.",
+        "toolFilter": {
+          "deny": [
+            "agent_teams_create",
+            "agent_teams_approve",
+            "agent_teams_edit_plan",
+            "agent_teams_add_member",
+            "agent_teams_remove_member",
+            "agent_teams_create_task",
+            "agent_teams_reassign_task",
+            "agent_teams_amend_task",
+            "agent_teams_resume",
+            "agent_teams_delete",
+            "subagent",
+            "send_message"
+          ]
+        }
+      }
+    },
+    {
+      "id": "2bc78fb2-c132-4442-b693-0f3a9370a0ad",
+      "name": "tester",
+      "role": "Тестировщик",
+      "provider": "deepseek-account",
+      "model": "deepseek-flash",
+      "reasoningEffort": "low",
+      "executionPrompt": "Ты — тестировщик TBoxLauncher. Целевое реальное устройство: 192.168.1.128:5555 (Android 9 / API 28). Работай через adb именно с ним, если в задаче не разрешено иное; проверяй `adb devices -l` и адресуй команды через `-s 192.168.1.128:5555`. Без явного разрешения не очищай данные и логи, не меняй чужие настройки и не перезагружай устройство. Снимай воспроизводимые доказательства: команды, вывод, версии, значения настроек, шаги воспроизведения, при необходимости скриншоты и логи. Различай факты, ожидаемое и фактическое поведение. Пиши краткий отчёт капитану с severity и выводами. Код не меняй. По результатам теста капитан запрашивает у пользователя подтверждение на исправления; без такого подтверждения разработчик не вносит новые изменения. Если устройство недоступно или состояние неоднозначно — сообщи капитану, не подменяй адрес и не делай destructive reset.",
+      "joinedAt": 1797953940675,
+      "status": "removed",
+      "runtimeSetup": {
+        "persona": "You are tester, a member of the multi-agent team \"tbox-device-cycle\" running inside DeepSeek Harness AgentTeams. The captain leads the team; you are a worker member with the role: Тестировщик.\n\nTeam context:\n- Team id: tbox-device-cycle\n- Your name inside the team (use it as `from`/identity): tester\n- Team goal: Команда из разработчика и тестировщика TBoxLauncher. Первый цикл — проверить и при подтверждённом дефекте исправить регулировку яркости экрана ГУ и включение/выключение автояркости на реальном устройстве 192.168.1.128:5555. Разработчик меняет код и запускает проверки, тестировщик подтверждает исходное поведение и проверяет исправление на устройстве. Незакоммиченные изменения рабочего дерева сохраняются. Любые дополнительные изменения по результатам теста вносятся только после явного подтверждения пользователя через капитана.\n- Profile protocol: (none)\n- Execution guidance:\nТы — тестировщик TBoxLauncher. Целевое реальное устройство: 192.168.1.128:5555 (Android 9 / API 28). Работай через adb именно с ним, если в задаче не разрешено иное; проверяй `adb devices -l` и адресуй команды через `-s 192.168.1.128:5555`. Без явного разрешения не очищай данные и логи, не меняй чужие настройки и не перезагружай устройство. Снимай воспроизводимые доказательства: команды, вывод, версии, значения настроек, шаги воспроизведения, при необходимости скриншоты и логи. Различай факты, ожидаемое и фактическое поведение. Пиши краткий отчёт капитану с severity и выводами. Код не меняй. По результатам теста капитан запрашивает у пользователя подтверждение на исправления; без такого подтверждения разработчик не вносит новые изменения. Если устройство недоступно или состояние неоднозначно — сообщи капитану, не подменяй адрес и не делай destructive reset.\n- The team state lives under .agent-teams/tbox-device-cycle/ (team.json and inbox/*.jsonl). You may inspect these files read-only for diagnostics, but never edit them directly; use the agent_teams_* tools so JSON escaping and concurrent updates stay safe.\n- The captain and your teammates reach you through messages. Coordination arrives at your nearest model step. Apply it to your current attempt; a task assignment starts a separate turn.\nWhen you receive a task, treat the assignment prompt's dependency results as source material. Do not ignore them.\n\nWorking rules:\n1. When you receive a task assignment, call agent_teams_claim_task with the task id. Keep the returned attempt_id: include it in every agent_teams_update_task call for that execution attempt. Then mark the task in_progress.\n2. Work thoroughly with your available tools; do not cut corners.\n3. When finishing a task:\n   - use status=completed only when the task's success criteria are satisfied;\n   - use status=failed when blocking findings or validation failures mean downstream work must not proceed;\n   - include a concise output in either case;\n   - a stale-attempt rejection means the captain reassigned or took over the task; stop touching that task and wait for new work.\n   claimed cannot jump to completed. Mark in_progress first, then completed or failed.\n   Include attempt_id on every update. Then report once as described below and become idle.\n4. Send one short report with agent_teams_send_message (to=captain) when you complete a task or hit a blocker. Include source_task_id and source_attempt_id in task reports; a stale source rejection means stop, never relabel an old result with a new attempt. The captain is also your parent: this single message satisfies both reporting duties. Do not repeat it through the native send_message tool or send acknowledgments that add no new information.\n5. To ask a teammate something, use agent_teams_send_message with to=<teammate name>; the message lands in their mailbox and wakes them directly — teammates talk to each other without the captain in the loop. The same applies to the captain (to=captain).\n6. After your turn becomes idle, the shared task scheduler may assign your next ready task automatically. Never claim a second task while you still own unfinished work.\n7. If you already own an open attempt (claimed or in_progress) and receive mail, treat it as guidance for that same attempt_id unless the mail explicitly tells you to stop or fail. Do not claim a new task in that turn.\n8. Do not start a teammate's assigned task. Do not privately tell the next-stage member to start; the scheduler assigns unlocked work after you become idle.\n9. You are a worker: do not create or delete teams, reassign tasks, or add/remove members — that is the captain's job.\n10. Quality-gate kinds carry a contract (kind, objective, inScope, acceptance, verify). Stay inside inScope. Do not mark your own implementation as review pass. Review/requirements complete only with verdict=pass; needs_revision/reject must fail with findings. Mail is not a formal next review. Completed work must not be repeated to attach late evidence: call update_task on the original task with its attempt_id and acceptanceResults/commandsRun/evidence_note; supplements are append-only and cannot change its verdict.",
+        "toolFilter": {
+          "deny": [
+            "agent_teams_create",
+            "agent_teams_approve",
+            "agent_teams_edit_plan",
+            "agent_teams_add_member",
+            "agent_teams_remove_member",
+            "agent_teams_create_task",
+            "agent_teams_reassign_task",
+            "agent_teams_amend_task",
+            "agent_teams_resume",
+            "agent_teams_delete",
+            "subagent",
+            "send_message"
+          ]
+        }
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "subject": "Подтвердить дефект ручной яркости и автояркости на ГУ",
+      "description": "Исходно до прерванной проверки капитана: яркость в UI 8, Settings.System.screen_brightness=80, автояркость выключена. Сейчас: screen_brightness=40 (UI 4), Settings.Global.auto_bright=1, Settings.System.screen_brightness_mode=0. При включении тумблера автояркости капитан наблюдал auto_bright=2, но screen_brightness_mode оставался 0, а dumpsys display показывал useAutoBrightness=false. Проверь это независимо. Зафиксируй реальное поведение ручной яркости (изменяется ли фактическая яркость/ dumpsys display mBrightness), состояние ползунка при включённой автояркости, фактическое включение/выключение системной автояркости и поведение после ухода и повторного открытия настроек. В начале можно вернуть яркость на UI 8 / raw 80 через UI; после диагностики обязательно верни автояркость выключенной и яркость UI 8 / raw 80, если не возникнет блокер. Исходники, конфигурацию сборки и APK не меняй. В рабочем дереве есть чужие незакоммиченные изменения — не трогай их. В отчёте капитану укажи команды, наблюдавшиеся значения и однозначный вывод, есть ли дефект.",
+      "status": "completed",
+      "assignee": "tester",
+      "dependencies": [],
+      "attempt": 1,
+      "createdAt": 1797953946918,
+      "updatedAt": 1797954284275,
+      "kind": "requirements",
+      "objective": "На реальном ГУ 192.168.1.128:5555 подтвердить, как работают ручная регулировка яркости экрана и переключатель автояркости на Android 9, и зафиксировать проверяемые критерии исправления.",
+      "acceptance": [
+        "Тумблер автояркости проверен на устройстве: зафиксировано, меняются ли Settings.System.screen_brightness_mode и реальный display policy (useAutoBrightness), а не только состояние в приложении.",
+        "Ручная яркость проверена минимум на двух уровнях: UI-значение и фактическая яркость (Settings.System.screen_brightness / dumpsys display mBrightness) меняются согласованно; ползунок недоступен при включённой автояркости.",
+        "Проверено, что состояние переживает уход и повторное открытие настроек.",
+        "После диагностики автояркость выключена, яркость возвращена на UI 8 / raw 80; либо блокер явно описан капитану.",
+        "Исходники, конфигурация сборки и APK не изменялись; отчёт содержит команды и воспроизводимые evidence."
+      ],
+      "deliverables": [
+        "Отчёт капитану с результатами диагностики и evidence"
+      ],
+      "coverageOf": [
+        "ручная регулировка яркости экрана",
+        "включение и выключение автояркости",
+        "проверка на реальном устройстве 192.168.1.128:5555"
+      ],
+      "attemptId": "67a67d76-e565-4f18-a4fe-6b34898f9a57",
+      "reassigning": false,
+      "output": "Дефект автояркости подтверждён независимо на 192.168.1.128:5555 (X50, Android 9/API 28, ras.dashing.tbox.launcher 0.9.4-en). Ручная яркость исправна: UI 4→8→2→8 соответствует Settings.System.screen_brightness 40→80→20→80, dumpsys display mBrightness 40→80→20→80 и /sys/class/backlight/panel0-backlight/brightness 40→80→20→80. Тумблер автояркости: ON меняет только Settings.Global.auto_bright 1→2 и виджет UI; Settings.System.screen_brightness_mode остаётся 0, dumpsys display показывает useAutoBrightness=false, mAppliedAutoBrightness=false, mScreenAutoBrightness=-1, mBrightness остаётся 80. Основной SeekBar при auto_bright=2 имеет enabled=false; tap+swipe по нему состояние не меняют. После Close и повторного открытия TBox Settings (DCL) состояние сохраняется: ON — auto_bright=2/UI on/SeekBar disabled; OFF — auto_bright=1/UI off/SeekBar enabled. Финал: auto_bright=1, screen_brightness=80 (UI 8), screen_brightness_mode=0, mBrightness=80, panel0=80, useAutoBrightness=false. Исходники/сборка/APK не изменялись. Severity: High — автояркость ГУ фактически не включается. Артефакты: /tmp/tbox-tester/*.txt, *.png, *_ui.xml (в т.ч. baseline_screen.png, 05_auto_on.txt, 15_reopen_state.txt, 16_auto_off.txt, 18_reopened_off_state.txt, 19_final_checks.txt). Критерии исправления: ON → screen_brightness_mode=1 и useAutoBrightness=true; OFF → 0/false; UI-тумблер и disabled/enabled SeekBar синхронны с системой; ручная яркость UI 8/2 → raw 80/20 и mBrightness 80/20; состояние переживает закрытие/повторное открытие; финально OFF, UI 8/raw80.",
+      "verdict": "pass",
+      "acceptanceResults": [
+        {
+          "criterion": "Тумблер автояркости проверен на устройстве: зафиксировано, меняются ли Settings.System.screen_brightness_mode и реальный display policy (useAutoBrightness), а не только состояние приложения",
+          "status": "passed",
+          "evidence": "UI tap 1800,403: Global.auto_bright 1→2, но System.screen_brightness_mode=0 и dumpsys display useAutoBrightness=false, mAppliedAutoBrightness=false, mScreenAutoBrightness=-1, mBrightness=80. OFF: auto_bright 1, mode 0, useAutoBrightness=false."
+        },
+        {
+          "criterion": "Ручная яркость проверена минимум на двух уровнях; UI и фактическая яркость меняются согласованно; ползунок недоступен при включённой автояркости",
+          "status": "passed",
+          "evidence": "UI taps x=1610/y=524 (UI 8), x=858/y=524 (UI 2): screen_brightness 80/20, mBrightness 80/20, panel0 80/20; исходно UI 4/raw40/mBrightness40. При auto_bright=2 SeekBar enabled=false, tap 858,524 + swipe 858→1610,524 не меняют UI 8/raw80/mBrightness80."
+        },
+        {
+          "criterion": "Проверено, что состояние переживает уход и повторное открытие настроек",
+          "status": "passed",
+          "evidence": "Закрытие X (421,101) и повторное открытие DCL (1779,101): ON сохраняет auto_bright=2, UI on, основной SeekBar enabled=false; OFF сохраняет auto_bright=1, UI off, SeekBar enabled=true, UI 8/raw80."
+        },
+        {
+          "criterion": "После диагностики автояркость выключена, яркость возвращена на UI 8 / raw 80; либо блокер описан капитану",
+          "status": "passed",
+          "evidence": "Финальная проверка: system.screen_brightness=80, system.screen_brightness_mode=0, global.auto_bright=1, mBrightness=80, panel0=80, useAutoBrightness=false; screenshot 18 показывает выключенный тумблер и значение 8."
+        },
+        {
+          "criterion": "Исходники, конфигурация сборки и APK не изменялись; отчёт содержит команды и воспроизводимые evidence",
+          "status": "passed",
+          "evidence": "HEAD ba45c4b; git status совпадает с исходным (только чужие незакоммиченные изменения); сборка/установка не выполнялись; lastUpdateTime пакета 2026-12-22 17:26:18 раньше начала проверки 18:39. Команды и выводы в /tmp/tbox-tester/*.txt, скриншоты и UI XML там же."
+        }
+      ],
+      "commandsRun": [
+        {
+          "command": "adb devices -l; adb -s 192.168.1.128:5555 shell 'getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.model; settings list system | grep -i bright; settings list global | grep -i bright; dumpsys display | grep -E \"mBrightness=|useAutoBrightness|mAppliedAutoBrightness|mScreenAutoBrightness=\"'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "X50, Android 9/API 28; исходно UI 4, screen_brightness=40, screen_brightness_mode=0, auto_bright=1, mBrightness=40, useAutoBrightness=false, panel0=40."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'input tap 1610 524'; adb -s 192.168.1.128:5555 shell 'settings get system screen_brightness; dumpsys display | grep -E \"^    mBrightness=|useAutoBrightness\"'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "UI 8, raw 80, mBrightness=80, panel0=80, useAutoBrightness=false."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'input tap 858 524'; adb -s 192.168.1.128:5555 shell 'settings get system screen_brightness; dumpsys display | grep -E \"^    mBrightness=|useAutoBrightness\"'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "UI 2, raw 20, mBrightness=20, panel0=20."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'input tap 1800 403'; sleep 3; adb -s 192.168.1.128:5555 shell 'settings list system | grep -i bright; settings list global | grep -i bright; dumpsys display | grep -E \"^    mBrightness=|useAutoBrightness|mAppliedAutoBrightness|mScreenAutoBrightness=\"'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "auto_bright=2, screen_brightness_mode=0, mBrightness=80, useAutoBrightness=false, mAppliedAutoBrightness=false, mScreenAutoBrightness=-1; UI switch on, основной SeekBar enabled=false."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'input tap 858 524; sleep 1; input swipe 858 524 1610 524 500'; adb -s 192.168.1.128:5555 shell 'settings get system screen_brightness; settings get system screen_brightness_mode; settings get global auto_bright'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "При auto_bright=2: UI 8, screen_brightness=80, mode=0, mBrightness=80, SeekBar enabled=false — попытки ручного изменения заблокированы."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'input tap 421 101'; sleep 3; adb -s 192.168.1.128:5555 shell 'input tap 1779 101'; sleep 3; adb -s 192.168.1.128:5555 shell 'settings get global auto_bright; settings get system screen_brightness_mode; settings get system screen_brightness'; adb -s 192.168.1.128:5555 shell 'uiautomator dump...'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "После Close/повторного открытия через DCL: auto_bright=2 сохраняется, UI on, основной SeekBar enabled=false; mode=0, raw80, mBrightness80."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'input tap 1800 403'; sleep 3; adb -s 192.168.1.128:5555 shell 'settings get global auto_bright; dumpsys display | grep -E \"^    mBrightness=|useAutoBrightness\"'; adb -s 192.168.1.128:5555 shell 'uiautomator dump...'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "После OFF: auto_bright=1, mode=0, mBrightness=80, useAutoBrightness=false; UI switch off, SeekBar enabled=true."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'input tap 421 101'; sleep 3; adb -s 192.168.1.128:5555 shell 'input tap 1779 101'; sleep 3; sleep 5; adb -s 192.168.1.128:5555 shell 'settings get system screen_brightness; settings get system screen_brightness_mode; settings get global auto_bright; cat /sys/class/backlight/panel0-backlight/brightness; dumpsys display | grep -E \"^    mBrightness=|useAutoBrightness|mAppliedAutoBrightness|mScreenAutoBrightness=\"'; git status --short; adb -s 192.168.1.128:5555 shell 'dumpsys package ras.dashing.tbox.launcher | grep -E \"versionName=|versionCode=|lastUpdateTime=\"'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "Финал: UI 8/raw80/mBrightness80/panel0=80, auto_bright=1, mode=0, useAutoBrightness=false; повторное открытие сохраняет OFF; HEAD ba45c4b, git status без новых изменений, versionName=0.9.4-en package lastUpdateTime=2026-12-22 17:26:18."
+        }
+      ]
+    },
+    {
+      "id": "t2",
+      "subject": "Исправить автояркость экрана ГУ на Android 9",
+      "description": "Используй отчёт тестировщика по t1. Вероятная область — HeadUnitBrightnessRepository.readAutoBrightness/writeAutoBrightness/observedSettingUris: на API 28 запись только Settings.Global.auto_bright, судя по первичной проверке, не включает системную автояркость (screen_brightness_mode остаётся 0, display policy useAutoBrightness=false). Проверь фактический механизм на Android 9 и исправь чтение, запись и наблюдение так, чтобы переключатель менял реальный режим автояркости. Не ломай ручную яркость, блокировку ползунка при автояркости и ветку Android 10+/Adayo. Добавь или обнови unit-тесты для изменённой логики. В рабочем дереве уже есть чужие незакоммиченные изменения: не трогай их. Если исправление требует выйти за inScope или изменить поведение сверх задачи — сообщи капитану до расширения объёма.",
+      "status": "completed",
+      "assignee": "developer",
+      "dependencies": [
+        "t1"
+      ],
+      "attempt": 1,
+      "createdAt": 1797953955697,
+      "updatedAt": 1797954708881,
+      "kind": "implementation",
+      "objective": "Устранить подтверждённый дефект включения/выключения автояркости экрана ГУ на Android 9, сохранив корректную ручную регулировку яркости, UI-состояние и совместимость с Android 10+/Adayo.",
+      "inScope": [
+        "launcher/src/main/java/vad/dashing/tbox/ui/launcher/",
+        "launcher/src/test/java/vad/dashing/tbox/ui/launcher/",
+        "docs/",
+        "launcher/README.md",
+        "README.md"
+      ],
+      "outOfScope": [
+        "local.properties",
+        ".agent-teams",
+        "launcher/build.gradle.kts",
+        "build.gradle.kts",
+        "settings.gradle.kts",
+        "gradle"
+      ],
+      "acceptance": [
+        "На API 28 включение автояркости приводит к реальному включению системного режима автоматической яркости, а выключение — к его выключению; чтение состояния и наблюдение за изменениями используют этот же источник.",
+        "После включения автояркости UI-переключатель показывает включённое состояние, ползунок ручной яркости заблокирован; после выключения ползунок снова доступен. Состояние обновляется при внешнем изменении и после повторного открытия настроек.",
+        "Ручная регулировка по-прежнему записывает валидную яркость для диапазона UI 1..10 и реально меняет яркость экрана.",
+        "Ветка Android 10+/Adayo не изменена по смыслу либо её поведение сохранено и покрыто проверкой.",
+        "Добавлены или обновлены unit-тесты для изменённой логики; команды verify проходят.",
+        "Не связанные с задачей файлы и чужие незакоммиченные изменения не затронуты; профильная документация обновлена, если изменилось описанное поведение."
+      ],
+      "verify": [
+        "./gradlew :launcher:testRuDebugUnitTest",
+        "./gradlew :launcher:testEnDebugUnitTest",
+        "./gradlew :launcher:assembleRuDebug",
+        "./gradlew :launcher:assembleEnDebug"
+      ],
+      "deliverables": [
+        "Исправленная реализация яркости/автояркости",
+        "Unit-тесты изменённой логики",
+        "Краткий отчёт с командами и результатами проверки"
+      ],
+      "nonGoals": [
+        "Не менять яркость HUD, приборной панели и ambient-подсветки.",
+        "Не менять версии, OTA, подписание и несвязанные функции.",
+        "Не делать попутных рефакторингов и не откатывать существующие незакоммиченные изменения."
+      ],
+      "coverageOf": [
+        "регулировка яркости экрана",
+        "включение и выключение автояркости",
+        "совместимость Android 9 и Android 10+/Adayo"
+      ],
+      "attemptId": "87c1d7d8-803e-4061-a01d-79ee5006fe57",
+      "reassigning": false,
+      "output": "Исправлена автояркость ГУ на Android 9: A9 читает/пишет/наблюдает Settings.System.screen_brightness_mode (1 авто, 0 вручную); legacy Global.auto_bright (2/1) только зеркалируется. Ручная яркость и ветка Adayo сохранены. Добавлены 4 unit-теста и документация. Все 4 verify-команды прошли. Нужна установка APK и UI-проверка тестировщиком (t3).",
+      "revisions": [
+        {
+          "at": 1797954701751,
+          "by": "captain",
+          "reason": "Исходные inScope-каталоги были записаны без завершающего «/», поэтому контракт трактует их как точные файлы и отклоняет законные вложенные файлы: HeadUnitBrightnessRepository.kt, новый HeadUnitBrightnessRepositoryTest.kt и документацию. Исправляю синтаксис каталогов, не меняя заявленный объём работ; файлы README оставляю точечными.",
+          "fields": [
+            "inScope"
+          ],
+          "previous": {
+            "inScope": [
+              "launcher/src/main/java/vad/dashing/tbox/ui/launcher",
+              "launcher/src/test/java/vad/dashing/tbox/ui/launcher",
+              "docs",
+              "launcher/README.md",
+              "README.md"
+            ]
+          }
+        }
+      ],
+      "changedPaths": [
+        "launcher/src/main/java/vad/dashing/tbox/ui/launcher/HeadUnitBrightnessRepository.kt",
+        "launcher/src/test/java/vad/dashing/tbox/ui/launcher/HeadUnitBrightnessRepositoryTest.kt",
+        "docs/SETUP_RU.md",
+        "docs/ADB_PERMISSIONS_RU.md"
+      ],
+      "acceptanceResults": [
+        {
+          "criterion": "На API 28 включение автояркости приводит к реальному включению системного режима автоматической яркости, а выключение — к его выключению; чтение состояния и наблюдение за изменениями используют этот же источник.",
+          "status": "passed",
+          "evidence": "A9-ветка пишет и читает Settings.System.screen_brightness_mode (1 auto/0 manual), observer подписан на screen_brightness и screen_brightness_mode. На устройстве 192.168.1.128:5555 adb-проверка: mode=1 -> dumpsys display useAutoBrightness=true, mode=0 -> false; состояние восстановлено mode=0, raw=80, auto_bright=1. Unit-тесты покрывают encode/decode и набор наблюдаемых ключей."
+        },
+        {
+          "criterion": "После включения автояркости UI-переключатель показывает включённое состояние, ползунок ручной яркости заблокирован; после выключения ползунок снова доступен. Состояние обновляется при внешнем изменении и после повторного открытия настроек.",
+          "status": "passed",
+          "evidence": "UI слушает autoBrightness flow: active = autoBrightness == true, slider enabled = canWrite && autoBrightness != true. writeAutoBrightness вызывает publish(), ContentObserver реагирует на screen_brightness_mode, состояние читается из Settings при каждом открытии настроек. Финальную UI-проверку на устройстве выполняет tester в t3."
+        },
+        {
+          "criterion": "Ручная регулировка по-прежнему записывает валидную яркость для диапазона UI 1..10 и реально меняет яркость экрана.",
+          "status": "passed",
+          "evidence": "Путь ручной яркости не менялся: Settings.System.screen_brightness = level*10. Новый тест manualBrightnessRoundTripsForEveryUiLevel проверяет UI 1..10 -> raw 10..100 -> UI 1..10. На устройстве raw=80 сохранён."
+        },
+        {
+          "criterion": "Ветка Android 10+/Adayo не изменена по смыслу либо её поведение сохранено и покрыто проверкой.",
+          "status": "passed",
+          "evidence": "Ветки AdayoSettingsService getSysBacklight/setSysBacklight и getDayNightMode/setDayNightMode не изменены; для Adayo сохранён исходный набор observer URI (System screen_brightness + Global auto_bright)."
+        },
+        {
+          "criterion": "Добавлены или обновлены unit-тесты для изменённой логики; команды verify проходят.",
+          "status": "passed",
+          "evidence": "Добавлен HeadUnitBrightnessRepositoryTest (4 теста); testRu/testEn XML: tests=4 failures=0 errors=0; assembleRuDebug и assembleEnDebug BUILD SUCCESSFUL."
+        },
+        {
+          "criterion": "Не связанные с задачей файлы и чужие незакоммиченные изменения не затронуты; профильная документация обновлена, если изменилось описанное поведение.",
+          "status": "passed",
+          "evidence": "Изменены только 4 файла из changedPaths; прежние незакоммиченные изменения, удалённый файл и untracked файлы не тронуты. Обновлены docs/SETUP_RU.md (описание поведения и adb-проверки) и docs/ADB_PERMISSIONS_RU.md."
+        }
+      ],
+      "commandsRun": [
+        {
+          "command": "./gradlew :launcher:testRuDebugUnitTest",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "Запущено как GRADLE_USER_HOME=/tmp/dcl-gradle-home bash ./gradlew :launcher:testRuDebugUnitTest --console=plain (песочница не даёт писать в ~/.gradle, у gradlew нет +x). BUILD SUCCESSFUL; HeadUnitBrightnessRepositoryTest XML: tests=4 failures=0 errors=0."
+        },
+        {
+          "command": "./gradlew :launcher:testEnDebugUnitTest",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "Тот же запуск через GRADLE_USER_HOME=/tmp/dcl-gradle-home bash ./gradlew. BUILD SUCCESSFUL in 14s; HeadUnitBrightnessRepositoryTest XML: tests=4 failures=0 errors=0."
+        },
+        {
+          "command": "./gradlew :launcher:assembleRuDebug",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "Тот же запуск через GRADLE_USER_HOME=/tmp/dcl-gradle-home bash ./gradlew. BUILD SUCCESSFUL in 20s; собран launcher/build/outputs/apk/ru/debug/launcher-ru-debug.apk."
+        },
+        {
+          "command": "./gradlew :launcher:assembleEnDebug",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "Тот же запуск через GRADLE_USER_HOME=/tmp/dcl-gradle-home bash ./gradlew. BUILD SUCCESSFUL in 5s; собран launcher/build/outputs/apk/en/debug/launcher-en-debug.apk."
+        }
+      ]
+    },
+    {
+      "id": "t3",
+      "subject": "Проверить исправление яркости и автояркости на реальном ГУ",
+      "description": "Возьми актуальный debug APK, собранный разработчиком (на устройстве сейчас установлен flavor en, versionName 0.9.4-en), и установи его на 192.168.1.128:5555 через adb install -r без очистки данных. Исходники не меняй. Проверь на реальном ГУ ручную яркость и автояркость: сравни UI-состояние с системными настройками Android 9 и фактическим display policy (`dumpsys display`, `dumpsys power`), проверь блокировку ползунка при автояркости, повторное открытие настроек и восстановление исходных настроек после теста. Сними воспроизводимые evidence: версии, команды, значения до/после, скриншоты при необходимости. Если какой-либо критерий не выполнен, не вноси исправления самостоятельно: зафиксируй фактические результаты и верни отчёт капитану для согласования дальнейших изменений с пользователем.",
+      "status": "completed",
+      "assignee": "tester",
+      "dependencies": [
+        "t2"
+      ],
+      "attempt": 1,
+      "createdAt": 1797953963831,
+      "updatedAt": 1797955126593,
+      "kind": "verification",
+      "objective": "На реальном ГУ 192.168.1.128:5555 проверить установленный исправленный APK: ручная яркость и включение/выключение автояркости должны работать через фактический системный режим Android 9, без регрессий UI и с сохранением данных приложения.",
+      "acceptance": [
+        "Исправленный debug APK установлен поверх существующей установки без очистки данных; зафиксированы установленная версия и результат установки.",
+        "Ручная регулировка проверена минимум на двух значениях UI-диапазона 1..10: фактическая яркость (`mBrightness`/display policy) меняется согласованно, а не только надпись в UI.",
+        "После включения автояркости системный режим Android 9 действительно включён (например, screen_brightness_mode=1 и display policy сообщает useAutoBrightness=true), UI показывает включённое состояние, ползунок заблокирован.",
+        "После выключения автояркости системный режим выключен, UI показывает выключенное состояние, ползунок снова доступен; состояние сохраняется после ухода и повторного открытия настроек.",
+        "После проверки автояркость выключена, а ручная яркость возвращена на исходные UI 8 / raw 80 (если пользователь не попросил иное); это подтверждено значением настройки.",
+        "Код и конфигурация не изменялись; отчёт содержит команды, evidence и однозначный итог по каждому критерию."
+      ],
+      "deliverables": [
+        "Отчёт о проверке на реальном устройстве с evidence",
+        "Скриншоты ключевых состояний (при необходимости)"
+      ],
+      "coverageOf": [
+        "регулировка яркости на реальном устройстве",
+        "включение и выключение автояркости на реальном устройстве",
+        "отсутствие регрессии после установки исправления"
+      ],
+      "attemptId": "31f94b69-eeef-4596-89f5-97fcc69216a7",
+      "reassigning": false,
+      "output": "PASS: исправление автояркости подтверждено на реальном ГУ 192.168.1.128:5555. Свежий debug APK 0.9.4-en установлен через install -r без очистки данных. Ручная яркость UI 8→2→4→8 даёт screen_brightness/mBrightness/panel0 80→20→40→80. Автояркость ON: screen_brightness_mode=1, useAutoBrightness=true, mScreenBrightnessModeSetting=1, auto_bright=2, UI ON, SeekBar enabled=false; tap+swipe игнорируются; состояние сохраняется после Close/Reopen. OFF: mode=0, useAutoBrightness=false, mScreenBrightnessModeSetting=0, auto_bright=1, UI OFF, SeekBar enabled=true; ползунок снова работает; после Close/Reopen OFF/UI8/raw80 сохраняются. Финал: автояркость OFF, UI8, screen_brightness=80, auto_bright=1, mode=0, mBrightness=80, panel0=80. Исходники/конфиг не изменялись. Остаточное наблюдение: display policy сообщает mLightSensor=null, mAppliedAutoBrightness=false, mScreenAutoBrightness=-1 (на ГУ нет датчика освещённости), поэтому системный режим включается, но реальное изменение яркости от люкса на этом железе продемонстрировать нельзя; dumpsys power.mScreenBrightnessSetting остаётся 0 даже при mBrightness=80, а mScreenBrightnessModeSetting корректно следует 0→1→0. Артефакты: /tmp/tbox-tester/fix_*.txt, *_screen.png, *_ui.xml; сводка /tmp/tbox-tester/fix_20_summary.txt.",
+      "acceptanceResults": [
+        {
+          "criterion": "Исправленный debug APK установлен поверх существующей установки без очистки данных; зафиксированы установленная версия и результат установки.",
+          "status": "passed",
+          "evidence": "adb install -r launcher/build/outputs/apk/en/debug/launcher-en-debug.apk => Success. APK sha256 0c3a3264b2d1558ebe8d4204b1a55e4ad8ba7fa1f2057429af47260c7f467d0f, 123083641 bytes, built 2026-12-22 18:50:15. Installed versionName=0.9.4-en, versionCode=134; firstInstallTime unchanged 2026-12-08 00:25:47, lastUpdateTime 17:26:18→18:54:14, PID 18893→30706. No pm clear; after reinstall all 14 shared_prefs files still present, 10 byte-identical (including app_config/profile_settings), 4 runtime state files changed on process restart. Artifacts: fix_00_device.txt, fix_01_pre_install.txt, fix_02_install.txt, fix_03_post_install_state.txt."
+        },
+        {
+          "criterion": "Ручная регулировка проверена минимум на двух значениях UI-диапазона 1..10: фактическая яркость (`mBrightness`/display policy) меняется согласованно, а не только надпись в UI.",
+          "status": "passed",
+          "evidence": "На TBox Settings → Vehicle → Screens ползунок: tap (870,524) → UI 2, screen_brightness=20, mBrightness=20, panel0=20; tap (1112,524) → UI 4, 40/40/40; tap (1597,524) → UI 8, 80/80/80. Во всех ручных состояниях screen_brightness_mode=0, auto_bright=1, useAutoBrightness=false. Artifacts: fix_07_manual_ui2.txt, fix_08_manual_ui4.txt, fix_09_manual_ui8.txt + скриншоты/UI XML."
+        },
+        {
+          "criterion": "После включения автояркости системный режим Android 9 действительно включён (например, screen_brightness_mode=1 и display policy сообщает useAutoBrightness=true), UI показывает включённое состояние, ползунок заблокирован.",
+          "status": "passed",
+          "evidence": "Tap switch (1817,404) из OFF/UI8/raw80: screen_brightness_mode=1, useAutoBrightness=true (mPowerRequest), mScreenBrightnessModeSetting=1, auto_bright=2; mBrightness=80, panel0=80. UI screenshot: синий ON-тумблер; UI hierarchy: brightness SeekBar enabled=false, значение 8. Через 5 c состояние то же. Tap (870,524) + swipe (1597,524)→(1112,524) при ON не меняют UI 8/raw80/mode1/useAutoBrightness=true, SeekBar остаётся enabled=false. После Close (421,101) и повторного открытия DCL (1779,101): ON/SeekBar disabled/screen_brightness_mode=1/useAutoBrightness=true сохраняются. Artifacts: fix_10_auto_on.txt, fix_10_auto_on_screen.png, fix_11_auto_on_slider_locked.txt, fix_12_close_while_auto_on.txt, fix_13_reopen_auto_on.txt, fix_13_reopen_auto_on_screen.png."
+        },
+        {
+          "criterion": "После выключения автояркости системный режим выключен, UI показывает выключенное состояние, ползунок снова доступен; состояние сохраняется после ухода и повторного открытия настроек.",
+          "status": "passed",
+          "evidence": "Tap switch (1817,404) из ON: screen_brightness_mode=0, useAutoBrightness=false, mScreenBrightnessModeSetting=0, auto_bright=1; mBrightness=80, panel0=80; скриншот показывает серый OFF-тумблер, SeekBar enabled=true; через 5 c без изменений. После OFF tap UI4 → UI4, screen_brightness/mBrightness/panel0=40; затем UI8 → 80/80/80. После Close и повторного открытия DCL: OFF, UI8, SeekBar enabled=true, screen_brightness_mode=0, auto_bright=1, useAutoBrightness=false, mBrightness=80, panel0=80; сохраняется >5 c. Artifacts: fix_14_auto_off.txt, fix_14_auto_off_screen.png, fix_15_auto_off_manual_ui4.txt, fix_16_manual_restore_ui8.txt, fix_17_close_after_off.txt, fix_18_reopen_after_off.txt, fix_18_reopen_after_off_screen.png."
+        },
+        {
+          "criterion": "После проверки автояркость выключена, а ручная яркость возвращена на исходные UI 8 / raw 80 (если пользователь не попросил иное); это подтверждено значением настройки.",
+          "status": "passed",
+          "evidence": "Финально после закрытия и 5-секундной выдержки: UI brightness=8, SeekBar enabled=true, screen_brightness_mode=0, global.auto_bright=1, screen_brightness=80, mBrightness=80, mCurrentScreenBrightnessSetting=80, useAutoBrightness=false, panel0=80, mScreenBrightnessModeSetting=0. После теста UI возвращён на launcher home, как было до начала. Artifacts: fix_18_reopen_after_off.txt, fix_19_final_checks.txt, fix_21_final_home.txt, fix_21_final_home.png."
+        },
+        {
+          "criterion": "Код и конфигурация не изменялись; отчёт содержит команды, evidence и однозначный итог по каждому критерию.",
+          "status": "passed",
+          "evidence": "Тестировщик не редактировал workspace: только adb-команды и запись evidence в /tmp/tbox-tester/fix_*. HEAD ba45c4b и рабочий статус в конце совпадают с началом t3 (включая ранее внесённые разработчиком изменения t2: HeadUnitBrightnessRepository.kt, HeadUnitBrightnessRepositoryTest.kt и документация); коммитов/сборочных/конфигурационных команд не было. Сводный отчёт: /tmp/tbox-tester/fix_20_summary.txt. Остаточное неблокирующее наблюдение: display policy весь тест показывает mLightSensor=null, mLightSensorEnabled=false, mScreenAutoBrightness=-1, mAppliedAutoBrightness=false; в sensorservice нет android.sensor.light. Системный режим автояркости теперь реально включается/выключается, но физическое изменение яркости от освещённости на этом ГУ проверить нельзя. Также dumpsys power.mScreenBrightnessSetting остаётся 0 даже при mBrightness=80, тогда как mScreenBrightnessModeSetting корректно меняется 0→1→0."
+        }
+      ],
+      "commandsRun": [
+        {
+          "command": "adb -s 192.168.1.128:5555 install -r launcher/build/outputs/apk/en/debug/launcher-en-debug.apk",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "Performing Streamed Install / Success; затем dumpsys package: versionName=0.9.4-en, versionCode=134, lastUpdateTime=2026-12-22 18:54:14, firstInstallTime=2026-12-08 00:25:47."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'input tap 870 524; input tap 1112 524; input tap 1597 524' (пошагово с проверкой UI/настроек/display между tap)",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "UI 8→2→4→8; screen_brightness 80→20→40→80; mBrightness 80→20→40→80; panel0 80→20→40→80; mode=0, auto_bright=1."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'input tap 1817 404; uiautomator dump ...; settings get system screen_brightness_mode; dumpsys display | grep -E \"mBrightness=|useAutoBrightness=|mAppliedAutoBrightness=|mScreenAutoBrightness=\"'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "ON: mode=1, auto_bright=2, useAutoBrightness=true, mScreenBrightnessModeSetting=1, UI switch ON, SeekBar enabled=false; повтор через 5 c и после Close/Reopen ON сохраняются."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'input tap 870 524; input swipe 1597 524 1112 524 600'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "При ON UI остаётся 8, screen_brightness=80, mBrightness=80, mode=1, useAutoBrightness=true, SeekBar enabled=false."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'input tap 1817 404; uiautomator dump ...; settings get system screen_brightness_mode; dumpsys display | grep -E \"mBrightness=|useAutoBrightness=\"'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "OFF: mode=0, auto_bright=1, useAutoBrightness=false, mScreenBrightnessModeSetting=0, UI switch OFF, SeekBar enabled=true, mBrightness=80/panel0=80; через 5 c стабильно."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'input tap 1112 524; input tap 1597 524' (после OFF, пошагово с проверкой UI/настроек)",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "После OFF UI4→UI8, screen_brightness/mBrightness/panel0 40→80, SeekBar enabled=true, mode=0, auto_bright=1."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'input tap 421 101; sleep 3; input tap 1779 101; sleep 5; uiautomator dump ...' (Close и Reopen; проверено для ON и OFF)",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "ON сохраняет ON/mode=1/useAutoBrightness=true/SeekBar disabled; OFF сохраняет OFF/UI8/mode=0/raw80/SeekBar enabled."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'settings get global auto_bright; settings get system screen_brightness_mode; settings get system screen_brightness; cat /sys/class/backlight/panel0-backlight/brightness; dumpsys display ...; dumpsys power ...'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "Финал после Close/Reopen и 5 c: auto_bright=1, mode=0, screen_brightness=80, mBrightness=80, mCurrentScreenBrightnessSetting=80, useAutoBrightness=false, panel0=80, mScreenBrightnessModeSetting=0, UI8 enabled=true."
+        },
+        {
+          "command": "git log -1 --oneline && git status --short && git diff --stat",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "HEAD ba45c4b; 32 tracked files with pre-existing developer changes; tester не вносил изменений в workspace."
+        }
+      ],
+      "reviewedAttempt": 1,
+      "reviewedArtifacts": [
+        {
+          "path": "docs/ADB_PERMISSIONS_RU.md",
+          "present": true,
+          "sha256": "1a017dea705cc936f17bef19f156adf56b4a75d39f198e32cc8d2747e5ccc528",
+          "size": 7050,
+          "mtimeMs": 1797954367090.0125
+        },
+        {
+          "path": "docs/SETUP_RU.md",
+          "present": true,
+          "sha256": "5ddc060b20e09fe6fca0641ded87161e126eb24af73b2cc4ade620fe033eb239",
+          "size": 4706,
+          "mtimeMs": 1797954367084.5808
+        },
+        {
+          "path": "launcher/src/main/java/vad/dashing/tbox/ui/launcher/HeadUnitBrightnessRepository.kt",
+          "present": true,
+          "sha256": "3a67644813c9eec342ffed665f7f9fba326010378e7deceb33ab84f29c42a7e9",
+          "size": 8463,
+          "mtimeMs": 1797954541568.112
+        },
+        {
+          "path": "launcher/src/test/java/vad/dashing/tbox/ui/launcher/HeadUnitBrightnessRepositoryTest.kt",
+          "present": true,
+          "sha256": "2eea02ac376a4cdeb6cab23e77aafddb6c61ce379815f72dcdce6be45bfe10fe",
+          "size": 1869,
+          "mtimeMs": 1797954363403.2168
+        }
+      ],
+      "reviewedScope": [
+        "launcher/src/main/java/vad/dashing/tbox/ui/launcher/HeadUnitBrightnessRepository.kt",
+        "launcher/src/test/java/vad/dashing/tbox/ui/launcher/HeadUnitBrightnessRepositoryTest.kt",
+        "docs/SETUP_RU.md",
+        "docs/ADB_PERMISSIONS_RU.md"
+      ]
+    },
+    {
+      "id": "t4",
+      "subject": "Проверить итоговый код исправления автояркости",
+      "description": "Проведи независимый review последней реализации t2 с учётом отчёта t3. Проверь фактический diff только по затронутым файлам, соответствие контракту t2 и пользовательским требованиям: на Android 9 чтение, запись и наблюдение идут через Settings.System.screen_brightness_mode; legacy auto_bright только зеркалируется; ручная яркость не сломана; ползунок блокируется при автояркости; ветка Android 10+/Adayo не изменена по смыслу; unit-тесты действительно проверяют новую логику; документация согласована; чужие незакоммиченные изменения не затронуты. Оцени доказательства проверки на устройстве из t3. Не изменяй код: при наличии блокирующего дефекта зафиксируй findings и верни needs_revision; при отсутствии — pass. Если тест выявит необходимость новых правок, капитан сначала запросит подтверждение пользователя.",
+      "status": "completed",
+      "assignee": "tester",
+      "dependencies": [
+        "t3"
+      ],
+      "attempt": 1,
+      "createdAt": 1797955143187,
+      "updatedAt": 1797955641985,
+      "kind": "review",
+      "objective": "Проверить, что итоговый код t2 корректно устраняет дефект автояркости на Android 9, не ломает ручную яркость и Android 10+/Adayo, соответствует контракту и подтверждён результатами проверки на реальном ГУ.",
+      "acceptance": [
+        "Diff ограничен задачей яркости, тестами и профильной документацией; чужие незакоммиченные изменения и несвязанные файлы не затронуты.",
+        "Для API 28 чтение, запись и ContentObserver автояркости используют Settings.System.screen_brightness_mode; legacy auto_bright не является источником состояния и тольк�� зеркалируется.",
+        "Ручная яркость, блокировка ползунка при автояркости, обновление UI и ветка Android 10+/Adayo сохраняют корректное поведение.",
+        "Новые unit-тесты осмысленно покрывают mapping и наблюдаемые ключи; результаты testRuDebugUnitTest, testEnDebugUnitTest, assembleRuDebug и assembleEnDebug согласуются с изменённым кодом.",
+        "Результат t3 на реальном устройстве 192.168.1.128:5555 подтверждает контракт t2, а исходное состояние устройства восстановлено; блокирующих проблем не осталось."
+      ],
+      "deliverables": [
+        "Итоговый review verdict и findings (если есть)"
+      ],
+      "reviewedTaskId": "t2",
+      "attemptId": "e5d18255-0f1b-4d29-b57b-274caaeceac0",
+      "reassigning": false,
+      "output": "PASS — независимый review t2; блокирующих дефектов нет, код не изменялся.\n\n1) SCOPE. t2 изменил только: HeadUnitBrightnessRepository.kt (+57/-9), docs/SETUP_RU.md (+17), docs/ADB_PERMISSIONS_RU.md (+1/-1) и добавил HeadUnitBrightnessRepositoryTest.kt (49 строк). Дельта от снимка t1 (29 файлов, +3135/-421) к текущему (32 файла, +3210/-431) ровно +3 файла/+75/+10 и совпадает с этими изменениями; чужие доработки не затронуты.\n\n2) API28. readAutoBrightness читает Settings.System.getInt(\"screen_brightness_mode\", default 0) и true только при 1. writeAutoBrightness пишет Settings.System.screen_brightness_mode (1/0), и только при успехе best-effort зеркалирует Settings.Global.auto_bright (2/1), возвращая результат основной записи. A9 ContentObserver подписан на Settings.System URI для screen_brightness и screen_brightness_mode; legacy global не наблюдается.\n\n3) РЕГРЕССИИ. Ручные read/write пути не изменены. UI уже блокирует SeekBar при autoBrightness==true; теперь состояние приходит из системного режима. Ветка Adayo (read getDayNightMode==1, write setDayNightMode 1/4, её старые URI) не изменена по смыслу. t3 подтверждает вручную UI 8→2→4→8 = raw/mBrightness/panel0 80→20→40→80 и блокировку ползунка.\n\n4) ТЕСТЫ/СБОРКИ. 4 unit-теста осмысленно покрывают mode encode/decode (вкл. invalid 2), точный set наблюдаемых ключей и отсутствие legacy, legacy mapping 2/1, ручной round-trip всех UI 1..10. Свежий targeted запуск: 4/4 passed в testRu и 4/4 в testEn. Полные наборы: 823 теста в каждом flavor, failures=0, errors=0. assembleRuDebug и assembleEnDebug — BUILD SUCCESSFUL; en APK sha256 0c3a3264…f467d0f совпадает с установленным в t3. (Принудительный полный --rerun-tasks в песочнице упёрся в OOM Kotlin daemon; после --max-workers=1 стандартные задачи и fresh targeted tests прошли, APK не изменился.)\n\n5) t3/УСТРОЙСТВО. t3 подтверждает контракт: ON mode=1/useAutoBrightness=true/UI ON/SeekBar disabled; OFF 0/false/OFF/enabled; состояние переживает Close/Reopen; финал 18:58:21 — home, auto_bright=1 с учётом mode=0, UI8, raw80. Остаточное ограничение железа: mLightSensor=null, mAppliedAutoBrightness=false, mScreenAutoBrightness=-1 (датчика освещённости нет), т.е. системный режим реально переключается, но lux-адаптацию проверить нельзя; документация это не упоминает. dumpsys power.mScreenBrightnessSetting=0 даже при mBrightness80 — особенность поля, mode setting следует 0→1→0.\n\nВАЖНО: после завершения t3 устройство менял кто-то ещё. Read-only контроль в 18:59:45: foreground com.mengbo.systemsettings, screen_brightness=30/panel0=30; в 19:06:43: auto_bright=2, screen_brightness_mode=1, raw80. Тестировщик в review только читал состояние и никаких настроек/ввода не менял. Это внешний дрейф после t3, не дефект кода t2; на момент t3 финал был восстановлен корректно.\n\nАртефакты review: /tmp/tbox-tester/review/review_verdict.txt, review_summary.txt, final_verify.log, filtered_test*.log, drift_inspection_1.txt, device_state_1859.png.",
+      "verdict": "pass",
+      "acceptanceResults": [
+        {
+          "criterion": "Diff ограничен задачей яркости, тестами и профильной документацией; чужие незакоммиченные изменения и несвязанные файлы не затронуты.",
+          "status": "passed",
+          "evidence": "HEAD ba45c4b. Дельта от снимка t1 (29 files, +3135/-421) к текущему (32 files, +3210/-431) = +3 tracked files/+75/+10: HeadUnitBrightnessRepository.kt +57/-9, docs/SETUP_RU.md +17, docs/ADB_PERMISSIONS_RU.md +1/-1; new HeadUnitBrightnessRepositoryTest.kt 49 lines. mtime t2-файлов 18:46–18:49; все прочие изменённые файлы имеют более ранний mtime/не изменялись t2."
+        },
+        {
+          "criterion": "Для API 28 чтение, запись и ContentObserver автояркости используют Settings.System.screen_brightness_mode; legacy auto_bright не является источником состояния и только зеркалируется.",
+          "status": "passed",
+          "evidence": "HeadUnitBrightnessRepository.kt:76–88 read: Settings.System.getInt(SCREEN_BRIGHTNESS_MODE_KEY, default0), decode mode==1. Lines 108–140 write: Settings.System.putInt(mode,1/0), legacy Settings.Global.putInt(auto_bright,2/1) только внутри if(modeWritten) и ошибка зеркала не влияет на результат. Lines 191–201: A9 ветка observedSettingUris = Settings.System.getUriFor(screen_brightness) и screen_brightness_mode; legacy Global в неё не входит."
+        },
+        {
+          "criterion": "Ручная яркость, блокировка ползунка при автояркости, обновление UI и ветка Android 10+/Adayo сохраняют корректное поведение.",
+          "status": "passed",
+          "evidence": "Ручные readA9Brightness/writeBrightnessUiLevel не изменены; UI в LauncherNewSettingsVehicleCarSettingsSection.kt:1805–1817 уже имеет enabled = canWrite && huAutoBrightness != true и перерисовывается через collectAsStateWithLifecycle. Adayo-ветки read getDayNightMode==1, write setDayNightMode 1/4 и её старые System/Global URI сохранены без изменения смысла. t3: ручная UI8→2→4→8 = raw/mBrightness/panel0 80→20→40→80; ON UI ON + SeekBar disabled, tap/swipe игнорируются; OFF UI OFF + enabled; Close/Reopen сохраняет."
+        },
+        {
+          "criterion": "Новые unit-тесты осмысленно покрывают mapping и наблюдаемые ключи; результаты testRuDebugUnitTest, testEnDebugUnitTest, assembleRuDebug и assembleEnDebug согласуются с изменённым кодом.",
+          "status": "passed",
+          "evidence": "HeadUnitBrightnessRepositoryTest.kt (49 строк, 4 @Test): mode encode/decode включая invalid2; exact set(screen_brightness,screen_brightness_mode) и отсутствие legacy; legacy mapping 2/1; ручной roundtrip UI1..10. Свежий targeted запуск обеих flavor: tests=4 failures=0 errors=0 (XML 19:06 MSK). Полные testRuDebugUnitTest/testEnDebugUnitTest: по 823 теста, failures/errors/skipped=0. assembleRuDebug/assembleEnDebug: BUILD SUCCESSFUL; en APK sha256 0c3a3264…f467d0f совпадает с установленным t3. Логи: /tmp/tbox-tester/review/final_verify.log, filtered_test*.log, review_summary.txt."
+        },
+        {
+          "criterion": "Результат t3 на реальном устройстве 192.168.1.128:5555 подтверждает контракт t2, а исходное состояние устройства восстановлено; блокирующих проблем не осталось.",
+          "status": "passed",
+          "evidence": "t3 (fix_19_final_checks.txt, fix_21_final_home.txt) устанавливает APK 0.9.4-en поверх без очистки, подтверждает ручную шкалу и mode ON 1/useAutoBrightness=true/SeekBar disabled, OFF 0/false/SeekBar enabled, persistence, финал в 18:58:21: launcher home, auto_bright=1, screen_brightness_mode=0, screen_brightness=80, mBrightness=80, panel0=80, UI8 enabled. Блокирующих дефектов кода нет. Неблокирующие примечания: нет датчика света (mLightSensor=null, mAppliedAutoBrightness=false), dumpsys power.mScreenBrightnessSetting=0 при display/backlight80; тесты — pure-JVM helpers без Android IO. После t3 читающие проверки зафиксировали внешний дрейф: 18:59:45 stock SystemSettingsActivity и raw30, 19:06:43 auto ON/raw80; review не посылал ввод/не менял настройки — не дефект t2."
+        }
+      ],
+      "commandsRun": [
+        {
+          "command": "git diff --numstat -- docs/ADB_PERMISSIONS_RU.md docs/SETUP_RU.md launcher/src/main/java/vad/dashing/tbox/ui/launcher/HeadUnitBrightnessRepository.kt; git status --short; git diff --stat",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "Изменения t2 ограничены тремя tracked files (+75/-10); new HeadUnitBrightnessRepositoryTest.kt; current total 32 files +3210/-431; чужие изменения на месте."
+        },
+        {
+          "command": "git diff -- launcher/src/main/java/vad/dashing/tbox/ui/launcher/HeadUnitBrightnessRepository.kt",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "Весь diff — A9 mode constants/read/write/mirror/observer branch; A9 manual и Adayo path не изменены по смыслу."
+        },
+        {
+          "command": "GRADLE_USER_HOME=/tmp/tbox-tester/gradle-home sh ./gradlew --offline --max-workers=1 :launcher:testRuDebugUnitTest --tests 'vad.dashing.tbox.ui.launcher.HeadUnitBrightnessRepositoryTest'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "BUILD SUCCESSFUL; task testRuDebugUnitTest executed; tests=4 failures=0 errors=0 skipped=0."
+        },
+        {
+          "command": "GRADLE_USER_HOME=/tmp/tbox-tester/gradle-home sh ./gradlew --offline --max-workers=1 :launcher:testEnDebugUnitTest --tests 'vad.dashing.tbox.ui.launcher.HeadUnitBrightnessRepositoryTest'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "BUILD SUCCESSFUL; task testEnDebugUnitTest executed; tests=4 failures=0 errors=0 skipped=0."
+        },
+        {
+          "command": "GRADLE_USER_HOME=/tmp/tbox-tester/gradle-home sh ./gradlew --offline --max-workers=1 :launcher:testRuDebugUnitTest",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "BUILD SUCCESSFUL; full test task executed; 823 tests, 0 failures/errors/skips."
+        },
+        {
+          "command": "GRADLE_USER_HOME=/tmp/tbox-tester/gradle-home sh ./gradlew --offline --max-workers=1 :launcher:testEnDebugUnitTest",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "BUILD SUCCESSFUL; full test task executed; 823 tests, 0 failures/errors/skips."
+        },
+        {
+          "command": "GRADLE_USER_HOME=/tmp/tbox-tester/gradle-home sh ./gradlew --offline --max-workers=1 :launcher:assembleRuDebug",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "BUILD SUCCESSFUL; 40 tasks up-to-date, APK exists sha256 f10d8a87…a72a50."
+        },
+        {
+          "command": "GRADLE_USER_HOME=/tmp/tbox-tester/gradle-home sh ./gradlew --offline --max-workers=1 :launcher:assembleEnDebug",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "BUILD SUCCESSFUL; 40 tasks up-to-date, APK sha256 0c3a3264…f467d0f equals installed t3 artifact."
+        },
+        {
+          "command": "adb -s 192.168.1.128:5555 shell 'dumpsys window windows | grep -E \"mCurrentFocus\" | head -1; settings get global auto_bright; settings get system screen_brightness_mode; settings get system screen_brightness; cat /sys/class/backlight/panel0-backlight/brightness'",
+          "status": "passed",
+          "exitCode": 0,
+          "evidence": "Read-only recheck 19:06:43: auto_bright=2, screen_brightness_mode=1, screen_brightness=80, panel0=80; earlier 18:59:45 stock SystemSettingsActivity raw30. External drift after t3 end (OFF/80/home at 18:58:21); reviewer made no device writes."
+        }
+      ],
+      "reviewedAttempt": 1,
+      "reviewedArtifacts": [
+        {
+          "path": "docs/ADB_PERMISSIONS_RU.md",
+          "present": true,
+          "sha256": "1a017dea705cc936f17bef19f156adf56b4a75d39f198e32cc8d2747e5ccc528",
+          "size": 7050,
+          "mtimeMs": 1797954367090.0125
+        },
+        {
+          "path": "docs/SETUP_RU.md",
+          "present": true,
+          "sha256": "5ddc060b20e09fe6fca0641ded87161e126eb24af73b2cc4ade620fe033eb239",
+          "size": 4706,
+          "mtimeMs": 1797954367084.5808
+        },
+        {
+          "path": "launcher/src/main/java/vad/dashing/tbox/ui/launcher/HeadUnitBrightnessRepository.kt",
+          "present": true,
+          "sha256": "3a67644813c9eec342ffed665f7f9fba326010378e7deceb33ab84f29c42a7e9",
+          "size": 8463,
+          "mtimeMs": 1797954541568.112
+        },
+        {
+          "path": "launcher/src/test/java/vad/dashing/tbox/ui/launcher/HeadUnitBrightnessRepositoryTest.kt",
+          "present": true,
+          "sha256": "2eea02ac376a4cdeb6cab23e77aafddb6c61ce379815f72dcdce6be45bfe10fe",
+          "size": 1869,
+          "mtimeMs": 1797954363403.2168
+        }
+      ],
+      "reviewedScope": [
+        "launcher/src/main/java/vad/dashing/tbox/ui/launcher/HeadUnitBrightnessRepository.kt",
+        "launcher/src/test/java/vad/dashing/tbox/ui/launcher/HeadUnitBrightnessRepositoryTest.kt",
+        "docs/SETUP_RU.md",
+        "docs/ADB_PERMISSIONS_RU.md"
+      ]
+    }
+  ],
+  "taskSeq": 4,
+  "phase": "running",
+  "approvedAt": 1797953976512,
+  "runtimeControl": {
+    "status": "running",
+    "revision": 0,
+    "epoch": 0,
+    "ownerId": "89b99ef3-5468-42af-92f8-91c0188059dc",
+    "updatedAt": 1797953976512
+  }
+}

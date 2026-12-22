@@ -2223,6 +2223,19 @@ private fun LauncherDesktopEditSliderItem(
     }
 }
 
+internal const val SHOW_FREE_WINDOW_LAUNCH_MODE_OPTION = false
+
+internal fun visibleAppLaunchModes(
+    includeFreeWindow: Boolean = SHOW_FREE_WINDOW_LAUNCH_MODE_OPTION,
+): List<LauncherAppLaunchMode> = buildList {
+    add(LauncherAppLaunchMode.EMBEDDED)
+    add(LauncherAppLaunchMode.FULL_WIDTH)
+    if (includeFreeWindow) {
+        add(LauncherAppLaunchMode.FREE_WINDOW)
+    }
+    add(LauncherAppLaunchMode.FULLSCREEN)
+}
+
 @Composable
 private fun LauncherRightPanelAppSettingsDialog(
     settingsItem: LauncherHomeItem.App?,
@@ -2257,7 +2270,7 @@ LauncherDarkAlertDialog(
                 fontSize = 12.sp,
             )
 
-            val modes = listOf(
+            val modeLabels = mapOf(
                 LauncherAppLaunchMode.EMBEDDED to (
                     stringResource(R.string.launcher_icon_menu_mode_embedded) to
                         stringResource(R.string.launcher_icon_menu_mode_embedded_desc)
@@ -2275,6 +2288,9 @@ LauncherDarkAlertDialog(
                         stringResource(R.string.launcher_icon_menu_mode_fullscreen_desc)
                 ),
             )
+            val modes = visibleAppLaunchModes().mapNotNull { mode ->
+                modeLabels[mode]?.let { labels -> mode to labels }
+            }
 
             modes.forEach { (mode, titles) ->
                 val selected = currentMode == mode
@@ -3426,6 +3442,11 @@ private fun LauncherDesktopGridItemView(
                 val sessions by LauncherVirtualDisplayManager.programWindowSessions
                     .collectAsStateWithLifecycle()
                 val session = sessions[item.windowId]?.takeIf { it.packageName == item.packageName }
+                val snapshots by LauncherProgramWindowSnapshotStore.snapshots
+                    .collectAsStateWithLifecycle()
+                val snapshot = snapshots[item.windowId]?.takeIf {
+                    session != null && it.packageName == item.packageName
+                }
                 val app = appsByPackage[item.packageName]
                 val showIconRevision by
                     LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowShowIconRevisionFlow
@@ -3453,9 +3474,6 @@ private fun LauncherDesktopGridItemView(
                 }
                 val embeddedZoneBounds by LauncherEmbeddedBoundsState.embeddedZoneBoundsFlow
                     .collectAsStateWithLifecycle()
-                val closeButtonSession = session?.takeIf {
-                    programWindowOverlayAllowed && !isDragMode && !it.suspended
-                }
                 val surfaceCrossedAdasZone = session != null &&
                     (
                         programWindowPastViewportLeft ||
@@ -3463,17 +3481,24 @@ private fun LauncherDesktopGridItemView(
                                 embeddedZoneBounds?.let { bounds.left < it.left } == true
                             } == true
                         )
-                val placeholderVisible = isDragMode || session == null
+                val shouldMountSurfaceHost = !isDragMode &&
+                    session != null &&
+                    !session.suspended &&
+                    programWindowOverlayAllowed &&
+                    !surfaceCrossedAdasZone
+                val closeButtonSession = session?.takeIf { shouldMountSurfaceHost }
+                var hasLiveFirstFrame by remember(
+                    item.windowId,
+                    session?.generation,
+                    shouldMountSurfaceHost,
+                ) {
+                    mutableStateOf(false)
+                }
                 val placeholderBackdrop = if (LauncherThemeState.darkTheme) {
                     LauncherColors.CardDark.copy(alpha = 0.06f)
                 } else {
                     // A light translucent veil keeps the placeholder soft on bright wallpapers.
                     Color.White.copy(alpha = 0.18f)
-                }
-                val windowBackdrop = if (placeholderVisible) {
-                    placeholderBackdrop
-                } else {
-                    LauncherColors.CardDark.copy(alpha = 0.88f)
                 }
                 DisposableEffect(item.windowId) {
                     onDispose {
@@ -3509,7 +3534,7 @@ private fun LauncherDesktopGridItemView(
                             matteCardBounds = bounds
                         }
                         .then(
-                            if (placeholderVisible && !transparentBackground) {
+                            if (!transparentBackground) {
                                 Modifier.floatingDesktopCardSurface(
                                     floatingUiEnabled = ambilightState.floatingUiEnabledState.value,
                                     isDarkTheme = LauncherThemeState.darkTheme,
@@ -3531,7 +3556,7 @@ private fun LauncherDesktopGridItemView(
                             } else {
                                 Modifier
                                     .clip(RoundedCornerShape(itemCornerRadiusDp.dp))
-                                    .background(windowBackdrop)
+                                    .background(placeholderBackdrop)
                                     .then(
                                         if (borderEnabled) {
                                             Modifier.border(
@@ -3546,49 +3571,22 @@ private fun LauncherDesktopGridItemView(
                             },
                         ),
                 ) {
-                    // A top-z SurfaceView is not clipped by the pager. Only show it while
-                    // this page actually owns the desktop viewport; otherwise a page
-                    // composition retained during a transition can keep an old window
-                    // floating above every other page (and keep its display rendering).
-                    if (!isDragMode && session != null && programWindowOverlayAllowed) {
-                        if (surfaceCrossedAdasZone) {
-                            // SurfaceView is a top-z Surface and cannot be clipped by the
-                            // pager/ADAS panel. Replace it before it reaches the ADAS zone;
-                            // this Compose black block is clipped/covered like any page item.
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black),
-                            )
-                        } else {
-                            androidx.compose.runtime.key(session.generation) {
-                                VirtualDisplaySurfaceHost(
-                                slot = session.slot,
-                                packageName = item.packageName,
-                                programWindowId = item.windowId,
-                                floatingUiEnabled = false,
-                                cardBorderEnabled = false,
-                                cornerRadius = cornerRadiusDp.dp,
-                                // SurfaceView is drawn above Compose and ignores Modifier.clip().
-                                // Use the existing GLES rounded-surface path so the widget's
-                                // corners match its rounded card background (TextureView mode
-                                // falls back to Compose clip automatically).
-                                roundingMode = FloatingCornerRoundingMode.GLES_SHADER,
-                                isDarkTheme = LauncherThemeState.darkTheme,
-                                screenBounds = null,
-                                maskBitmap = null,
-                                maskBitmapIsPreCropped = false,
-                                suppressCornerMask = true,
-                                modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        }
-                    } else {
+                    if (snapshot != null) {
+                        // Keep the last captured real frame over the frosted matte card while
+                        // sliding past the ADAS edge, paging back, dragging, or waiting for the
+                        // reattached GL/TextureView host to deliver its first real frame.
+                        Image(
+                            bitmap = snapshot.imageBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else if (session == null || !hasLiveFirstFrame) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(
-                                    if (!isDragMode) {
+                                    if (!isDragMode && session == null) {
                                         Modifier.combinedClickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
@@ -3622,6 +3620,44 @@ private fun LauncherDesktopGridItemView(
                                 cornerRadiusDp = itemCornerRadiusDp,
                                 borderEnabled = borderEnabled,
                                 showIcon = showIcon,
+                            )
+                        }
+                    }
+
+                    // A top-z SurfaceView is not clipped by the pager. Only mount it while
+                    // this page actually owns the desktop viewport, the session is not paused
+                    // by LauncherVdPauseActivity, and the card has not crossed the ADAS edge.
+                    val liveSession = closeButtonSession
+                    if (liveSession != null) {
+                        androidx.compose.runtime.key(liveSession.generation) {
+                            VirtualDisplaySurfaceHost(
+                                slot = liveSession.slot,
+                                packageName = item.packageName,
+                                programWindowId = item.windowId,
+                                floatingUiEnabled = false,
+                                cardBorderEnabled = false,
+                                cornerRadius = cornerRadiusDp.dp,
+                                // SurfaceView is drawn above Compose and ignores Modifier.clip().
+                                // Use the existing GLES rounded-surface path so the widget's
+                                // corners match its rounded card background (TextureView mode
+                                // falls back to Compose clip automatically).
+                                roundingMode = FloatingCornerRoundingMode.GLES_SHADER,
+                                isDarkTheme = LauncherThemeState.darkTheme,
+                                screenBounds = null,
+                                maskBitmap = null,
+                                maskBitmapIsPreCropped = false,
+                                suppressCornerMask = true,
+                                holdUntilFirstRealFrame = true,
+                                onFirstRealFrameShown = { hasLiveFirstFrame = true },
+                                onSnapshotCaptured = { bitmap ->
+                                    LauncherProgramWindowSnapshotStore.put(
+                                        windowId = item.windowId,
+                                        packageName = item.packageName,
+                                        generation = liveSession.generation,
+                                        bitmap = bitmap,
+                                    )
+                                },
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
                     }

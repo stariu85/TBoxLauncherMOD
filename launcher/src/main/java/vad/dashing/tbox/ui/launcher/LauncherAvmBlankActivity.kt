@@ -623,7 +623,7 @@ class LauncherAvmBlankActivity : Activity() {
         overridePendingTransition(0, 0)
     }
 
-    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    @Suppress("MissingSuperCall", "DEPRECATION", "OVERRIDE_DEPRECATION", "GestureBackNavigation")
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         // Prevent closing via back press while AVM camera is active

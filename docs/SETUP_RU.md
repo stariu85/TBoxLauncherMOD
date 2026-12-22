@@ -63,3 +63,20 @@ adb shell dumpsys package ras.dashing.tbox.launcher | grep granted=true
 adb shell appops get ras.dashing.tbox.launcher SYSTEM_ALERT_WINDOW
 adb shell settings get secure enabled_accessibility_services
 ```
+
+## Яркость экрана ГУ на Android 9
+
+Ручная яркость записывается в `Settings.System.screen_brightness` (10..100 для уровней UI 1..10).
+Переключатель «Автояркость экрана ГУ» включает системный режим
+`Settings.System.screen_brightness_mode=1`, выключение записывает `0`. Этот же режим
+используется для чтения состояния и наблюдения за внешними изменениями, поэтому
+включённая автояркость реально меняет политику дисплея (`useAutoBrightness=true`).
+Устаревший флаг `Settings.Global.auto_bright` (2 = авто, 1 = вручную) дополнительно
+синхронизируется для штатного UI, но не является источником состояния.
+
+Проверка:
+
+```bash
+adb shell settings get system screen_brightness_mode
+adb shell dumpsys display | grep -E "useAutoBrightness|mBrightness="
+```

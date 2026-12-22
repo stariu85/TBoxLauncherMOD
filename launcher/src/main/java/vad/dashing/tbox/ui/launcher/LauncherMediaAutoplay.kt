@@ -110,8 +110,24 @@ internal fun radioPauseTargetAudioSource(): Int =
 internal fun shouldSwitchRadioStationOnStart(
     switchStationOnStart: Boolean,
     headUnitCanMode: HeadUnitCanMode,
+    mediaWidgetSwitchStationOnStart: Boolean = false,
 ): Boolean {
-    return switchStationOnStart && headUnitCanMode == HeadUnitCanMode.Android9MbCan
+    return (switchStationOnStart || mediaWidgetSwitchStationOnStart) &&
+        headUnitCanMode == HeadUnitCanMode.Android9MbCan
+}
+
+internal fun shouldSwitchRadioStationOnStartup(
+    headUnitCanMode: HeadUnitCanMode,
+    adasAutoplayActive: Boolean,
+    adasSwitchStationOnStart: Boolean,
+    widgetAutoplayActive: Boolean,
+    widgetSwitchStationOnStart: Boolean,
+): Boolean {
+    return shouldSwitchRadioStationOnStart(
+        switchStationOnStart = adasAutoplayActive && adasSwitchStationOnStart,
+        headUnitCanMode = headUnitCanMode,
+        mediaWidgetSwitchStationOnStart = widgetAutoplayActive && widgetSwitchStationOnStart,
+    )
 }
 
 internal fun seekMbCanRadioStation(forward: Boolean) {
@@ -189,6 +205,7 @@ internal fun stopMbCanRadioIfPlaying(context: Context? = null) {
 internal suspend fun switchMbCanAudioSourceToRadioSuspending(
     maxAttempts: Int = RADIO_MBCAN_RETRY_ATTEMPTS,
     context: Context? = null,
+    switchStationOverride: Boolean? = null,
 ): Boolean {
     val opGeneration = audioSourceOpGeneration.incrementAndGet()
     val switched = switchMbCanAudioSourceSuspending(
@@ -200,9 +217,13 @@ internal suspend fun switchMbCanAudioSourceToRadioSuspending(
     if (!switched || audioSourceOpGeneration.get() != opGeneration) return false
 
     val appCtx = context?.applicationContext ?: AppContextHolder.appContextOrNull
-    val switchStation = appCtx != null && shouldSwitchRadioStationOnStart(
-        switchStationOnStart = LauncherAppConfigStore.mediaRadioSwitchStationOnStart(appCtx),
-        headUnitCanMode = LauncherAppConfigStore.headUnitCanMode(appCtx),
+    val switchStation = switchStationOverride ?: (
+        appCtx != null && shouldSwitchRadioStationOnStart(
+            switchStationOnStart = LauncherAppConfigStore.mediaRadioSwitchStationOnStart(appCtx),
+            headUnitCanMode = LauncherAppConfigStore.headUnitCanMode(appCtx),
+            mediaWidgetSwitchStationOnStart =
+                LauncherAppConfigStore.mediaWidgetRadioSwitchStationOnStart(appCtx),
+        )
     )
     if (switchStation) {
         delay(RADIO_SWITCH_STATION_ON_START_DELAY_MS)
@@ -337,9 +358,22 @@ internal fun scheduleStartupMediaAutoplay(
 
         when (targetPackage) {
             STOCK_RADIO_MEDIA_PACKAGE -> {
+                val adasAutoplayActive = LauncherAppConfigStore.mediaMiniPlayerVisible(appContext) &&
+                    LauncherAppConfigStore.mediaAutoPlayOnStart(appContext)
+                val widgetAutoplayActive = LauncherAppConfigStore.mediaWidgetAutoPlayOnStart(appContext)
+                val switchStationOnStartup = shouldSwitchRadioStationOnStartup(
+                    headUnitCanMode = LauncherAppConfigStore.headUnitCanMode(appContext),
+                    adasAutoplayActive = adasAutoplayActive,
+                    adasSwitchStationOnStart =
+                        LauncherAppConfigStore.mediaRadioSwitchStationOnStart(appContext),
+                    widgetAutoplayActive = widgetAutoplayActive,
+                    widgetSwitchStationOnStart =
+                        LauncherAppConfigStore.mediaWidgetRadioSwitchStationOnStart(appContext),
+                )
                 switchMbCanAudioSourceToRadioSuspending(
                     maxAttempts = RADIO_MBCAN_RETRY_ATTEMPTS,
                     context = appContext,
+                    switchStationOverride = switchStationOnStartup,
                 )
             }
 

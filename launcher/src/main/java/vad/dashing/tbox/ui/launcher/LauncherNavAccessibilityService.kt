@@ -158,6 +158,8 @@ class LauncherNavAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val eventType = event.eventType
+        val rawPkg = event.packageName?.toString().orEmpty().ifEmpty { "unknown" }
+        LauncherBinderStormMonitor.record("a11y:$eventType:$rawPkg")
         if (eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
             eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         ) {
@@ -175,11 +177,6 @@ class LauncherNavAccessibilityService : AccessibilityService() {
             val previousPkg = lastWindowPackage
             lastWindowPackage = pkg
             val className = event.className?.toString()
-            LauncherHiddenVdRevealGate.onWindowStateChanged(
-                context = applicationContext,
-                packageName = pkg,
-                className = className,
-            )
             LauncherExternalFullscreenAdoption.onWindowStateChanged(applicationContext, pkg)
             if (shouldClearFullscreenOnAccessibilityWindow(
                     windowPackage = pkg,

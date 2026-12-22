@@ -6,9 +6,11 @@ import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.DclLogRecorder
@@ -17,6 +19,7 @@ import vad.dashing.tbox.mbcan.MbCanAvailability
 import vad.dashing.tbox.mbcan.MbCanCommand
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.MbCanRepository
+import vad.dashing.tbox.mbcan.MbCanSignal
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.resolveDriveModeDisplayLabel
 
@@ -203,32 +206,59 @@ internal class GasPedalSportStateMachine {
 }
 
 /**
- * Runs the accelerator-pedal driven SPORT/NOR automation once per second.
+ * Strictly event-driven runtime for the accelerator-pedal driven SPORT/NOR automation.
  *
  * The accelerator value comes from mbCAN `MBCanVehicleGaspedStatus`
  * ([CanDataRepository.gasPedalPositionPercent]); the Android 10 VHAL path has no such
- * signal, so the automation does nothing there.
+ * signal, so the automation does nothing there. Subscribes to input flows and registers
+ * [MbCanSignal.CarSettingsVehicleParams] only while enabled, using a single one-shot timer
+ * only while waiting for the NOR release delay.
  */
 internal object LauncherGasPedalSportAutomation {
     private const val TAG = "GasPedalSportAutomation"
-    private const val POLL_INTERVAL_MS = 1_000L
+    private const val SOURCE_INTEREST_ID = "automation_gas_pedal_sport"
+    private val REQUIRED_SIGNALS = setOf(MbCanSignal.CarSettingsVehicleParams)
+
+    private data class GasPedalInputSnapshot(
+        val canAvailable: Boolean,
+        val pedalPercent: Float?,
+        val modeLabel: String,
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val started = AtomicBoolean(false)
     private val lock = Any()
     private val stateMachine = GasPedalSportStateMachine()
+    private var observerJob: Job? = null
+    private var timerJob: Job? = null
 
     @Volatile
     private var appContext: Context? = null
 
+    @Volatile
+    private var enabled: Boolean = false
+
+    @Volatile
+    private var sportThreshold: Int = 0
+
+    @Volatile
+    private var norThreshold: Int = 0
+
+    @Volatile
+    private var norDelaySeconds: Int = AUTOMATION_GAS_PEDAL_NOR_DELAY_DEFAULT_SECONDS
+
+    @Volatile
+    private var onlyEcoNor: Boolean = true
+
     fun start(context: Context) {
         if (!started.compareAndSet(false, true)) return
-        appContext = context.applicationContext
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        applyCurrentSettings(appCtx)
+
         scope.launch {
-            while (isActive) {
-                runCatching { evaluateOnce() }
-                    .onFailure { err -> Log.w(TAG, "evaluate failed: ${err.message}", err) }
-                delay(POLL_INTERVAL_MS)
+            LauncherAppConfigStore.automationsRevisionFlow.collect {
+                applyCurrentSettings(appCtx)
             }
         }
     }
@@ -242,47 +272,170 @@ internal object LauncherGasPedalSportAutomation {
         val now = SystemClock.uptimeMillis()
         synchronized(lock) {
             stateMachine.noteManualDriveModeSelection(now)
+            timerJob?.cancel()
+            timerJob = null
         }
     }
 
-    private suspend fun evaluateOnce() {
-        val context = appContext ?: return
-        if (!LauncherAppConfigStore.automationGasPedalSportEnabled(context)) {
-            evaluateLocked(
-                modeLabel = "",
-                pedalPercent = null,
-                nowElapsedMs = SystemClock.uptimeMillis(),
-                enabled = false,
-                sportThresholdPercent = 0,
-                norThresholdPercent = 0,
-                norDelaySeconds = 0,
-                onlyEcoNor = true,
-            )
-            return
+    private fun applyCurrentSettings(context: Context) {
+        val nextEnabled = LauncherAppConfigStore.automationGasPedalSportEnabled(context)
+        val nextThresholds = LauncherAppConfigStore.automationGasPedalThresholds(context)
+        val nextNorDelay = LauncherAppConfigStore.automationGasPedalNorDelaySeconds(context)
+        val nextOnlyEcoNor = LauncherAppConfigStore.automationGasPedalOnlyEcoNor(context)
+        val shouldStart: Boolean
+        val shouldStop: Boolean
+        val settingsChanged: Boolean
+        synchronized(lock) {
+            val wasEnabled = enabled
+            settingsChanged = wasEnabled && (
+                sportThreshold != nextThresholds.first ||
+                    norThreshold != nextThresholds.second ||
+                    norDelaySeconds != nextNorDelay ||
+                    onlyEcoNor != nextOnlyEcoNor
+                )
+            enabled = nextEnabled
+            sportThreshold = nextThresholds.first
+            norThreshold = nextThresholds.second
+            norDelaySeconds = nextNorDelay
+            onlyEcoNor = nextOnlyEcoNor
+            shouldStart = !wasEnabled && nextEnabled
+            shouldStop = wasEnabled && !nextEnabled
+            if (shouldStop) {
+                observerJob?.cancel()
+                observerJob = null
+                timerJob?.cancel()
+                timerJob = null
+                stateMachine.evaluate(
+                    modeLabel = "",
+                    pedalPercent = null,
+                    nowElapsedMs = SystemClock.uptimeMillis(),
+                    enabled = false,
+                    sportThresholdPercent = 0,
+                    norThresholdPercent = 0,
+                    norDelaySeconds = 0,
+                    onlyEcoNor = true,
+                )
+            }
         }
-        if (UniversalCanRepository.mode.value != HeadUnitCanMode.Android9MbCan) return
-        if (MbCanRepository.availability.value !is MbCanAvailability.Available) return
 
-        val (sportThreshold, norThreshold) =
-            LauncherAppConfigStore.automationGasPedalThresholds(context)
-        val norDelaySeconds = LauncherAppConfigStore.automationGasPedalNorDelaySeconds(context)
-        val onlyEcoNor = LauncherAppConfigStore.automationGasPedalOnlyEcoNor(context)
+        if (shouldStart) {
+            registerSourceInterest(REQUIRED_SIGNALS)
+            startObserver()
+        } else if (shouldStop) {
+            registerSourceInterest(emptySet())
+        } else if (settingsChanged) {
+            scope.launch {
+                runCatching { evaluateCurrentState() }
+                    .onFailure { err -> Log.w(TAG, "evaluate failed: ${err.message}", err) }
+            }
+        }
+    }
+
+    private fun registerSourceInterest(signals: Set<MbCanSignal>) {
+        scope.launch {
+            runCatching {
+                UniversalCanRepository.setSourceSignals(SOURCE_INTEREST_ID, signals)
+            }.onFailure { err ->
+                Log.w(TAG, "setSourceSignals failed: ${err.message}", err)
+            }
+        }
+    }
+
+    private fun startObserver() {
+        synchronized(lock) {
+            if (!enabled) return
+            observerJob?.cancel()
+            val canAvailableFlow = combine(
+                UniversalCanRepository.mode,
+                MbCanRepository.availability,
+            ) { mode, avail ->
+                mode == HeadUnitCanMode.Android9MbCan && avail is MbCanAvailability.Available
+            }
+            val driveModeLabelFlow = combine(
+                UniversalCanRepository.carSettingsDriveMode,
+                UniversalCanRepository.carSettingsDriveMode6dctWet,
+                CanDataRepository.gearBoxDriveMode,
+                CanDataRepository.is6DctGearbox,
+            ) { driveModeRaw, driveModeWetRaw, gearBoxDriveMode, is6DCT ->
+                resolveDriveModeDisplayLabel(
+                    driveModeRaw = driveModeRaw,
+                    driveModeWetRaw = driveModeWetRaw,
+                    gearBoxDriveMode = gearBoxDriveMode,
+                    is6DCT = is6DCT,
+                )
+            }
+            observerJob = scope.launch {
+                combine(
+                    canAvailableFlow,
+                    CanDataRepository.gasPedalPositionPercent,
+                    driveModeLabelFlow,
+                ) { canAvailable, pedalPercent, modeLabel ->
+                    GasPedalInputSnapshot(
+                        canAvailable = canAvailable,
+                        pedalPercent = pedalPercent,
+                        modeLabel = modeLabel,
+                    )
+                }
+                    .distinctUntilChanged()
+                    .collect { snapshot ->
+                        runCatching { evaluateSnapshot(snapshot) }
+                            .onFailure { err -> Log.w(TAG, "evaluate failed: ${err.message}", err) }
+                    }
+            }
+        }
+    }
+
+    private fun currentSnapshot(): GasPedalInputSnapshot {
+        val canAvailable = UniversalCanRepository.mode.value == HeadUnitCanMode.Android9MbCan &&
+            MbCanRepository.availability.value is MbCanAvailability.Available
         val modeLabel = resolveDriveModeDisplayLabel(
             driveModeRaw = UniversalCanRepository.carSettingsDriveMode.value,
             driveModeWetRaw = UniversalCanRepository.carSettingsDriveMode6dctWet.value,
             gearBoxDriveMode = CanDataRepository.gearBoxDriveMode.value,
             is6DCT = CanDataRepository.is6DctGearbox.value,
         )
-        val action = evaluateLocked(
-            modeLabel = modeLabel,
+        return GasPedalInputSnapshot(
+            canAvailable = canAvailable,
             pedalPercent = CanDataRepository.gasPedalPositionPercent.value,
-            nowElapsedMs = SystemClock.uptimeMillis(),
-            enabled = true,
-            sportThresholdPercent = sportThreshold,
-            norThresholdPercent = norThreshold,
-            norDelaySeconds = norDelaySeconds,
-            onlyEcoNor = onlyEcoNor,
+            modeLabel = modeLabel,
         )
+    }
+
+    private suspend fun evaluateCurrentState() {
+        evaluateSnapshot(currentSnapshot())
+    }
+
+    private suspend fun evaluateSnapshot(snapshot: GasPedalInputSnapshot) {
+        if (!snapshot.canAvailable) {
+            synchronized(lock) {
+                timerJob?.cancel()
+                timerJob = null
+            }
+            return
+        }
+
+        val action: GasPedalSportAction
+        val sport: Int
+        val nor: Int
+        val delaySec: Int
+        synchronized(lock) {
+            if (!enabled) return
+            sport = sportThreshold
+            nor = norThreshold
+            delaySec = norDelaySeconds
+            val now = SystemClock.uptimeMillis()
+            action = stateMachine.evaluate(
+                modeLabel = snapshot.modeLabel,
+                pedalPercent = snapshot.pedalPercent,
+                nowElapsedMs = now,
+                enabled = true,
+                sportThresholdPercent = sport,
+                norThresholdPercent = nor,
+                norDelaySeconds = delaySec,
+                onlyEcoNor = onlyEcoNor,
+            )
+            scheduleNorTimerLocked(now)
+        }
         if (action == GasPedalSportAction.NONE) return
         val command = gasPedalCommandValuesFor(action) ?: return
         UniversalCanRepository.execute(
@@ -301,35 +454,26 @@ internal object LauncherGasPedalSportAutomation {
         }
         Log.i(
             TAG,
-            "pedal mode -> $action pedal=${CanDataRepository.gasPedalPositionPercent.value} " +
-                "mode=$modeLabel sport=$sportThreshold nor=$norThreshold delay=$norDelaySeconds",
+            "pedal mode -> $action pedal=${snapshot.pedalPercent} " +
+                "mode=${snapshot.modeLabel} sport=$sport nor=$nor delay=$delaySec",
         )
         DclLogRecorder.log(
             "AUTOMATION",
-            "pedalSport $action pedal=${CanDataRepository.gasPedalPositionPercent.value} " +
-                "mode=$modeLabel sport=$sportThreshold nor=$norThreshold delay=$norDelaySeconds",
+            "pedalSport $action pedal=${snapshot.pedalPercent} " +
+                "mode=${snapshot.modeLabel} sport=$sport nor=$nor delay=$delaySec",
         )
     }
 
-    private fun evaluateLocked(
-        modeLabel: String,
-        pedalPercent: Float?,
-        nowElapsedMs: Long,
-        enabled: Boolean,
-        sportThresholdPercent: Int,
-        norThresholdPercent: Int,
-        norDelaySeconds: Int,
-        onlyEcoNor: Boolean,
-    ): GasPedalSportAction = synchronized(lock) {
-        stateMachine.evaluate(
-            modeLabel = modeLabel,
-            pedalPercent = pedalPercent,
-            nowElapsedMs = nowElapsedMs,
-            enabled = enabled,
-            sportThresholdPercent = sportThresholdPercent,
-            norThresholdPercent = norThresholdPercent,
-            norDelaySeconds = norDelaySeconds,
-            onlyEcoNor = onlyEcoNor,
-        )
+    /** Caller must hold [lock]. */
+    private fun scheduleNorTimerLocked(nowElapsedMs: Long) {
+        timerJob?.cancel()
+        timerJob = null
+        val deadline = stateMachine.nextNorDeadlineElapsedMs ?: return
+        val waitMs = (deadline - nowElapsedMs).coerceAtLeast(1L)
+        timerJob = scope.launch {
+            delay(waitMs)
+            runCatching { evaluateCurrentState() }
+                .onFailure { err -> Log.w(TAG, "timer evaluate failed: ${err.message}", err) }
+        }
     }
 }

@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
+import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.view.Surface
@@ -580,6 +582,9 @@ internal fun VirtualDisplaySurfaceHost(
     maskBitmapIsPreCropped: Boolean,
     suppressCornerMask: Boolean,
     programWindowId: String? = null,
+    holdUntilFirstRealFrame: Boolean = false,
+    onFirstRealFrameShown: (() -> Unit)? = null,
+    onSnapshotCaptured: ((Bitmap) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -629,7 +634,6 @@ internal fun VirtualDisplaySurfaceHost(
     val cornerRadiusPx = with(density) { cornerRadius.toPx() }
     var cardBounds by remember { mutableStateOf<Rect?>(null) }
     val currentCardBounds = cardBounds
-    val surfaceViewHolder = remember(slot) { arrayOfNulls<VirtualDisplaySurfaceView>(1) }
 
     SideEffect {
         LauncherVirtualDisplayCornerMaskOverlay.updateSlot(
@@ -649,8 +653,6 @@ internal fun VirtualDisplaySurfaceHost(
         Log.w("VDSurfaceHost", "host attach slot=$slot window=$programWindowId")
         onDispose {
             Log.w("VDSurfaceHost", "host dispose slot=$slot window=$programWindowId")
-            surfaceViewHolder[0]?.setHostActive(false)
-            surfaceViewHolder[0] = null
             LauncherVirtualDisplayCornerMaskOverlay.hideSlot(slot)
         }
     }
@@ -689,7 +691,10 @@ internal fun VirtualDisplaySurfaceHost(
                             densityDpi = densityDpi,
                             useGlesShader = useGlesShader,
                             cornerRadiusPx = cornerRadiusPx,
-                        ).also { surfaceViewHolder[0] = it }
+                            holdUntilFirstRealFrame = holdUntilFirstRealFrame,
+                            onFirstRealFrameShown = onFirstRealFrameShown,
+                            onSnapshotCaptured = onSnapshotCaptured,
+                        )
                     },
                     modifier = Modifier
                         .fillMaxSize()
@@ -697,15 +702,26 @@ internal fun VirtualDisplaySurfaceHost(
                             if (floatingUiEnabled) base else base.surfaceViewBottomOverlap1Px()
                         },
                     update = { view ->
-                        view.setHostActive(true)
                         view.updateDensityDpi(densityDpi)
                         view.setResizeSuspended(splitResizeInProgress)
                         view.updateCornerRadiusPx(cornerRadiusPx)
                     },
+                    onRelease = { view ->
+                        view.onHostReleased()
+                    },
                 )
             } else {
                 AndroidView(
-                    factory = { ctx -> VirtualDisplayTextureView(ctx, slot, densityDpi) },
+                    factory = { ctx ->
+                        VirtualDisplayTextureView(
+                            context = ctx,
+                            slot = slot,
+                            densityDpi = densityDpi,
+                            holdUntilFirstRealFrame = holdUntilFirstRealFrame,
+                            onFirstRealFrameShown = onFirstRealFrameShown,
+                            onSnapshotCaptured = onSnapshotCaptured,
+                        )
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .let { base ->
@@ -718,6 +734,9 @@ internal fun VirtualDisplaySurfaceHost(
                     update = { view ->
                         view.updateDensityDpi(densityDpi)
                         view.setResizeSuspended(splitResizeInProgress)
+                    },
+                    onRelease = { view ->
+                        view.captureFinalSnapshotIfReady()
                     },
                 )
             }
@@ -752,13 +771,22 @@ private class VirtualDisplayTextureView(
     context: Context,
     private val slot: VirtualDisplaySlot,
     private var densityDpi: Int,
+    private val holdUntilFirstRealFrame: Boolean = false,
+    private val onFirstRealFrameShown: (() -> Unit)? = null,
+    private val onSnapshotCaptured: ((Bitmap) -> Unit)? = null,
 ) : TextureView(context), TextureView.SurfaceTextureListener {
 
     private var boundSurface: Surface? = null
     private var resizeSuspended = false
+    private var hasPresentedRealFrame = !holdUntilFirstRealFrame
+    private var firstFrameSeenAtMs = 0L
+    private var lastSnapshotAtMs = 0L
 
     init {
-        isOpaque = true
+        isOpaque = !holdUntilFirstRealFrame
+        if (holdUntilFirstRealFrame) {
+            alpha = 0f
+        }
         isFocusable = true
         isFocusableInTouchMode = true
         surfaceTextureListener = this
@@ -789,6 +817,12 @@ private class VirtualDisplayTextureView(
         if (!suspended) resizeToViewSize()
     }
 
+    fun captureFinalSnapshotIfReady() {
+        if (hasPresentedRealFrame) {
+            captureSnapshotNow()
+        }
+    }
+
     private fun resizeToViewSize() {
         val texture = surfaceTexture ?: return
         if (boundSurface == null || width <= 0 || height <= 0) return
@@ -799,6 +833,7 @@ private class VirtualDisplayTextureView(
     }
 
     override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+        captureFinalSnapshotIfReady()
         val surf = boundSurface
         boundSurface = null
         if (surf != null) {
@@ -814,7 +849,44 @@ private class VirtualDisplayTextureView(
         return true
     }
 
-    override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+    override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) {
+        if (!holdUntilFirstRealFrame && onSnapshotCaptured == null) return
+        val nowMs = SystemClock.elapsedRealtime()
+        if (!hasPresentedRealFrame) {
+            if (firstFrameSeenAtMs == 0L) firstFrameSeenAtMs = nowMs
+            val probe = runCatching { getBitmap(32, 32) }.getOrNull()
+            val nonBlack = probe == null || isBitmapNonBlack(probe)
+            probe?.recycle()
+            if (!nonBlack && nowMs - firstFrameSeenAtMs < 2_000L) {
+                return
+            }
+            hasPresentedRealFrame = true
+            isOpaque = true
+            alpha = 1f
+            onFirstRealFrameShown?.invoke()
+            captureSnapshotNow()
+            return
+        }
+        if (onSnapshotCaptured != null &&
+            (lastSnapshotAtMs == 0L || nowMs - lastSnapshotAtMs >= 1_500L)
+        ) {
+            captureSnapshotNow()
+        }
+    }
+
+    private fun captureSnapshotNow() {
+        val callback = onSnapshotCaptured ?: return
+        if (!isAvailable || width <= 0 || height <= 0) return
+        val (snapW, snapH) = computeProgramWindowSnapshotDimensions(width, height, maxDim = 480)
+        if (snapW <= 0 || snapH <= 0) return
+        val bmp = runCatching { getBitmap(snapW, snapH) }.getOrNull() ?: return
+        if (!isBitmapNonBlack(bmp)) {
+            bmp.recycle()
+            return
+        }
+        lastSnapshotAtMs = SystemClock.elapsedRealtime()
+        callback(bmp)
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -833,6 +905,9 @@ private class VirtualDisplaySurfaceView(
     private var densityDpi: Int,
     private val useGlesShader: Boolean = false,
     private var cornerRadiusPx: Float = 0f,
+    private val holdUntilFirstRealFrame: Boolean = false,
+    private val onFirstRealFrameShown: (() -> Unit)? = null,
+    private val onSnapshotCaptured: ((Bitmap) -> Unit)? = null,
 ) : SurfaceView(context), SurfaceHolder.Callback {
 
     private var boundSurface: Surface? = null
@@ -840,6 +915,7 @@ private class VirtualDisplaySurfaceView(
     private var bufferWidth = 0
     private var bufferHeight = 0
     private var resizeSuspended = false
+    private var hostReleased = false
 
     init {
         holder.setFormat(PixelFormat.TRANSLUCENT)
@@ -849,22 +925,52 @@ private class VirtualDisplaySurfaceView(
         holder.addCallback(this)
     }
 
+    override fun onAttachedToWindow() {
+        hostReleased = false
+        super.onAttachedToWindow()
+    }
+
+    override fun onDetachedFromWindow() {
+        val hostRoot = rootView
+        detachBoundSurface()
+        super.onDetachedFromWindow()
+        destroyLeakedSurfaceControlsOnApi28()
+        hostRoot?.postInvalidateOnAnimation()
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (!resizeSuspended && (w != oldw || h != oldh)) {
+        if (!hostReleased && !resizeSuspended && (w != oldw || h != oldh)) {
             updateSurface(holder, w, h)
         }
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        updateSurface(holder, width, height)
+        if (!hostReleased) updateSurface(holder, width, height)
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (!resizeSuspended) updateSurface(holder, width, height)
+        if (!hostReleased && !resizeSuspended) updateSurface(holder, width, height)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        detachBoundSurface()
+    }
+
+    fun onHostReleased() {
+        hostReleased = true
+        isEnabled = false
+        isFocusable = false
+        isFocusableInTouchMode = false
+        clearFocus()
+        // Do NOT toggle visibility = GONE here before onDetachedFromWindow():
+        // on Android 9 (API 28), setVisibility(GONE) moves mSurfaceControl into
+        // mDeferredDestroySurfaceControl, which SurfaceView.onDetachedFromWindow()
+        // does not destroy, leaving an orphaned SurfaceFlinger layer on top of all pages.
+        detachBoundSurface()
+    }
+
+    private fun detachBoundSurface() {
         val renderer = glRenderer
         glRenderer = null
         val surface = boundSurface
@@ -894,37 +1000,57 @@ private class VirtualDisplaySurfaceView(
         }
     }
 
-    fun setHostActive(active: Boolean) {
-        isEnabled = active
-        isFocusable = active
-        isFocusableInTouchMode = active
-        if (!active) clearFocus()
-        visibility = if (active) VISIBLE else GONE
+    private fun destroyLeakedSurfaceControlsOnApi28() {
+        if (Build.VERSION.SDK_INT != Build.VERSION_CODES.P) return
+        val fieldNames = arrayOf(
+            "mDeferredDestroySurfaceControl",
+            "mSurfaceControl",
+            "mBackgroundControl",
+        )
+        for (fieldName in fieldNames) {
+            runCatching {
+                val field = SurfaceView::class.java.getDeclaredField(fieldName)
+                field.isAccessible = true
+                val surfaceControl = field.get(this) ?: return@runCatching
+                field.set(this, null)
+                val destroyMethod = runCatching { surfaceControl.javaClass.getMethod("destroy") }.getOrNull()
+                    ?: runCatching { surfaceControl.javaClass.getMethod("release") }.getOrNull()
+                    ?: runCatching {
+                        surfaceControl.javaClass.getDeclaredMethod("destroy").apply { isAccessible = true }
+                    }.getOrNull()
+                    ?: runCatching {
+                        surfaceControl.javaClass.getDeclaredMethod("release").apply { isAccessible = true }
+                    }.getOrNull()
+                destroyMethod?.invoke(surfaceControl)
+                Log.w("VDSurfaceHost", "API28 cleanup destroyed $fieldName slot=$slot")
+                DclLogRecorder.log("VD_SURFACE", "API28 cleanup destroyed $fieldName slot=$slot")
+            }
+        }
     }
 
     fun updateDensityDpi(dpi: Int) {
         if (densityDpi == dpi) return
         densityDpi = dpi
-        if (resizeSuspended || boundSurface == null || bufferWidth <= 0 || bufferHeight <= 0) return
+        if (hostReleased || resizeSuspended || boundSurface == null || bufferWidth <= 0 || bufferHeight <= 0) return
         LauncherVirtualDisplayManager.resizeSurface(context, slot, bufferWidth, bufferHeight)
     }
 
     fun setResizeSuspended(suspended: Boolean) {
         if (resizeSuspended == suspended) return
         resizeSuspended = suspended
-        if (!suspended) updateSurface(holder, width, height)
+        if (!hostReleased && !suspended) updateSurface(holder, width, height)
     }
 
     fun updateCornerRadiusPx(radiusPx: Float) {
         if (cornerRadiusPx == radiusPx) return
         cornerRadiusPx = radiusPx
-        if (useGlesShader) {
+        if (!hostReleased && useGlesShader) {
             glRenderer?.updateCornerRadius(radiusPx)
         }
     }
 
     private fun updateSurface(holder: SurfaceHolder, surfaceWidth: Int, surfaceHeight: Int) {
-        if (surfaceWidth <= 0 || surfaceHeight <= 0) return
+        if (hostReleased || surfaceWidth <= 0 || surfaceHeight <= 0) return
         val surface = holder.surface
         if (!surface.isValid) return
 
@@ -964,6 +1090,9 @@ private class VirtualDisplaySurfaceView(
             onError = { err ->
                 DclLogRecorder.log("VD_GL", "GLES rounded surface error slot=$slot: ${err.message}")
             },
+            holdFirstRealFrame = holdUntilFirstRealFrame,
+            onFirstRealFrameShown = onFirstRealFrameShown,
+            onSnapshotCaptured = onSnapshotCaptured,
         ).also {
             glRenderer = it
             createdNewRenderer = true

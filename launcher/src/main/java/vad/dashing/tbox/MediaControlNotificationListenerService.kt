@@ -3,6 +3,7 @@ package vad.dashing.tbox
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import vad.dashing.tbox.ui.launcher.LauncherBinderStormMonitor
 import vad.dashing.tbox.ui.launcher.YandexNavRepository
 
 /**
@@ -28,6 +29,7 @@ class MediaControlNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
         if (sbn != null) {
+            LauncherBinderStormMonitor.record("notif:${sbn.packageName}")
             Log.d(TAG, "onNotificationPosted: pkg=${sbn.packageName}")
             YandexNavRepository.onNotificationPosted(this, sbn)
         }

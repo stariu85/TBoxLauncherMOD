@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
@@ -8,11 +9,14 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.util.SizeF
+import android.widget.RemoteViews
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,11 +45,80 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.LauncherSafeMode
 import vad.dashing.tbox.R
+import java.lang.ref.WeakReference
+import java.lang.reflect.Field
 import kotlin.math.ceil
 
 private const val APP_WIDGET_HOST_ID = 0x44434C57 // "DCLW"
+
+internal sealed class AppWidgetUpdateDecision {
+    data object ApplyNow : AppWidgetUpdateDecision()
+    data object DeferUntilAttached : AppWidgetUpdateDecision()
+    data class Delay(val delayMs: Long) : AppWidgetUpdateDecision()
+}
+
+/**
+ * Pure latest-wins coalescing policy protecting the launcher main thread from third-party
+ * AppWidget update storms (e.g. rapid 10-20 Hz RemoteViews pushes carrying ashmem Bitmaps).
+ *
+ * - Normal single updates (>=[normalMinIntervalMs] after previous apply) execute immediately.
+ * - Rapid bursts coalesce in-place and widen the apply interval to [stormMinIntervalMs]
+ *   once [stormThresholdPerWindow] updates arrive within [stormWindowMs].
+ * - Updates arriving while the host view is detached are deferred until `onAttachedToWindow`.
+ */
+internal class AppWidgetUpdateThrottlePolicy(
+    private val normalMinIntervalMs: Long = 250L,
+    private val stormMinIntervalMs: Long = 600L,
+    private val stormWindowMs: Long = 1_000L,
+    private val stormThresholdPerWindow: Int = 8,
+) {
+    private var lastAppliedAtMs: Long = Long.MIN_VALUE
+    private var windowStartMs: Long = Long.MIN_VALUE
+    private var updatesInWindow: Int = 0
+
+    fun decide(nowMs: Long, isAttached: Boolean): AppWidgetUpdateDecision {
+        if (windowStartMs == Long.MIN_VALUE ||
+            nowMs < windowStartMs ||
+            nowMs - windowStartMs >= stormWindowMs
+        ) {
+            windowStartMs = nowMs
+            updatesInWindow = 1
+        } else {
+            updatesInWindow += 1
+        }
+
+        if (!isAttached) {
+            return AppWidgetUpdateDecision.DeferUntilAttached
+        }
+
+        val minInterval = if (updatesInWindow >= stormThresholdPerWindow) {
+            stormMinIntervalMs
+        } else {
+            normalMinIntervalMs
+        }
+        if (lastAppliedAtMs == Long.MIN_VALUE || nowMs < lastAppliedAtMs) {
+            lastAppliedAtMs = nowMs
+            return AppWidgetUpdateDecision.ApplyNow
+        }
+        val elapsed = nowMs - lastAppliedAtMs
+        if (elapsed >= minInterval) {
+            lastAppliedAtMs = nowMs
+            return AppWidgetUpdateDecision.ApplyNow
+        }
+        return AppWidgetUpdateDecision.Delay(minInterval - elapsed)
+    }
+
+    fun markApplied(nowMs: Long) {
+        lastAppliedAtMs = nowMs
+    }
+}
 
 internal data class InstalledAppWidgetEntry(
     val providerInfo: AppWidgetProviderInfo,
@@ -69,10 +142,222 @@ internal object LauncherAppWidgetManager {
     @Volatile
     private var pendingBindCallback: ((appWidgetId: Int?) -> Unit)? = null
 
+    private val lastReportedSizeByWidgetId = HashMap<Int, Pair<Int, Int>>()
+    private val gcHintScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     private fun host(context: Context): AppWidgetHost {
         return hostInstance ?: synchronized(this) {
-            hostInstance ?: AppWidgetHost(context.applicationContext, APP_WIDGET_HOST_ID).also {
+            hostInstance ?: MonitoringAppWidgetHost(context.applicationContext, APP_WIDGET_HOST_ID).also {
                 hostInstance = it
+            }
+        }
+    }
+
+    private object DroppedRemoteViewsCleaner {
+        private const val GC_HINT_DROPPED_THRESHOLD = 20
+        private const val GC_HINT_MIN_INTERVAL_MS = 2_500L
+
+        private val lock = Any()
+        private var reflectionState = 0 // 0 = unknown, 1 = ok, -1 = blocked/unavailable
+        private var bitmapCacheField: Field? = null
+        private var bitmapsField: Field? = null
+        private var droppedWithoutRecycle = 0
+        private var lastGcHintAtMs = 0L
+
+        fun cleanupDropped(dropped: RemoteViews, nowMs: Long): Int {
+            val recycled = recycleBitmapsBestEffort(dropped)
+            var triggerGcHint = false
+            synchronized(lock) {
+                if (recycled == 0) {
+                    droppedWithoutRecycle += 1
+                    if (droppedWithoutRecycle >= GC_HINT_DROPPED_THRESHOLD &&
+                        nowMs - lastGcHintAtMs >= GC_HINT_MIN_INTERVAL_MS
+                    ) {
+                        droppedWithoutRecycle = 0
+                        lastGcHintAtMs = nowMs
+                        triggerGcHint = true
+                    }
+                } else {
+                    droppedWithoutRecycle = 0
+                }
+            }
+            if (triggerGcHint) {
+                Log.w(TAG, "Triggering background GC hint to reclaim dropped AppWidget ashmem FDs")
+                DclLogRecorder.log("APPWIDGET_STORM", "background GC hint triggered")
+                gcHintScope.launch {
+                    runCatching { Runtime.getRuntime().gc() }
+                }
+            }
+            return recycled
+        }
+
+        private fun recycleBitmapsBestEffort(rv: RemoteViews): Int {
+            if (!ensureReflectionReady()) return 0
+            return runCatching {
+                val cache = bitmapCacheField?.get(rv) ?: return@runCatching 0
+                val list = bitmapsField?.get(cache) as? MutableList<*> ?: return@runCatching 0
+                var recycled = 0
+                for (item in list) {
+                    val bmp = item as? Bitmap ?: continue
+                    if (!bmp.isRecycled) {
+                        bmp.recycle()
+                        recycled += 1
+                    }
+                }
+                list.clear()
+                recycled
+            }.getOrDefault(0)
+        }
+
+        @SuppressLint("DiscouragedPrivateApi")
+        private fun ensureReflectionReady(): Boolean = synchronized(lock) {
+            if (reflectionState != 0) return reflectionState == 1
+            if (Build.VERSION.SDK_INT > Build.VERSION_CODES.Q) {
+                reflectionState = -1
+                return false
+            }
+            val ok = runCatching {
+                val cacheField = RemoteViews::class.java.getDeclaredField("mBitmapCache").apply {
+                    isAccessible = true
+                }
+                val bmpsField = cacheField.type.getDeclaredField("mBitmaps").apply {
+                    isAccessible = true
+                }
+                bitmapCacheField = cacheField
+                bitmapsField = bmpsField
+                true
+            }.getOrDefault(false)
+            reflectionState = if (ok) 1 else -1
+            Log.i(TAG, "Dropped RemoteViews bitmap recycle supported=$ok")
+            DclLogRecorder.log("APPWIDGET_STORM", "dropped RemoteViews bitmap recycle supported=$ok")
+            ok
+        }
+    }
+
+    private class MonitoringAppWidgetHost(
+        context: Context,
+        hostId: Int,
+    ) : AppWidgetHost(context, hostId) {
+        override fun onCreateView(
+            context: Context,
+            appWidgetId: Int,
+            appWidget: AppWidgetProviderInfo?,
+        ): AppWidgetHostView {
+            val providerPkg = appWidget?.provider?.packageName ?: "unknown"
+            return MonitoringAppWidgetHostView(context, appWidgetId, providerPkg)
+        }
+    }
+
+    @SuppressLint("ViewConstructor")
+    private class MonitoringAppWidgetHostView(
+        context: Context,
+        private val trackedWidgetId: Int,
+        private val providerPackage: String,
+    ) : AppWidgetHostView(context) {
+        private val throttlePolicy = AppWidgetUpdateThrottlePolicy()
+        private var pendingRemoteViews: RemoteViews? = null
+        private var hasPendingRemoteViews = false
+        private var flushScheduled = false
+        private var lastAppliedRef: WeakReference<RemoteViews>? = null
+        private var droppedSinceLog = 0
+        private var recycledSinceLog = 0
+        private var lastCoalesceLogAtMs = 0L
+
+        private val flushPendingRunnable = Runnable {
+            flushScheduled = false
+            flushPendingIfAttached()
+        }
+
+        override fun updateAppWidget(remoteViews: RemoteViews?) {
+            LauncherBinderStormMonitor.record(
+                sourceKey = "appwidget:$trackedWidgetId:$providerPackage",
+                detail = "hasRv=${remoteViews != null}",
+            )
+            val nowMs = SystemClock.elapsedRealtime()
+            when (val decision = throttlePolicy.decide(nowMs = nowMs, isAttached = isAttachedToWindow)) {
+                AppWidgetUpdateDecision.ApplyNow -> {
+                    cancelScheduledFlush()
+                    discardPending(replacement = remoteViews, nowMs = nowMs)
+                    applyRemoteViewsNow(remoteViews, nowMs)
+                }
+                AppWidgetUpdateDecision.DeferUntilAttached -> {
+                    cancelScheduledFlush()
+                    replacePending(remoteViews, nowMs)
+                }
+                is AppWidgetUpdateDecision.Delay -> {
+                    replacePending(remoteViews, nowMs)
+                    if (!flushScheduled) {
+                        flushScheduled = true
+                        postDelayed(flushPendingRunnable, decision.delayMs.coerceAtLeast(16L))
+                    }
+                }
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            if (hasPendingRemoteViews) {
+                cancelScheduledFlush()
+                flushPendingIfAttached()
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            cancelScheduledFlush()
+            super.onDetachedFromWindow()
+        }
+
+        private fun flushPendingIfAttached() {
+            if (!isAttachedToWindow || !hasPendingRemoteViews) return
+            val rv = pendingRemoteViews
+            pendingRemoteViews = null
+            hasPendingRemoteViews = false
+            val nowMs = SystemClock.elapsedRealtime()
+            throttlePolicy.markApplied(nowMs)
+            maybeLogCoalescedSummary(nowMs)
+            applyRemoteViewsNow(rv, nowMs)
+        }
+
+        private fun applyRemoteViewsNow(remoteViews: RemoteViews?, nowMs: Long) {
+            lastAppliedRef = if (remoteViews != null) WeakReference(remoteViews) else null
+            maybeLogCoalescedSummary(nowMs)
+            super.updateAppWidget(remoteViews)
+        }
+
+        private fun replacePending(newRv: RemoteViews?, nowMs: Long) {
+            discardPending(replacement = newRv, nowMs = nowMs)
+            pendingRemoteViews = newRv
+            hasPendingRemoteViews = true
+        }
+
+        private fun discardPending(replacement: RemoteViews?, nowMs: Long) {
+            val dropped = pendingRemoteViews
+            pendingRemoteViews = null
+            hasPendingRemoteViews = false
+            if (dropped != null && dropped !== replacement && dropped !== lastAppliedRef?.get()) {
+                droppedSinceLog += 1
+                recycledSinceLog += DroppedRemoteViewsCleaner.cleanupDropped(dropped, nowMs)
+            }
+        }
+
+        private fun maybeLogCoalescedSummary(nowMs: Long) {
+            if (droppedSinceLog <= 0) return
+            if (droppedSinceLog < 5 && nowMs - lastCoalesceLogAtMs < 1_000L) return
+            if (nowMs - lastCoalesceLogAtMs < 1_000L && droppedSinceLog < 50) return
+            val dropped = droppedSinceLog
+            val recycled = recycledSinceLog
+            droppedSinceLog = 0
+            recycledSinceLog = 0
+            lastCoalesceLogAtMs = nowMs
+            val msg = "Coalesced appWidgetId=$trackedWidgetId pkg=$providerPackage dropped=$dropped recycledBitmaps=$recycled"
+            Log.w(TAG, msg)
+            DclLogRecorder.log("APPWIDGET_STORM", msg)
+        }
+
+        private fun cancelScheduledFlush() {
+            if (flushScheduled) {
+                flushScheduled = false
+                removeCallbacks(flushPendingRunnable)
             }
         }
     }
@@ -100,6 +385,9 @@ internal object LauncherAppWidgetManager {
 
     fun deleteAppWidgetId(context: Context, appWidgetId: Int) {
         if (appWidgetId <= 0) return
+        synchronized(lastReportedSizeByWidgetId) {
+            lastReportedSizeByWidgetId.remove(appWidgetId)
+        }
         runCatching {
             host(context).deleteAppWidgetId(appWidgetId)
         }.onFailure { err ->
@@ -183,6 +471,14 @@ internal object LauncherAppWidgetManager {
     fun updateHostViewSize(view: AppWidgetHostView, widthDp: Int, heightDp: Int) {
         val w = widthDp.coerceAtLeast(40)
         val h = heightDp.coerceAtLeast(40)
+        val widgetId = view.appWidgetId
+        if (widgetId > 0) {
+            val sizePair = w to h
+            synchronized(lastReportedSizeByWidgetId) {
+                if (lastReportedSizeByWidgetId[widgetId] == sizePair) return
+                lastReportedSizeByWidgetId[widgetId] = sizePair
+            }
+        }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 view.updateAppWidgetSize(Bundle(), listOf(SizeF(w.toFloat(), h.toFloat())))

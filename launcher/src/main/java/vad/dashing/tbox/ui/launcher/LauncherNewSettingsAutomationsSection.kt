@@ -64,6 +64,79 @@ internal fun NewSettingsAutomationsSection(
     val parkingRadarStopEnabled = remember(context, revision) {
         LauncherAppConfigStore.automationParkingRadarStopEnabled(context)
     }
+    val seatHeatStepDownEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationSeatHeatStepDownEnabled(context)
+    }
+    val seatHeatTo2Saved = remember(context, revision) {
+        LauncherAppConfigStore.automationSeatHeatStepDownTo2Minutes(context)
+    }
+    val seatHeatTo1Saved = remember(context, revision) {
+        LauncherAppConfigStore.automationSeatHeatStepDownTo1Minutes(context)
+    }
+    val seatHeatToOffSaved = remember(context, revision) {
+        LauncherAppConfigStore.automationSeatHeatStepDownToOffMinutes(context)
+    }
+    var seatHeatTo2Slider by remember(context, revision) {
+        mutableFloatStateOf(seatHeatTo2Saved.toFloat())
+    }
+    var seatHeatTo1Slider by remember(context, revision) {
+        mutableFloatStateOf(seatHeatTo1Saved.toFloat())
+    }
+    var seatHeatToOffSlider by remember(context, revision) {
+        mutableFloatStateOf(seatHeatToOffSaved.toFloat())
+    }
+    val seatHeatMinMinutes = AUTOMATION_SEAT_HEAT_STEP_DOWN_MIN_MINUTES
+    val seatHeatMaxMinutes = AUTOMATION_SEAT_HEAT_STEP_DOWN_MAX_MINUTES
+    val startupHeatEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationStartupHeatEnabled(context)
+    }
+    val startupHeatWindscreenEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationStartupHeatWindscreenEnabled(context)
+    }
+    val startupHeatRearMirrorsEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationStartupHeatRearMirrorsEnabled(context)
+    }
+    val startupHeatSeatFlEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationStartupHeatSeatFlEnabled(context)
+    }
+    val startupHeatSeatFrEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationStartupHeatSeatFrEnabled(context)
+    }
+    val startupHeatSeatRlEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationStartupHeatSeatRlEnabled(context)
+    }
+    val startupHeatSeatRrEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationStartupHeatSeatRrEnabled(context)
+    }
+    val startupHeatSeatOutsideSaved = remember(context, revision) {
+        LauncherAppConfigStore.automationStartupHeatSeatOutsideTempC(context)
+    }
+    val startupHeatSeatInsideSaved = remember(context, revision) {
+        LauncherAppConfigStore.automationStartupHeatSeatInsideTempC(context)
+    }
+    val startupHeatGlassOutsideSaved = remember(context, revision) {
+        LauncherAppConfigStore.automationStartupHeatGlassOutsideTempC(context)
+    }
+    var startupHeatSeatOutsideSlider by remember(context, revision) {
+        mutableFloatStateOf(startupHeatSeatOutsideSaved.toFloat())
+    }
+    var startupHeatSeatInsideSlider by remember(context, revision) {
+        mutableFloatStateOf(startupHeatSeatInsideSaved.toFloat())
+    }
+    var startupHeatGlassOutsideSlider by remember(context, revision) {
+        mutableFloatStateOf(startupHeatGlassOutsideSaved.toFloat())
+    }
+    val anyStartupGlassEnabled = startupHeatWindscreenEnabled || startupHeatRearMirrorsEnabled
+    val anyStartupSeatEnabled = startupHeatSeatFlEnabled ||
+        startupHeatSeatFrEnabled ||
+        startupHeatSeatRlEnabled ||
+        startupHeatSeatRrEnabled
+    val sunshadeOpenOnDriveEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationSunshadeOpenOnDriveEnabled(context)
+    }
+    val brightScreenOnCameraEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationBrightScreenOnCameraEnabled(context)
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -320,6 +393,321 @@ internal fun NewSettingsAutomationsSection(
                     LauncherAppConfigStore.setAutomationParkingRadarStopEnabled(
                         context,
                         !parkingRadarStopEnabled,
+                    )
+                },
+            )
+        }
+        NewSettingsSectionCard {
+            NewSettingsToggleRow(
+                label = stringResource(R.string.new_settings_automation_seat_heat_title),
+                description = stringResource(R.string.new_settings_automation_seat_heat_desc),
+                active = seatHeatStepDownEnabled,
+                onClick = {
+                    LauncherAppConfigStore.setAutomationSeatHeatStepDownEnabled(
+                        context,
+                        !seatHeatStepDownEnabled,
+                    )
+                },
+            )
+            if (seatHeatStepDownEnabled) {
+                NewSettingsSliderRow(
+                    label = stringResource(R.string.new_settings_automation_seat_heat_to_2_title),
+                    value = seatHeatTo2Slider,
+                    valueText = stringResource(
+                        R.string.new_settings_automation_minutes_value,
+                        seatHeatTo2Slider.roundToInt(),
+                    ),
+                    valueRange = seatHeatMinMinutes.toFloat()..seatHeatMaxMinutes.toFloat(),
+                    steps = seatHeatMaxMinutes - seatHeatMinMinutes - 1,
+                    description = stringResource(
+                        R.string.new_settings_automation_seat_heat_to_2_desc,
+                    ),
+                    onValueChange = { value ->
+                        seatHeatTo2Slider = value.roundToInt()
+                            .coerceIn(seatHeatMinMinutes, seatHeatMaxMinutes)
+                            .toFloat()
+                    },
+                    onValueChangeFinished = {
+                        LauncherAppConfigStore.setAutomationSeatHeatStepDownTo2Minutes(
+                            context,
+                            seatHeatTo2Slider.roundToInt(),
+                        )
+                    },
+                )
+                NewSettingsSliderRow(
+                    label = stringResource(R.string.new_settings_automation_seat_heat_to_1_title),
+                    value = seatHeatTo1Slider,
+                    valueText = stringResource(
+                        R.string.new_settings_automation_minutes_value,
+                        seatHeatTo1Slider.roundToInt(),
+                    ),
+                    valueRange = seatHeatMinMinutes.toFloat()..seatHeatMaxMinutes.toFloat(),
+                    steps = seatHeatMaxMinutes - seatHeatMinMinutes - 1,
+                    description = stringResource(
+                        R.string.new_settings_automation_seat_heat_to_1_desc,
+                    ),
+                    onValueChange = { value ->
+                        seatHeatTo1Slider = value.roundToInt()
+                            .coerceIn(seatHeatMinMinutes, seatHeatMaxMinutes)
+                            .toFloat()
+                    },
+                    onValueChangeFinished = {
+                        LauncherAppConfigStore.setAutomationSeatHeatStepDownTo1Minutes(
+                            context,
+                            seatHeatTo1Slider.roundToInt(),
+                        )
+                    },
+                )
+                NewSettingsSliderRow(
+                    label = stringResource(R.string.new_settings_automation_seat_heat_to_off_title),
+                    value = seatHeatToOffSlider,
+                    valueText = stringResource(
+                        R.string.new_settings_automation_minutes_value,
+                        seatHeatToOffSlider.roundToInt(),
+                    ),
+                    valueRange = seatHeatMinMinutes.toFloat()..seatHeatMaxMinutes.toFloat(),
+                    steps = seatHeatMaxMinutes - seatHeatMinMinutes - 1,
+                    description = stringResource(
+                        R.string.new_settings_automation_seat_heat_to_off_desc,
+                    ),
+                    onValueChange = { value ->
+                        seatHeatToOffSlider = value.roundToInt()
+                            .coerceIn(seatHeatMinMinutes, seatHeatMaxMinutes)
+                            .toFloat()
+                    },
+                    onValueChangeFinished = {
+                        LauncherAppConfigStore.setAutomationSeatHeatStepDownToOffMinutes(
+                            context,
+                            seatHeatToOffSlider.roundToInt(),
+                        )
+                    },
+                )
+            }
+        }
+        NewSettingsSectionCard {
+            NewSettingsToggleRow(
+                label = stringResource(R.string.new_settings_automation_startup_heat_title),
+                description = stringResource(R.string.new_settings_automation_startup_heat_desc),
+                active = startupHeatEnabled,
+                onClick = {
+                    LauncherAppConfigStore.setAutomationStartupHeatEnabled(
+                        context,
+                        !startupHeatEnabled,
+                    )
+                },
+            )
+            if (startupHeatEnabled) {
+                NewSettingsToggleRow(
+                    label = stringResource(
+                        R.string.new_settings_automation_startup_heat_windscreen_title,
+                    ),
+                    description = stringResource(
+                        R.string.new_settings_automation_startup_heat_windscreen_desc,
+                    ),
+                    active = startupHeatWindscreenEnabled,
+                    onClick = {
+                        LauncherAppConfigStore.setAutomationStartupHeatWindscreenEnabled(
+                            context,
+                            !startupHeatWindscreenEnabled,
+                        )
+                    },
+                )
+                NewSettingsToggleRow(
+                    label = stringResource(
+                        R.string.new_settings_automation_startup_heat_rear_mirrors_title,
+                    ),
+                    description = stringResource(
+                        R.string.new_settings_automation_startup_heat_rear_mirrors_desc,
+                    ),
+                    active = startupHeatRearMirrorsEnabled,
+                    onClick = {
+                        LauncherAppConfigStore.setAutomationStartupHeatRearMirrorsEnabled(
+                            context,
+                            !startupHeatRearMirrorsEnabled,
+                        )
+                    },
+                )
+                if (anyStartupGlassEnabled) {
+                    NewSettingsSliderRow(
+                        label = stringResource(
+                            R.string.new_settings_automation_startup_heat_glass_outside_temp_title,
+                        ),
+                        value = startupHeatGlassOutsideSlider,
+                        valueText = stringResource(
+                            R.string.new_settings_automation_temp_c_value,
+                            startupHeatGlassOutsideSlider.roundToInt(),
+                        ),
+                        valueRange = AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MIN_C.toFloat()..
+                            AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MAX_C.toFloat(),
+                        steps = AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MAX_C -
+                            AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MIN_C - 1,
+                        description = stringResource(
+                            R.string.new_settings_automation_startup_heat_glass_outside_temp_desc,
+                        ),
+                        onValueChange = { value ->
+                            startupHeatGlassOutsideSlider = value.roundToInt()
+                                .coerceIn(
+                                    AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MIN_C,
+                                    AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MAX_C,
+                                )
+                                .toFloat()
+                        },
+                        onValueChangeFinished = {
+                            LauncherAppConfigStore.setAutomationStartupHeatGlassOutsideTempC(
+                                context,
+                                startupHeatGlassOutsideSlider.roundToInt(),
+                            )
+                        },
+                    )
+                }
+                NewSettingsToggleRow(
+                    label = stringResource(
+                        R.string.new_settings_automation_startup_heat_seat_fl_title,
+                    ),
+                    description = stringResource(
+                        R.string.new_settings_automation_startup_heat_seat_desc,
+                    ),
+                    active = startupHeatSeatFlEnabled,
+                    onClick = {
+                        LauncherAppConfigStore.setAutomationStartupHeatSeatFlEnabled(
+                            context,
+                            !startupHeatSeatFlEnabled,
+                        )
+                    },
+                )
+                NewSettingsToggleRow(
+                    label = stringResource(
+                        R.string.new_settings_automation_startup_heat_seat_fr_title,
+                    ),
+                    description = stringResource(
+                        R.string.new_settings_automation_startup_heat_seat_desc,
+                    ),
+                    active = startupHeatSeatFrEnabled,
+                    onClick = {
+                        LauncherAppConfigStore.setAutomationStartupHeatSeatFrEnabled(
+                            context,
+                            !startupHeatSeatFrEnabled,
+                        )
+                    },
+                )
+                NewSettingsToggleRow(
+                    label = stringResource(
+                        R.string.new_settings_automation_startup_heat_seat_rl_title,
+                    ),
+                    description = stringResource(
+                        R.string.new_settings_automation_startup_heat_seat_desc,
+                    ),
+                    active = startupHeatSeatRlEnabled,
+                    onClick = {
+                        LauncherAppConfigStore.setAutomationStartupHeatSeatRlEnabled(
+                            context,
+                            !startupHeatSeatRlEnabled,
+                        )
+                    },
+                )
+                NewSettingsToggleRow(
+                    label = stringResource(
+                        R.string.new_settings_automation_startup_heat_seat_rr_title,
+                    ),
+                    description = stringResource(
+                        R.string.new_settings_automation_startup_heat_seat_desc,
+                    ),
+                    active = startupHeatSeatRrEnabled,
+                    onClick = {
+                        LauncherAppConfigStore.setAutomationStartupHeatSeatRrEnabled(
+                            context,
+                            !startupHeatSeatRrEnabled,
+                        )
+                    },
+                )
+                if (anyStartupSeatEnabled) {
+                    NewSettingsSliderRow(
+                        label = stringResource(
+                            R.string.new_settings_automation_startup_heat_seat_outside_temp_title,
+                        ),
+                        value = startupHeatSeatOutsideSlider,
+                        valueText = stringResource(
+                            R.string.new_settings_automation_temp_c_value,
+                            startupHeatSeatOutsideSlider.roundToInt(),
+                        ),
+                        valueRange = AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C.toFloat()..
+                            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C.toFloat(),
+                        steps = AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C -
+                            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C - 1,
+                        description = stringResource(
+                            R.string.new_settings_automation_startup_heat_seat_outside_temp_desc,
+                        ),
+                        onValueChange = { value ->
+                            startupHeatSeatOutsideSlider = value.roundToInt()
+                                .coerceIn(
+                                    AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C,
+                                    AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C,
+                                )
+                                .toFloat()
+                        },
+                        onValueChangeFinished = {
+                            LauncherAppConfigStore.setAutomationStartupHeatSeatOutsideTempC(
+                                context,
+                                startupHeatSeatOutsideSlider.roundToInt(),
+                            )
+                        },
+                    )
+                    NewSettingsSliderRow(
+                        label = stringResource(
+                            R.string.new_settings_automation_startup_heat_seat_inside_temp_title,
+                        ),
+                        value = startupHeatSeatInsideSlider,
+                        valueText = stringResource(
+                            R.string.new_settings_automation_temp_c_value,
+                            startupHeatSeatInsideSlider.roundToInt(),
+                        ),
+                        valueRange = AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C.toFloat()..
+                            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C.toFloat(),
+                        steps = AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C -
+                            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C - 1,
+                        description = stringResource(
+                            R.string.new_settings_automation_startup_heat_seat_inside_temp_desc,
+                        ),
+                        onValueChange = { value ->
+                            startupHeatSeatInsideSlider = value.roundToInt()
+                                .coerceIn(
+                                    AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C,
+                                    AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C,
+                                )
+                                .toFloat()
+                        },
+                        onValueChangeFinished = {
+                            LauncherAppConfigStore.setAutomationStartupHeatSeatInsideTempC(
+                                context,
+                                startupHeatSeatInsideSlider.roundToInt(),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+        NewSettingsSectionCard {
+            NewSettingsToggleRow(
+                label = stringResource(R.string.new_settings_automation_sunshade_on_drive_title),
+                description = stringResource(R.string.new_settings_automation_sunshade_on_drive_desc),
+                active = sunshadeOpenOnDriveEnabled,
+                onClick = {
+                    LauncherAppConfigStore.setAutomationSunshadeOpenOnDriveEnabled(
+                        context,
+                        !sunshadeOpenOnDriveEnabled,
+                    )
+                },
+            )
+        }
+        NewSettingsSectionCard {
+            NewSettingsToggleRow(
+                label = stringResource(R.string.new_settings_automation_bright_screen_on_camera_title),
+                description = stringResource(R.string.new_settings_automation_bright_screen_on_camera_desc),
+                active = brightScreenOnCameraEnabled,
+                onClick = {
+                    LauncherAppConfigStore.setAutomationBrightScreenOnCameraEnabled(
+                        context,
+                        !brightScreenOnCameraEnabled,
                     )
                 },
             )

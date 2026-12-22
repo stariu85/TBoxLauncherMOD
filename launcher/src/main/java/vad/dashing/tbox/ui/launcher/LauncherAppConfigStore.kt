@@ -27,6 +27,8 @@ private const val KEY_MEDIA_CARD_HEIGHT_SCALE = "media_card_height_scale"
 private const val KEY_MEDIA_MINI_PLAYER_VISIBLE = "media_mini_player_visible"
 private const val KEY_MEDIA_AUTOPLAY_ON_START = "media_autoplay_on_start"
 private const val KEY_MEDIA_WIDGET_AUTOPLAY_ON_START = "media_widget_autoplay_on_start"
+private const val KEY_MEDIA_WIDGET_RADIO_SWITCH_STATION_ON_START =
+    "media_widget_radio_switch_station_on_start"
 private const val KEY_MEDIA_RADIO_SWITCH_STATION_ON_START = "media_radio_switch_station_on_start"
 private const val KEY_SHOW_PLAYER_NAME_IN_WIDGET = "show_player_name_in_widget"
 private const val KEY_ENABLE_MEDIA_TEXT_ANIMATION = "enable_media_text_animation"
@@ -97,6 +99,50 @@ internal const val AUTOMATION_GAS_PEDAL_NOR_DELAY_MAX_SECONDS = 10
 internal const val AUTOMATION_GAS_PEDAL_NOR_DELAY_DEFAULT_SECONDS = 5
 private const val KEY_AUTOMATION_PARKING_RADAR_STOP_ENABLED =
     "automation_parking_radar_stop_enabled"
+private const val KEY_AUTOMATION_SEAT_HEAT_STEP_DOWN_ENABLED =
+    "automation_seat_heat_step_down_enabled"
+private const val KEY_AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_2_MINUTES =
+    "automation_seat_heat_step_down_to_2_minutes"
+private const val KEY_AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_1_MINUTES =
+    "automation_seat_heat_step_down_to_1_minutes"
+private const val KEY_AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_OFF_MINUTES =
+    "automation_seat_heat_step_down_to_off_minutes"
+internal const val AUTOMATION_SEAT_HEAT_STEP_DOWN_MIN_MINUTES = 1
+internal const val AUTOMATION_SEAT_HEAT_STEP_DOWN_MAX_MINUTES = 30
+internal const val AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_2_DEFAULT_MINUTES = 10
+internal const val AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_1_DEFAULT_MINUTES = 10
+internal const val AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_OFF_DEFAULT_MINUTES = 10
+private const val KEY_AUTOMATION_STARTUP_HEAT_ENABLED =
+    "automation_startup_heat_enabled"
+private const val KEY_AUTOMATION_STARTUP_HEAT_WINDSCREEN_ENABLED =
+    "automation_startup_heat_windscreen_enabled"
+private const val KEY_AUTOMATION_STARTUP_HEAT_REAR_MIRRORS_ENABLED =
+    "automation_startup_heat_rear_mirrors_enabled"
+private const val KEY_AUTOMATION_STARTUP_HEAT_SEAT_FL_ENABLED =
+    "automation_startup_heat_seat_fl_enabled"
+private const val KEY_AUTOMATION_STARTUP_HEAT_SEAT_FR_ENABLED =
+    "automation_startup_heat_seat_fr_enabled"
+private const val KEY_AUTOMATION_STARTUP_HEAT_SEAT_RL_ENABLED =
+    "automation_startup_heat_seat_rl_enabled"
+private const val KEY_AUTOMATION_STARTUP_HEAT_SEAT_RR_ENABLED =
+    "automation_startup_heat_seat_rr_enabled"
+private const val KEY_AUTOMATION_STARTUP_HEAT_SEAT_OUTSIDE_TEMP_C =
+    "automation_startup_heat_seat_outside_temp_c"
+private const val KEY_AUTOMATION_STARTUP_HEAT_SEAT_INSIDE_TEMP_C =
+    "automation_startup_heat_seat_inside_temp_c"
+private const val KEY_AUTOMATION_STARTUP_HEAT_GLASS_OUTSIDE_TEMP_C =
+    "automation_startup_heat_glass_outside_temp_c"
+internal const val AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C = 0
+internal const val AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C = 20
+internal const val AUTOMATION_STARTUP_HEAT_SEAT_OUTSIDE_TEMP_DEFAULT_C = 10
+internal const val AUTOMATION_STARTUP_HEAT_SEAT_INSIDE_TEMP_DEFAULT_C = 15
+internal const val AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MIN_C = -10
+internal const val AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MAX_C = 10
+internal const val AUTOMATION_STARTUP_HEAT_GLASS_OUTSIDE_TEMP_DEFAULT_C = 3
+private const val KEY_AUTOMATION_SUNSHADE_OPEN_ON_DRIVE_ENABLED =
+    "automation_sunshade_open_on_drive_enabled"
+private const val KEY_AUTOMATION_BRIGHT_SCREEN_ON_CAMERA_ENABLED =
+    "automation_bright_screen_on_camera_enabled"
 private const val KEY_VIRTUAL_DISPLAY_FREE_WINDOW_BOUNDS_PREFIX = "virtual_display_free_window_bounds_"
 private const val KEY_EXPERIMENTAL_FLOATING_UI = "exp_floating_ui"
 private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY = "floating_ui_panel_transparency"
@@ -909,6 +955,9 @@ internal object LauncherAppConfigStore {
     private val mediaWidgetAutoPlayOnStartRevision = registeredRevisionFlow()
     internal val mediaWidgetAutoPlayOnStartRevisionFlow: StateFlow<Int> =
         mediaWidgetAutoPlayOnStartRevision
+    private val mediaWidgetRadioSwitchStationOnStartRevision = registeredRevisionFlow()
+    internal val mediaWidgetRadioSwitchStationOnStartRevisionFlow: StateFlow<Int> =
+        mediaWidgetRadioSwitchStationOnStartRevision
     private val mediaRadioSwitchStationOnStartRevision = registeredRevisionFlow()
     internal val mediaRadioSwitchStationOnStartRevisionFlow: StateFlow<Int> =
         mediaRadioSwitchStationOnStartRevision
@@ -1737,6 +1786,15 @@ internal object LauncherAppConfigStore {
         mediaWidgetAutoPlayOnStartRevision.value++
     }
 
+    /** Switch stock radio station on start configured in the built-in media player widget editor. */
+    fun mediaWidgetRadioSwitchStationOnStart(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MEDIA_WIDGET_RADIO_SWITCH_STATION_ON_START, false)
+
+    fun setMediaWidgetRadioSwitchStationOnStart(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_MEDIA_WIDGET_RADIO_SWITCH_STATION_ON_START, enabled).apply()
+        mediaWidgetRadioSwitchStationOnStartRevision.value++
+    }
+
     fun mediaRadioSwitchStationOnStart(context: Context): Boolean =
         prefs(context).getBoolean(KEY_MEDIA_RADIO_SWITCH_STATION_ON_START, false)
 
@@ -2437,6 +2495,244 @@ internal object LauncherAppConfigStore {
     fun setAutomationParkingRadarStopEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit()
             .putBoolean(KEY_AUTOMATION_PARKING_RADAR_STOP_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationSeatHeatStepDownEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_SEAT_HEAT_STEP_DOWN_ENABLED, false)
+
+    fun setAutomationSeatHeatStepDownEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_SEAT_HEAT_STEP_DOWN_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationSeatHeatStepDownTo2Minutes(context: Context): Int =
+        prefs(context)
+            .getInt(
+                KEY_AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_2_MINUTES,
+                AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_2_DEFAULT_MINUTES,
+            )
+            .coerceIn(
+                AUTOMATION_SEAT_HEAT_STEP_DOWN_MIN_MINUTES,
+                AUTOMATION_SEAT_HEAT_STEP_DOWN_MAX_MINUTES,
+            )
+
+    fun setAutomationSeatHeatStepDownTo2Minutes(context: Context, minutes: Int) {
+        val clamped = minutes.coerceIn(
+            AUTOMATION_SEAT_HEAT_STEP_DOWN_MIN_MINUTES,
+            AUTOMATION_SEAT_HEAT_STEP_DOWN_MAX_MINUTES,
+        )
+        if (automationSeatHeatStepDownTo2Minutes(context) == clamped) return
+        prefs(context).edit()
+            .putInt(KEY_AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_2_MINUTES, clamped)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationSeatHeatStepDownTo1Minutes(context: Context): Int =
+        prefs(context)
+            .getInt(
+                KEY_AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_1_MINUTES,
+                AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_1_DEFAULT_MINUTES,
+            )
+            .coerceIn(
+                AUTOMATION_SEAT_HEAT_STEP_DOWN_MIN_MINUTES,
+                AUTOMATION_SEAT_HEAT_STEP_DOWN_MAX_MINUTES,
+            )
+
+    fun setAutomationSeatHeatStepDownTo1Minutes(context: Context, minutes: Int) {
+        val clamped = minutes.coerceIn(
+            AUTOMATION_SEAT_HEAT_STEP_DOWN_MIN_MINUTES,
+            AUTOMATION_SEAT_HEAT_STEP_DOWN_MAX_MINUTES,
+        )
+        if (automationSeatHeatStepDownTo1Minutes(context) == clamped) return
+        prefs(context).edit()
+            .putInt(KEY_AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_1_MINUTES, clamped)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationSeatHeatStepDownToOffMinutes(context: Context): Int =
+        prefs(context)
+            .getInt(
+                KEY_AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_OFF_MINUTES,
+                AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_OFF_DEFAULT_MINUTES,
+            )
+            .coerceIn(
+                AUTOMATION_SEAT_HEAT_STEP_DOWN_MIN_MINUTES,
+                AUTOMATION_SEAT_HEAT_STEP_DOWN_MAX_MINUTES,
+            )
+
+    fun setAutomationSeatHeatStepDownToOffMinutes(context: Context, minutes: Int) {
+        val clamped = minutes.coerceIn(
+            AUTOMATION_SEAT_HEAT_STEP_DOWN_MIN_MINUTES,
+            AUTOMATION_SEAT_HEAT_STEP_DOWN_MAX_MINUTES,
+        )
+        if (automationSeatHeatStepDownToOffMinutes(context) == clamped) return
+        prefs(context).edit()
+            .putInt(KEY_AUTOMATION_SEAT_HEAT_STEP_DOWN_TO_OFF_MINUTES, clamped)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationStartupHeatEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_STARTUP_HEAT_ENABLED, false)
+
+    fun setAutomationStartupHeatEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_STARTUP_HEAT_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationStartupHeatWindscreenEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_STARTUP_HEAT_WINDSCREEN_ENABLED, false)
+
+    fun setAutomationStartupHeatWindscreenEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_STARTUP_HEAT_WINDSCREEN_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationStartupHeatRearMirrorsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_STARTUP_HEAT_REAR_MIRRORS_ENABLED, false)
+
+    fun setAutomationStartupHeatRearMirrorsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_STARTUP_HEAT_REAR_MIRRORS_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationStartupHeatSeatFlEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_STARTUP_HEAT_SEAT_FL_ENABLED, false)
+
+    fun setAutomationStartupHeatSeatFlEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_STARTUP_HEAT_SEAT_FL_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationStartupHeatSeatFrEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_STARTUP_HEAT_SEAT_FR_ENABLED, false)
+
+    fun setAutomationStartupHeatSeatFrEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_STARTUP_HEAT_SEAT_FR_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationStartupHeatSeatRlEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_STARTUP_HEAT_SEAT_RL_ENABLED, false)
+
+    fun setAutomationStartupHeatSeatRlEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_STARTUP_HEAT_SEAT_RL_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationStartupHeatSeatRrEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_STARTUP_HEAT_SEAT_RR_ENABLED, false)
+
+    fun setAutomationStartupHeatSeatRrEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_STARTUP_HEAT_SEAT_RR_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationStartupHeatSeatOutsideTempC(context: Context): Int =
+        prefs(context)
+            .getInt(
+                KEY_AUTOMATION_STARTUP_HEAT_SEAT_OUTSIDE_TEMP_C,
+                AUTOMATION_STARTUP_HEAT_SEAT_OUTSIDE_TEMP_DEFAULT_C,
+            )
+            .coerceIn(
+                AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C,
+                AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C,
+            )
+
+    fun setAutomationStartupHeatSeatOutsideTempC(context: Context, tempC: Int) {
+        val clamped = tempC.coerceIn(
+            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C,
+            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C,
+        )
+        if (automationStartupHeatSeatOutsideTempC(context) == clamped) return
+        prefs(context).edit()
+            .putInt(KEY_AUTOMATION_STARTUP_HEAT_SEAT_OUTSIDE_TEMP_C, clamped)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationStartupHeatSeatInsideTempC(context: Context): Int =
+        prefs(context)
+            .getInt(
+                KEY_AUTOMATION_STARTUP_HEAT_SEAT_INSIDE_TEMP_C,
+                AUTOMATION_STARTUP_HEAT_SEAT_INSIDE_TEMP_DEFAULT_C,
+            )
+            .coerceIn(
+                AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C,
+                AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C,
+            )
+
+    fun setAutomationStartupHeatSeatInsideTempC(context: Context, tempC: Int) {
+        val clamped = tempC.coerceIn(
+            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C,
+            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C,
+        )
+        if (automationStartupHeatSeatInsideTempC(context) == clamped) return
+        prefs(context).edit()
+            .putInt(KEY_AUTOMATION_STARTUP_HEAT_SEAT_INSIDE_TEMP_C, clamped)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationStartupHeatGlassOutsideTempC(context: Context): Int =
+        prefs(context)
+            .getInt(
+                KEY_AUTOMATION_STARTUP_HEAT_GLASS_OUTSIDE_TEMP_C,
+                AUTOMATION_STARTUP_HEAT_GLASS_OUTSIDE_TEMP_DEFAULT_C,
+            )
+            .coerceIn(
+                AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MIN_C,
+                AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MAX_C,
+            )
+
+    fun setAutomationStartupHeatGlassOutsideTempC(context: Context, tempC: Int) {
+        val clamped = tempC.coerceIn(
+            AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MIN_C,
+            AUTOMATION_STARTUP_HEAT_GLASS_TEMP_MAX_C,
+        )
+        if (automationStartupHeatGlassOutsideTempC(context) == clamped) return
+        prefs(context).edit()
+            .putInt(KEY_AUTOMATION_STARTUP_HEAT_GLASS_OUTSIDE_TEMP_C, clamped)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationSunshadeOpenOnDriveEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_SUNSHADE_OPEN_ON_DRIVE_ENABLED, false)
+
+    fun setAutomationSunshadeOpenOnDriveEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_SUNSHADE_OPEN_ON_DRIVE_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationBrightScreenOnCameraEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_BRIGHT_SCREEN_ON_CAMERA_ENABLED, false)
+
+    fun setAutomationBrightScreenOnCameraEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_BRIGHT_SCREEN_ON_CAMERA_ENABLED, enabled)
             .apply()
         automationsRevision.update { it + 1 }
     }

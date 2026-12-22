@@ -46,6 +46,7 @@ import vad.dashing.tbox.LastAppTracker
 import vad.dashing.tbox.LauncherForegroundHandoff
 import vad.dashing.tbox.LauncherHomeActivity
 import vad.dashing.tbox.LauncherHomeActivityHolder
+import vad.dashing.tbox.LauncherSafeMode
 import vad.dashing.tbox.LauncherWindowState
 import vad.dashing.tbox.R
 import vad.dashing.tbox.api.DclUiStateNotifier
@@ -306,6 +307,11 @@ internal const val VD_VISIBLE_EMPTY_UNOBSERVED_GRACE_MS = 5_000L
 internal fun resolveTaskMonitorPollIntervalMs(hasVisibleDisplays: Boolean): Long =
     if (hasVisibleDisplays) VD_TASK_MONITOR_POLL_VISIBLE_MS else VD_TASK_MONITOR_POLL_HIDDEN_MS
 
+internal data class HiddenVirtualDisplayCandidate(
+    val displayId: Int,
+    val hiddenAtMs: Long,
+)
+
 internal enum class VisibleSlotTaskStatus {
     /** Not enough data to decide (invalid display, no packages or empty task list). */
     SKIP,
@@ -438,6 +444,7 @@ internal object LauncherVirtualDisplayManager {
         var pendingLaunch: PendingLaunch? = null
         var activeLaunchJob: Job? = null
         var visibleEmptyPolls: Int = 0
+        var hiddenAtMs: Long = 0L
 
         fun hasPackage(packageName: String): Boolean = packageName in packages
 
@@ -1211,6 +1218,7 @@ internal object LauncherVirtualDisplayManager {
         if (_programWindowSessions.value.isNotEmpty()) {
             _programWindowSessions.value = emptyMap()
         }
+        LauncherProgramWindowSnapshotStore.clearAll()
         programWindowReconcileGeneration++
     }
 
@@ -1350,6 +1358,7 @@ internal object LauncherVirtualDisplayManager {
             if (holder.currentPackage != current.packageName || holder.displayId <= 0) return false
             if (current.slot in _uiState.value.visibleVirtualDisplaySlots()) return false
             _programWindowSessions.value = _programWindowSessions.value - windowId
+            LauncherProgramWindowSnapshotStore.clear(windowId)
             session = current
             displayId = holder.displayId
             previousWidth = holder.width
@@ -1448,6 +1457,7 @@ internal object LauncherVirtualDisplayManager {
             val current = _programWindowSessions.value[session.windowId]
             if (current == null || current.generation != session.generation) return
             _programWindowSessions.value = _programWindowSessions.value - session.windowId
+            LauncherProgramWindowSnapshotStore.clear(session.windowId)
         }
         Log.w(TAG, "closeProgramWindow window=${session.windowId} pkg=${session.packageName} slot=${session.slot}")
         val shouldRelease = synchronized(lock) {
@@ -1605,6 +1615,7 @@ internal object LauncherVirtualDisplayManager {
         val chosen = candidates.firstOrNull()
             ?: return@synchronized null
         _programWindowSessions.value = _programWindowSessions.value - chosen.windowId
+        LauncherProgramWindowSnapshotStore.clear(chosen.windowId)
         Log.w(
             TAG,
             "shortcut launch takes over program window=${chosen.windowId} " +
@@ -1620,6 +1631,7 @@ internal object LauncherVirtualDisplayManager {
      */
     fun onDesktopPageScrollStarted(context: Context) {
         appContext = context.applicationContext
+        LauncherVirtualDisplayProgramWindowCloseOverlay.setDesktopPageScrolling(true)
     }
 
     /**
@@ -1631,6 +1643,7 @@ internal object LauncherVirtualDisplayManager {
     fun onDesktopPageSettled(context: Context, pageIndex: Int) {
         val appCtx = context.applicationContext
         appContext = appCtx
+        LauncherVirtualDisplayProgramWindowCloseOverlay.setDesktopPageScrolling(false)
         Log.w(
             TAG,
             "onDesktopPageSettled page=$pageIndex prev=$programWindowPageIndex " +
@@ -2811,6 +2824,7 @@ internal object LauncherVirtualDisplayManager {
                     launchFinishedAtMs = nowMs,
                 )
                 holder.currentPackage = packageName
+                holder.hiddenAtMs = 0L
                 pendingFallbackLaunch = null
                 lastTouchedSlot = targetSlot
                 lastFocusedDisplayId = -1
@@ -3118,10 +3132,60 @@ internal object LauncherVirtualDisplayManager {
         return moveRes.ok
     }
 
+    internal fun hiddenDisplayCandidateForPackage(
+        packageName: String,
+    ): HiddenVirtualDisplayCandidate? {
+        if (packageName.isBlank()) return null
+        val visibleSlots = _uiState.value.visibleVirtualDisplaySlots()
+        return synchronized(lock) {
+            val protectedProgramSlots = programWindowSlotsLocked()
+            val holder = slots.values.firstOrNull {
+                it.slot !in protectedProgramSlots &&
+                    it.slot !in visibleSlots &&
+                    it.pendingLaunch == null &&
+                    it.displayId > Display.DEFAULT_DISPLAY &&
+                    (it.currentPackage == packageName || it.hasPackage(packageName))
+            } ?: return@synchronized null
+            HiddenVirtualDisplayCandidate(
+                displayId = holder.displayId,
+                hiddenAtMs = holder.hiddenAtMs,
+            )
+        }
+    }
+
+    internal fun hiddenDisplayPackagesSnapshot(): List<Pair<String, HiddenVirtualDisplayCandidate>> {
+        val visibleSlots = _uiState.value.visibleVirtualDisplaySlots()
+        return synchronized(lock) {
+            val protectedProgramSlots = programWindowSlotsLocked()
+            val result = ArrayList<Pair<String, HiddenVirtualDisplayCandidate>>()
+            slots.values.forEach { holder ->
+                if (holder.slot in protectedProgramSlots ||
+                    holder.slot in visibleSlots ||
+                    holder.pendingLaunch != null ||
+                    holder.displayId <= Display.DEFAULT_DISPLAY
+                ) {
+                    return@forEach
+                }
+                val candidate = HiddenVirtualDisplayCandidate(
+                    displayId = holder.displayId,
+                    hiddenAtMs = holder.hiddenAtMs,
+                )
+                val seen = HashSet<String>()
+                holder.currentPackage?.let { pkg ->
+                    if (seen.add(pkg)) result += pkg to candidate
+                }
+                holder.packages.keys.forEach { pkg ->
+                    if (seen.add(pkg)) result += pkg to candidate
+                }
+            }
+            result
+        }
+    }
+
     /**
      * An app hosted in an off-screen VD can be recalled by an external launch (for example a
-     * widget broadcast callback) while the VD UI is hidden. Reveal the existing slot instead of
-     * sending the app to a sleeping/hidden display where it cannot be seen.
+     * third-party widget click or notification) while its VD slot is hidden. Reveal the existing
+     * slot instead of leaving the app active on a surface-less hidden display.
      */
     fun revealHiddenDisplayForPackage(
         context: Context,
@@ -3130,19 +3194,12 @@ internal object LauncherVirtualDisplayManager {
         if (packageName.isBlank()) return false
         val appCtx = context.applicationContext
         if (!isVirtualDisplayModeEffective(appCtx)) return false
-        if (LauncherAvmRepository.isAvmActive.value) return false
-        if (_uiState.value.hasAnyVisible) return false
-
-        val targetSlot: VirtualDisplaySlot
-        val displayId: Int
-        synchronized(lock) {
-            val holder = slots.values.firstOrNull {
-                it.displayId > Display.DEFAULT_DISPLAY &&
-                    (it.currentPackage == packageName || it.hasPackage(packageName))
-            } ?: return false
-            targetSlot = holder.slot
-            displayId = holder.displayId
+        if (LauncherAvmRepository.isAvmActive.value || LauncherScreenOffActivity.isShowing()) {
+            return false
         }
+
+        val prev = _uiState.value
+        val visibleSlots = prev.visibleVirtualDisplaySlots()
         val launchMode = LauncherAppConfigStore.appLaunchMode(appCtx, packageName)
         if (launchMode == LauncherAppLaunchMode.FULLSCREEN) return false
         val targetMode = launchMode.toVirtualDisplayLayoutMode()
@@ -3151,6 +3208,39 @@ internal object LauncherVirtualDisplayManager {
         } else {
             null
         }
+        val retainedFreeWindowCandidates = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+            retainedFreeWindowsForNextLaunch(prev, packageName)
+        } else {
+            emptyList()
+        }
+
+        val targetSlot: VirtualDisplaySlot
+        val displayId: Int
+        val retainedFreeWindows: List<VirtualDisplayFreeWindowEntry>
+        synchronized(lock) {
+            val protectedProgramSlots = programWindowSlotsLocked()
+            val holder = slots.values.firstOrNull {
+                it.slot !in protectedProgramSlots &&
+                    it.slot !in visibleSlots &&
+                    it.pendingLaunch == null &&
+                    it.displayId > Display.DEFAULT_DISPLAY &&
+                    (it.currentPackage == packageName || it.hasPackage(packageName))
+            } ?: return false
+            targetSlot = holder.slot
+            displayId = holder.displayId
+            retainedFreeWindows = retainedFreeWindowCandidates.filter { entry ->
+                entry.slot != targetSlot && slots.getValue(entry.slot).hasPackage(entry.packageName)
+            }
+        }
+        if (LauncherVdPauseController.isPausedForReason(displayId, VdPauseReason.AVM) ||
+            LauncherVdPauseController.isPausedForReason(displayId, VdPauseReason.SCREEN_OFF)
+        ) {
+            return false
+        }
+
+        appContext = appCtx
+        stateBeforeSettings = null
+        interactiveSplitOriginalState = null
 
         LauncherVdPauseController.resumeDisplay(
             displayId = displayId,
@@ -3159,6 +3249,12 @@ internal object LauncherVirtualDisplayManager {
         )
 
         val token = seqGen.incrementAndGet()
+        val needsHostToFront = shouldBringHostToFrontForVirtualDisplay(
+            isHostResumed = LauncherHomeActivityHolder.isResumed,
+            hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
+            isTrackedFullscreen = LauncherActiveAppTracker.isFullscreen(),
+            isAvmBlankShowing = LauncherAvmBlankActivity.isShowing(),
+        )
         packagesOnVirtualDisplays += packageName
         LauncherWindowState.hiddenForExternalApp = false
         LastAppTracker.recordLaunch(appCtx, packageName)
@@ -3171,6 +3267,7 @@ internal object LauncherVirtualDisplayManager {
         synchronized(lock) {
             val holder = slots.getValue(targetSlot)
             holder.currentPackage = packageName
+            holder.hiddenAtMs = 0L
             holder.packages[packageName]?.let { pkgState ->
                 pkgState.launchFinishedAtMs = SystemClock.elapsedRealtime()
                 pkgState.missingTaskPolls = 0
@@ -3180,9 +3277,9 @@ internal object LauncherVirtualDisplayManager {
             lastTouchedSlot = targetSlot
             lastFocusedDisplayId = -1
         }
+        dirtyFocusCacheDisplays.add(displayId)
 
-        val prev = _uiState.value
-        _uiState.value = prev.copy(
+        val nextState = prev.copy(
             mode = targetMode,
             splitPickerVisible = false,
             splitPickerOnLeft = false,
@@ -3201,20 +3298,23 @@ internal object LauncherVirtualDisplayManager {
             } else {
                 0
             },
-            additionalFreeWindows = emptyList(),
+            additionalFreeWindows = if (targetMode == VirtualDisplayLayoutMode.FREE_WINDOW) {
+                retainedFreeWindows
+            } else {
+                emptyList()
+            },
             revision = token,
         )
+        _uiState.value = nextState
         DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
-        if (!LauncherHomeActivityHolder.isResumed || LauncherWindowState.hiddenForExternalApp) {
+        if (needsHostToFront) {
             bringHostToFrontForVirtualDisplay(appCtx, reason = "reveal_hidden:$packageName")
         }
         LauncherVirtualDisplayFocusController.syncHostWindowFocus(
             appCtx,
             reason = "reveal_hidden:$packageName",
         )
-        if (isOneAppPerDisplayEnabled(appCtx)) {
-            hideInactiveSurfaces(setOf(targetSlot))
-        }
+        hideInactiveSurfaces(nextState.visibleVirtualDisplaySlots())
         ensureTaskMonitor(appCtx)
         requestDisplayFocus(
             displayId = displayId,
@@ -3497,6 +3597,8 @@ internal object LauncherVirtualDisplayManager {
         lastFocusedDisplayId = -1
         val hadVisible = _uiState.value.hasAnyVisible
         val oldState = _uiState.value
+        val oldVisibleSlots = oldState.visibleVirtualDisplaySlots()
+        val hideNowMs = SystemClock.elapsedRealtime()
         var updatedState = oldState
         val slotsToDetach = mutableListOf<Pair<VirtualDisplaySlot, Long>>()
         val displayIdsToPause = mutableListOf<Int>()
@@ -3533,6 +3635,11 @@ internal object LauncherVirtualDisplayManager {
                 val hasHostedApp = holder.currentPackage != null || holder.packages.isNotEmpty()
                 if (hasHostedApp && holder.displayId > 0) {
                     displayIdsToPause += holder.displayId
+                    if (holder.slot in oldVisibleSlots || holder.hiddenAtMs <= 0L) {
+                        holder.hiddenAtMs = hideNowMs + deferPauseMs
+                    }
+                } else {
+                    holder.hiddenAtMs = 0L
                 }
                 scheduleHolderDetachLocked(holder, slotsToDetach)
             }
@@ -3657,12 +3764,16 @@ internal object LauncherVirtualDisplayManager {
     ) {
         val slotsToHide = mutableListOf<Pair<VirtualDisplaySlot, Long>>()
         val displayIdsToPause = mutableListOf<Int>()
+        val hideNowMs = SystemClock.elapsedRealtime()
         synchronized(lock) {
             // Desktop program windows are not part of _uiState; their SurfaceViews are owned by
             // the home widget. Never detach them when an unrelated main VD launches/hides.
             val protectedVisibleSlots = visibleSlots +
                 _programWindowSessions.value.values.mapTo(mutableSetOf()) { it.slot }
             slots.values.forEach { holder ->
+                if (holder.slot in visibleSlots) {
+                    holder.hiddenAtMs = 0L
+                }
                 if (holder.slot !in protectedVisibleSlots) {
                     val pendingPkg = holder.pendingLaunch?.packageName
                     val hadCancelled = holder.pendingLaunch != null || holder.activeLaunchJob != null
@@ -3683,6 +3794,11 @@ internal object LauncherVirtualDisplayManager {
                     val hasHostedApp = holder.currentPackage != null || holder.packages.isNotEmpty()
                     if (hasHostedApp && holder.displayId > 0) {
                         displayIdsToPause += holder.displayId
+                        if (holder.attachedToAgent || holder.currentSurface != null || holder.hiddenAtMs <= 0L) {
+                            holder.hiddenAtMs = hideNowMs
+                        }
+                    } else {
+                        holder.hiddenAtMs = 0L
                     }
                     scheduleHolderDetachLocked(holder, slotsToHide)
                 }
@@ -4956,6 +5072,30 @@ internal object LauncherVirtualDisplayManager {
                 "reconcile[$source] empty visible VD slots=$emptyVisibleSlots mode=${state.mode} revision=$expectedRevision",
             )
             mainHandler.post { hideEmptyVisibleSlots(expectedRevision, emptySlots) }
+        } else if (source == "poll" &&
+            !LauncherSafeMode.isActive &&
+            !LauncherAvmRepository.isAvmActive.value &&
+            !LauncherScreenOffActivity.isShowing() &&
+            stateBeforeSettings == null &&
+            stateBeforeAvm == null &&
+            !LauncherWindowState.hiddenForExternalApp
+        ) {
+            val ownPackage = appCtx.packageName
+            val awakePkg = hiddenDisplayPackagesSnapshot().firstOrNull { (pkg, hidden) ->
+                !LauncherVdPauseController.isPausedForReason(hidden.displayId, VdPauseReason.AVM) &&
+                    !LauncherVdPauseController.isPausedForReason(hidden.displayId, VdPauseReason.SCREEN_OFF) &&
+                    isHiddenVirtualDisplayTaskAwake(
+                        tasks = tasks,
+                        packageName = pkg,
+                        hiddenDisplayId = hidden.displayId,
+                        ownPackage = ownPackage,
+                        nowMs = now,
+                        hiddenAtMs = hidden.hiddenAtMs,
+                    )
+            }?.first
+            if (awakePkg != null) {
+                LauncherExternalFullscreenAdoption.onWindowStateChanged(appCtx, awakePkg)
+            }
         }
     }
 

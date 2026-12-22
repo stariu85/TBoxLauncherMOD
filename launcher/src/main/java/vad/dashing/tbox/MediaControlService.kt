@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.ui.launcher.ExperimentalPlayerLaunchMode
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
+import vad.dashing.tbox.ui.launcher.LauncherBinderStormMonitor
 import vad.dashing.tbox.ui.launcher.launchLauncherApp
 import vad.dashing.tbox.ui.launcher.removeAppTaskWindow
 import vad.dashing.tbox.ui.launcher.stopMbCanRadioIfPlaying
@@ -725,6 +726,7 @@ object SharedMediaControlService {
     private fun registerControllerLocked(packageName: String, controller: MediaController) {
         val callback = object : MediaController.Callback() {
             override fun onMetadataChanged(metadata: MediaMetadata?) {
+                LauncherBinderStormMonitor.record("media_meta:$packageName")
                 synchronized(this@SharedMediaControlService) {
                     if (controllers[packageName]?.sessionToken != controller.sessionToken) return
                     refreshAlbumArtLocked(packageName, metadata, force = true)
@@ -733,6 +735,7 @@ object SharedMediaControlService {
             }
 
             override fun onPlaybackStateChanged(state: PlaybackState?) {
+                LauncherBinderStormMonitor.record("media_state:$packageName")
                 var ctxForRadioStop: Context? = null
                 val shouldStopRadio = synchronized(this@SharedMediaControlService) {
                     if (controllers[packageName]?.sessionToken != controller.sessionToken) {

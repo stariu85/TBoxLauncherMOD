@@ -782,6 +782,13 @@ private fun WidgetBuilderEditorView(
     val mediaWidgetAutoplayEnabled = remember(context, mediaWidgetAutoplayRevision) {
         LauncherAppConfigStore.mediaWidgetAutoPlayOnStart(context)
     }
+    val mediaWidgetRadioSwitchStationRevision by
+        LauncherAppConfigStore.mediaWidgetRadioSwitchStationOnStartRevisionFlow
+            .collectAsStateWithLifecycle()
+    val mediaWidgetRadioSwitchStationEnabled =
+        remember(context, mediaWidgetRadioSwitchStationRevision) {
+            LauncherAppConfigStore.mediaWidgetRadioSwitchStationOnStart(context)
+        }
     val isAppWidget = widget.kind == CustomWidgetKind.APP_WIDGET
     val isMediaPlayerWidget = widget.kind == CustomWidgetKind.MEDIA_PLAYER
     val isListWidget = widget.kind == CustomWidgetKind.LIST
@@ -1041,6 +1048,21 @@ private fun WidgetBuilderEditorView(
                                 LauncherAppConfigStore.setMediaWidgetAutoPlayOnStart(
                                     context,
                                     !mediaWidgetAutoplayEnabled,
+                                )
+                            },
+                        )
+                        NewSettingsToggleRow(
+                            label = stringResource(
+                                R.string.widget_builder_media_radio_switch_station_on_start_title,
+                            ),
+                            description = stringResource(
+                                R.string.widget_builder_media_radio_switch_station_on_start_desc,
+                            ),
+                            active = mediaWidgetRadioSwitchStationEnabled,
+                            onClick = {
+                                LauncherAppConfigStore.setMediaWidgetRadioSwitchStationOnStart(
+                                    context,
+                                    !mediaWidgetRadioSwitchStationEnabled,
                                 )
                             },
                         )

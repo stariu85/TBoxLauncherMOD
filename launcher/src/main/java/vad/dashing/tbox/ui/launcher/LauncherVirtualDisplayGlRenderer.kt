@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.opengl.EGL14
 import android.opengl.EGLConfig
@@ -11,6 +12,7 @@ import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import vad.dashing.tbox.DclLogRecorder
@@ -24,6 +26,9 @@ internal class VdRoundedGlRenderer(
     private val slot: VirtualDisplaySlot,
     private val onInputSurfaceReady: (surface: Surface, width: Int, height: Int) -> Unit,
     private val onError: (Throwable) -> Unit,
+    private val holdFirstRealFrame: Boolean = false,
+    private val onFirstRealFrameShown: (() -> Unit)? = null,
+    private val onSnapshotCaptured: ((Bitmap) -> Unit)? = null,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val glThread = HandlerThread("VdGl_${slot.name}").apply { start() }
@@ -52,6 +57,9 @@ internal class VdRoundedGlRenderer(
 
     private val texMatrix = FloatArray(16)
     private var hasReceivedFrame = false
+    private var hasPresentedRealFrame = !holdFirstRealFrame
+    private var firstFrameAvailableAtMs = 0L
+    private var lastSnapshotCaptureAtMs = 0L
     private var pendingTextureUpdate = false
     private var drawScheduled = false
     @Volatile
@@ -59,12 +67,27 @@ internal class VdRoundedGlRenderer(
     @Volatile
     private var released = false
 
+    private var snapshotFboId = 0
+    private var snapshotTexId = 0
+    private var snapshotFboWidth = 0
+    private var snapshotFboHeight = 0
+    private var snapshotPixelBuffer: ByteBuffer? = null
+
     private val vertexBuffer: FloatBuffer = ByteBuffer
         .allocateDirect(QUAD_VERTICES.size * 4)
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
         .apply {
             put(QUAD_VERTICES)
+            position(0)
+        }
+
+    private val snapshotVertexBuffer: FloatBuffer = ByteBuffer
+        .allocateDirect(SNAPSHOT_QUAD_VERTICES.size * 4)
+        .order(ByteOrder.nativeOrder())
+        .asFloatBuffer()
+        .apply {
+            put(SNAPSHOT_QUAD_VERTICES)
             position(0)
         }
 
@@ -126,6 +149,34 @@ internal class VdRoundedGlRenderer(
         val posted = glHandler.post {
             try {
                 surfaceTexture?.setOnFrameAvailableListener(null)
+                if (eglDisplay != EGL14.EGL_NO_DISPLAY &&
+                    eglContext != EGL14.EGL_NO_CONTEXT &&
+                    eglSurface != EGL14.EGL_NO_SURFACE &&
+                    currentWidth > 0 &&
+                    currentHeight > 0
+                ) {
+                    runCatching {
+                        if (EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+                            if (onSnapshotCaptured != null && hasReceivedFrame && hasPresentedRealFrame) {
+                                if (pendingTextureUpdate) {
+                                    pendingTextureUpdate = false
+                                    runCatching {
+                                        surfaceTexture?.updateTexImage()
+                                        surfaceTexture?.getTransformMatrix(texMatrix)
+                                    }
+                                }
+                                runCatching {
+                                    captureSnapshotLocked(
+                                        viewW = currentWidth,
+                                        viewH = currentHeight,
+                                        requireNonBlack = true,
+                                    )
+                                }
+                            }
+                            clearTransparentAndSwap(currentWidth, currentHeight)
+                        }
+                    }
+                }
                 destroyWindowSurface()
             } finally {
                 latch.countDown()
@@ -344,6 +395,28 @@ internal class VdRoundedGlRenderer(
             return
         }
 
+        val nowMs = SystemClock.elapsedRealtime()
+        if (holdFirstRealFrame && !hasPresentedRealFrame) {
+            if (firstFrameAvailableAtMs == 0L) {
+                firstFrameAvailableAtMs = nowMs
+            }
+            val probeBuf = runCatching {
+                renderOesToFboAndReadPixels(PROBE_SIZE, PROBE_SIZE)
+            }.getOrNull()
+            val isNonBlack = probeBuf == null || isRgbaBufferNonBlack(
+                rgbaBuffer = probeBuf,
+                pixelCount = PROBE_SIZE * PROBE_SIZE,
+                sampleStep = 1,
+            )
+            val graceElapsed = nowMs - firstFrameAvailableAtMs >= FIRST_REAL_FRAME_BLACK_GRACE_MS
+            if (!isNonBlack && !graceElapsed) {
+                clearTransparentAndSwap(w, h)
+                return
+            }
+            hasPresentedRealFrame = true
+            onFirstRealFrameShown?.let { cb -> mainHandler.post(cb) }
+        }
+
         GLES20.glViewport(0, 0, w, h)
         GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glClearColor(0f, 0f, 0f, 0f)
@@ -367,6 +440,128 @@ internal class VdRoundedGlRenderer(
 
         GLES20.glDisableVertexAttribArray(aPosLoc)
         EGL14.eglSwapBuffers(eglDisplay, eglSurface)
+
+        if (onSnapshotCaptured != null &&
+            hasPresentedRealFrame &&
+            (lastSnapshotCaptureAtMs == 0L || nowMs - lastSnapshotCaptureAtMs >= SNAPSHOT_REFRESH_INTERVAL_MS)
+        ) {
+            runCatching {
+                captureSnapshotLocked(
+                    viewW = w,
+                    viewH = h,
+                    requireNonBlack = true,
+                )
+            }
+        }
+    }
+
+    private fun renderOesToFboAndReadPixels(targetW: Int, targetH: Int): ByteBuffer? {
+        if (targetW <= 0 || targetH <= 0 || program == 0 || oesTexId == 0) return null
+        if (snapshotFboId == 0) {
+            val fbos = IntArray(1)
+            GLES20.glGenFramebuffers(1, fbos, 0)
+            snapshotFboId = fbos[0]
+            if (snapshotFboId == 0) return null
+        }
+        if (snapshotTexId == 0) {
+            val texs = IntArray(1)
+            GLES20.glGenTextures(1, texs, 0)
+            snapshotTexId = texs[0]
+            if (snapshotTexId == 0) return null
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, snapshotTexId)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        }
+        return try {
+            if (snapshotFboWidth != targetW || snapshotFboHeight != targetH) {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, snapshotTexId)
+                GLES20.glTexImage2D(
+                    GLES20.GL_TEXTURE_2D,
+                    0,
+                    GLES20.GL_RGBA,
+                    targetW,
+                    targetH,
+                    0,
+                    GLES20.GL_RGBA,
+                    GLES20.GL_UNSIGNED_BYTE,
+                    null,
+                )
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, snapshotFboId)
+                GLES20.glFramebufferTexture2D(
+                    GLES20.GL_FRAMEBUFFER,
+                    GLES20.GL_COLOR_ATTACHMENT0,
+                    GLES20.GL_TEXTURE_2D,
+                    snapshotTexId,
+                    0,
+                )
+                val status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
+                if (status != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+                    snapshotFboWidth = 0
+                    snapshotFboHeight = 0
+                    return null
+                }
+                snapshotFboWidth = targetW
+                snapshotFboHeight = targetH
+            } else {
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, snapshotFboId)
+            }
+
+            GLES20.glViewport(0, 0, targetW, targetH)
+            GLES20.glDisable(GLES20.GL_BLEND)
+            GLES20.glClearColor(0f, 0f, 0f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+
+            GLES20.glUseProgram(program)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTexId)
+            GLES20.glUniform1i(uTextureLoc, 0)
+
+            GLES20.glUniformMatrix4fv(uTexMatrixLoc, 1, false, texMatrix, 0)
+            GLES20.glUniform2f(uViewSizeLoc, targetW.toFloat(), targetH.toFloat())
+            GLES20.glUniform1f(uRadiusLoc, 0f)
+
+            snapshotVertexBuffer.position(0)
+            GLES20.glEnableVertexAttribArray(aPosLoc)
+            GLES20.glVertexAttribPointer(aPosLoc, 4, GLES20.GL_FLOAT, false, 4 * 4, snapshotVertexBuffer)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GLES20.glDisableVertexAttribArray(aPosLoc)
+
+            val neededBytes = targetW * targetH * 4
+            val buf = snapshotPixelBuffer?.takeIf { it.capacity() >= neededBytes }
+                ?: ByteBuffer.allocateDirect(neededBytes).order(ByteOrder.nativeOrder()).also {
+                    snapshotPixelBuffer = it
+                }
+            buf.clear()
+            GLES20.glPixelStorei(GLES20.GL_PACK_ALIGNMENT, 1)
+            GLES20.glReadPixels(0, 0, targetW, targetH, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+            buf.rewind()
+            buf
+        } finally {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        }
+    }
+
+    private fun captureSnapshotLocked(
+        viewW: Int,
+        viewH: Int,
+        requireNonBlack: Boolean,
+    ): Boolean {
+        val callback = onSnapshotCaptured ?: return false
+        val (snapW, snapH) = computeProgramWindowSnapshotDimensions(viewW, viewH, SNAPSHOT_MAX_DIM)
+        if (snapW <= 0 || snapH <= 0) return false
+        val buf = renderOesToFboAndReadPixels(snapW, snapH) ?: return false
+        if (requireNonBlack && !isRgbaBufferNonBlack(buf, snapW * snapH, sampleStep = 16)) {
+            return false
+        }
+        buf.rewind()
+        val bitmap = Bitmap.createBitmap(snapW, snapH, Bitmap.Config.ARGB_8888)
+        bitmap.copyPixelsFromBuffer(buf)
+        lastSnapshotCaptureAtMs = SystemClock.elapsedRealtime()
+        callback(bitmap)
+        return true
     }
 
     private fun clearTransparentAndSwap(w: Int, h: Int) {
@@ -386,6 +581,14 @@ internal class VdRoundedGlRenderer(
             eglSurface != EGL14.EGL_NO_SURFACE
         ) {
             if (EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+                if (snapshotFboId != 0) {
+                    GLES20.glDeleteFramebuffers(1, intArrayOf(snapshotFboId), 0)
+                    snapshotFboId = 0
+                }
+                if (snapshotTexId != 0) {
+                    GLES20.glDeleteTextures(1, intArrayOf(snapshotTexId), 0)
+                    snapshotTexId = 0
+                }
                 if (program != 0) {
                     GLES20.glDeleteProgram(program)
                     program = 0
@@ -396,9 +599,14 @@ internal class VdRoundedGlRenderer(
                 }
             }
         } else {
+            snapshotFboId = 0
+            snapshotTexId = 0
             program = 0
             oesTexId = 0
         }
+        snapshotFboWidth = 0
+        snapshotFboHeight = 0
+        snapshotPixelBuffer = null
 
         destroyWindowSurface()
 
@@ -457,12 +665,24 @@ internal class VdRoundedGlRenderer(
 
     companion object {
         private const val TAG = "VdRoundedGlRenderer"
+        private const val PROBE_SIZE = 32
+        private const val SNAPSHOT_MAX_DIM = 480
+        private const val SNAPSHOT_REFRESH_INTERVAL_MS = 1_500L
+        private const val FIRST_REAL_FRAME_BLACK_GRACE_MS = 2_000L
 
         private val QUAD_VERTICES = floatArrayOf(
             -1f, -1f, 0f, 0f,
             1f, -1f, 1f, 0f,
             -1f, 1f, 0f, 1f,
             1f, 1f, 1f, 1f,
+        )
+
+        // Vertically flipped texture coords so glReadPixels (bottom-up) yields a top-down Android Bitmap.
+        private val SNAPSHOT_QUAD_VERTICES = floatArrayOf(
+            -1f, -1f, 0f, 1f,
+            1f, -1f, 1f, 1f,
+            -1f, 1f, 0f, 0f,
+            1f, 1f, 1f, 0f,
         )
 
         private const val VERTEX_SHADER = """

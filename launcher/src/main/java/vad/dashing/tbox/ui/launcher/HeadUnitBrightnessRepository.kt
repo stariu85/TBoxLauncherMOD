@@ -20,12 +20,31 @@ object HeadUnitBrightnessDomain {
     const val MIN_RAW = 10
     const val MAX_RAW = 100
     const val DEFAULT_RAW = 80
+    const val A9_BRIGHTNESS_KEY = "screen_brightness"
+    const val A9_BRIGHTNESS_MODE_KEY = "screen_brightness_mode"
+    const val A9_LEGACY_AUTO_BRIGHTNESS_KEY = "auto_bright"
+    const val A9_BRIGHTNESS_MODE_MANUAL = 0
+    const val A9_BRIGHTNESS_MODE_AUTOMATIC = 1
 
     fun decodeUiLevel(raw: Int?): Int? = raw
         ?.coerceIn(MIN_RAW, MAX_RAW)
         ?.let { ((it + 5) / 10).coerceIn(UI_MIN, UI_MAX) }
 
     fun encodeRawLevel(level: Int): Int = level.coerceIn(UI_MIN, UI_MAX) * 10
+
+    /** Android 9 system auto-brightness mode values from Settings.System.SCREEN_BRIGHTNESS_MODE*. */
+    fun encodeAutoBrightnessMode(enabled: Boolean): Int =
+        if (enabled) A9_BRIGHTNESS_MODE_AUTOMATIC else A9_BRIGHTNESS_MODE_MANUAL
+
+    fun decodeAutoBrightnessMode(mode: Int): Boolean = mode == A9_BRIGHTNESS_MODE_AUTOMATIC
+
+    /** Legacy Adayo/Mengbo vendor flag mirrored for stock UI compatibility (2 = auto, 1 = manual). */
+    fun legacyAutoBrightnessValue(enabled: Boolean): Int = if (enabled) 2 else 1
+
+    fun a9ObservedSettingKeys(): Set<String> = setOf(
+        A9_BRIGHTNESS_KEY,
+        A9_BRIGHTNESS_MODE_KEY,
+    )
 }
 
 /**
@@ -34,8 +53,9 @@ object HeadUnitBrightnessDomain {
  * Android 9 stores values in Settings; Android 10 accesses Adayo's settings Binder via [AdayoSettingsService].
  */
 object HeadUnitBrightnessRepository {
-    const val SCREEN_BRIGHTNESS_KEY = "screen_brightness"
-    const val AUTO_BRIGHTNESS_KEY = "auto_bright"
+    const val SCREEN_BRIGHTNESS_KEY = HeadUnitBrightnessDomain.A9_BRIGHTNESS_KEY
+    const val SCREEN_BRIGHTNESS_MODE_KEY = HeadUnitBrightnessDomain.A9_BRIGHTNESS_MODE_KEY
+    const val AUTO_BRIGHTNESS_KEY = HeadUnitBrightnessDomain.A9_LEGACY_AUTO_BRIGHTNESS_KEY
 
     private val _brightnessUiLevel = MutableStateFlow<Int?>(null)
     val brightnessUiLevel: StateFlow<Int?> = _brightnessUiLevel.asStateFlow()
@@ -58,7 +78,12 @@ object HeadUnitBrightnessRepository {
             AdayoSettingsService.getInt("getDayNightMode")?.let { it == 1 }
         } else {
             runCatching {
-                Settings.Global.getInt(context.contentResolver, AUTO_BRIGHTNESS_KEY, 1) == 2
+                val mode = Settings.System.getInt(
+                    context.contentResolver,
+                    SCREEN_BRIGHTNESS_MODE_KEY,
+                    HeadUnitBrightnessDomain.A9_BRIGHTNESS_MODE_MANUAL,
+                )
+                HeadUnitBrightnessDomain.decodeAutoBrightnessMode(mode)
             }.getOrNull()
         }
 
@@ -85,9 +110,25 @@ object HeadUnitBrightnessRepository {
             // Adayo brightness auto modes: 1 automatic, 4 manual.
             AdayoSettingsService.setInt("setDayNightMode", if (enabled) 1 else 4)
         } else {
-            runCatching {
-                Settings.Global.putInt(context.contentResolver, AUTO_BRIGHTNESS_KEY, if (enabled) 2 else 1)
+            val modeWritten = runCatching {
+                // Android 9 display policy reads the system mode, not the vendor global flag.
+                Settings.System.putInt(
+                    context.contentResolver,
+                    SCREEN_BRIGHTNESS_MODE_KEY,
+                    HeadUnitBrightnessDomain.encodeAutoBrightnessMode(enabled),
+                )
             }.getOrDefault(false)
+            if (modeWritten) {
+                // Mirror the vendor flag for stock HU UI readers; it is not the state source.
+                runCatching {
+                    Settings.Global.putInt(
+                        context.contentResolver,
+                        AUTO_BRIGHTNESS_KEY,
+                        HeadUnitBrightnessDomain.legacyAutoBrightnessValue(enabled),
+                    )
+                }
+            }
+            modeWritten
         }
         if (success) {
             if (recordInProfile) {
@@ -147,10 +188,17 @@ object HeadUnitBrightnessRepository {
         _autoBrightness.value = null
     }
 
-    private fun observedSettingUris(): Set<Uri> = setOf(
-        Settings.System.getUriFor(SCREEN_BRIGHTNESS_KEY),
-        Settings.Global.getUriFor(AUTO_BRIGHTNESS_KEY),
-    )
+    private fun observedSettingUris(): Set<Uri> =
+        if (HeadUnitDayNightMapping.usesAdayoKeys()) {
+            setOf(
+                Settings.System.getUriFor(SCREEN_BRIGHTNESS_KEY),
+                Settings.Global.getUriFor(AUTO_BRIGHTNESS_KEY),
+            )
+        } else {
+            HeadUnitBrightnessDomain.a9ObservedSettingKeys()
+                .map { key -> Settings.System.getUriFor(key) }
+                .toSet()
+        }
 
     private fun readA9Brightness(context: Context): Int? = runCatching {
         Settings.System.getInt(

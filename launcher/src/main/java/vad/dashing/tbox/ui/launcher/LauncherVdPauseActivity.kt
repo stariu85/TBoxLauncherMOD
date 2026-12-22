@@ -1,27 +1,28 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Display
+import android.view.View
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.LauncherHomeActivityHolder
+import kotlin.math.roundToInt
 
 internal enum class VdPauseReason {
     HIDDEN,
@@ -372,7 +373,7 @@ internal object LauncherVdPauseController {
  * accidentally cover the launcher desktop.
  */
 @Suppress("DEPRECATION")
-class LauncherVdPauseActivity : ComponentActivity() {
+class LauncherVdPauseActivity : Activity() {
 
     private var boundDisplayId: Int = Display.DEFAULT_DISPLAY
 
@@ -385,6 +386,10 @@ class LauncherVdPauseActivity : ComponentActivity() {
             LauncherVdPauseController.EXTRA_TARGET_DISPLAY_ID,
             Display.DEFAULT_DISPLAY,
         ) ?: Display.DEFAULT_DISPLAY
+        LauncherBinderStormMonitor.record(
+            sourceKey = "vd_pause_create:$actualDisplayId",
+            detail = "req=$requestedDisplayId",
+        )
 
         if (actualDisplayId <= Display.DEFAULT_DISPLAY) {
             Log.w(
@@ -413,11 +418,32 @@ class LauncherVdPauseActivity : ComponentActivity() {
         // opaque pause window non-focusable/non-touchable so it still pushes covered VD apps
         // into onStop() without stealing global mCurrentFocus (and breaking IME) on display 0.
         window.addFlags(vdPauseActivityWindowFlags())
-        // Avoid a black starting-window flash before the first Compose frame.
-        window.setBackgroundDrawable(ColorDrawable(LauncherColors.CardDarkElevated.toArgb()))
-        setContent {
-            VdPauseMatteBackground()
-        }
+
+        // Snapshot the current ambilight blur bitmap once and render via a static Android View
+        // (no Compose Recomposer or state observers on surface-less hidden virtual displays).
+        val ambilight = LauncherActiveAmbilightState.currentState.value
+        val isDarkTheme = ambilight?.isDarkTheme ?: LauncherThemeState.darkTheme
+        val baseColorArgb = (if (isDarkTheme) LauncherColors.CardDarkElevated else Color.White).toArgb()
+        val blurBitmap = runCatching {
+            ambilight?.fullScreenBlurBitmapState?.value?.asAndroidBitmap()
+        }.getOrNull()
+        val surfaceAlpha = ambilight?.floatingSurfaceAlphaState?.floatValue
+            ?: FLOATING_GLASS_SURFACE_ALPHA
+        val tintOverlayArgb = computeVdPauseTintOverlayArgb(
+            baseColorArgb = baseColorArgb,
+            isDarkTheme = isDarkTheme,
+            targetSurfaceAlpha = surfaceAlpha,
+        )
+
+        window.setBackgroundDrawable(ColorDrawable(baseColorArgb))
+        setContentView(
+            VdPauseMatteView(
+                context = this,
+                baseColorArgb = baseColorArgb,
+                blurBitmap = blurBitmap,
+                tintOverlayArgb = tintOverlayArgb,
+            ),
+        )
         Log.i(TAG, "LauncherVdPauseActivity active on displayId=$actualDisplayId")
     }
 
@@ -426,6 +452,10 @@ class LauncherVdPauseActivity : ComponentActivity() {
         overridePendingTransition(0, 0)
         val displayId = boundDisplayId
         val actualDisplayId = resolveActualDisplayId()
+        LauncherBinderStormMonitor.record(
+            sourceKey = "vd_pause_resume:$actualDisplayId",
+            detail = "bound=$displayId",
+        )
         if (actualDisplayId <= Display.DEFAULT_DISPLAY ||
             displayId <= Display.DEFAULT_DISPLAY ||
             actualDisplayId != displayId ||
@@ -504,29 +534,52 @@ class LauncherVdPauseActivity : ComponentActivity() {
     }
 }
 
-@Composable
-private fun VdPauseMatteBackground() {
-    val ambilight = LauncherActiveAmbilightState.currentState.value
-    val isDarkTheme = ambilight?.isDarkTheme ?: LauncherThemeState.darkTheme
-    val baseColor = if (isDarkTheme) LauncherColors.CardDarkElevated else Color.White
-    val blurBitmap = ambilight?.fullScreenBlurBitmapState?.value
-    val surfaceAlpha = ambilight?.floatingSurfaceAlphaState?.floatValue
-        ?: FLOATING_GLASS_SURFACE_ALPHA
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(baseColor)
-            .drawBehind {
-                drawFloatingFrostedGlassBackground(
-                    blurBitmap = blurBitmap,
-                    // Static cover: no fade with the panel transparency animation.
-                    backdropAlpha = 1f,
-                    baseColor = baseColor,
-                    isDarkTheme = isDarkTheme,
-                    panelBounds = null,
-                    screenBounds = null,
-                    targetSurfaceAlpha = surfaceAlpha,
-                )
-            },
-    )
+internal fun computeVdPauseTintOverlayArgb(
+    baseColorArgb: Int,
+    isDarkTheme: Boolean,
+    targetSurfaceAlpha: Float = FLOATING_GLASS_SURFACE_ALPHA,
+): Int {
+    val clampedSurfaceAlpha = targetSurfaceAlpha.coerceIn(0.10f, 0.90f)
+    val frostScale = (clampedSurfaceAlpha / FLOATING_GLASS_SURFACE_ALPHA).coerceAtMost(1f)
+    val frostAlpha = (if (isDarkTheme) 0.04f else 0.08f) * frostScale
+
+    val outAlpha = frostAlpha + clampedSurfaceAlpha * (1f - frostAlpha)
+    if (outAlpha <= 0f) return 0
+
+    val bgR = (baseColorArgb ushr 16) and 0xFF
+    val bgG = (baseColorArgb ushr 8) and 0xFF
+    val bgB = baseColorArgb and 0xFF
+
+    val bgWeight = clampedSurfaceAlpha * (1f - frostAlpha)
+    val outR = ((255f * frostAlpha + bgR * bgWeight) / outAlpha).roundToInt().coerceIn(0, 255)
+    val outG = ((255f * frostAlpha + bgG * bgWeight) / outAlpha).roundToInt().coerceIn(0, 255)
+    val outB = ((255f * frostAlpha + bgB * bgWeight) / outAlpha).roundToInt().coerceIn(0, 255)
+    val outA = (outAlpha * 255f).roundToInt().coerceIn(0, 255)
+    return (outA shl 24) or (outR shl 16) or (outG shl 8) or outB
+}
+
+@SuppressLint("ViewConstructor")
+private class VdPauseMatteView(
+    context: Context,
+    private val baseColorArgb: Int,
+    private val blurBitmap: Bitmap?,
+    private val tintOverlayArgb: Int,
+) : View(context) {
+
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val dstRect = Rect()
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width
+        val h = height
+        if (w <= 0 || h <= 0) return
+        val bmp = blurBitmap
+        if (bmp != null && !bmp.isRecycled) {
+            dstRect.set(0, 0, w, h)
+            canvas.drawBitmap(bmp, null, dstRect, bitmapPaint)
+            canvas.drawColor(tintOverlayArgb)
+        } else {
+            canvas.drawColor(baseColorArgb)
+        }
+    }
 }

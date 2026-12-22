@@ -50,6 +50,10 @@ class LauncherApplication : Application() {
         vad.dashing.tbox.ui.launcher.LauncherDriveModeAutomation.start(this)
         vad.dashing.tbox.ui.launcher.LauncherGasPedalSportAutomation.start(this)
         vad.dashing.tbox.ui.launcher.LauncherParkingRadarStopAutomation.start(this)
+        vad.dashing.tbox.ui.launcher.LauncherSeatHeatStepDownAutomation.start(this)
+        vad.dashing.tbox.ui.launcher.LauncherStartupHeatAutomation.start(this)
+        vad.dashing.tbox.ui.launcher.LauncherSunshadeOnDriveAutomation.start(this)
+        vad.dashing.tbox.ui.launcher.LauncherBrightScreenOnCameraAutomation.start(this)
 
         val settings = SettingsManager(this)
         BootSessionTracker.onAppStart(this, appScope)
