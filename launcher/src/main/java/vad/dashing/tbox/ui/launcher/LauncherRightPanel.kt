@@ -1226,22 +1226,25 @@ fun LauncherRightPanel(
             state = vdUiState,
         )
 
+        val gridPadStartDp = 10.dp
+        val gridPadEndDp = if (floatingUiEnabled) FLOATING_CARD_OUTER_MARGIN else 10.dp
+        val gridPadTopDp = if (floatingUiEnabled) FLOATING_CARD_OUTER_MARGIN else 10.dp
+        val gridPadBottomDp = if (floatingUiEnabled) FLOATING_CARD_OUTER_MARGIN else 10.dp
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     alpha = if (hideDesktopContentForFloatingVd) 0f else 1f
-                }
-                .padding(
-                    start = 10.dp,
-                    end = if (floatingUiEnabled) FLOATING_CARD_OUTER_MARGIN else 10.dp,
-                    top = if (floatingUiEnabled) FLOATING_CARD_OUTER_MARGIN else 10.dp,
-                    bottom = if (floatingUiEnabled) FLOATING_CARD_OUTER_MARGIN else 10.dp,
-                ),
+                },
         ) {
             val density = LocalDensity.current
             val viewConfiguration = LocalViewConfiguration.current
             val latestContext by rememberUpdatedState(context)
+            val gridPadStartPx = with(density) { gridPadStartDp.toPx() }
+            val gridPadEndPx = with(density) { gridPadEndDp.toPx() }
+            val gridPadTopPx = with(density) { gridPadTopDp.toPx() }
+            val gridPadBottomPx = with(density) { gridPadBottomDp.toPx() }
 
             BoxWithConstraints(
                 modifier = Modifier
@@ -1249,14 +1252,17 @@ fun LauncherRightPanel(
                     .weight(1f)
                     .onGloballyPositioned { coordinates ->
                         val rect = coordinates.boundsInWindow()
-                        LauncherEmbeddedBoundsState.dockGridTopPx = rect.top.toInt()
+                        LauncherEmbeddedBoundsState.dockGridTopPx =
+                            (rect.top + gridPadTopPx).roundToInt()
                     },
             ) {
-                val viewportMinHeightDp = maxHeight
-                val maxWidthPx = with(density) { maxWidth.toPx() }
-                val maxHeightPx = with(density) { maxHeight.toPx() }
-                val longSwipeThresholdPx = remember(maxWidthPx, density) {
-                    maxOf(with(density) { 160.dp.toPx() }, maxWidthPx * 0.22f)
+                val pagerWidthPx = with(density) { maxWidth.toPx() }
+                val pagerHeightPx = with(density) { maxHeight.toPx() }
+                val gridAvailWidthPx = (pagerWidthPx - gridPadStartPx - gridPadEndPx).coerceAtLeast(1f)
+                val gridAvailHeightPx = (pagerHeightPx - gridPadTopPx - gridPadBottomPx).coerceAtLeast(1f)
+                val viewportMinHeightDp = (maxHeight - gridPadTopDp - gridPadBottomDp).coerceAtLeast(0.dp)
+                val longSwipeThresholdPx = remember(gridAvailWidthPx, density) {
+                    maxOf(with(density) { 160.dp.toPx() }, gridAvailWidthPx * 0.22f)
                 }
                 val activationSlopPx = remember(viewConfiguration) {
                     viewConfiguration.touchSlop * 2f
@@ -1367,8 +1373,8 @@ fun LauncherRightPanel(
                         val colGapPx = with(density) { colGapDp.toPx() }
                         val rowGapPx = with(density) { rowGapDp.toPx() }
                         val geometry = computeDesktopGridGeometry(
-                            availWidthPx = maxWidthPx,
-                            availHeightPx = maxHeightPx,
+                            availWidthPx = gridAvailWidthPx,
+                            availHeightPx = gridAvailHeightPx,
                             gridColumns = pageGridColumns,
                             gridRows = pageGridRows,
                             maxOccupiedRowEnd = maxOccupiedRowEnd,
@@ -1390,6 +1396,12 @@ fun LauncherRightPanel(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(
+                                        start = gridPadStartDp,
+                                        end = gridPadEndDp,
+                                        top = gridPadTopDp,
+                                        bottom = gridPadBottomDp,
+                                    )
                                     .height(maxOf(canvasHeightDp, viewportMinHeightDp))
                                     .combinedClickable(
                                         interactionSource = remember { MutableInteractionSource() },
@@ -1470,10 +1482,10 @@ fun LauncherRightPanel(
                                             programWindowOverlayAllowed = pageIndex == currentHomePage &&
                                                 !hideDesktopContentForFloatingVd,
                                             programWindowPastViewportLeft =
-                                                baseXPx +
+                                                gridPadStartPx + baseXPx +
                                                     (pageIndex - currentHomePage -
                                                         pagerState.currentPageOffsetFraction) *
-                                                    maxWidthPx < 0f,
+                                                    pagerWidthPx < 0f,
                                             col = col,
                                             row = row,
                                             spanX = sx,
@@ -1556,7 +1568,7 @@ fun LauncherRightPanel(
                     ) {
                         Row(
                             modifier = Modifier
-                                .padding(bottom = 2.dp)
+                                .padding(bottom = 2.dp + gridPadBottomDp)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = if (isDragMode) 0.38f else 0.22f))
                                 .padding(horizontal = 8.dp, vertical = 5.dp),

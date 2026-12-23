@@ -132,6 +132,11 @@ internal fun isDriveViewActive(
     }
 }
 
+internal fun shouldSkipComposeLeftPanelBackdrop(
+    effectiveRoadVisible: Boolean,
+    roadSurfaceReady: Boolean,
+): Boolean = effectiveRoadVisible && roadSurfaceReady
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LauncherLeftPanel(
@@ -856,6 +861,12 @@ fun LauncherLeftPanel(
         LocalLauncherSynced30FpsClock provides synced30FpsClock,
         LocalFloatingInnerCornerRadiusOffsetDp provides innerCornerRadiusOffsetDp,
     ) {
+    val effectiveRoadVisible = roadVisible && carModelVisible
+    var roadSurfaceReady by remember { mutableStateOf(false) }
+    val skipComposeLeftPanelBackdrop = shouldSkipComposeLeftPanelBackdrop(
+        effectiveRoadVisible = effectiveRoadVisible,
+        roadSurfaceReady = roadSurfaceReady,
+    )
     val outerModifier = modifier
         .fillMaxHeight()
         .onGloballyPositioned { coordinates ->
@@ -882,6 +893,8 @@ fun LauncherLeftPanel(
                     end = FLOATING_CARD_HALF_GAP,
                     bottom = FLOATING_CARD_OUTER_MARGIN,
                 )
+            } else if (skipComposeLeftPanelBackdrop) {
+                base
             } else {
                 base.launcherLeftPanelAmbilight(ambilightState, baseLeftPanelBg)
             }
@@ -934,12 +947,17 @@ fun LauncherLeftPanel(
                     it.clipToBounds()
                 }
             }
-            .launcherLeftPanelAmbilight(ambilightState, baseLeftPanelBg)
+            .let {
+                if (skipComposeLeftPanelBackdrop) {
+                    it
+                } else {
+                    it.launcherLeftPanelAmbilight(ambilightState, baseLeftPanelBg)
+                }
+            }
     } else {
         Modifier.fillMaxSize()
     }
     Box(modifier = innerCardModifier) {
-        val effectiveRoadVisible = roadVisible && carModelVisible
         if (effectiveRoadVisible) {
             LauncherVirtualRoad(
                 speedKmh = if (racing) effectiveSpeed * 0.45f else effectiveSpeed,
@@ -955,6 +973,10 @@ fun LauncherLeftPanel(
                         baseLeftPanelBg = baseLeftPanelBg,
                     )
                 },
+                useSurfaceView = true,
+                baseLeftPanelBg = baseLeftPanelBg,
+                cornerRadius = cornerRadius,
+                onSurfaceFirstFramePosted = { ready -> roadSurfaceReady = ready },
                 modifier = Modifier.fillMaxSize(),
             )
         }

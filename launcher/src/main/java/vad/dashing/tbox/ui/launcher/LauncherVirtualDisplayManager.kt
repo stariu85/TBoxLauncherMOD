@@ -248,7 +248,8 @@ internal fun shouldAutoLaunchProgramWindow(
     launcherFullyLoaded: Boolean,
     desktopVisible: Boolean,
     hasSession: Boolean,
-): Boolean = autoLaunchEnabled && launcherFullyLoaded && desktopVisible && !hasSession
+    manuallyClosed: Boolean = false,
+): Boolean = autoLaunchEnabled && launcherFullyLoaded && desktopVisible && !hasSession && !manuallyClosed
 
 internal sealed interface DestinationProgramWindowTarget {
     data class ActiveSession(
@@ -374,14 +375,46 @@ internal const val VD_TASK_MONITOR_POLL_VISIBLE_MS = 800L
 /** Task-list polling interval while all VDs are hidden (background cleanup only). */
 internal const val VD_TASK_MONITOR_POLL_HIDDEN_MS = 3_000L
 
+/** Task-list polling interval while closing a VD and waiting for dismissed tasks to disappear. */
+internal const val VD_DISMISS_WAIT_POLL_MS = 60L
+
+/** Delay before issuing one retry dismissTask if tasks are still present on the closing VD. */
+internal const val VD_DISMISS_RETRY_AFTER_MS = 300L
+
+/** Maximum time to wait for dismissed tasks to vanish before releasing the VD slot. */
+internal const val VD_DISMISS_WAIT_TIMEOUT_MS = 700L
+
+internal fun tasksForPackageOnDisplay(
+    tasks: List<DclwmWindowTask>,
+    packageName: String,
+    displayId: Int,
+): List<DclwmWindowTask> {
+    if (packageName.isBlank() || displayId <= 0) return emptyList()
+    return tasks.filter { it.packageName == packageName && it.displayId == displayId }
+}
+
 /** Immediate reconciliation burst after Back is sent into a VD: 250 ms, +350 ms, +500 ms. */
 internal val VD_POST_BACK_RECONCILE_DELAYS_MS: List<Long> = listOf(250L, 350L, 500L)
+
+/** Fast reconciliation burst after a focus failure or missing task on an adopted VD. */
+internal val VD_POST_ADOPT_RECONCILE_DELAYS_MS: List<Long> = listOf(300L, 450L, 600L)
 
 /** Consecutive empty observations required before a visible VD is hidden/collapsed. */
 internal const val VD_VISIBLE_EMPTY_CONFIRM_POLLS = 2
 
 /** If no visible task was ever observed after launch, wait this long before treating the VD as empty. */
 internal const val VD_VISIBLE_EMPTY_UNOBSERVED_GRACE_MS = 5_000L
+
+/** Shorter grace for a VD whose task was adopted from display 0 (task was already live before move). */
+internal const val VD_VISIBLE_EMPTY_ADOPTED_GRACE_MS = 1_200L
+
+internal fun resolveVisibleEmptyUnobservedGraceMs(
+    isAdoptedFromDefaultDisplay: Boolean,
+): Long = if (isAdoptedFromDefaultDisplay) {
+    VD_VISIBLE_EMPTY_ADOPTED_GRACE_MS
+} else {
+    VD_VISIBLE_EMPTY_UNOBSERVED_GRACE_MS
+}
 
 internal fun resolveTaskMonitorPollIntervalMs(hasVisibleDisplays: Boolean): Long =
     if (hasVisibleDisplays) VD_TASK_MONITOR_POLL_VISIBLE_MS else VD_TASK_MONITOR_POLL_HIDDEN_MS
@@ -496,6 +529,7 @@ internal object LauncherVirtualDisplayManager {
         var launchFinishedAtMs: Long = 0L,
         var taskObserved: Boolean = false,
         var visibleTaskObserved: Boolean = false,
+        var adoptedFromDefaultDisplay: Boolean = false,
         var missingTaskPolls: Int = 0,
         var firstMissingAtMs: Long = 0L,
     )
@@ -720,6 +754,17 @@ internal object LauncherVirtualDisplayManager {
                             displayId = displayId,
                             source = "agent_result",
                         )
+                        if (details.startsWith("focus_mismatch") &&
+                            isVisibleAdoptedDisplay(displayId)
+                        ) {
+                            appContext?.let { ctx ->
+                                scheduleReconcileBurst(
+                                    appCtx = ctx,
+                                    delaysMs = VD_POST_ADOPT_RECONCILE_DELAYS_MS,
+                                    source = "post_adopt_focus_mismatch",
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -767,6 +812,16 @@ internal object LauncherVirtualDisplayManager {
 
     /** Free-window slots whose app task is being dismissed before the VD is released. */
     private val freeWindowClosesInFlight = mutableSetOf<VirtualDisplaySlot>()
+
+    /** Program-window IDs whose app task is currently being dismissed before VD release. */
+    private val programWindowClosesInFlight = mutableSetOf<String>()
+
+    /**
+     * Program-window IDs explicitly closed by the user during this launcher session so
+     * [autoLaunchProgramWindowsOnVisibleDesktop] does not immediately reopen them after
+     * returning to the desktop or switching pages. Cleared when reopened manually.
+     */
+    private val manuallyClosedProgramWindowIds = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var interactiveSplitPickerOnLeft: Boolean = false
@@ -1132,6 +1187,10 @@ internal object LauncherVirtualDisplayManager {
         synchronized(lock) {
             if (!freeWindowClosesInFlight.add(slot)) return
         }
+        LauncherExternalFullscreenAdoption.suppressPackage(
+            packageName = entry.packageName,
+            reason = "free_window_close:$slot",
+        )
         val releaseAfterDismiss = {
             mainHandler.post {
                 synchronized(lock) { freeWindowClosesInFlight.remove(slot) }
@@ -1155,23 +1214,64 @@ internal object LauncherVirtualDisplayManager {
         }
         scope.launch {
             try {
-                val task = runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull()
-                    ?.firstOrNull {
-                        it.packageName == entry.packageName && it.displayId == displayId
-                    }
-                if (task != null) {
-                    val dismissed = runCatching {
-                        RootSvcWmBridge.dismissTask(appCtx, task.id)
-                    }.getOrNull()
-                    Log.w(
-                        TAG,
-                        "free_window dismiss task=${task.id} ok=${dismissed?.ok} detail=${dismissed?.detail}",
-                    )
-                }
+                dismissPackageTasksOnDisplayAndWait(
+                    appCtx = appCtx,
+                    packageName = entry.packageName,
+                    displayId = displayId,
+                    source = "free_window_close:$slot",
+                )
             } finally {
                 releaseAfterDismiss()
             }
         }
+    }
+
+    private suspend fun dismissPackageTasksOnDisplayAndWait(
+        appCtx: Context,
+        packageName: String,
+        displayId: Int,
+        source: String,
+    ) {
+        val startedAtMs = SystemClock.elapsedRealtime()
+        val initialTasks = runCatching { RootSvcWmBridge.listTasks(appCtx) }
+            .getOrNull()
+            ?.let { tasksForPackageOnDisplay(it, packageName, displayId) }
+            .orEmpty()
+        if (initialTasks.isEmpty()) {
+            val summary =
+                "dismissTasksOnDisplay source=$source pkg=$packageName displayId=$displayId tasks=[]"
+            Log.w(TAG, summary)
+            DclLogRecorder.log("VD", summary)
+            return
+        }
+        val initialResults = initialTasks.map { task ->
+            val res = runCatching { RootSvcWmBridge.dismissTask(appCtx, task.id) }.getOrNull()
+            val detail = res?.detail?.takeIf { it.isNotBlank() }?.let { "($it)" }.orEmpty()
+            "${task.id}:${res?.ok == true}$detail"
+        }
+        val deadlineMs = startedAtMs + VD_DISMISS_WAIT_TIMEOUT_MS
+        var retried = false
+        var remainingTasks = initialTasks
+        while (SystemClock.elapsedRealtime() < deadlineMs) {
+            delay(VD_DISMISS_WAIT_POLL_MS)
+            val polled = runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull() ?: continue
+            remainingTasks = tasksForPackageOnDisplay(polled, packageName, displayId)
+            if (remainingTasks.isEmpty()) break
+            if (!retried && SystemClock.elapsedRealtime() - startedAtMs >= VD_DISMISS_RETRY_AFTER_MS) {
+                retried = true
+                remainingTasks.forEach { task ->
+                    runCatching { RootSvcWmBridge.dismissTask(appCtx, task.id) }
+                }
+            }
+        }
+        val elapsedMs = SystemClock.elapsedRealtime() - startedAtMs
+        val remainingIds = remainingTasks.map { it.id }
+        val summary =
+            "dismissTasksOnDisplay source=$source pkg=$packageName displayId=$displayId " +
+                "dismissed=[${initialResults.joinToString(",")}] remaining=$remainingIds " +
+                "retried=$retried elapsedMs=$elapsedMs"
+        Log.w(TAG, summary)
+        DclLogRecorder.log("VD", summary)
     }
 
     /**
@@ -1332,6 +1432,8 @@ internal object LauncherVirtualDisplayManager {
         val appCtx = context.applicationContext
         if (!isVirtualDisplayModeEffective(appCtx)) return false
         appContext = appCtx
+        manuallyClosedProgramWindowIds.remove(windowId)
+        LauncherExternalFullscreenAdoption.clearSuppression(packageName)
         val existing = synchronized(lock) { _programWindowSessions.value[windowId] }
         if (existing != null) {
             return existing.packageName == packageName
@@ -1533,40 +1635,50 @@ internal object LauncherVirtualDisplayManager {
      * already been repurposed by the normal VD layout. The desktop widget itself is persisted
      * by [LauncherHomeStore].
      */
-    fun closeProgramWindow(windowId: String, dismissTask: Boolean = false) {
+    fun closeProgramWindow(
+        windowId: String,
+        dismissTask: Boolean = false,
+        markManualClose: Boolean = dismissTask,
+    ) {
         val session = synchronized(lock) { _programWindowSessions.value[windowId] } ?: return
+        if (markManualClose) {
+            manuallyClosedProgramWindowIds.add(windowId)
+        }
         if (dismissTask) {
+            LauncherExternalFullscreenAdoption.suppressPackage(
+                packageName = session.packageName,
+                reason = "program_window_close:$windowId",
+            )
             val appCtx = appContext
-            val displayId = synchronized(lock) { slots.getValue(session.slot).displayId }
+            val displayId = synchronized(lock) {
+                if (!programWindowClosesInFlight.add(windowId)) return
+                slots.getValue(session.slot).displayId
+            }
+            val finishClose = {
+                mainHandler.post {
+                    synchronized(lock) { programWindowClosesInFlight.remove(windowId) }
+                    val current = _programWindowSessions.value[windowId]
+                    if (current != null && current.generation == session.generation) {
+                        removeProgramWindowSessionAndRelease(current)
+                    }
+                }
+            }
             if (appCtx != null && displayId > 0) {
                 scope.launch {
                     try {
-                        val task = runCatching { RootSvcWmBridge.listTasks(appCtx) }
-                            .getOrNull()
-                            ?.firstOrNull {
-                                it.packageName == session.packageName && it.displayId == displayId
-                            }
-                        if (task != null) {
-                            val dismissed = runCatching {
-                                RootSvcWmBridge.dismissTask(appCtx, task.id)
-                            }.getOrNull()
-                            Log.w(
-                                TAG,
-                                "program_window dismiss on remove task=${task.id} " +
-                                    "ok=${dismissed?.ok} detail=${dismissed?.detail}",
-                            )
-                        }
+                        dismissPackageTasksOnDisplayAndWait(
+                            appCtx = appCtx,
+                            packageName = session.packageName,
+                            displayId = displayId,
+                            source = "program_window_close:$windowId",
+                        )
                     } finally {
-                        mainHandler.post {
-                            val current = _programWindowSessions.value[windowId]
-                            if (current != null && current.generation == session.generation) {
-                                closeProgramWindow(windowId)
-                            }
-                        }
+                        finishClose()
                     }
                 }
                 return
             }
+            synchronized(lock) { programWindowClosesInFlight.remove(windowId) }
         }
         removeProgramWindowSessionAndRelease(session)
     }
@@ -1708,17 +1820,18 @@ internal object LauncherVirtualDisplayManager {
     }
 
     fun syncProgramWindowWidgets(windowIds: Set<String>) {
+        manuallyClosedProgramWindowIds.retainAll(windowIds)
         val stale = synchronized(lock) {
             _programWindowSessions.value.keys.filterNot { it in windowIds }
         }
         Log.w(TAG, "syncProgramWindowWidgets active=${windowIds.size} stale=$stale")
-        stale.forEach { closeProgramWindow(it, dismissTask = true) }
+        stale.forEach { closeProgramWindow(it, dismissTask = true, markManualClose = false) }
     }
 
     /** Explicit Close All: never leave a program-window task/session alive behind a placeholder. */
     fun closeProgramWindowSessionsAfterCloseAll() {
         val ids = synchronized(lock) { _programWindowSessions.value.keys.toList() }
-        ids.forEach { closeProgramWindow(it, dismissTask = true) }
+        ids.forEach { closeProgramWindow(it, dismissTask = true, markManualClose = true) }
     }
 
     private data class ProgramWindowAdoptionCandidate(
@@ -1940,11 +2053,13 @@ internal object LauncherVirtualDisplayManager {
                     window.windowId,
                 )
             val hasSession = _programWindowSessions.value.containsKey(window.windowId)
+            val manuallyClosed = window.windowId in manuallyClosedProgramWindowIds
             if (!shouldAutoLaunchProgramWindow(
                     autoLaunchEnabled = autoLaunchEnabled,
                     launcherFullyLoaded = programWindowAutoLaunchReady,
                     desktopVisible = true,
                     hasSession = hasSession,
+                    manuallyClosed = manuallyClosed,
                 )
             ) {
                 return@forEach
@@ -2847,6 +2962,7 @@ internal object LauncherVirtualDisplayManager {
     ): Boolean {
         if (packageName.isBlank()) return false
         val appCtx = context.applicationContext
+        LauncherExternalFullscreenAdoption.clearSuppression(packageName)
         cleanupOrphanVdTaskIfNeeded(appCtx, packageName)
         appContext = appCtx
         stateBeforeSettings = null
@@ -2949,6 +3065,7 @@ internal object LauncherVirtualDisplayManager {
                 val existingState = holder.packages.remove(packageName)
                 holder.packages[packageName] = existingState?.apply {
                     launchOrder = token
+                    adoptedFromDefaultDisplay = false
                     missingTaskPolls = 0
                 } ?: PackageTaskState(
                     packageName = packageName,
@@ -3184,6 +3301,7 @@ internal object LauncherVirtualDisplayManager {
                     missingTaskPolls = 0
                     firstMissingAtMs = 0L
                     visibleTaskObserved = false
+                    adoptedFromDefaultDisplay = false
                 } ?: PackageTaskState(
                     packageName = packageName,
                     launchOrder = token,
@@ -3343,6 +3461,7 @@ internal object LauncherVirtualDisplayManager {
         if (!isVirtualDisplayModeEffective(appCtx)) return false
 
         var targetSlot: VirtualDisplaySlot? = null
+        var preparedNewSlot = false
         val current = _uiState.value
         if (current.hasAnyVisible &&
             current.mode != VirtualDisplayLayoutMode.SPLIT &&
@@ -3363,6 +3482,28 @@ internal object LauncherVirtualDisplayManager {
                 )
             } ?: return false
             targetSlot = prep.slot
+            preparedNewSlot = true
+        }
+
+        suspend fun rollbackPreparedAdoption(reason: String) {
+            if (!preparedNewSlot) return
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                val stateNow = _uiState.value
+                if (stateNow.hasAnyVisible &&
+                    stateNow.primarySlot == targetSlot &&
+                    stateNow.primaryPackage == packageName
+                ) {
+                    Log.w(
+                        TAG,
+                        "rolling back failed external adoption pkg=$packageName slot=$targetSlot reason=$reason",
+                    )
+                    DclLogRecorder.log(
+                        "VD",
+                        "adoptRollback pkg=$packageName slot=$targetSlot reason=$reason",
+                    )
+                    hideAll(source = "adopt_rollback:$reason", pauseDisplays = false)
+                }
+            }
         }
 
         val initialAttached = synchronized(lock) {
@@ -3401,6 +3542,7 @@ internal object LauncherVirtualDisplayManager {
         if (displayId <= 0) {
             Log.w(TAG, "adoptPackageFromDefaultDisplay timed out waiting for displayId pkg=$packageName slot=$targetSlot")
             DclLogRecorder.log("VD", "adoptPackageFromDefaultDisplay timeout pkg=$packageName slot=$targetSlot")
+            rollbackPreparedAdoption("display_timeout")
             return false
         }
 
@@ -3418,42 +3560,52 @@ internal object LauncherVirtualDisplayManager {
             moveRes = RootSvcWmBridge.movePackageToDisplay(appCtx, packageName, displayId)
         }
 
-        if (moveRes.ok) {
-            val targetBounds = synchronized(lock) {
-                val holder = slots.getValue(targetSlot)
-                if (holder.width > 0 && holder.height > 0) {
-                    Rect(0, 0, holder.width, holder.height)
-                } else {
-                    null
-                }
+        if (!moveRes.ok) {
+            Log.w(
+                TAG,
+                "adoptPackageFromDefaultDisplay pkg=$packageName slot=$targetSlot displayId=$displayId backend=${moveRes.backend} ok=false detail=${moveRes.detail}",
+            )
+            DclLogRecorder.log(
+                "VD",
+                "adoptPackageFromDefaultDisplay pkg=$packageName slot=$targetSlot displayId=$displayId backend=${moveRes.backend} ok=false detail=${moveRes.detail}",
+            )
+            rollbackPreparedAdoption("move_failed")
+            return false
+        }
+
+        val movedTask = runCatching { RootSvcWmBridge.listTasks(appCtx) }
+            .getOrNull()
+            ?.firstOrNull { it.packageName == packageName && it.displayId == displayId }
+        val targetBounds = synchronized(lock) {
+            val holder = slots.getValue(targetSlot)
+            if (holder.width > 0 && holder.height > 0) {
+                Rect(0, 0, holder.width, holder.height)
+            } else {
+                null
             }
-            if (targetBounds != null) {
-                val movedTask = runCatching { RootSvcWmBridge.listTasks(appCtx) }
-                    .getOrNull()
-                    ?.firstOrNull { it.packageName == packageName && it.displayId == displayId }
-                if (movedTask != null &&
-                    (movedTask.left >= Protocol.OFF_LEFT || movedTask.top >= Protocol.OFF_TOP)
-                ) {
-                    // A task minimized by DCLWM before the move keeps OFF-screen stack bounds
-                    // after movePackageToDisplay. Restore it to the target VD surface bounds.
-                    runCatching {
-                        RootSvcWmBridge.resizeTask(
-                            context = appCtx,
-                            taskId = movedTask.id,
-                            bounds = targetBounds,
-                        )
-                    }.onSuccess { resizeRes ->
-                        if (!resizeRes.ok) {
-                            Log.w(
-                                TAG,
-                                "adopt resize failed pkg=$packageName task=${movedTask.id} " +
-                                    "bounds=$targetBounds detail=${resizeRes.detail}",
-                            )
-                        }
-                    }.onFailure { err ->
-                        Log.w(TAG, "adopt resize failed pkg=$packageName task=${movedTask.id}", err)
-                    }
+        }
+        if (targetBounds != null &&
+            movedTask != null &&
+            (movedTask.left >= Protocol.OFF_LEFT || movedTask.top >= Protocol.OFF_TOP)
+        ) {
+            // A task minimized by DCLWM before the move keeps OFF-screen stack bounds
+            // after movePackageToDisplay. Restore it to the target VD surface bounds.
+            runCatching {
+                RootSvcWmBridge.resizeTask(
+                    context = appCtx,
+                    taskId = movedTask.id,
+                    bounds = targetBounds,
+                )
+            }.onSuccess { resizeRes ->
+                if (!resizeRes.ok) {
+                    Log.w(
+                        TAG,
+                        "adopt resize failed pkg=$packageName task=${movedTask.id} " +
+                            "bounds=$targetBounds detail=${resizeRes.detail}",
+                    )
                 }
+            }.onFailure { err ->
+                Log.w(TAG, "adopt resize failed pkg=$packageName task=${movedTask.id}", err)
             }
         }
 
@@ -3468,24 +3620,30 @@ internal object LauncherVirtualDisplayManager {
                 pkgState.missingTaskPolls = 0
                 pkgState.firstMissingAtMs = 0L
                 pkgState.visibleTaskObserved = false
+                pkgState.adoptedFromDefaultDisplay = true
             }
         }
 
-        if (moveRes.ok) {
-            dirtyFocusCacheDisplays.add(displayId)
-            lastFocusedDisplayId = -1
-            val stateNow = _uiState.value
-            if (stateNow.hasAnyVisible && stateNow.primarySlot == targetSlot) {
-                if (LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(appCtx)) {
-                    requestDisplayFocus(
-                        displayId = displayId,
-                        slot = targetSlot,
-                        reason = "adopt_default_display",
-                    )
-                }
+        dirtyFocusCacheDisplays.add(displayId)
+        lastFocusedDisplayId = -1
+        val stateNow = _uiState.value
+        if (stateNow.hasAnyVisible && stateNow.primarySlot == targetSlot) {
+            if (LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(appCtx)) {
+                requestDisplayFocus(
+                    displayId = displayId,
+                    slot = targetSlot,
+                    reason = "adopt_default_display",
+                )
             }
         }
         LauncherVirtualDisplayFocusController.syncHostWindowFocus(appCtx, reason = "adopt_default_display:$packageName")
+        if (movedTask == null) {
+            scheduleReconcileBurst(
+                appCtx = appCtx,
+                delaysMs = VD_POST_ADOPT_RECONCILE_DELAYS_MS,
+                source = "post_adopt_missing",
+            )
+        }
 
         Log.w(
             TAG,
@@ -3495,7 +3653,7 @@ internal object LauncherVirtualDisplayManager {
             "VD",
             "adoptPackageFromDefaultDisplay pkg=$packageName slot=$targetSlot displayId=$displayId backend=${moveRes.backend} ok=${moveRes.ok} detail=${moveRes.detail}",
         )
-        return moveRes.ok
+        return true
     }
 
     internal fun hiddenDisplayCandidateForPackage(
@@ -3749,6 +3907,8 @@ internal object LauncherVirtualDisplayManager {
     ): Boolean {
         if (leftPackage.isBlank() || rightPackage.isBlank()) return false
         val appCtx = context.applicationContext
+        LauncherExternalFullscreenAdoption.clearSuppression(leftPackage)
+        LauncherExternalFullscreenAdoption.clearSuppression(rightPackage)
         cleanupOrphanVdTaskIfNeeded(appCtx, leftPackage)
         cleanupOrphanVdTaskIfNeeded(appCtx, rightPackage)
         appContext = appCtx
@@ -3831,6 +3991,7 @@ internal object LauncherVirtualDisplayManager {
                 val existingLeftState = primary.packages.remove(leftPackage)
                 primary.packages[leftPackage] = existingLeftState?.apply {
                     launchOrder = leftToken
+                    adoptedFromDefaultDisplay = false
                     missingTaskPolls = 0
                 } ?: PackageTaskState(
                     packageName = leftPackage,
@@ -3840,6 +4001,7 @@ internal object LauncherVirtualDisplayManager {
                 val existingRightState = secondary.packages.remove(rightPackage)
                 secondary.packages[rightPackage] = existingRightState?.apply {
                     launchOrder = rightToken
+                    adoptedFromDefaultDisplay = false
                     missingTaskPolls = 0
                 } ?: PackageTaskState(
                     packageName = rightPackage,
@@ -5297,17 +5459,43 @@ internal object LauncherVirtualDisplayManager {
     }
 
     /**
+     * True when [displayId] belongs to a currently visible main VD slot whose active package was
+     * adopted from display 0 and has no pending launch.
+     */
+    private fun isVisibleAdoptedDisplay(displayId: Int): Boolean {
+        if (displayId <= 0) return false
+        val visibleSlots = _uiState.value.visibleVirtualDisplaySlots()
+        if (visibleSlots.isEmpty()) return false
+        return synchronized(lock) {
+            visibleSlots.any { slot ->
+                val holder = slots.getValue(slot)
+                holder.displayId == displayId &&
+                    holder.pendingLaunch == null &&
+                    holder.currentPackage?.let { holder.packages[it]?.adoptedFromDefaultDisplay } == true
+            }
+        }
+    }
+
+    /**
      * Runs an immediate burst of task checks (250 ms, +350 ms, +500 ms) after Back so a VD whose
      * app has just closed is hidden/collapsed quickly instead of waiting for the regular poll.
      */
     private fun schedulePostBackReconcile(appCtx: Context) {
+        scheduleReconcileBurst(appCtx, VD_POST_BACK_RECONCILE_DELAYS_MS, source = "post_back")
+    }
+
+    private fun scheduleReconcileBurst(
+        appCtx: Context,
+        delaysMs: List<Long>,
+        source: String,
+    ) {
         if (!isVirtualDisplayModeEffective(appCtx)) return
         postBackReconcileJob?.cancel()
         postBackReconcileJob = scope.launch {
-            for (delayMs in VD_POST_BACK_RECONCILE_DELAYS_MS) {
+            for (delayMs in delaysMs) {
                 delay(delayMs)
                 if (!_uiState.value.hasAnyVisible) break
-                reconcileClosedDisplays(appCtx, source = "post_back")
+                reconcileClosedDisplays(appCtx, source = source)
             }
         }
         ensureTaskMonitor(appCtx)
@@ -5375,10 +5563,13 @@ internal object LauncherVirtualDisplayManager {
                         VisibleSlotTaskStatus.BACKGROUND_TASK_ONLY,
                         VisibleSlotTaskStatus.NO_TASKS_ANYWHERE,
                         -> {
+                            val unobservedGraceMs = currentState?.let {
+                                resolveVisibleEmptyUnobservedGraceMs(it.adoptedFromDefaultDisplay)
+                            } ?: VD_VISIBLE_EMPTY_UNOBSERVED_GRACE_MS
                             val armed = currentState != null &&
                                 currentState.launchFinishedAtMs > 0L &&
                                 (currentState.visibleTaskObserved ||
-                                    now - currentState.launchFinishedAtMs >= VD_VISIBLE_EMPTY_UNOBSERVED_GRACE_MS)
+                                    now - currentState.launchFinishedAtMs >= unobservedGraceMs)
                             if (armed) {
                                 holder.visibleEmptyPolls++
                                 if (holder.visibleEmptyPolls >= VD_VISIBLE_EMPTY_CONFIRM_POLLS) {

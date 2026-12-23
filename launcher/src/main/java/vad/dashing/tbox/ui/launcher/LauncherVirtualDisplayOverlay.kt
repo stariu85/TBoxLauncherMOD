@@ -46,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
@@ -151,9 +150,10 @@ internal fun LauncherVirtualDisplayOverlay(
             null
         }
     }
-    val blurFallbackBitmap = ambilightState.fullScreenBlurBitmapState.value?.asAndroidBitmap()
-    val resolvedMaskBitmap = crispWallpaperBitmap ?: blurFallbackBitmap
-    val maskBitmapIsPreCropped = crispWallpaperBitmap == null && blurFallbackBitmap != null
+    // The corner mask owns its own crisp wallpaper snapshot. Reading the live Ambilight blur
+    // bitmap here would recompose this whole overlay (all VD hosts) on every wall frame.
+    val resolvedMaskBitmap = crispWallpaperBitmap
+    val maskBitmapIsPreCropped = false
     val screenBoundsRect = ambilightState.screenBoundsState.value?.let { composeRect ->
         Rect(
             composeRect.left.roundToInt(),

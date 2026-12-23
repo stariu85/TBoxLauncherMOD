@@ -72,6 +72,18 @@ private const val TAG = "LauncherLiveWallpaper"
 private const val WALLPAPER_MAX_DIM_PX = 1920
 private const val WEBP_HEADER_SCAN_BYTES = 128
 private const val MAX_ANIMATED_PAUSE_SAMPLE_DIM = 160
+private val liveAmbilightPixelCopyHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
+
+/**
+ * Reused per sampler coroutine to avoid allocating a result wrapper every Ambilight tick.
+ * [framePixels] points into [LiveAmbilightWorkspace] and must be committed before the next tick.
+ */
+private class LiveAmbilightSampleResult {
+    var viewAspect: Float = 1f
+    var frameChanged: Boolean = false
+    var data: WallpaperAmbilightData? = null
+    var framePixels: IntArray? = null
+}
 
 internal object LauncherDesktopWallpaperReadiness {
     private val _isReady = MutableStateFlow(false)
@@ -1250,7 +1262,6 @@ private suspend fun captureSurfaceViewBitmap(
     if (surface == null || !surface.isValid || surfaceView.width <= 0 || surfaceView.height <= 0) {
         return null
     }
-    val mainHandler = Handler(Looper.getMainLooper())
     val copyResult = withTimeoutOrNull(300L) {
         suspendCancellableCoroutine<Int> { cont ->
             try {
@@ -1262,7 +1273,7 @@ private suspend fun captureSurfaceViewBitmap(
                             cont.resume(result)
                         }
                     },
-                    mainHandler,
+                    liveAmbilightPixelCopyHandler,
                 )
             } catch (_: Exception) {
                 if (cont.isActive) {
@@ -1833,6 +1844,7 @@ private fun LiveVideoWallpaperLayer(
         isDarkTheme = isDarkTheme,
         mode = ambilightMode,
         scaleMode = scaleMode,
+        floatingUiOnly = floatingUiEnabled,
     )
 
     DisposableEffect(ambilightSourceKey) {
@@ -1883,6 +1895,7 @@ private fun LiveVideoWallpaperLayer(
         viewportAspect = viewAspect,
         leftPanelFraction = leftFrac,
         mode = ambilightMode,
+        floatingUiOnly = floatingUiEnabled,
     )
 
     // When video playback is paused (e.g. an app is open on screen and the theme switches) or
@@ -1929,6 +1942,7 @@ private fun LiveVideoWallpaperLayer(
                 viewportAspect = viewAspect,
                 leftPanelFraction = leftFrac,
                 mode = ambilightMode,
+                floatingUiOnly = floatingUiEnabled,
             )
         }
         if (previewData != null && isActive) {
@@ -1952,6 +1966,7 @@ private fun LiveVideoWallpaperLayer(
         isDarkTheme,
         scaleMode,
         ambilightMode,
+        floatingUiEnabled,
     ) {
         if (!ambilightSamplingActive) return@LaunchedEffect
 
@@ -1971,8 +1986,8 @@ private fun LiveVideoWallpaperLayer(
             AMBILIGHT_WORKING_HEIGHT,
             Bitmap.Config.ARGB_8888,
         )
-        val rawPixels = IntArray(AMBILIGHT_WORKING_WIDTH * AMBILIGHT_WORKING_HEIGHT)
-        var prevSmoothed: IntArray? = null
+        val workspace = LiveAmbilightWorkspace()
+        val samplingResult = LiveAmbilightSampleResult()
         var consecutiveEmptySamples = 0
         var fallbackTimeline: List<Pair<Long, WallpaperAmbilightData>>? = null
         var lastPublishedTimelineIdx = -1
@@ -1983,10 +1998,10 @@ private fun LiveVideoWallpaperLayer(
             vidH: Int,
             viewAspect: Float,
             leftFrac: Float,
-            prevCopy: IntArray?,
-        ): Pair<IntArray, WallpaperAmbilightData>? {
+            result: LiveAmbilightSampleResult,
+        ): Boolean {
             captured.getPixels(
-                rawPixels,
+                workspace.rawPixels,
                 0,
                 AMBILIGHT_WORKING_WIDTH,
                 0,
@@ -1994,8 +2009,11 @@ private fun LiveVideoWallpaperLayer(
                 AMBILIGHT_WORKING_WIDTH,
                 AMBILIGHT_WORKING_HEIGHT,
             )
-            if (!hasVisibleFrameContent(rawPixels)) return null
-            val snapshot = rawPixels.copyOf()
+            if (!hasVisibleFrameContent(workspace.rawPixels)) return false
+            result.viewAspect = viewAspect
+            result.frameChanged = false
+            result.data = null
+            result.framePixels = null
             return withContext(LauncherCpuAffinity.lightPollersDispatcher) {
                 val croppedPixels = if (vidW > 0 && vidH > 0 && scaleMode != WallpaperScaleMode.FILL_BOUNDS) {
                     val videoAspect = vidW.toFloat() / vidH.toFloat()
@@ -2019,58 +2037,80 @@ private fun LiveVideoWallpaperLayer(
                         }
                     }
                     cropAndResizePixels(
-                        srcPixels = snapshot,
+                        srcPixels = workspace.rawPixels,
                         srcWidth = AMBILIGHT_WORKING_WIDTH,
                         srcHeight = AMBILIGHT_WORKING_HEIGHT,
                         crop = crop,
+                        outPixels = workspace.croppedPixels,
                     )
                 } else {
-                    snapshot
+                    System.arraycopy(
+                        workspace.rawPixels,
+                        0,
+                        workspace.croppedPixels,
+                        0,
+                        workspace.rawPixels.size,
+                    )
+                    workspace.croppedPixels
                 }
                 val framePixels = if (ambilightMode == WallpaperAmbilightMode.BLURRED_WALLPAPER) {
-                    blendPixelBuffers(prevCopy, croppedPixels, blendFactor = 0.55f)
+                    val previous = if (workspace.hasBlendedPixels) workspace.blendedPixels else null
+                    blendPixelBuffers(
+                        previous = previous,
+                        current = croppedPixels,
+                        blendFactor = 0.55f,
+                        outPixels = workspace.blendedPixels,
+                    ).also { workspace.hasBlendedPixels = true }
                 } else {
                     croppedPixels
                 }
-                val data = computeWallpaperAmbilightDataFromPixels(
+                val previousPublished = if (workspace.hasPublishedPixels) {
+                    workspace.lastPublishedPixels
+                } else {
+                    null
+                }
+                if (!hasSignificantAmbilightFrameDelta(previousPublished, framePixels)) {
+                    return@withContext true
+                }
+                result.framePixels = framePixels
+                result.data = computeWallpaperAmbilightDataFromPixels(
                     pixels = framePixels,
                     width = AMBILIGHT_WORKING_WIDTH,
                     height = AMBILIGHT_WORKING_HEIGHT,
                     isDarkTheme = isDarkTheme,
                     leftPanelFraction = leftFrac,
                     mode = ambilightMode,
+                    floatingUiOnly = floatingUiEnabled,
+                    workspace = workspace,
                 )
-                framePixels to data
+                result.frameChanged = true
+                true
             }
         }
 
         suspend fun sampleCurrentVideoFrame(
             leftFrac: Float,
-            prevCopy: IntArray?,
-        ): Pair<Float, Pair<IntArray, WallpaperAmbilightData>>? {
+            result: LiveAmbilightSampleResult,
+        ): Boolean {
             return if (useSurfaceView) {
-                val container = surfaceContainerHolder[0] ?: return null
+                val container = surfaceContainerHolder[0] ?: return false
                 val sv = container.surfaceView
                 if (container.width <= 0 || container.height <= 0 || sv.width <= 0 || sv.height <= 0) {
-                    return null
+                    return false
                 }
                 reusableBitmap.eraseColor(0)
-                val captured = captureSurfaceViewBitmap(sv, reusableBitmap) ?: return null
+                val captured = captureSurfaceViewBitmap(sv, reusableBitmap) ?: return false
                 val (vidW, vidH) = surfaceControllerHolder[0]?.currentVideoDimensions() ?: (0 to 0)
                 val viewAspect = container.width.toFloat() / container.height.toFloat().coerceAtLeast(1f)
-                val sampled = processCapturedFrame(captured, vidW, vidH, viewAspect, leftFrac, prevCopy)
-                    ?: return null
-                viewAspect to sampled
+                processCapturedFrame(captured, vidW, vidH, viewAspect, leftFrac, result)
             } else {
-                val tv = textureViewHolder[0] ?: return null
-                if (!tv.isAvailable || tv.width <= 0 || tv.height <= 0) return null
+                val tv = textureViewHolder[0] ?: return false
+                if (!tv.isAvailable || tv.width <= 0 || tv.height <= 0) return false
                 reusableBitmap.eraseColor(0)
-                val captured = runCatching { tv.getBitmap(reusableBitmap) }.getOrNull() ?: return null
+                val captured = runCatching { tv.getBitmap(reusableBitmap) }.getOrNull() ?: return false
                 val (vidW, vidH) = controllerHolder[0]?.currentVideoDimensions() ?: (0 to 0)
                 val viewAspect = tv.width.toFloat() / tv.height.toFloat().coerceAtLeast(1f)
-                val sampled = processCapturedFrame(captured, vidW, vidH, viewAspect, leftFrac, prevCopy)
-                    ?: return null
-                viewAspect to sampled
+                processCapturedFrame(captured, vidW, vidH, viewAspect, leftFrac, result)
             }
         }
 
@@ -2090,13 +2130,12 @@ private fun LiveVideoWallpaperLayer(
                 repeat(6) {
                     if (!isActive || capturedOnce) return@repeat
                     val leftFrac = currentLeftPanelFraction()
-                    val result = sampleCurrentVideoFrame(leftFrac, prevCopy = null)
-                    if (result != null) {
-                        val (viewAspect, sampled) = result
-                        val cacheKey = buildCacheKey(viewAspect, leftFrac)
-                        WallpaperAmbilightCache.put(cacheKey, sampled.second)
+                    if (sampleCurrentVideoFrame(leftFrac, samplingResult)) {
+                        val data = samplingResult.data ?: return@repeat
+                        val cacheKey = buildCacheKey(samplingResult.viewAspect, leftFrac)
+                        WallpaperAmbilightCache.put(cacheKey, data)
                         pausedFallbackPublishedHolder[0] = false
-                        LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, sampled.second)
+                        LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, data)
                         capturedOnce = true
                         return@repeat
                     }
@@ -2127,6 +2166,7 @@ private fun LiveVideoWallpaperLayer(
                                 isDarkTheme = isDarkTheme,
                                 leftPanelFraction = leftFrac,
                                 mode = ambilightMode,
+                                floatingUiOnly = floatingUiEnabled,
                             )
                         } finally {
                             if (!frame.isRecycled) frame.recycle()
@@ -2152,17 +2192,31 @@ private fun LiveVideoWallpaperLayer(
                     tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0
                 }
                 if (hasActiveHost && fallbackTimeline == null) {
-                    val result = sampleCurrentVideoFrame(leftFrac, prevSmoothed)
-                    if (result != null) {
-                        val (viewAspect, sampled) = result
+                    if (sampleCurrentVideoFrame(leftFrac, samplingResult)) {
                         consecutiveEmptySamples = 0
-                        prevSmoothed = sampled.first
-                        val cacheKey = buildCacheKey(viewAspect, leftFrac)
-                        if (WallpaperAmbilightCache.get(cacheKey) == null) {
-                            WallpaperAmbilightCache.put(cacheKey, sampled.second)
+                        if (samplingResult.frameChanged) {
+                            val data = samplingResult.data
+                            if (data != null) {
+                                val cacheKey = buildCacheKey(samplingResult.viewAspect, leftFrac)
+                                if (WallpaperAmbilightCache.get(cacheKey) == null) {
+                                    WallpaperAmbilightCache.put(
+                                        cacheKey,
+                                        data.detachedBitmapsForCache(),
+                                    )
+                                }
+                                pausedFallbackPublishedHolder[0] = false
+                                val published = LiveWallpaperAmbilightBridge.publish(
+                                    ambilightSourceKey,
+                                    data,
+                                    isLiveFrame = true,
+                                )
+                                if (published) {
+                                    samplingResult.framePixels?.let {
+                                        workspace.commitPublishedPixels(it)
+                                    }
+                                }
+                            }
                         }
-                        pausedFallbackPublishedHolder[0] = false
-                        LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, sampled.second)
                     } else {
                         consecutiveEmptySamples++
                         if (consecutiveEmptySamples >= 3) {
@@ -2175,6 +2229,7 @@ private fun LiveVideoWallpaperLayer(
                                     viewportAspect = viewAspect,
                                     leftPanelFraction = leftFrac,
                                     mode = ambilightMode,
+                                    floatingUiOnly = floatingUiEnabled,
                                 )
                             }
                         }
@@ -2407,6 +2462,7 @@ private fun AnimatedImageWallpaperLayer(
         isDarkTheme = isDarkTheme,
         mode = ambilightMode,
         scaleMode = scaleMode,
+        floatingUiOnly = floatingUiEnabled,
     )
 
     DisposableEffect(ambilightSourceKey) {
@@ -2443,6 +2499,7 @@ private fun AnimatedImageWallpaperLayer(
         viewportAspect = currentViewportAspect(),
         leftPanelFraction = leftFrac,
         mode = ambilightMode,
+        floatingUiOnly = floatingUiEnabled,
     )
 
     // When animated GIF/WebP playback is paused (e.g. an app is open on screen and the theme
@@ -2500,6 +2557,7 @@ private fun AnimatedImageWallpaperLayer(
                     viewportAspect = viewAspect,
                     leftPanelFraction = leftFrac,
                     mode = ambilightMode,
+                    floatingUiOnly = floatingUiEnabled,
                 )
             }
         } finally {
@@ -2524,6 +2582,7 @@ private fun AnimatedImageWallpaperLayer(
         isDarkTheme,
         scaleMode,
         ambilightMode,
+        floatingUiEnabled,
     ) {
         val currentDrawable = decodedDrawable ?: return@LaunchedEffect
         if (!ambilightAnimSamplingActive) return@LaunchedEffect
@@ -2542,16 +2601,16 @@ private fun AnimatedImageWallpaperLayer(
             Bitmap.Config.ARGB_8888,
         )
         val drawCanvas = Canvas(reusableBitmap)
-        val rawPixels = IntArray(AMBILIGHT_WORKING_WIDTH * AMBILIGHT_WORKING_HEIGHT)
-        var prevSmoothed: IntArray? = null
+        val workspace = LiveAmbilightWorkspace()
+        val samplingResult = LiveAmbilightSampleResult()
 
         suspend fun sampleAnimatedFrame(
             leftFrac: Float,
-            prevCopy: IntArray?,
-        ): Pair<IntArray, WallpaperAmbilightData>? {
+            result: LiveAmbilightSampleResult,
+        ): Boolean {
             val dw = currentDrawable.intrinsicWidth
             val dh = currentDrawable.intrinsicHeight
-            if (dw <= 0 || dh <= 0) return null
+            if (dw <= 0 || dh <= 0) return false
             val savedBounds = currentDrawable.copyBounds()
             runCatching {
                 val params = computeDrawableMatrixParams(
@@ -2571,7 +2630,7 @@ private fun AnimatedImageWallpaperLayer(
             }
             currentDrawable.bounds = savedBounds
             reusableBitmap.getPixels(
-                rawPixels,
+                workspace.rawPixels,
                 0,
                 AMBILIGHT_WORKING_WIDTH,
                 0,
@@ -2579,23 +2638,43 @@ private fun AnimatedImageWallpaperLayer(
                 AMBILIGHT_WORKING_WIDTH,
                 AMBILIGHT_WORKING_HEIGHT,
             )
-            if (!hasVisibleFrameContent(rawPixels)) return null
-            val snapshot = rawPixels.copyOf()
+            if (!hasVisibleFrameContent(workspace.rawPixels)) return false
+            result.frameChanged = false
+            result.data = null
+            result.framePixels = null
             return withContext(LauncherCpuAffinity.lightPollersDispatcher) {
                 val framePixels = if (ambilightMode == WallpaperAmbilightMode.BLURRED_WALLPAPER) {
-                    blendPixelBuffers(prevCopy, snapshot, blendFactor = 0.55f)
+                    val previous = if (workspace.hasBlendedPixels) workspace.blendedPixels else null
+                    blendPixelBuffers(
+                        previous = previous,
+                        current = workspace.rawPixels,
+                        blendFactor = 0.55f,
+                        outPixels = workspace.blendedPixels,
+                    ).also { workspace.hasBlendedPixels = true }
                 } else {
-                    snapshot
+                    workspace.rawPixels
                 }
-                val computed = computeWallpaperAmbilightDataFromPixels(
+                val previousPublished = if (workspace.hasPublishedPixels) {
+                    workspace.lastPublishedPixels
+                } else {
+                    null
+                }
+                if (!hasSignificantAmbilightFrameDelta(previousPublished, framePixels)) {
+                    return@withContext true
+                }
+                result.framePixels = framePixels
+                result.data = computeWallpaperAmbilightDataFromPixels(
                     pixels = framePixels,
                     width = AMBILIGHT_WORKING_WIDTH,
                     height = AMBILIGHT_WORKING_HEIGHT,
                     isDarkTheme = isDarkTheme,
                     leftPanelFraction = leftFrac,
                     mode = ambilightMode,
+                    floatingUiOnly = floatingUiEnabled,
+                    workspace = workspace,
                 )
-                framePixels to computed
+                result.frameChanged = true
+                true
             }
         }
 
@@ -2606,10 +2685,10 @@ private fun AnimatedImageWallpaperLayer(
                 repeat(4) {
                     if (!isActive || capturedOnce) return@repeat
                     val leftFrac = currentLeftPanelFraction()
-                    val sampled = sampleAnimatedFrame(leftFrac, prevCopy = null)
-                    if (sampled != null) {
-                        WallpaperAmbilightCache.put(buildCacheKey(leftFrac), sampled.second)
-                        LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, sampled.second)
+                    if (sampleAnimatedFrame(leftFrac, samplingResult)) {
+                        val data = samplingResult.data ?: return@repeat
+                        WallpaperAmbilightCache.put(buildCacheKey(leftFrac), data)
+                        LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, data)
                         capturedOnce = true
                         return@repeat
                     }
@@ -2620,14 +2699,24 @@ private fun AnimatedImageWallpaperLayer(
 
             while (isActive) {
                 val leftFrac = currentLeftPanelFraction()
-                val sampled = sampleAnimatedFrame(leftFrac, prevSmoothed)
-                if (sampled != null) {
-                    prevSmoothed = sampled.first
-                    val cacheKey = buildCacheKey(leftFrac)
-                    if (WallpaperAmbilightCache.get(cacheKey) == null) {
-                        WallpaperAmbilightCache.put(cacheKey, sampled.second)
+                if (sampleAnimatedFrame(leftFrac, samplingResult) && samplingResult.frameChanged) {
+                    val data = samplingResult.data
+                    if (data != null) {
+                        val cacheKey = buildCacheKey(leftFrac)
+                        if (WallpaperAmbilightCache.get(cacheKey) == null) {
+                            WallpaperAmbilightCache.put(cacheKey, data.detachedBitmapsForCache())
+                        }
+                        val published = LiveWallpaperAmbilightBridge.publish(
+                            ambilightSourceKey,
+                            data,
+                            isLiveFrame = true,
+                        )
+                        if (published) {
+                            samplingResult.framePixels?.let {
+                                workspace.commitPublishedPixels(it)
+                            }
+                        }
                     }
-                    LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, sampled.second)
                 }
                 delay(wallpaperAmbilightSampleIntervalMs(ambilightLiveFps))
             }

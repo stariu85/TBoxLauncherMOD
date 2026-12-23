@@ -347,8 +347,14 @@
   `5_000 мс` без активности скрывается (тот же
   `shouldResetSplitHandleInactivityTimer`, что у ручек split/free-window).
   Тап по кнопке вызывает `closeProgramWindow(windowId, dismissTask=true)`:
-  задача приложения закрывается через `wm.dismiss` (с уже существующим
-  fallback-путём), сессия удаляется, виджет возвращает иконку и название.
+  выставляется окно подавления `LauncherExternalFullscreenAdoption.suppressPackage()`
+  и признак ручного закрытия `manuallyClosedProgramWindowIds`, затем через общий
+  helper `dismissPackageTasksOnDisplayAndWait()` закрываются все задачи пакета
+  на `displayId` (`wm.dismiss` с одним повтором и ожиданием исчезновения из
+  `listTasks` до `VD_DISMISS_WAIT_TIMEOUT_MS = 700 мс` с записью итога в
+  `DclLogRecorder`), после чего сессия и слот освобождаются, а виджет
+  возвращает иконку и название. Такой же путь ожидания используется в
+  `closeFreeWindow()`.
   При старте перелистывания страниц рабочего стола (`onDesktopPageScrollStarted`)
   обе кнопки (крестик и квадрат) сразу скрываются через
   `setDesktopPageScrolling(true)` и не показываются снова на `ACTION_MOVE`/
@@ -395,9 +401,12 @@
   обновляет UI. `LauncherVirtualDisplayManager` читает его через
   `experimentalVirtualDisplayProgramWindowAutoLaunch` и при
   `shouldAutoLaunchProgramWindow(enabled, launcherFullyLoaded, desktopVisible,
-  hasSession)` (включено, Stage 3 пройден, рабочий стол не перекрыт основным
-  VD, сессии ещё нет) вызывает `openProgramWindow()` для виджетов текущей
-  страницы. Запуск выполняется в `reconcileProgramWindowVisibility()` при
+  hasSession, manuallyClosed)` (включено, Stage 3 пройден, рабочий стол не
+  перекрыт основным VD, сессии ещё нет и окно не закрыто вручную в текущей
+  сессии) вызывает `openProgramWindow()` для виджетов текущей страницы. При
+  явном повторном открытии окна пользователем признак `manuallyClosed`
+  снимается (а при удалении виджета очищается в `syncProgramWindowWidgets()`).
+  Запуск выполняется в `reconcileProgramWindowVisibility()` при
   переходе на страницу и при снятии перекрытия основным VD; при старте
   `LauncherHomeActivity` вызывает `onLauncherStartupStage3()` в Stage 3 (после
   autostart-ярлыка). Пока основной VD перекрывает рабочий стол — в том числе
@@ -820,10 +829,21 @@
   нескольких задержек-повторов (150/350/700/1200 мс) выполняется
   `adoptPackageFromDefaultDisplay()` или `revealHiddenDisplayForPackage()`;
   одновременные попытки сериализованы `Mutex`, а повторные события для уже
-  обрабатываемого пакета дедуплицируются. Проверяется
-  `LauncherExternalFullscreenAdoptionTest` (отбор задачи на дисплее 0,
-  пробуждение скрытого VD, системные пакеты, полноэкранный режим лаунчера,
-  выбор раскладки).
+  обрабатываемого пакета дедуплицируются. При ручном закрытии окна-виджета или
+  свободного окна пакет подавляется на `MANUAL_CLOSE_ADOPTION_SUPPRESSION_MS`
+  (`5_000 мс`) через `suppressPackage()` (и снимается при явном запуске
+  пользователем через `clearSuppression()`), чтобы задача, временно переехавшая
+  на дисплей 0 при уничтожении VD, не захватывалась обратно в `EMBEDDED` VD (при
+  появлении такой «убежавшей» полноэкранной задачи на дисплее 0 она дополнительно
+  закрывается через `dismissTask`). Если `adoptPackageFromDefaultDisplay()` не
+  дождался `displayId` или `movePackageToDisplay` вернул ошибку, свежеподготовленный
+  VD откатывается через `hideAll(source = "adopt_rollback:...")`; для успешно
+  захваченной задачи используется сокращённый grace
+  `VD_VISIBLE_EMPTY_ADOPTED_GRACE_MS` (`1_200 мс`) и быстрый burst-reconcile
+  `VD_POST_ADOPT_RECONCILE_DELAYS_MS` при `focus_mismatch` или отсутствии задачи
+  сразу после переноса. Проверяется `LauncherExternalFullscreenAdoptionTest`
+  (отбор задачи на дисплее 0, пробуждение скрытого VD, системные пакеты,
+  полноэкранный режим лаунчера, окно подавления после закрытия, выбор раскладки).
 - Для защиты UI-потока и дескрипторов `/dev/ashmem/Parcel` от штормов обновлений
   сторонних `AppWidget` (например, 10–20 `updateAppWidget/с` у виджета Яндекс.Музыки
   с тяжёлыми `Bitmap` после серии нажатий Next/Play/Pause) в
@@ -944,6 +964,51 @@
   несколько CAN-блоков обновлялись за один кадр Compose) и гарантированной
   доставкой последнего значения, а при неизменных данных не держат таймеров
   (0 FPS). Проверяется `LauncherCustomWidgetCanThrottleTest`.
+- Виртуальная дорога левой панели (`LauncherVirtualRoad` при `useSurfaceView = true`
+  в `LauncherLeftPanel`) вынесена из Compose `Canvas` в выделенный
+  `VirtualRoadSurfaceView` (`SurfaceView` с `setZOrderMediaOverlay(true)`,
+  `PixelFormat.TRANSLUCENT` и `SurfaceHolder.lockHardwareCanvas()` с fallback на
+  `lockCanvas()`, используя `CanvasDrawScope` поверх существующего
+  `drawVirtualRoad()` и общего `drawLauncherLeftPanelAmbilightBackground()`):
+  - По Z-порядку SurfaceFlinger слой дороги лежит строго над видеообоями
+    (`setZOrderMediaOverlay(false)`) и строго под окном `MainActivity`, поэтому
+    3D-модель (`TextureView`), градиент режима движения, парктроники, шины,
+    панели ADAS, верхняя полоса и док остаются поверх дороги.
+  - Тики 30 FPS (дорожная разметка, снег/дождь, пульсация BSD) обновляют только
+    обычные поля `VirtualRoadSurfaceRenderState` и постят кадр напрямую в
+    `BufferQueue` `SurfaceView` без записи в Compose `MutableState`, поэтому
+    при движении не будят `ViewRootImpl`, Compose и `RenderThread` основного
+    окна лаунчера. При стоянке и в паркинге (`driveBlend <= 0.01f`) дорога
+    отписывается от `LauncherSynced30FpsClock` (0 FPS), а изменения Ambilight /
+    матовой подложки отслеживаются через `snapshotFlow`
+    (`readLeftPanelBackdropRenderSignature`) без рекомпозиции `LauncherLeftPanel`.
+  - В классическом стиле в `SurfaceView` рисуется фон левой панели с Ambilight
+    и дорога; в современном floating-стиле — скруглённая маска (`clipToOutline`
+    для дырки `SurfaceView.draw()` + `clipPath(RoundRect)` с прозрачной очисткой
+    4 углов внутри поверхности, чтобы не перекрывать ни видеообои, ни статичные
+    обои) и предтонированная матовая подложка (`drawFloatingFrostedGlassBackground`).
+    После первого кадра `SurfaceView` Compose-подложка `launcherLeftPanelAmbilight`
+    под дорогой пропускается (`shouldSkipComposeLeftPanelBackdrop`).
+  - Вызовы `LauncherVirtualRoad` вне главной левой панели (например, превью в
+    настройках `LauncherCar3DModel`) сохраняют `useSurfaceView = false` и
+    Compose `Canvas`. Проверяется `LauncherVirtualRoadSurfaceTest`.
+- Живой Ambilight видеообоев и анимированных GIF/WebP не аллоцирует пиксельные
+  массивы и `Bitmap` на каждый кадр: `LiveAmbilightWorkspace` переиспользует
+  рабочие `IntArray` и 3-слотовые кольца изображений (полный blur и три полосы),
+  а `hasSignificantAmbilightFrameDelta` пропускает расчёт и публикацию для
+  визуально одинаковых соседних кадров. В современном floating-режиме
+  `floatingUiOnly` ограничивает расчёт левым краем/горизонтом и полным
+  blur-фоном, без верхних/нижних цветов и полос; ключи кэша и
+  `LiveWallpaperAmbilightBridge` включают отдельный `floating`-суффикс, чтобы
+  не смешивать данные классического и современного режимов. Живые кадры
+  помечаются `isLiveFrame` и применяются без 320-мс цветового твина
+  (`resolveLiveAmbilightColorDurationMs`), а `blurRevisionState` инвалидирует
+  только draw-фазу панелей (и `snapshotFlow` левой `SurfaceView`) вместо
+  рекомпозиции. Угловая маска VD больше не читает покадровый
+  `fullScreenBlurBitmapState` и использует собственный
+  `loadCornerMaskWallpaperBitmap`. Предтонированная матовая подложка
+  (`LauncherFloatingUi`) кешируется по размерам/тону с проверкой `generationId`
+  и таким же кольцом без выделения объектов на кадр.
 - Виджет-список (`CustomWidgetKind.LIST`) создаётся кнопкой «+ Список» с
   размером по умолчанию `3×2` и одной колонкой. В него можно добавлять только
   блоки данных: `METRIC` и `CLOCK_DATE` (`CustomWidgetBlockType.isAllowedInListWidget()`);

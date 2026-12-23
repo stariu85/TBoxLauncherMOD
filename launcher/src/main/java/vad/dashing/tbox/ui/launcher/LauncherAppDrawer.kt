@@ -187,6 +187,7 @@ internal fun LauncherAppDrawer(
                 )
                 .clip(RoundedCornerShape(floatingCornerRadiusDp))
                 .drawBehind {
+                    ambilightState.observeBlurRevisionForDraw()
                     drawFloatingFrostedGlassBackground(
                         blurBitmap = ambilightState.fullScreenBlurBitmapState.value,
                         backdropAlpha = ambilightState.floatingBackdropAlphaState.floatValue,

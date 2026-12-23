@@ -627,6 +627,7 @@ internal fun LauncherNewSettingsCardContainer(
                 )
                 .clip(RoundedCornerShape(cornerRadius))
                 .drawBehind {
+                    ambilightState.observeBlurRevisionForDraw()
                     drawFloatingFrostedGlassBackground(
                         blurBitmap = ambilightState.fullScreenBlurBitmapState.value,
                         backdropAlpha = ambilightState.floatingBackdropAlphaState.floatValue,
@@ -869,6 +870,7 @@ fun LauncherNewSettingsScreen(
                                     standaloneBounds = coordinates.boundsInWindow()
                                 }
                                 .drawBehind {
+                                    ambilightState.observeBlurRevisionForDraw()
                                     drawFloatingFrostedGlassBackground(
                                         blurBitmap = ambilightState.fullScreenBlurBitmapState.value,
                                         backdropAlpha = ambilightState.floatingBackdropAlphaState.floatValue,

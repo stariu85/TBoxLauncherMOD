@@ -2,6 +2,7 @@ package vad.dashing.tbox.ui.launcher
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -236,5 +237,26 @@ class LauncherFloatingUiShadowTest {
         assertEquals(178, (halfWhiteTint[2] ushr 16) and 0xFF)
         assertEquals(203, (halfWhiteTint[2] ushr 8) and 0xFF)
         assertEquals(228, halfWhiteTint[2] and 0xFF)
+    }
+
+    @Test
+    fun computePreTintedFrostedPixelsInto_matchesAllocatingVariantAndReusesOutput() {
+        val src = intArrayOf(
+            0xFF000000.toInt(),
+            0xFFFFFFFF.toInt(),
+            0xFF6496C8.toInt(),
+        )
+        val tint = 0x80FFFFFF.toInt()
+        val expected = computePreTintedFrostedPixels(src, tint)
+
+        val out = IntArray(4) { 0x7F7F7F7F }
+        computePreTintedFrostedPixelsInto(
+            srcPixels = src,
+            pixelCount = 3,
+            tintOverlayArgb = tint,
+            outPixels = out,
+        )
+        assertArrayEquals(expected, out.copyOfRange(0, 3))
+        assertEquals("Pixels past pixelCount must not be touched", 0x7F7F7F7F, out[3])
     }
 }

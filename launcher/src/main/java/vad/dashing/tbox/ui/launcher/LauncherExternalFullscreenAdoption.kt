@@ -23,6 +23,12 @@ import vad.dashing.tbox.LauncherSafeMode
 
 private const val DEFAULT_DISPLAY_ID = 0
 internal const val HIDDEN_VD_PAUSE_ABSENT_GRACE_MS = 600L
+internal const val MANUAL_CLOSE_ADOPTION_SUPPRESSION_MS = 5_000L
+
+internal fun isPackageAdoptionSuppressed(
+    suppressedUntilMs: Long?,
+    nowMs: Long,
+): Boolean = suppressedUntilMs != null && nowMs < suppressedUntilMs
 
 internal data class ExternalFullscreenAdoptionLayout(
     val fullWidth: Boolean,
@@ -125,8 +131,9 @@ internal fun resolveExternalAppRecoveryAction(
     ownPackage: String,
     nowMs: Long,
     pauseAbsentGraceMs: Long = HIDDEN_VD_PAUSE_ABSENT_GRACE_MS,
+    suppressed: Boolean = false,
 ): ExternalAppRecoveryAction? {
-    if (isSystemApp || launcherFullscreenActive) return null
+    if (isSystemApp || launcherFullscreenActive || suppressed) return null
     val layout = resolveExternalFullscreenAdoptionLayout(launchMode) ?: return null
     if (tasks.any { isExternalFullscreenTaskOnDefaultDisplay(it, packageName) }) {
         return ExternalAppRecoveryAction.AdoptFromDefaultDisplay(layout)
@@ -173,7 +180,48 @@ internal object LauncherExternalFullscreenAdoption {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val pendingPackages = ConcurrentHashMap.newKeySet<String>()
+    private val suppressedPackagesUntilMs = ConcurrentHashMap<String, Long>()
     private val adoptionMutex = Mutex()
+
+    /**
+     * Suppresses automatic fullscreen adoption for [packageName] for [durationMs] while the
+     * launcher itself is closing that package's virtual display (program-window or free-window).
+     * Prevents a task that Android temporarily relocates to display 0 during VD teardown from
+     * being re-adopted into an empty EMBEDDED VD.
+     */
+    fun suppressPackage(
+        packageName: String,
+        durationMs: Long = MANUAL_CLOSE_ADOPTION_SUPPRESSION_MS,
+        reason: String = "manual_close",
+    ) {
+        if (packageName.isBlank() || durationMs <= 0L) return
+        val untilMs = SystemClock.elapsedRealtime() + durationMs
+        suppressedPackagesUntilMs.merge(packageName, untilMs) { existing, proposed ->
+            maxOf(existing, proposed)
+        }
+        Log.w(TAG, "suppress external adoption pkg=$packageName durationMs=$durationMs reason=$reason")
+        DclLogRecorder.log(
+            "VD",
+            "externalAdoption suppress pkg=$packageName durationMs=$durationMs reason=$reason",
+        )
+    }
+
+    /** Clears close-suppression when the user explicitly relaunches [packageName]. */
+    fun clearSuppression(packageName: String) {
+        if (packageName.isBlank()) return
+        suppressedPackagesUntilMs.remove(packageName)
+    }
+
+    internal fun isPackageSuppressed(
+        packageName: String,
+        nowMs: Long = SystemClock.elapsedRealtime(),
+    ): Boolean {
+        if (packageName.isBlank()) return false
+        val untilMs = suppressedPackagesUntilMs[packageName] ?: return false
+        if (isPackageAdoptionSuppressed(untilMs, nowMs)) return true
+        suppressedPackagesUntilMs.remove(packageName, untilMs)
+        return false
+    }
 
     /**
      * Called for every `TYPE_WINDOW_STATE_CHANGED` event by the accessibility service, and as a
@@ -236,7 +284,9 @@ internal object LauncherExternalFullscreenAdoption {
                 }
             }
 
-            candidates.forEach { onWindowStateChanged(appCtx, it) }
+            candidates
+                .filterNot { isPackageSuppressed(it) }
+                .forEach { onWindowStateChanged(appCtx, it) }
         }
     }
 
@@ -251,10 +301,15 @@ internal object LauncherExternalFullscreenAdoption {
             return
         }
         if (isLauncherFullscreenActive(packageName)) return
+        if (handleSuppressedPackageIfNeeded(appCtx, packageName, stage = "pre_check")) return
 
         val ownPackage = appCtx.packageName
         for (delayMs in CHECK_DELAYS_MS) {
             delay(delayMs)
+            val suppressedDuringWait = adoptionMutex.withLock {
+                handleSuppressedPackageIfNeeded(appCtx, packageName, stage = "delay_$delayMs")
+            }
+            if (suppressedDuringWait) return
             val action = adoptionMutex.withLock {
                 if (LauncherSafeMode.isActive ||
                     !LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(appCtx) ||
@@ -278,6 +333,7 @@ internal object LauncherExternalFullscreenAdoption {
                     hiddenAtMs = hiddenCandidate?.hiddenAtMs ?: 0L,
                     ownPackage = ownPackage,
                     nowMs = SystemClock.elapsedRealtime(),
+                    suppressed = isPackageSuppressed(packageName),
                 ) ?: return@withLock null
 
                 val handled = when (resolved) {
@@ -355,6 +411,36 @@ internal object LauncherExternalFullscreenAdoption {
             uid = appInfo.uid,
             ownUid = Process.myUid(),
         )
+    }
+
+    private fun handleSuppressedPackageIfNeeded(
+        appCtx: Context,
+        packageName: String,
+        stage: String,
+    ): Boolean {
+        if (!isPackageSuppressed(packageName)) return false
+        val escapedTasks = readTasks(appCtx)
+            ?.filter { isExternalFullscreenTaskOnDefaultDisplay(it, packageName) }
+            .orEmpty()
+        if (escapedTasks.isNotEmpty()) {
+            val dismissedSummary = escapedTasks.joinToString(",") { task ->
+                val res = runCatching { RootSvcWmBridge.dismissTask(appCtx, task.id) }.getOrNull()
+                "${task.id}:${res?.ok == true}"
+            }
+            Log.w(
+                TAG,
+                "suppressed external adoption dismissed escaped display-0 task(s) " +
+                    "pkg=$packageName stage=$stage tasks=[$dismissedSummary]",
+            )
+            DclLogRecorder.log(
+                "VD",
+                "externalAdoption suppressed_dismiss pkg=$packageName stage=$stage tasks=[$dismissedSummary]",
+            )
+        } else {
+            Log.w(TAG, "suppressed external adoption pkg=$packageName stage=$stage")
+            DclLogRecorder.log("VD", "externalAdoption suppressed pkg=$packageName stage=$stage")
+        }
+        return true
     }
 
     private fun readTasks(appCtx: Context): List<WindowTask>? =

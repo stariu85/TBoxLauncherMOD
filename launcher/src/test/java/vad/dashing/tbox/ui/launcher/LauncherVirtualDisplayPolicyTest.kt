@@ -305,6 +305,15 @@ class LauncherVirtualDisplayPolicyTest {
                 hasSession = true,
             ),
         )
+        assertFalse(
+            shouldAutoLaunchProgramWindow(
+                autoLaunchEnabled = true,
+                launcherFullyLoaded = true,
+                desktopVisible = true,
+                hasSession = false,
+                manuallyClosed = true,
+            ),
+        )
     }
 
     @Test
@@ -1497,6 +1506,39 @@ class LauncherVirtualDisplayPolicyTest {
             VisibleSlotTaskStatus.BACKGROUND_TASK_ONLY,
             classifySlotTasksOnDisplay(8, slotPackages, elsewhere),
         )
+    }
+
+    @Test
+    fun tasksForPackageOnDisplayFiltersAllMatchingTasks() {
+        val targetPkg = "ru.yandex.yandexnavi"
+        val tasks = listOf(
+            vdTask(101, targetPkg, visible = true, displayId = 40),
+            vdTask(102, targetPkg, visible = false, displayId = 40),
+            vdTask(103, targetPkg, visible = true, displayId = 0),
+            vdTask(104, "vad.dashing.tbox", visible = true, displayId = 40),
+        )
+
+        assertEquals(
+            listOf(101, 102),
+            tasksForPackageOnDisplay(tasks, targetPkg, displayId = 40).map { it.id },
+        )
+        assertEquals(
+            emptyList<Int>(),
+            tasksForPackageOnDisplay(tasks, targetPkg, displayId = 0).map { it.id },
+        )
+        assertEquals(
+            emptyList<Int>(),
+            tasksForPackageOnDisplay(tasks, "", displayId = 40).map { it.id },
+        )
+    }
+
+    @Test
+    fun adoptedVirtualDisplayUsesShorterEmptyUnobservedGrace() {
+        val regularGrace = resolveVisibleEmptyUnobservedGraceMs(isAdoptedFromDefaultDisplay = false)
+        val adoptedGrace = resolveVisibleEmptyUnobservedGraceMs(isAdoptedFromDefaultDisplay = true)
+        assertEquals(VD_VISIBLE_EMPTY_UNOBSERVED_GRACE_MS, regularGrace)
+        assertEquals(VD_VISIBLE_EMPTY_ADOPTED_GRACE_MS, adoptedGrace)
+        assertTrue(adoptedGrace < regularGrace)
     }
 
     private fun vdTask(

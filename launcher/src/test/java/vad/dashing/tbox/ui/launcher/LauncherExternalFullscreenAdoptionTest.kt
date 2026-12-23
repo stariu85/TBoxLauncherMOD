@@ -392,6 +392,68 @@ class LauncherExternalFullscreenAdoptionTest {
         )
     }
 
+    @Test
+    fun packageAdoptionSuppressionChecksDeadlineWindow() {
+        assertFalse(isPackageAdoptionSuppressed(suppressedUntilMs = null, nowMs = 1_000L))
+        assertTrue(isPackageAdoptionSuppressed(suppressedUntilMs = 6_000L, nowMs = 1_000L))
+        assertTrue(isPackageAdoptionSuppressed(suppressedUntilMs = 6_000L, nowMs = 5_999L))
+        assertFalse(isPackageAdoptionSuppressed(suppressedUntilMs = 6_000L, nowMs = 6_000L))
+        assertFalse(isPackageAdoptionSuppressed(suppressedUntilMs = 6_000L, nowMs = 7_000L))
+    }
+
+    @Test
+    fun suppressedPackageIsNeitherAdoptedNorRevealed() {
+        val ownPkg = "ras.dashing.tbox.launcher"
+        val display0Tasks = listOf(task("ru.yandex.yandexnavi", displayId = 0, visible = true))
+        val hiddenAwakeTasks = listOf(task("ru.yandex.yandexnavi", displayId = 40, visible = true))
+
+        assertNull(
+            resolveExternalAppRecoveryAction(
+                tasks = display0Tasks,
+                packageName = "ru.yandex.yandexnavi",
+                launchMode = LauncherAppLaunchMode.EMBEDDED,
+                isSystemApp = false,
+                launcherFullscreenActive = false,
+                hiddenDisplayId = null,
+                hiddenAtMs = 0L,
+                ownPackage = ownPkg,
+                nowMs = 2_000L,
+                suppressed = true,
+            ),
+        )
+        assertNull(
+            resolveExternalAppRecoveryAction(
+                tasks = hiddenAwakeTasks,
+                packageName = "ru.yandex.yandexnavi",
+                launchMode = LauncherAppLaunchMode.EMBEDDED,
+                isSystemApp = false,
+                launcherFullscreenActive = false,
+                hiddenDisplayId = 40,
+                hiddenAtMs = 1_000L,
+                ownPackage = ownPkg,
+                nowMs = 2_000L,
+                suppressed = true,
+            ),
+        )
+        assertEquals(
+            ExternalAppRecoveryAction.AdoptFromDefaultDisplay(
+                ExternalFullscreenAdoptionLayout(fullWidth = false, freeWindow = false),
+            ),
+            resolveExternalAppRecoveryAction(
+                tasks = display0Tasks,
+                packageName = "ru.yandex.yandexnavi",
+                launchMode = LauncherAppLaunchMode.EMBEDDED,
+                isSystemApp = false,
+                launcherFullscreenActive = false,
+                hiddenDisplayId = null,
+                hiddenAtMs = 0L,
+                ownPackage = ownPkg,
+                nowMs = 2_000L,
+                suppressed = false,
+            ),
+        )
+    }
+
     private fun task(
         packageName: String,
         mode: String = "fullscreen",

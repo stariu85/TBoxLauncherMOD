@@ -996,31 +996,73 @@ internal fun computeBlurredBackdropSrcRect(
 }
 
 private const val PRE_TINTED_FROSTED_CACHE_MAX_ENTRIES = 12
+private const val PRE_TINTED_FROSTED_RING_SIZE = 3
 
-private class PreTintedFrostedKey(
-    val blurBitmap: ImageBitmap,
+private class PreTintedBitmapSlot(
+    val bitmap: Bitmap,
+    val imageBitmap: ImageBitmap,
+)
+
+private class PreTintedFrostedEntry(
+    val width: Int,
+    val height: Int,
     val tintOverlayArgb: Int,
+    var lastAccessSeq: Long = 0L,
+    var lastBlurBitmap: ImageBitmap? = null,
+    var lastSrcGenerationId: Int = Int.MIN_VALUE,
+    var activeRingIndex: Int = -1,
+    val ring: Array<PreTintedBitmapSlot?> = arrayOfNulls(PRE_TINTED_FROSTED_RING_SIZE),
+)
+
+private val preTintedFrostedLock = Any()
+private val preTintedFrostedEntries = ArrayList<PreTintedFrostedEntry>(PRE_TINTED_FROSTED_CACHE_MAX_ENTRIES)
+private var preTintedFrostedAccessSeq = 0L
+private var preTintedSrcScratch = IntArray(0)
+private var preTintedOutScratch = IntArray(0)
+
+/**
+ * Composites [tintOverlayArgb] over opaque [srcPixels] using standard SRC_OVER blending,
+ * writing fully opaque (`0xFFRRGGBB`) pixels into [outPixels] so the resulting bitmap can be drawn
+ * in a single non-blended GPU pass without allocating intermediate buffers.
+ */
+internal fun computePreTintedFrostedPixelsInto(
+    srcPixels: IntArray,
+    pixelCount: Int,
+    tintOverlayArgb: Int,
+    outPixels: IntArray,
 ) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is PreTintedFrostedKey) return false
-        return blurBitmap === other.blurBitmap && tintOverlayArgb == other.tintOverlayArgb
+    val count = pixelCount.coerceAtMost(minOf(srcPixels.size, outPixels.size))
+    if (count <= 0) return
+    val ta = (tintOverlayArgb ushr 24) and 0xFF
+    if (ta <= 0) {
+        for (i in 0 until count) {
+            outPixels[i] = (0xFF shl 24) or (srcPixels[i] and 0x00FFFFFF)
+        }
+        return
     }
-
-    override fun hashCode(): Int =
-        31 * System.identityHashCode(blurBitmap) + tintOverlayArgb
+    if (ta >= 255) {
+        val opaqueTint = (0xFF shl 24) or (tintOverlayArgb and 0x00FFFFFF)
+        outPixels.fill(opaqueTint, 0, count)
+        return
+    }
+    val tr = (tintOverlayArgb ushr 16) and 0xFF
+    val tg = (tintOverlayArgb ushr 8) and 0xFF
+    val tb = tintOverlayArgb and 0xFF
+    val invTa = 255 - ta
+    val trMul = tr * ta
+    val tgMul = tg * ta
+    val tbMul = tb * ta
+    for (i in 0 until count) {
+        val p = srcPixels[i]
+        val sr = (p ushr 16) and 0xFF
+        val sg = (p ushr 8) and 0xFF
+        val sb = p and 0xFF
+        val outR = (trMul + sr * invTa + 127) / 255
+        val outG = (tgMul + sg * invTa + 127) / 255
+        val outB = (tbMul + sb * invTa + 127) / 255
+        outPixels[i] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
+    }
 }
-
-private val preTintedFrostedCache =
-    object : LinkedHashMap<PreTintedFrostedKey, ImageBitmap>(
-        PRE_TINTED_FROSTED_CACHE_MAX_ENTRIES + 1,
-        0.75f,
-        true,
-    ) {
-        override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<PreTintedFrostedKey, ImageBitmap>?,
-        ): Boolean = size > PRE_TINTED_FROSTED_CACHE_MAX_ENTRIES
-    }
 
 /**
  * Composites [tintOverlayArgb] over opaque [srcPixels] using standard SRC_OVER blending,
@@ -1032,74 +1074,120 @@ internal fun computePreTintedFrostedPixels(
     tintOverlayArgb: Int,
 ): IntArray {
     val out = IntArray(srcPixels.size)
-    val ta = (tintOverlayArgb ushr 24) and 0xFF
-    if (ta <= 0) {
-        for (i in srcPixels.indices) {
-            out[i] = (0xFF shl 24) or (srcPixels[i] and 0x00FFFFFF)
-        }
-        return out
-    }
-    if (ta >= 255) {
-        val opaqueTint = (0xFF shl 24) or (tintOverlayArgb and 0x00FFFFFF)
-        out.fill(opaqueTint)
-        return out
-    }
-    val tr = (tintOverlayArgb ushr 16) and 0xFF
-    val tg = (tintOverlayArgb ushr 8) and 0xFF
-    val tb = tintOverlayArgb and 0xFF
-    val invTa = 255 - ta
-    val trMul = tr * ta
-    val tgMul = tg * ta
-    val tbMul = tb * ta
-    for (i in srcPixels.indices) {
-        val p = srcPixels[i]
-        val sr = (p ushr 16) and 0xFF
-        val sg = (p ushr 8) and 0xFF
-        val sb = p and 0xFF
-        val outR = (trMul + sr * invTa + 127) / 255
-        val outG = (tgMul + sg * invTa + 127) / 255
-        val outB = (tbMul + sb * invTa + 127) / 255
-        out[i] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
-    }
+    computePreTintedFrostedPixelsInto(srcPixels, srcPixels.size, tintOverlayArgb, out)
     return out
 }
 
 /**
  * Returns a cached opaque [ImageBitmap] with [tintOverlayArgb] pre-baked into [blurBitmap].
  *
- * Keyed by [blurBitmap] object identity so static wallpapers (`96x54`) hit the cache permanently
- * while live video wallpapers (`48x32`) automatically refresh at their configured Ambilight FPS
- * (`wallpaperAmbilightAnimateLiveFps`) with one tiny tint pass per published blur frame.
+ * Keyed by `(width, height, tintOverlayArgb)` with `(blurBitmap, generationId)` freshness tracking
+ * and a 3-slot reusable [Bitmap] ring per entry so static wallpapers (`96x54`) hit permanently in
+ * O(1) while live video wallpapers (`48x32`) refresh with zero per-frame [Bitmap] or [IntArray]
+ * allocations on the UI thread.
  */
 private fun getOrCreatePreTintedFrostedBackdrop(
     blurBitmap: ImageBitmap,
     tintOverlayArgb: Int,
 ): ImageBitmap? {
-    val key = PreTintedFrostedKey(blurBitmap = blurBitmap, tintOverlayArgb = tintOverlayArgb)
-    synchronized(preTintedFrostedCache) {
-        preTintedFrostedCache[key]?.let { return it }
+    val src = runCatching { blurBitmap.asAndroidBitmap() }.getOrNull() ?: return null
+    if (src.isRecycled || src.width <= 0 || src.height <= 0) return null
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && src.config == Bitmap.Config.HARDWARE) {
+        return null
     }
-    val created = runCatching {
-        val src = blurBitmap.asAndroidBitmap()
-        if (src.isRecycled || src.width <= 0 || src.height <= 0) return@runCatching null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && src.config == Bitmap.Config.HARDWARE) {
-            return@runCatching null
-        }
-        val w = src.width
-        val h = src.height
-        val srcPixels = IntArray(w * h)
-        src.getPixels(srcPixels, 0, w, 0, 0, w, h)
-        val tintedPixels = computePreTintedFrostedPixels(srcPixels, tintOverlayArgb)
-        val outBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        outBitmap.setPixels(tintedPixels, 0, w, 0, 0, w, h)
-        outBitmap.setHasAlpha(false)
-        outBitmap.asImageBitmap()
-    }.getOrNull() ?: return null
+    val w = src.width
+    val h = src.height
+    val pixelCount = w * h
+    val srcGenerationId = src.generationId
 
-    synchronized(preTintedFrostedCache) {
-        preTintedFrostedCache[key] = created
+    return synchronized(preTintedFrostedLock) {
+        var entry: PreTintedFrostedEntry? = null
+        var lruIdx = 0
+        var lruSeq = Long.MAX_VALUE
+        for (i in 0 until preTintedFrostedEntries.size) {
+            val candidate = preTintedFrostedEntries[i]
+            if (candidate.width == w &&
+                candidate.height == h &&
+                candidate.tintOverlayArgb == tintOverlayArgb
+            ) {
+                entry = candidate
+                break
+            }
+            if (candidate.lastAccessSeq < lruSeq) {
+                lruSeq = candidate.lastAccessSeq
+                lruIdx = i
+            }
+        }
+        preTintedFrostedAccessSeq += 1L
+        if (entry != null) {
+            entry.lastAccessSeq = preTintedFrostedAccessSeq
+            val currentSlotIdx = entry.activeRingIndex
+            if (entry.lastBlurBitmap === blurBitmap &&
+                entry.lastSrcGenerationId == srcGenerationId &&
+                currentSlotIdx >= 0
+            ) {
+                val cachedSlot = entry.ring[currentSlotIdx]
+                if (cachedSlot != null && !cachedSlot.bitmap.isRecycled) {
+                    return@synchronized cachedSlot.imageBitmap
+                }
+            }
+        } else {
+            val created = PreTintedFrostedEntry(
+                width = w,
+                height = h,
+                tintOverlayArgb = tintOverlayArgb,
+                lastAccessSeq = preTintedFrostedAccessSeq,
+            )
+            if (preTintedFrostedEntries.size >= PRE_TINTED_FROSTED_CACHE_MAX_ENTRIES) {
+                preTintedFrostedEntries[lruIdx] = created
+            } else {
+                preTintedFrostedEntries.add(created)
+            }
+            entry = created
+        }
+
+        if (preTintedSrcScratch.size < pixelCount) {
+            preTintedSrcScratch = IntArray(pixelCount)
+        }
+        if (preTintedOutScratch.size < pixelCount) {
+            preTintedOutScratch = IntArray(pixelCount)
+        }
+        val ok = runCatching {
+            src.getPixels(preTintedSrcScratch, 0, w, 0, 0, w, h)
+        }.isSuccess
+        if (!ok) return@synchronized null
+
+        computePreTintedFrostedPixelsInto(
+            srcPixels = preTintedSrcScratch,
+            pixelCount = pixelCount,
+            tintOverlayArgb = tintOverlayArgb,
+            outPixels = preTintedOutScratch,
+        )
+
+        val nextSlotIdx = (entry.activeRingIndex + 1) % PRE_TINTED_FROSTED_RING_SIZE
+        val existingSlot = entry.ring[nextSlotIdx]
+        val slot = if (existingSlot != null && !existingSlot.bitmap.isRecycled) {
+            existingSlot.bitmap.setPixels(preTintedOutScratch, 0, w, 0, 0, w, h)
+            existingSlot
+        } else {
+            val outBitmap = runCatching {
+                Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+                    setHasAlpha(false)
+                    setPixels(preTintedOutScratch, 0, w, 0, 0, w, h)
+                }
+            }.getOrNull() ?: return@synchronized null
+            PreTintedBitmapSlot(
+                bitmap = outBitmap,
+                imageBitmap = outBitmap.asImageBitmap(),
+            ).also {
+                entry.ring[nextSlotIdx] = it
+            }
+        }
+        entry.activeRingIndex = nextSlotIdx
+        entry.lastBlurBitmap = blurBitmap
+        entry.lastSrcGenerationId = srcGenerationId
+        slot.imageBitmap
     }
-    return created
 }
 
 internal fun DrawScope.drawFloatingFrostedGlassBackground(
@@ -1201,6 +1289,7 @@ internal fun Modifier.floatingDesktopCardSurface(
             )
             .clip(shape)
             .drawBehind {
+                ambilightState.observeBlurRevisionForDraw()
                 drawFloatingFrostedGlassBackground(
                     blurBitmap = ambilightState.fullScreenBlurBitmapState.value,
                     backdropAlpha = ambilightState.floatingBackdropAlphaState.floatValue,

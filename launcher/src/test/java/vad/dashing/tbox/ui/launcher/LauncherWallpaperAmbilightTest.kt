@@ -2,9 +2,12 @@ package vad.dashing.tbox.ui.launcher
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -890,5 +893,184 @@ class LauncherWallpaperAmbilightTest {
         val (inactiveColor, inactiveAlpha) = resolveLeftPanelHorizonHaze(state, baseBg)
         assertEquals(baseBg, inactiveColor)
         assertEquals(1f, inactiveAlpha, 0.005f)
+    }
+
+    @Test
+    fun hasSignificantAmbilightFrameDelta_skipsIdenticalFramesAndDetectsLocalOrAccumulatedChange() {
+        val base = IntArray(100) { 0xFF102030.toInt() }
+        assertTrue(hasSignificantAmbilightFrameDelta(null, base))
+        assertFalse(hasSignificantAmbilightFrameDelta(base, base.copyOf()))
+
+        val subChannelThreshold = base.copyOf()
+        subChannelThreshold[0] = 0xFF152030.toInt() // one channel +5 (< 6)
+        assertFalse(hasSignificantAmbilightFrameDelta(base, subChannelThreshold))
+
+        val accumulated = base.copyOf()
+        for (i in 0 until 30) accumulated[i] = 0xFF152030.toInt()
+        assertTrue(hasSignificantAmbilightFrameDelta(base, accumulated))
+
+        val localSpike = base.copyOf()
+        localSpike[50] = 0xFF162030.toInt() // one channel +6
+        assertTrue(hasSignificantAmbilightFrameDelta(base, localSpike))
+
+        assertTrue(hasSignificantAmbilightFrameDelta(base, base.copyOf(50)))
+    }
+
+    @Test
+    fun blendPixelBuffers_supportsInPlaceAccumulationAndOutputReuse() {
+        val previous = intArrayOf(0xFF000000.toInt(), 0xFF102030.toInt())
+        val current = intArrayOf(0xFF202020.toInt(), 0xFF304050.toInt())
+        val expected = blendPixelBuffers(previous.copyOf(), current, blendFactor = 0.5f)
+
+        val inPlacePrevious = previous.copyOf()
+        val inPlaceResult = blendPixelBuffers(
+            inPlacePrevious,
+            current,
+            blendFactor = 0.5f,
+            outPixels = inPlacePrevious,
+        )
+        assertSame(inPlacePrevious, inPlaceResult)
+        assertArrayEquals(expected, inPlaceResult)
+
+        val copyTarget = IntArray(2)
+        val copiedResult = blendPixelBuffers(null, current, outPixels = copyTarget)
+        assertSame(copyTarget, copiedResult)
+        assertArrayEquals(current, copiedResult)
+    }
+
+    @Test
+    fun cropAndResizePixels_reusesCallerSuppliedOutputArray() {
+        val srcW = 8
+        val srcH = 6
+        val src = IntArray(srcW * srcH) { it or 0xFF000000.toInt() }
+        val crop = WallpaperCropRect(left = 1, top = 1, width = 4, height = 3)
+        val expected = cropAndResizePixels(src, srcW, srcH, crop, dstWidth = 4, dstHeight = 4)
+
+        val target = IntArray(16)
+        val actual = cropAndResizePixels(
+            src,
+            srcW,
+            srcH,
+            crop,
+            dstWidth = 4,
+            dstHeight = 4,
+            outPixels = target,
+        )
+        assertSame(target, actual)
+        assertArrayEquals(expected, actual)
+    }
+
+    @Test
+    fun liveAmbilightWorkspace_commitsPublishedPixelsForFrameDiff() {
+        val workspace = LiveAmbilightWorkspace(workingWidth = 4, workingHeight = 3)
+        assertFalse(workspace.hasPublishedPixels)
+
+        val frame = IntArray(12) { 0xFF112233.toInt() + it }
+        workspace.commitPublishedPixels(frame)
+        assertTrue(workspace.hasPublishedPixels)
+        assertArrayEquals(frame, workspace.lastPublishedPixels)
+
+        val reusedScratch = workspace.ensureBlurScratch(12)
+        assertSame(reusedScratch, workspace.ensureBlurScratch(8))
+        val reusableTop = workspace.ensureTopStripBuffer(12)
+        assertSame(reusableTop, workspace.ensureTopStripBuffer(4))
+    }
+
+    @Test
+    fun resolveLiveAmbilightColorDuration_msSnapsOnlyLiveBlurFrames() {
+        assertEquals(
+            0,
+            resolveLiveAmbilightColorDurationMs(
+                isLiveFrame = true,
+                mode = WallpaperAmbilightMode.BLURRED_WALLPAPER,
+                floatingUiEnabled = false,
+            ),
+        )
+        assertEquals(
+            0,
+            resolveLiveAmbilightColorDurationMs(
+                isLiveFrame = true,
+                mode = WallpaperAmbilightMode.EDGE_GRADIENT,
+                floatingUiEnabled = true,
+            ),
+        )
+        assertTrue(
+            resolveLiveAmbilightColorDurationMs(
+                isLiveFrame = false,
+                mode = WallpaperAmbilightMode.BLURRED_WALLPAPER,
+                floatingUiEnabled = true,
+            ) > 0,
+        )
+        assertTrue(
+            resolveLiveAmbilightColorDurationMs(
+                isLiveFrame = true,
+                mode = WallpaperAmbilightMode.EDGE_GRADIENT,
+                floatingUiEnabled = false,
+            ) > 0,
+        )
+    }
+
+    @Test
+    fun floatingUiOnlyKeys_areSeparateAndIgnoreUnusedClassicLeftFraction() {
+        val classicSourceKey = LiveWallpaperAmbilightBridge.buildSourceKey(
+            "/a.mp4", 1, true, WallpaperAmbilightMode.BLURRED_WALLPAPER,
+            WallpaperScaleMode.FILL_CROP,
+        )
+        val floatingSourceKey = LiveWallpaperAmbilightBridge.buildSourceKey(
+            "/a.mp4", 1, true, WallpaperAmbilightMode.BLURRED_WALLPAPER,
+            WallpaperScaleMode.FILL_CROP,
+            floatingUiOnly = true,
+        )
+        assertNotEquals(classicSourceKey, floatingSourceKey)
+
+        val classicKey = buildWallpaperAmbilightCacheKey(
+            activeWallpaperUri = "/a.mp4",
+            isDarkTheme = true,
+            scaleMode = WallpaperScaleMode.FILL_CROP,
+            viewportAspect = 2f,
+            leftPanelFraction = 0.30f,
+            mode = WallpaperAmbilightMode.BLURRED_WALLPAPER,
+        )
+        val floatingKey = buildWallpaperAmbilightCacheKey(
+            activeWallpaperUri = "/a.mp4",
+            isDarkTheme = true,
+            scaleMode = WallpaperScaleMode.FILL_CROP,
+            viewportAspect = 2f,
+            leftPanelFraction = 0.30f,
+            mode = WallpaperAmbilightMode.BLURRED_WALLPAPER,
+            floatingUiOnly = true,
+        )
+        assertNotEquals(classicKey, floatingKey)
+        assertEquals(
+            floatingKey,
+            buildWallpaperAmbilightCacheKey(
+                activeWallpaperUri = "/a.mp4",
+                isDarkTheme = true,
+                scaleMode = WallpaperScaleMode.FILL_CROP,
+                viewportAspect = 2f,
+                leftPanelFraction = 0.05f,
+                mode = WallpaperAmbilightMode.BLURRED_WALLPAPER,
+                floatingUiOnly = true,
+            ),
+        )
+    }
+
+    @Test
+    fun liveBridgeMarksLiveFramesForImmediateColorApply() {
+        LiveWallpaperAmbilightBridge.clear()
+        val key = LiveWallpaperAmbilightBridge.buildSourceKey(
+            "/live.mp4", 1, true, WallpaperAmbilightMode.BLURRED_WALLPAPER,
+        )
+        val sample = WallpaperAmbilightData(
+            topEdgeColors = listOf(Color.Cyan),
+            bottomEdgeColors = listOf(Color.Blue),
+            leftEdgeColors = listOf(Color.Magenta),
+            leftAverageColor = Color.Magenta,
+            leftHorizonColor = Color.Magenta,
+        )
+        assertTrue(LiveWallpaperAmbilightBridge.publish(key, sample, isLiveFrame = true))
+        assertEquals(true, LiveWallpaperAmbilightBridge.liveEntryFlow.value?.isLiveFrame)
+        assertTrue((LiveWallpaperAmbilightBridge.liveEntryFlow.value?.sequence ?: 0L) > 0L)
+        LiveWallpaperAmbilightBridge.clear(key)
     }
 }
