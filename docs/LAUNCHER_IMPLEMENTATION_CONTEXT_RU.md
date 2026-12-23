@@ -260,20 +260,29 @@
   отрисовки Compose и плавно уходит под зону ADAS вместе с остальной страницей.
   Захват последнего кадра выполняется в `VdRoundedGlRenderer` через offscreen FBO
   (и в `VirtualDisplayTextureView` через `getBitmap`) строго событийно — один
-  раз при первом реальном кадре и синхронно перед `detachOutputSurfaceBlocking()`
-  / `onSurfaceTextureDestroyed()` (без периодического `glReadPixels` в фоне);
-  пока активно живое непрозрачное окно `SurfaceView` с отрисованным первым
-  кадром (`shouldRenderProgramWindowBackdropAndSnapshot == false`), внутренняя
-  матовая подложка и слой `Image(snapshot)` под ним не рисуются (сохраняются
-  только внешняя тень и рамка). До прихода первого реального нечёрного кадра
-  (`holdFirstRealFrame`, проверка `isRgbaBufferNonBlack` с защитным таймаутом 2 с)
-  `SurfaceView` остаётся прозрачным (а `TextureView` с `alpha = 0f`), поэтому
-  последний снимок (или матовая карточка с иконкой) не сменяется чёрным кадром
-  при открытии или возврате на страницу. При закрытии/переносе окна снимок
-  очищается. Проверяется `LauncherProgramWindowSnapshotStoreTest`. Вычисление по
+  раз при первом реальном кадре, синхронно на старте подтверждённого скролла
+  (`LauncherProgramWindowSnapshotStore.captureAllNow()` /
+  `VdRoundedGlRenderer.captureSnapshotBlocking()` без очистки живой поверхности)
+  и перед `detachOutputSurfaceBlocking()` / `onSurfaceTextureDestroyed()`
+  (пропуская повторный `glReadPixels`/`getBitmap`, если `snapshotUpToDate`).
+  При переходе к снимку (`resolveProgramWindowSurfaceState`) хост `SurfaceView`
+  остаётся смонтированным ещё на 2 кадра (`withFrameNanos`), пока под ним не
+  отрисуется свежий снимок поверх матовой подложки (`handoffToSnapshot`), чтобы
+  очистка top-z слоя в прозрачный не давала моргания до обоев или старого снимка.
+  При пересечении левой границы зоны ADAS (`surfaceCrossedAdasZone`) или закрытии
+  сессии размонтирование выполняется сразу.
+  Пока активно живое непрозрачное окно `SurfaceView` с отрисованным первым
+  кадром (`renderBackdropAndSnapshot == false`), внутренняя матовая подложка и
+  слой `Image(snapshot)` под ним не рисуются (сохраняются только внешняя тень и
+  рамка). До прихода первого реального нечёрного кадра (`holdFirstRealFrame`,
+  проверка `isRgbaBufferNonBlack` с защитным таймаутом 2 с) `SurfaceView`
+  остаётся прозрачным (а `TextureView` с `alpha = 0f`), поэтому последний снимок
+  (или матовая карточка с иконкой) не сменяется чёрным кадром при открытии или
+  возврате на страницу. При закрытии/переносе окна снимок очищается. Проверяется
+  `LauncherProgramWindowSnapshotStoreTest`. Вычисление по
   `currentPageOffsetFraction` (а не только по `onGloballyPositioned`, который
-  не обновляется каждый кадр во время pager-анимации) обеспечивает скрытие
-  **до** захода в зону ADAS.
+  не обновляется каждый кадр во время pager-анимации) остаётся защитным
+  fallback-условием скрытия до захода в зону ADAS.
 - Время жизни окна отдельное от основного `VirtualDisplayUiState`:
   `VirtualDisplayProgramWindowSession(windowId, packageName, slot, pageIndex,
   pageSuspended, coveredByMainApp, coveredByOverlay, generation)` в
@@ -454,11 +463,15 @@
   перелистывания стоят в `LauncherRightPanel`:
   `snapshotFlow { pagerState.isScrollInProgress }` плюс явные вызовы в
   кастомном свайпе `LauncherHomePageSwipeTarget`.
-  `onDesktopPageScrollStarted()` не меняет видимость: во время движения
-  страницы окна-программы не приостанавливаются и продолжают рисоваться вместе
-  с ней. После полного завершения перелистывания `onDesktopPageSettled(page)`
-  обновляет `programWindowPageIndex` и вызывает
-  `reconcileProgramWindowVisibility()`.
+  `onDesktopPageScrollStarted()` не ставит VD на паузу, но сразу при
+  подтверждённом старте скролла синхронно захватывает свежие снимки всех
+  смонтированных окон программ (`captureAllNow()`) и выставляет
+  `desktopPageScrolling = true`, чтобы карточки сразу (и при свайпе влево, и при
+  свайпе вправо) плавно переключились на свежий скриншот через 2-кадровый
+  handoff без резкого размонтирования на середине жеста. После полного
+  завершения перелистывания `onDesktopPageSettled(page)` обновляет
+  `programWindowPageIndex`, вызывает `reconcileProgramWindowVisibility()` и
+  сбрасывает `desktopPageScrolling = false`.
   У сессии три независимых признака скрытия: `pageSuspended` (её `pageIndex`
   не равен текущей странице), `coveredByMainApp` (основной VD видим и
   перекрывает рабочий стол: `hasAnyVisible && !isFreeWindowDesktopExposed`) и
@@ -964,34 +977,6 @@
   несколько CAN-блоков обновлялись за один кадр Compose) и гарантированной
   доставкой последнего значения, а при неизменных данных не держат таймеров
   (0 FPS). Проверяется `LauncherCustomWidgetCanThrottleTest`.
-- Виртуальная дорога левой панели (`LauncherVirtualRoad` при `useSurfaceView = true`
-  в `LauncherLeftPanel`) вынесена из Compose `Canvas` в выделенный
-  `VirtualRoadSurfaceView` (`SurfaceView` с `setZOrderMediaOverlay(true)`,
-  `PixelFormat.TRANSLUCENT` и `SurfaceHolder.lockHardwareCanvas()` с fallback на
-  `lockCanvas()`, используя `CanvasDrawScope` поверх существующего
-  `drawVirtualRoad()` и общего `drawLauncherLeftPanelAmbilightBackground()`):
-  - По Z-порядку SurfaceFlinger слой дороги лежит строго над видеообоями
-    (`setZOrderMediaOverlay(false)`) и строго под окном `MainActivity`, поэтому
-    3D-модель (`TextureView`), градиент режима движения, парктроники, шины,
-    панели ADAS, верхняя полоса и док остаются поверх дороги.
-  - Тики 30 FPS (дорожная разметка, снег/дождь, пульсация BSD) обновляют только
-    обычные поля `VirtualRoadSurfaceRenderState` и постят кадр напрямую в
-    `BufferQueue` `SurfaceView` без записи в Compose `MutableState`, поэтому
-    при движении не будят `ViewRootImpl`, Compose и `RenderThread` основного
-    окна лаунчера. При стоянке и в паркинге (`driveBlend <= 0.01f`) дорога
-    отписывается от `LauncherSynced30FpsClock` (0 FPS), а изменения Ambilight /
-    матовой подложки отслеживаются через `snapshotFlow`
-    (`readLeftPanelBackdropRenderSignature`) без рекомпозиции `LauncherLeftPanel`.
-  - В классическом стиле в `SurfaceView` рисуется фон левой панели с Ambilight
-    и дорога; в современном floating-стиле — скруглённая маска (`clipToOutline`
-    для дырки `SurfaceView.draw()` + `clipPath(RoundRect)` с прозрачной очисткой
-    4 углов внутри поверхности, чтобы не перекрывать ни видеообои, ни статичные
-    обои) и предтонированная матовая подложка (`drawFloatingFrostedGlassBackground`).
-    После первого кадра `SurfaceView` Compose-подложка `launcherLeftPanelAmbilight`
-    под дорогой пропускается (`shouldSkipComposeLeftPanelBackdrop`).
-  - Вызовы `LauncherVirtualRoad` вне главной левой панели (например, превью в
-    настройках `LauncherCar3DModel`) сохраняют `useSurfaceView = false` и
-    Compose `Canvas`. Проверяется `LauncherVirtualRoadSurfaceTest`.
 - Живой Ambilight видеообоев и анимированных GIF/WebP не аллоцирует пиксельные
   массивы и `Bitmap` на каждый кадр: `LiveAmbilightWorkspace` переиспользует
   рабочие `IntArray` и 3-слотовые кольца изображений (полный blur и три полосы),
@@ -1003,9 +988,8 @@
   не смешивать данные классического и современного режимов. Живые кадры
   помечаются `isLiveFrame` и применяются без 320-мс цветового твина
   (`resolveLiveAmbilightColorDurationMs`), а `blurRevisionState` инвалидирует
-  только draw-фазу панелей (и `snapshotFlow` левой `SurfaceView`) вместо
-  рекомпозиции. Угловая маска VD больше не читает покадровый
-  `fullScreenBlurBitmapState` и использует собственный
+  только draw-фазу панелей вместо рекомпозиции. Угловая маска VD больше не читает
+  покадровый `fullScreenBlurBitmapState` и использует собственный
   `loadCornerMaskWallpaperBitmap`. Предтонированная матовая подложка
   (`LauncherFloatingUi`) кешируется по размерам/тону с проверкой `generationId`
   и таким же кольцом без выделения объектов на кадр.
@@ -1482,10 +1466,11 @@
 - Шестая автоматизация — «Включение обогревов при старте»
   (`automation_startup_heat_enabled`, по умолчанию `false`). Внутри отдельные
   переключатели для переднего стекла (электрообогрев), зеркал и заднего стекла,
-  а также четырёх сидений (водительское, пассажирское, заднее левое, заднее
-  правое). Ползунки температур показываются только когда включён хотя бы один
-  элемент соответствующей группы: пороги наружной и внутренней температуры для
-  сидений (`0..20 °C`, по умолчанию `10` и `15`) и порог наружной температуры
+  обогрева руля (`automation_startup_heat_steering_wheel_enabled`), а также
+  четырёх сидений (водительское, пассажирское, заднее левое, заднее правое).
+  Ползунки температур показываются только когда включён хотя бы один элемент
+  соответствующей группы: пороги наружной и внутренней температуры для сидений
+  и руля (`0..20 °C`, по умолчанию `10` и `15`) и порог наружной температуры
   для стёкол и зеркал (`-10..+10 °C`, по умолчанию `3`). Все ключи обновляют
   `automationsRevisionFlow`.
   Рантайм `LauncherStartupHeatAutomation.start()` (из
@@ -1501,12 +1486,16 @@
   мере прихода нужных температур; если лаунчер загрузился до старта (`rpm <=
   100`), автоматизация ждёт `rpm > 100`, выдерживает одноразовую задержку 5 с
   и затем включает элементы после получения температур. Условие строгое (`<`),
-  для сидений требуются обе температуры ниже порогов, для стёкол/зеркал —
-  только наружная; каждая группа оценивается однократно за запуск. Команды:
-  `FRONT_WINDSCREEN_HEAT_SWITCH = 2`, `HVAC_DEFROSTER_SWITCH = 2`, сиденья —
-  raw `4` (`Heat(3)`), если элемент ещё не включён в нужное состояние. После
-  завершения или выключения автоматизации подписки и `setSourceSignals`
-  снимаются. Проверяется `LauncherStartupHeatAutomationTest`.
+  для сидений и обогрева руля требуются обе температуры ниже порогов, для
+  стёкол/зеркал — только наружная; каждая группа оценивается однократно за
+  запуск. Команды: `FRONT_WINDSCREEN_HEAT_SWITCH = 2`,
+  `HVAC_DEFROSTER_SWITCH = 2`, `STEERING_WHEEL_HEAT_SWITCH = 2`, сиденья — raw
+  `4` (`Heat(3)`), если элемент ещё не включён в нужное состояние. Если
+  включается несколько элементов, команды отправляются последовательно с паузой
+  `1 с` (`STARTUP_HEAT_ENABLE_STAGGER_MS`, отсчитывается только от реально
+  отправленных команд через `resolveStartupHeatStaggerDelayMs`). После
+  завершения очереди и оценки или выключения автоматизации подписки и
+  `setSourceSignals` снимаются. Проверяется `LauncherStartupHeatAutomationTest`.
 - Седьмая автоматизация — «Открытие шторки при D»
   (`automation_sunshade_open_on_drive_enabled`, по умолчанию `false`). При
   включении рантайм `LauncherSunshadeOnDriveAutomation.start()` (из

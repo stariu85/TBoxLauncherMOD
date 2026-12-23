@@ -946,6 +946,7 @@ private fun LauncherCarFilamentContent(
         easing = FastOutSlowInEasing,
         tickDivisor = 1,
         sharedClock = syncedClock,
+        keepFullRate = true,
     )
     LaunchedEffect(modelReady, renderGeneration) {
         if (modelReady) {
@@ -1651,8 +1652,8 @@ private fun LauncherCarFilamentContent(
                         }
 
                         if (DclLogRecorder.isLoggingActive()) {
-                            val posChanged = abs(node.position.x - frameState.dclLastPosX) > 0.0001f || abs(cameraNode.worldPosition.x - frameState.dclLastCamX) > 0.0001f
-                            val timeElapsed = (frameNs - frameState.dclLastLogNs) >= 250_000_000L
+                            val posChanged = abs(node.position.x - frameState.dclLastPosX) > 0.002f || abs(cameraNode.worldPosition.x - frameState.dclLastCamX) > 0.002f
+                            val timeElapsed = (frameNs - frameState.dclLastLogNs) >= 2_000_000_000L
                             if (posChanged || timeElapsed) {
                                 frameState.dclLastLogNs = frameNs
                                 frameState.dclLastPosX = node.position.x
@@ -2002,6 +2003,7 @@ private fun ThrottledCarSceneView(
         val handle = syncedClock.registerListenerWithHandle(
             tickDivisor = startDivisor,
             keepRunningWhenStopped = keepRunningWhenStopped,
+            keepFullRateForRoad = true,
         ) { frameTimeNanos, _ ->
             var nextDivisor = desiredDivisorRef.value
             sceneRenderer.renderFrame(frameTimeNanos) {

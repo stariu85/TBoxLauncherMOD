@@ -847,6 +847,8 @@ internal object LauncherVirtualDisplayManager {
     private val _programWindowSessions = MutableStateFlow<Map<String, VirtualDisplayProgramWindowSession>>(emptyMap())
     val programWindowSessions: StateFlow<Map<String, VirtualDisplayProgramWindowSession>> =
         _programWindowSessions.asStateFlow()
+    private val _desktopPageScrolling = MutableStateFlow(false)
+    val desktopPageScrolling: StateFlow<Boolean> = _desktopPageScrolling.asStateFlow()
     private data class PendingOverlayPause(
         val displayId: Int,
         val generation: Long,
@@ -1824,7 +1826,9 @@ internal object LauncherVirtualDisplayManager {
         val stale = synchronized(lock) {
             _programWindowSessions.value.keys.filterNot { it in windowIds }
         }
-        Log.w(TAG, "syncProgramWindowWidgets active=${windowIds.size} stale=$stale")
+        if (stale.isNotEmpty()) {
+            Log.w(TAG, "syncProgramWindowWidgets active=${windowIds.size} stale=$stale")
+        }
         stale.forEach { closeProgramWindow(it, dismissTask = true, markManualClose = false) }
     }
 
@@ -1982,12 +1986,16 @@ internal object LauncherVirtualDisplayManager {
     }
 
     /**
-     * Called as soon as desktop paging starts. Program-window widgets are intentionally not
-     * paused here: they keep rendering while the page slides. Visibility is reconciled after
-     * [onDesktopPageSettled] and whenever main-VD coverage changes.
+     * Called as soon as desktop paging starts (confirmed horizontal swipe gesture or programmatic
+     * scroll). Synchronously captures fresh program-window snapshots and switches cards to their
+     * snapshot representation immediately so both left and right swipes stay smooth with no
+     * mid-swipe tear-down. Visibility and VdPause are still reconciled in [onDesktopPageSettled].
      */
     fun onDesktopPageScrollStarted(context: Context) {
         appContext = context.applicationContext
+        if (_desktopPageScrolling.value) return
+        LauncherProgramWindowSnapshotStore.captureAllNow()
+        _desktopPageScrolling.value = true
         LauncherVirtualDisplayProgramWindowCloseOverlay.setDesktopPageScrolling(true)
     }
 
@@ -2015,6 +2023,7 @@ internal object LauncherVirtualDisplayManager {
         )
         programWindowPageIndex = pageIndex
         reconcileProgramWindowVisibility(appCtx, source = "desktop_page_settled:$pageIndex")
+        _desktopPageScrolling.value = false
     }
 
     /**
@@ -2112,7 +2121,8 @@ internal object LauncherVirtualDisplayManager {
                 ?.openWindows.orEmpty(),
         )
         return shouldPauseProgramWindowsForOverlay(
-            isAnyLauncherOverlayOpen = LauncherVirtualDisplayFocusController.isAnyLauncherOverlayOpen(),
+            isAnyLauncherOverlayOpen = LauncherVirtualDisplayFocusController
+                .isAnyLauncherOverlayOpen(includeQuickMenuAndAppDrawer = false),
             hasSavedStateForSettings = hasSavedStateForSettings(),
             isSystemOverlayVisible = LauncherNavAccessibilityService.isSystemOverlayVisible(),
             isAvmActive = LauncherAvmRepository.isAvmActive.value,
@@ -2446,7 +2456,6 @@ internal object LauncherVirtualDisplayManager {
         displayId: Int,
         packageName: String,
     ) {
-        Log.w(TAG, "program_window bounds check start slot=$slot display=$displayId pkg=$packageName")
         scope.launch {
             repeat(16) { attempt ->
                 val (width, height) = synchronized(lock) {
@@ -5283,7 +5292,7 @@ internal object LauncherVirtualDisplayManager {
                             holder.appliedDensityDpi = densityDpi
                         }
                     }
-                    Log.w(TAG, "resizeSurface slot=$slot -> ${width}x${height}@$densityDpi")
+                    Log.d(TAG, "resizeSurface slot=$slot -> ${width}x${height}@$densityDpi")
                 }
             }
         }
@@ -6089,7 +6098,7 @@ internal object LauncherVirtualDisplayManager {
                         )
                     }
                 }
-                Log.w(TAG, "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName} current=$isCurrent")
+                Log.d(TAG, "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName} current=$isCurrent")
                 DclLogRecorder.log("VD", "launchOnDisplay OK slot=$slot displayId=$displayId pkg=${launch.packageName}")
                 val isProgramWindow = synchronized(lock) {
                     _programWindowSessions.value.values.any {

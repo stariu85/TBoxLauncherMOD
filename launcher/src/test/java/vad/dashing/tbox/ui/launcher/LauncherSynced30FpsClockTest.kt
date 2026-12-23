@@ -483,4 +483,124 @@ class LauncherSynced30FpsClockTest {
         assertEquals(0f, secondDone.offsetPx, 1e-3f)
         assertTrue(secondDone.finished)
     }
+
+    @Test
+    fun roadAnimation20Fps_ticksEveryThirdVsyncOn60HzAndSleepsBetweenFrames() {
+        val clock = LauncherSynced30FpsClock(frameIntervalNs = VIRTUAL_ROAD_FRAME_INTERVAL_NS)
+        val roadTicks = mutableListOf<Pair<Long, Long>>()
+        val pdcTicks = mutableListOf<Pair<Long, Long>>()
+        val carTicks = mutableListOf<Long>()
+
+        val unregRoad = clock.registerListener(
+            tickDivisor = resolveRoadAnimationTickDivisor(20),
+            minIntervalNs = resolveRoadAnimationMinIntervalNs(20),
+        ) { frameNs, deltaNs ->
+            roadTicks.add(frameNs to deltaNs)
+        }
+        val unregPdc = clock.registerListener(tickDivisor = PDC_CLOCK_TICK_DIVISOR) { frameNs, deltaNs ->
+            pdcTicks.add(frameNs to deltaNs)
+        }
+        val unregCar = clock.registerListener(tickDivisor = CAR_3D_STATIC_TICK_DIVISOR) { frameNs, _ ->
+            carTicks.add(frameNs)
+        }
+
+        assertEquals(VIRTUAL_ROAD_20_FPS_INTERVAL_NS, clock.effectiveIntervalNs)
+
+        val vsyncStepNs = 16_666_667L
+        val t0 = 3_000_000_000L
+        assertFalse(clock.stepFrame(t0, t0)) // Prime
+        assertEquals(
+            VIRTUAL_ROAD_20_FPS_INTERVAL_NS - LauncherSynced30FpsClock.WAKE_LEAD_NS,
+            clock.computeSleepBeforeNextFrameNs(t0),
+        )
+
+        // 1st and 2nd VSYNC (16.7ms, 33.3ms) are skipped; 3rd VSYNC (50.0ms) fires road only.
+        assertFalse(clock.stepFrame(t0 + vsyncStepNs, t0 + vsyncStepNs))
+        assertFalse(clock.stepFrame(t0 + 2 * vsyncStepNs, t0 + 2 * vsyncStepNs))
+        assertTrue(clock.stepFrame(t0 + 3 * vsyncStepNs, t0 + 3 * vsyncStepNs))
+        assertEquals(1, roadTicks.size)
+        assertEquals(3 * vsyncStepNs, roadTicks[0].second)
+        assertEquals(0, pdcTicks.size)
+
+        // Run through 60 VSYNCs (1 second total): road should fire exactly 20 times (every 50 ms),
+        // PDC at ~100 ms intervals, and static 1 FPS car once at ~1000 ms.
+        for (vsync in 4..60) {
+            val frameNs = t0 + vsync * vsyncStepNs
+            clock.stepFrame(frameNs, frameNs)
+        }
+        assertEquals(20, roadTicks.size)
+        assertEquals(10, pdcTicks.size)
+        assertEquals(6 * vsyncStepNs, pdcTicks[0].second)
+        assertEquals(1, carTicks.size)
+
+        // Switching to a 30 FPS transition keeps road throttled by its 20 FPS minIntervalNs.
+        val unregTransition = clock.registerListener(tickDivisor = 1) { _, _ -> }
+        assertEquals(VIRTUAL_ROAD_FRAME_INTERVAL_NS, clock.effectiveIntervalNs)
+        unregTransition()
+        assertEquals(VIRTUAL_ROAD_20_FPS_INTERVAL_NS, clock.effectiveIntervalNs)
+
+        unregRoad()
+        unregPdc()
+        unregCar()
+        assertFalse(clock.hasActiveListeners)
+    }
+
+    @Test
+    fun roadAnimationHelpers_map15And20And30FpsProperly() {
+        assertEquals(2, resolveRoadAnimationTickDivisor(15))
+        assertEquals(0L, resolveRoadAnimationMinIntervalNs(15))
+
+        assertEquals(1, resolveRoadAnimationTickDivisor(20))
+        assertEquals(VIRTUAL_ROAD_20_FPS_INTERVAL_NS, resolveRoadAnimationMinIntervalNs(20))
+
+        assertEquals(1, resolveRoadAnimationTickDivisor(30))
+        assertEquals(0L, resolveRoadAnimationMinIntervalNs(30))
+
+        assertEquals(30, normalizeExperimentalRoadAnimationFps(99))
+        assertEquals(15, normalizeExperimentalRoadAnimationFps(15))
+        assertEquals(20, normalizeExperimentalRoadAnimationFps(20))
+        assertEquals(30, normalizeExperimentalRoadAnimationFps(30))
+    }
+
+    @Test
+    fun yandexNavOptimization_preservesConfiguredRoad20FpsWhileCappingOtherUi() {
+        val clock = LauncherSynced30FpsClock(frameIntervalNs = VIRTUAL_ROAD_FRAME_INTERVAL_NS)
+        val roadTicks = mutableListOf<Long>()
+        val uiTicks = mutableListOf<Long>()
+        val carTicks = mutableListOf<Long>()
+
+        val unregRoad = clock.registerListener(
+            tickDivisor = resolveRoadAnimationTickDivisor(20),
+            keepFullRateForRoad = true,
+            minIntervalNs = resolveRoadAnimationMinIntervalNs(20),
+        ) { frameNs, _ ->
+            roadTicks.add(frameNs)
+        }
+        val unregUi = clock.registerListener(tickDivisor = 1) { frameNs, _ ->
+            uiTicks.add(frameNs)
+        }
+        val unregCar = clock.registerListener(tickDivisor = CAR_3D_STATIC_TICK_DIVISOR) { frameNs, _ ->
+            carTicks.add(frameNs)
+        }
+
+        clock.setYandexNavOptimizationActive(true)
+        assertEquals(VIRTUAL_ROAD_20_FPS_INTERVAL_NS, clock.effectiveIntervalNs)
+
+        val vsyncStepNs = 16_666_667L
+        val t0 = 14_000_000_000L
+        assertFalse(clock.stepFrame(t0, t0))
+        for (vsync in 1..60) {
+            val frameNs = t0 + vsync * vsyncStepNs
+            clock.stepFrame(frameNs, frameNs)
+        }
+
+        assertEquals(20, roadTicks.size)
+        assertEquals(10, uiTicks.size)
+        assertEquals(1, carTicks.size)
+
+        unregRoad()
+        unregUi()
+        unregCar()
+        assertFalse(clock.hasActiveListeners)
+    }
 }

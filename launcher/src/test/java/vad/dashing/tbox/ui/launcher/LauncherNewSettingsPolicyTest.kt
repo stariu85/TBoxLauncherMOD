@@ -175,6 +175,7 @@ class LauncherNewSettingsPolicyTest {
 
     @Test
     fun serviceSettingIdsAreRecognized() {
+        assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_EXP_ROAD_ANIMATION_FPS))
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_EXP_APP_MANAGEMENT_ROOT_SVC))
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_EXP_VD_MODE))
         assertTrue(isServiceNewSettingId(NEW_SETTING_SERVICE_EXP_PIN_3D_RENDER_CPU45))

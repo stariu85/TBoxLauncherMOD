@@ -10,6 +10,7 @@ class LauncherStartupHeatAutomationTest {
     private val allEnabledConfig = StartupHeatConfig(
         windscreenEnabled = true,
         rearMirrorsEnabled = true,
+        steeringWheelEnabled = true,
         seatFlEnabled = true,
         seatFrEnabled = true,
         seatRlEnabled = true,
@@ -49,6 +50,7 @@ class LauncherStartupHeatAutomationTest {
             setOf(
                 StartupHeatTarget.FRONT_WINDSCREEN,
                 StartupHeatTarget.REAR_WINDOW_AND_MIRRORS,
+                StartupHeatTarget.STEERING_WHEEL,
                 StartupHeatTarget.SEAT_FRONT_LEFT,
                 StartupHeatTarget.SEAT_FRONT_RIGHT,
                 StartupHeatTarget.SEAT_REAR_LEFT,
@@ -124,6 +126,7 @@ class LauncherStartupHeatAutomationTest {
         assertTrue(seatsNow.completed)
         assertEquals(
             setOf(
+                StartupHeatTarget.STEERING_WHEEL,
                 StartupHeatTarget.SEAT_FRONT_LEFT,
                 StartupHeatTarget.SEAT_FRONT_RIGHT,
                 StartupHeatTarget.SEAT_REAR_LEFT,
@@ -202,7 +205,7 @@ class LauncherStartupHeatAutomationTest {
             config = allEnabledConfig,
         )
         assertTrue(tempsArrived.completed)
-        assertEquals(6, tempsArrived.targetsToEnable.size)
+        assertEquals(7, tempsArrived.targetsToEnable.size)
     }
 
     @Test
@@ -242,6 +245,7 @@ class LauncherStartupHeatAutomationTest {
         machine.reset()
         val subsetConfig = allEnabledConfig.copy(
             rearMirrorsEnabled = false,
+            steeringWheelEnabled = false,
             seatFrEnabled = false,
             seatRlEnabled = false,
             seatRrEnabled = false,
@@ -276,5 +280,65 @@ class LauncherStartupHeatAutomationTest {
 
         val clampedLow = clamped.copy(glassOutsideThresholdC = -30).clamped()
         assertEquals(-10, clampedLow.glassOutsideThresholdC)
+    }
+
+    @Test
+    fun steeringWheelUsesSeatTemperatureThresholdsOnly() {
+        val machine = StartupHeatStateMachine()
+        val steeringOnlyConfig = StartupHeatConfig(
+            windscreenEnabled = false,
+            rearMirrorsEnabled = false,
+            steeringWheelEnabled = true,
+            seatFlEnabled = false,
+            seatFrEnabled = false,
+            seatRlEnabled = false,
+            seatRrEnabled = false,
+            seatOutsideThresholdC = 10,
+            seatInsideThresholdC = 15,
+            glassOutsideThresholdC = 3,
+        )
+
+        // Outside temp alone is not enough — steering wheel waits for cabin temperature.
+        val outsideOnly = machine.evaluate(
+            firstDrawComplete = true,
+            rpm = 900f,
+            outsideTempC = 5f,
+            insideTempC = null,
+            config = steeringOnlyConfig,
+        )
+        assertFalse(outsideOnly.completed)
+        assertTrue(outsideOnly.targetsToEnable.isEmpty())
+
+        // Both temps below seat thresholds (even though outside 5 >= glass threshold 3) -> turns on.
+        val enabled = machine.evaluate(
+            firstDrawComplete = true,
+            rpm = 900f,
+            outsideTempC = 5f,
+            insideTempC = 14f,
+            config = steeringOnlyConfig,
+        )
+        assertTrue(enabled.completed)
+        assertEquals(listOf(StartupHeatTarget.STEERING_WHEEL), enabled.targetsToEnable)
+
+        // Cold outside (below glass threshold too), but warm cabin (>= seat inside threshold) -> off.
+        machine.reset()
+        val warmCabin = machine.evaluate(
+            firstDrawComplete = true,
+            rpm = 900f,
+            outsideTempC = -5f,
+            insideTempC = 15f,
+            config = steeringOnlyConfig,
+        )
+        assertTrue(warmCabin.completed)
+        assertTrue(warmCabin.targetsToEnable.isEmpty())
+    }
+
+    @Test
+    fun staggerDelayWaitsOneSecondBetweenSentCommands() {
+        assertEquals(0L, resolveStartupHeatStaggerDelayMs(lastSentAtMs = null, nowMs = 5_000L))
+        assertEquals(1_000L, resolveStartupHeatStaggerDelayMs(lastSentAtMs = 5_000L, nowMs = 5_000L))
+        assertEquals(750L, resolveStartupHeatStaggerDelayMs(lastSentAtMs = 5_000L, nowMs = 5_250L))
+        assertEquals(0L, resolveStartupHeatStaggerDelayMs(lastSentAtMs = 5_000L, nowMs = 6_000L))
+        assertEquals(0L, resolveStartupHeatStaggerDelayMs(lastSentAtMs = 5_000L, nowMs = 7_500L))
     }
 }

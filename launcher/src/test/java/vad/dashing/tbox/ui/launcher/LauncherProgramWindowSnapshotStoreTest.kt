@@ -58,5 +58,104 @@ class LauncherProgramWindowSnapshotStoreTest {
         assertTrue(shouldRenderProgramWindowBackdropAndSnapshot(liveSessionPresent = false, hasLiveFirstFrame = true))
         assertTrue(shouldRenderProgramWindowBackdropAndSnapshot(liveSessionPresent = true, hasLiveFirstFrame = false))
         assertFalse(shouldRenderProgramWindowBackdropAndSnapshot(liveSessionPresent = true, hasLiveFirstFrame = true))
+        assertTrue(
+            shouldRenderProgramWindowBackdropAndSnapshot(
+                liveSessionPresent = true,
+                hasLiveFirstFrame = true,
+                handoffToSnapshot = true,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveProgramWindowSurfaceState_keepsLiveHostMountedDuringBackdropHandoff() {
+        // Active live window hides backdrop/snapshot overdraw.
+        val live = resolveProgramWindowSurfaceState(
+            wantSurfaceHost = true,
+            wasSurfaceHostMounted = true,
+            hasLiveFirstFrame = true,
+            handoffReadyToUnmount = false,
+            forceImmediateUnmount = false,
+        )
+        assertTrue(live.mountSurfaceHost)
+        assertFalse(live.handoffToSnapshot)
+        assertFalse(live.renderBackdropAndSnapshot)
+
+        // Confirmed scroll start triggers handoff: host stays alive while backdrop+snapshot render.
+        val handoff = resolveProgramWindowSurfaceState(
+            wantSurfaceHost = false,
+            wasSurfaceHostMounted = true,
+            hasLiveFirstFrame = true,
+            handoffReadyToUnmount = false,
+            forceImmediateUnmount = false,
+        )
+        assertTrue(handoff.mountSurfaceHost)
+        assertTrue(handoff.handoffToSnapshot)
+        assertTrue(handoff.renderBackdropAndSnapshot)
+
+        // After backdrop frames complete, host unmounts while snapshot stays visible.
+        val unmounted = resolveProgramWindowSurfaceState(
+            wantSurfaceHost = false,
+            wasSurfaceHostMounted = true,
+            hasLiveFirstFrame = true,
+            handoffReadyToUnmount = true,
+            forceImmediateUnmount = false,
+        )
+        assertFalse(unmounted.mountSurfaceHost)
+        assertFalse(unmounted.handoffToSnapshot)
+        assertTrue(unmounted.renderBackdropAndSnapshot)
+
+        // Immediate unmount bypasses handoff (e.g. session closed or card crossed ADAS edge).
+        val forced = resolveProgramWindowSurfaceState(
+            wantSurfaceHost = false,
+            wasSurfaceHostMounted = true,
+            hasLiveFirstFrame = true,
+            handoffReadyToUnmount = false,
+            forceImmediateUnmount = true,
+        )
+        assertFalse(forced.mountSurfaceHost)
+        assertFalse(forced.handoffToSnapshot)
+        assertTrue(forced.renderBackdropAndSnapshot)
+
+        // No handoff needed if first live frame was never shown.
+        val noFirstFrame = resolveProgramWindowSurfaceState(
+            wantSurfaceHost = false,
+            wasSurfaceHostMounted = true,
+            hasLiveFirstFrame = false,
+            handoffReadyToUnmount = false,
+            forceImmediateUnmount = false,
+        )
+        assertFalse(noFirstFrame.mountSurfaceHost)
+        assertFalse(noFirstFrame.handoffToSnapshot)
+        assertTrue(noFirstFrame.renderBackdropAndSnapshot)
+    }
+
+    @Test
+    fun snapshotStore_capturerRegistryRespectsIdentityOnUnregister() {
+        var firstCalls = 0
+        var secondCalls = 0
+        val first: () -> Boolean = {
+            firstCalls += 1
+            true
+        }
+        val second: () -> Boolean = {
+            secondCalls += 1
+            true
+        }
+        val id = "test_window_capturer_identity"
+        LauncherProgramWindowSnapshotStore.registerCapturer(id, first)
+        LauncherProgramWindowSnapshotStore.registerCapturer(id, second)
+        // Stale unregister from first view must not drop second view's capturer.
+        LauncherProgramWindowSnapshotStore.unregisterCapturer(id, first)
+
+        assertTrue(LauncherProgramWindowSnapshotStore.captureNow(id))
+        assertEquals(0, firstCalls)
+        assertEquals(1, secondCalls)
+
+        LauncherProgramWindowSnapshotStore.captureAllNow()
+        assertEquals(2, secondCalls)
+
+        LauncherProgramWindowSnapshotStore.unregisterCapturer(id, second)
+        assertFalse(LauncherProgramWindowSnapshotStore.captureNow(id))
     }
 }

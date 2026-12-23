@@ -1,20 +1,10 @@
 package vad.dashing.tbox.ui.launcher
 
-import android.annotation.SuppressLint
-import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Outline
 import android.graphics.Paint
-import android.graphics.PixelFormat
-import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import android.os.Build
-import android.view.SurfaceHolder
-import android.view.SurfaceView
-import android.view.View
-import android.view.ViewOutlineProvider
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.Canvas
@@ -34,11 +24,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -53,11 +41,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.Canvas as ComposeCanvas
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -70,16 +55,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.imageResource
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -151,6 +131,17 @@ private data class Raindrop(
 
 private const val DASH_SPACING = 72f
 internal const val VIRTUAL_ROAD_FRAME_INTERVAL_NS = 32_000_000L // ~30 FPS cap on 60 Hz display
+internal const val VIRTUAL_ROAD_20_FPS_INTERVAL_NS = 48_000_000L // ~20 FPS cap on 60 Hz display
+
+internal fun resolveRoadAnimationTickDivisor(targetFps: Int): Int = when (targetFps) {
+    15 -> 2
+    else -> 1
+}
+
+internal fun resolveRoadAnimationMinIntervalNs(targetFps: Int): Long = when (targetFps) {
+    20 -> VIRTUAL_ROAD_20_FPS_INTERVAL_NS
+    else -> 0L
+}
 private val ROAD_DASH_SIDES = floatArrayOf(-1f, 1f, -3f, 3f)
 private val ROAD_DASH_WEIGHTS = floatArrayOf(1f, 1f, 0.55f, 0.55f)
 
@@ -359,383 +350,6 @@ internal class VirtualRoadDrawCache {
     }
 }
 
-internal const val ROAD_BSD_PULSE_DURATION_MS = 650
-internal const val ROAD_BSD_PULSE_MIN = 0.35f
-internal const val ROAD_BSD_PULSE_MAX = 0.95f
-
-internal fun shouldUseRoadSurfaceView(
-    useSurfaceView: Boolean,
-    sdkInt: Int = Build.VERSION.SDK_INT,
-): Boolean = useSurfaceView && sdkInt >= Build.VERSION_CODES.O
-
-internal fun shouldClearRoadSurfaceBeforeDraw(
-    cornerRadiusPx: Float,
-    floatingUiEnabled: Boolean,
-    hasBlurBitmap: Boolean,
-    backdropAlpha: Float,
-): Boolean {
-    if (cornerRadiusPx > 0.5f) return true
-    return floatingUiEnabled && backdropAlpha > 0.005f && !hasBlurBitmap
-}
-
-internal fun shouldTickVirtualRoad(
-    driveBlend: Float,
-    speedKmh: Float,
-    weatherActive: Boolean,
-    bsdPulseActive: Boolean,
-): Boolean {
-    if (driveBlend <= 0.01f) return false
-    return weatherActive || bsdPulseActive || (speedKmh > 0.5f && driveBlend > 0.02f)
-}
-
-internal fun computeVirtualRoadBsdPulse(
-    bsdPulseActive: Boolean,
-    elapsedMs: Float,
-): Float {
-    if (!bsdPulseActive) return 1f
-    return computeSyncedPulseValue(
-        elapsedMs = elapsedMs,
-        durationMillis = ROAD_BSD_PULSE_DURATION_MS,
-        initialValue = ROAD_BSD_PULSE_MIN,
-        targetValue = ROAD_BSD_PULSE_MAX,
-        easing = FastOutSlowInEasing,
-    )
-}
-
-internal fun advanceRoadPhase(
-    currentPhase: Float,
-    speedKmh: Float,
-    dtSec: Float,
-): Float = (currentPhase + speedKmh * 1.8f * dtSec) % DASH_SPACING
-
-private fun advanceWeatherParticles(
-    frameNs: Long,
-    dtSec: Float,
-    speedKmh: Float,
-    steerAngleDeg: Float,
-    isSnow: Boolean,
-    snowflakes: List<Snowflake>,
-    isRain: Boolean,
-    raindrops: List<Raindrop>,
-) {
-    if (isSnow) {
-        val speedMultiplier = when {
-            speedKmh <= 0f -> 0.15f
-            speedKmh <= 100f -> 0.15f + (speedKmh / 100f) * 0.85f
-            speedKmh <= 150f -> 1.0f + ((speedKmh - 100f) / 50f) * 0.5f
-            else -> 1.5f
-        }
-        // Turning left (steer < 0) -> drift right (steerDrift > 0)
-        val steerDrift = (-steerAngleDeg * 0.0006f) * (speedKmh.coerceAtLeast(5f) / 50f + 0.4f)
-
-        snowflakes.forEach { flake ->
-            flake.y += flake.speed * speedMultiplier * dtSec
-            flake.x += (steerDrift + kotlin.math.sin(frameNs / 300_000_000f * flake.driftFreq + flake.phase) * flake.driftAmplitude) * dtSec
-            if (flake.y > 0.5f) {
-                flake.y = 0f
-                flake.x = kotlin.random.Random.nextFloat()
-            }
-            if (flake.x < 0f) flake.x += 1f
-            if (flake.x > 1f) flake.x -= 1f
-        }
-    }
-
-    if (isRain) {
-        val speedMultiplier = when {
-            speedKmh <= 0f -> 0.45f
-            speedKmh <= 100f -> 0.45f + (speedKmh / 100f) * 0.95f
-            else -> 1.4f + ((speedKmh - 100f) / 100f) * 0.6f
-        }
-        val steerDrift = (-steerAngleDeg * 0.0010f) * (speedKmh.coerceAtLeast(5f) / 50f + 0.4f)
-
-        raindrops.forEach { drop ->
-            drop.y += drop.speed * speedMultiplier * dtSec
-            drop.x += steerDrift * dtSec
-            if (drop.y > 0.55f) {
-                drop.y = 0f
-                drop.x = kotlin.random.Random.nextFloat()
-            }
-            if (drop.x < 0f) drop.x += 1f
-            if (drop.x > 1f) drop.x -= 1f
-        }
-    }
-}
-
-private class VirtualRoadSurfaceRenderState(
-    var density: Density = Density(1.5f),
-    var layoutDirection: LayoutDirection = LayoutDirection.Ltr,
-    var ambilightState: LauncherAmbilightUiState = LauncherAmbilightUiState.Disabled,
-    var baseLeftPanelBg: Color = LauncherColors.LeftPanelBg,
-    var horizonHazeColor: Color = LauncherColors.LeftPanelBg,
-    var horizonHazeAlphaScale: Float = 1f,
-    var horizonHazeProvider: (() -> Pair<Color, Float>)? = null,
-    var drawCache: VirtualRoadDrawCache = VirtualRoadDrawCache(),
-    var roadPhase: Float = 0f,
-    var speedKmh: Float = 0f,
-    var steerAngleDeg: Float = 0f,
-    var adas: LauncherAdasState = LauncherAdasState(),
-    var leadSprites: LeadObjectSprites? = null,
-    var leadVisual: LeadObjectVisual? = null,
-    var distanceTextSizeSp: Int = ADAS_DISTANCE_TEXT_SIZE_DEFAULT,
-    var leadCarMinDistGapDp: Float = DEFAULT_ADAS_LEAD_CAR_MIN_DIST_GAP_DP,
-    var storedTimeGap: Int = 2,
-    var driveBlend: Float = 0f,
-    var laneProgress: Float = 0f,
-    var beamProgress: Float = 0f,
-    var bsdPulseActive: Boolean = false,
-    var bsdPulseElapsedMs: Float = 0f,
-    var bsdLeftProgress: Float = 0f,
-    var bsdRightProgress: Float = 0f,
-    var isSnow: Boolean = false,
-    var snowflakes: List<Snowflake> = emptyList(),
-    var isRain: Boolean = false,
-    var raindrops: List<Raindrop> = emptyList(),
-)
-
-/**
- * Dedicated [SurfaceView] renderer for [LauncherVirtualRoad] placed in the SurfaceFlinger
- * media-overlay layer (`setZOrderMediaOverlay(true)`): strictly above live video wallpapers
- * (`setZOrderMediaOverlay(false)`) and strictly below `MainActivity`'s window (so the 3D Filament
- * car `TextureView`, ADAS panels, PDC, tire badges, and overlays composite on top).
- *
- * Drawing directly via `SurfaceHolder.lockHardwareCanvas()` feeds SurfaceFlinger's `BufferQueue`
- * independently, so 30 FPS driving/weather/BSD ticks never invalidate `ViewRootImpl`, Compose,
- * or `MainActivity`'s `RenderThread`.
- */
-@SuppressLint("ViewConstructor")
-private class VirtualRoadSurfaceView(
-    context: Context,
-    private val onFirstFramePosted: () -> Unit,
-) : SurfaceView(context), SurfaceHolder.Callback {
-
-    val renderState = VirtualRoadSurfaceRenderState()
-    private val canvasDrawScope = CanvasDrawScope()
-    private val clipPath = Path()
-    private var clipWidth: Float = -1f
-    private var clipHeight: Float = -1f
-    private var clipRadius: Float = -1f
-
-    private var cornerRadiusPx: Float = 0f
-    private var surfaceReady: Boolean = false
-    private var detached: Boolean = false
-    private var surfaceWidth: Int = 0
-    private var surfaceHeight: Int = 0
-    var hasPostedFirstFrame: Boolean = false
-        private set
-
-    init {
-        setZOrderOnTop(false)
-        setZOrderMediaOverlay(true)
-        holder.setFormat(PixelFormat.TRANSLUCENT)
-        isClickable = false
-        isFocusable = false
-        isFocusableInTouchMode = false
-        holder.addCallback(this)
-    }
-
-    fun updateCornerRadiusPx(newRadiusPx: Float): Boolean {
-        val clamped = newRadiusPx.coerceAtLeast(0f)
-        if (abs(clamped - cornerRadiusPx) <= 0.1f) return false
-        cornerRadiusPx = clamped
-        applyOutlineClip()
-        return true
-    }
-
-    private fun applyOutlineClip() {
-        val radius = cornerRadiusPx
-        if (radius > 0.5f) {
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    val w = view.width
-                    val h = view.height
-                    if (w > 0 && h > 0) {
-                        val safeRadius = radius.coerceAtMost(minOf(w, h) / 2f)
-                        outline.setRoundRect(0, 0, w, h, safeRadius)
-                    }
-                }
-            }
-            clipToOutline = true
-            invalidateOutline()
-        } else {
-            clipToOutline = false
-            outlineProvider = ViewOutlineProvider.BACKGROUND
-        }
-    }
-
-    private fun ensureClipPath(width: Float, height: Float, radius: Float): Path {
-        val safeRadius = radius.coerceAtMost(minOf(width, height) / 2f)
-        if (clipWidth == width && clipHeight == height && clipRadius == safeRadius) {
-            return clipPath
-        }
-        clipWidth = width
-        clipHeight = height
-        clipRadius = safeRadius
-        clipPath.reset()
-        clipPath.addRoundRect(
-            RoundRect(
-                left = 0f,
-                top = 0f,
-                right = width,
-                bottom = height,
-                cornerRadius = CornerRadius(safeRadius, safeRadius),
-            ),
-        )
-        return clipPath
-    }
-
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        if (detached) return
-        surfaceReady = true
-        if (surfaceWidth <= 0 || surfaceHeight <= 0) {
-            val frame = holder.surfaceFrame
-            if (frame != null && frame.width() > 0 && frame.height() > 0) {
-                surfaceWidth = frame.width()
-                surfaceHeight = frame.height()
-            } else if (width > 0 && height > 0) {
-                surfaceWidth = width
-                surfaceHeight = height
-            }
-        }
-        renderIfReady()
-    }
-
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (detached) return
-        surfaceReady = true
-        surfaceWidth = width
-        surfaceHeight = height
-        if (cornerRadiusPx > 0.5f) {
-            invalidateOutline()
-        }
-        renderIfReady()
-    }
-
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
-        surfaceReady = false
-    }
-
-    override fun onDetachedFromWindow() {
-        detached = true
-        surfaceReady = false
-        holder.removeCallback(this)
-        super.onDetachedFromWindow()
-    }
-
-    fun renderIfReady() {
-        if (detached || !surfaceReady) return
-        val w = surfaceWidth.takeIf { it > 0 } ?: width
-        val h = surfaceHeight.takeIf { it > 0 } ?: height
-        if (w <= 0 || h <= 0) return
-        val surface = holder.surface
-        if (surface == null || !surface.isValid) return
-
-        val androidCanvas = try {
-            holder.lockHardwareCanvas()
-        } catch (_: Throwable) {
-            null
-        } ?: try {
-            holder.lockCanvas()
-        } catch (_: Throwable) {
-            null
-        } ?: return
-
-        val unlockSucceeded: Boolean
-        try {
-            val state = renderState
-            val ambilight = state.ambilightState
-            val needsClear = shouldClearRoadSurfaceBeforeDraw(
-                cornerRadiusPx = cornerRadiusPx,
-                floatingUiEnabled = ambilight.floatingUiEnabledState.value,
-                hasBlurBitmap = ambilight.fullScreenBlurBitmapState.value != null,
-                backdropAlpha = ambilight.floatingBackdropAlphaState.floatValue,
-            )
-            if (needsClear) {
-                androidCanvas.drawColor(android.graphics.Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-            }
-            val size = Size(w.toFloat(), h.toFloat())
-            canvasDrawScope.draw(
-                density = state.density,
-                layoutDirection = state.layoutDirection,
-                canvas = ComposeCanvas(androidCanvas),
-                size = size,
-            ) {
-                if (cornerRadiusPx > 0.5f) {
-                    clipPath(ensureClipPath(size.width, size.height, cornerRadiusPx)) {
-                        drawBackdropAndRoad(state)
-                    }
-                } else {
-                    drawBackdropAndRoad(state)
-                }
-            }
-        } finally {
-            unlockSucceeded = runCatching { holder.unlockCanvasAndPost(androidCanvas) }.isSuccess
-        }
-
-        if (unlockSucceeded && !hasPostedFirstFrame) {
-            hasPostedFirstFrame = true
-            onFirstFramePosted()
-        }
-    }
-
-    private fun DrawScope.drawBackdropAndRoad(state: VirtualRoadSurfaceRenderState) {
-        drawLauncherLeftPanelAmbilightBackground(
-            state = state.ambilightState,
-            baseColor = state.baseLeftPanelBg,
-        )
-        val blend = state.driveBlend
-        if (blend <= 0.01f) return
-        val sprites = state.leadSprites ?: return
-        val resolvedHaze = state.horizonHazeProvider?.invoke()
-        val bsdPulse = computeVirtualRoadBsdPulse(
-            bsdPulseActive = state.bsdPulseActive,
-            elapsedMs = state.bsdPulseElapsedMs,
-        )
-        val drawRoadContent: () -> Unit = {
-            drawVirtualRoad(
-                roadPhase = state.roadPhase,
-                speedKmh = state.speedKmh,
-                adas = state.adas,
-                leadSprites = sprites,
-                leadVisual = state.leadVisual,
-                distanceTextSizeSp = state.distanceTextSizeSp,
-                leadCarMinDistGapDp = state.leadCarMinDistGapDp,
-                density = state.density.density,
-                storedTimeGap = state.storedTimeGap,
-                laneProgress = state.laneProgress,
-                beamProgress = state.beamProgress,
-                bsdPulse = bsdPulse,
-                bsdLeftProgress = state.bsdLeftProgress,
-                bsdRightProgress = state.bsdRightProgress,
-                isSnow = state.isSnow,
-                snowflakes = state.snowflakes,
-                isRain = state.isRain,
-                raindrops = state.raindrops,
-                steerAngleDeg = state.steerAngleDeg,
-                horizonHazeColor = resolvedHaze?.first ?: state.horizonHazeColor,
-                horizonHazeAlphaScale = resolvedHaze?.second ?: state.horizonHazeAlphaScale,
-                drawCache = state.drawCache,
-            )
-        }
-        if (blend < 0.999f) {
-            val nativeCanvas = drawContext.canvas.nativeCanvas
-            val saveCount = nativeCanvas.saveLayerAlpha(
-                0f,
-                0f,
-                size.width,
-                size.height,
-                (blend * 255f).roundToInt().coerceIn(0, 255),
-            )
-            try {
-                drawRoadContent()
-            } finally {
-                nativeCanvas.restoreToCount(saveCount)
-            }
-        } else {
-            drawRoadContent()
-        }
-    }
-}
-
 @Composable
 fun LauncherVirtualRoad(
     speedKmh: Float,
@@ -750,12 +364,7 @@ fun LauncherVirtualRoad(
     horizonHazeColor: Color = LauncherColors.LeftPanelBg,
     horizonHazeAlphaScale: Float = 1f,
     horizonHazeProvider: (() -> Pair<Color, Float>)? = null,
-    useSurfaceView: Boolean = false,
-    baseLeftPanelBg: Color = LauncherColors.LeftPanelBg,
-    cornerRadius: Dp = 0.dp,
-    onSurfaceFirstFramePosted: ((Boolean) -> Unit)? = null,
 ) {
-    val useSurface = shouldUseRoadSurfaceView(useSurfaceView)
     val bsdLeftActive = inDriveGear && adas.rearThreats.bsdLeft != LauncherRearThreatLevel.Off
     val bsdRightActive = inDriveGear && adas.rearThreats.bsdRight != LauncherRearThreatLevel.Off
 
@@ -872,69 +481,90 @@ fun LauncherVirtualRoad(
         sharedClock = activeClock,
     )
 
+    val roadFpsRevision by LauncherAppConfigStore.experimentalRoadAnimationFpsRevisionFlow
+        .collectAsStateWithLifecycle()
+    val roadAnimationFps = remember(context, roadFpsRevision) {
+        LauncherAppConfigStore.experimentalRoadAnimationFps(context)
+    }
+
     val roadPhaseState = remember { mutableFloatStateOf(0f) }
-    val bsdPulseActive = driveBlend > 0.01f && (bsdLeftActive || bsdRightActive)
-    val isRoadAnimating = currentSpeedKmh > 0.5f && driveBlend > 0.02f
+    val currentDriveBlend by rememberUpdatedState(driveBlend)
+    val isRoadAnimating = currentSpeedKmh > 0.5f && currentDriveBlend > 0.02f
     val currentWeatherActive by rememberUpdatedState(weatherActive)
     val currentRoadAnimating by rememberUpdatedState(isRoadAnimating)
-    val currentBsdPulseActive by rememberUpdatedState(bsdPulseActive)
-    val isVirtualRoadTicking = shouldTickVirtualRoad(
-        driveBlend = driveBlend,
-        speedKmh = currentSpeedKmh,
-        weatherActive = weatherActive,
-        bsdPulseActive = useSurface && bsdPulseActive,
-    )
+    val isVirtualRoadTicking = weatherActive || isRoadAnimating
+    val roadTickDivisor = if (isRoadAnimating) resolveRoadAnimationTickDivisor(roadAnimationFps) else 1
+    val roadMinIntervalNs = if (isRoadAnimating) resolveRoadAnimationMinIntervalNs(roadAnimationFps) else 0L
 
-    val surfaceViewRef = remember { mutableStateOf<VirtualRoadSurfaceView?>(null) }
-
-    DisposableEffect(activeClock, useSurface, isVirtualRoadTicking, canAnimate) {
+    DisposableEffect(activeClock, isVirtualRoadTicking, canAnimate, roadTickDivisor, roadMinIntervalNs) {
         if (!isVirtualRoadTicking || !canAnimate) {
             return@DisposableEffect onDispose {}
         }
-        val unregister = activeClock.registerListener(keepFullRateForRoad = true) { frameNs, deltaNs ->
+        val unregister = activeClock.registerListener(
+            tickDivisor = roadTickDivisor,
+            keepFullRateForRoad = true,
+            minIntervalNs = roadMinIntervalNs,
+        ) { frameNs, deltaNs ->
             val dtSec = (deltaNs / 1_000_000_000f).coerceIn(0f, 0.1f)
             val spd = currentSpeedKmh
 
             if (currentWeatherActive) {
-                advanceWeatherParticles(
-                    frameNs = frameNs,
-                    dtSec = dtSec,
-                    speedKmh = spd,
-                    steerAngleDeg = currentSteerDeg,
-                    isSnow = currentEffectiveIsSnow,
-                    snowflakes = snowflakes,
-                    isRain = currentEffectiveIsRain,
-                    raindrops = raindrops,
-                )
-                if (!useSurface) {
-                    weatherPhaseState.floatValue += dtSec
+                val steer = currentSteerDeg
+
+                if (currentEffectiveIsSnow) {
+                    val speedMultiplier = when {
+                        spd <= 0f -> 0.15f
+                        spd <= 100f -> 0.15f + (spd / 100f) * 0.85f
+                        spd <= 150f -> 1.0f + ((spd - 100f) / 50f) * 0.5f
+                        else -> 1.5f
+                    }
+                    // Turning left (steer < 0) -> drift right (steerDrift > 0)
+                    val steerDrift = (-steer * 0.0006f) * (spd.coerceAtLeast(5f) / 50f + 0.4f)
+
+                    snowflakes.forEach { flake ->
+                        flake.y += flake.speed * speedMultiplier * dtSec
+                        flake.x += (steerDrift + kotlin.math.sin(frameNs / 300_000_000f * flake.driftFreq + flake.phase) * flake.driftAmplitude) * dtSec
+                        if (flake.y > 0.5f) {
+                            flake.y = 0f
+                            flake.x = kotlin.random.Random.nextFloat()
+                        }
+                        if (flake.x < 0f) flake.x += 1f
+                        if (flake.x > 1f) flake.x -= 1f
+                    }
                 }
+
+                if (currentEffectiveIsRain) {
+                    val speedMultiplier = when {
+                        spd <= 0f -> 0.45f
+                        spd <= 100f -> 0.45f + (spd / 100f) * 0.95f
+                        else -> 1.4f + ((spd - 100f) / 100f) * 0.6f
+                    }
+                    val steerDrift = (-steer * 0.0010f) * (spd.coerceAtLeast(5f) / 50f + 0.4f)
+
+                    raindrops.forEach { drop ->
+                        drop.y += drop.speed * speedMultiplier * dtSec
+                        drop.x += steerDrift * dtSec
+                        if (drop.y > 0.55f) {
+                            drop.y = 0f
+                            drop.x = kotlin.random.Random.nextFloat()
+                        }
+                        if (drop.x < 0f) drop.x += 1f
+                        if (drop.x > 1f) drop.x -= 1f
+                    }
+                }
+
+                weatherPhaseState.floatValue += dtSec
             }
 
-            if (useSurface) {
-                val surfaceView = surfaceViewRef.value
-                if (surfaceView != null) {
-                    val state = surfaceView.renderState
-                    if (currentRoadAnimating) {
-                        state.roadPhase = advanceRoadPhase(state.roadPhase, spd, dtSec)
-                    }
-                    if (currentBsdPulseActive) {
-                        state.bsdPulseElapsedMs += (deltaNs / 1_000_000f).coerceIn(0f, 100f)
-                    } else {
-                        state.bsdPulseElapsedMs = 0f
-                    }
-                    surfaceView.renderIfReady()
-                }
-            } else if (currentRoadAnimating) {
-                roadPhaseState.floatValue = advanceRoadPhase(roadPhaseState.floatValue, spd, dtSec)
+            if (currentRoadAnimating) {
+                val current = roadPhaseState.floatValue
+                roadPhaseState.floatValue = (current + spd * 1.8f * dtSec) % DASH_SPACING
             }
         }
         onDispose { unregister() }
     }
 
-    val densityObj = LocalDensity.current
-    val density = densityObj.density
-    val layoutDirection = LocalLayoutDirection.current
+    val density = LocalDensity.current.density
     val presetsRevision by LauncherAppConfigStore.cruisePresetsRevisionFlow.collectAsStateWithLifecycle()
     val storedTimeGap = remember(context, presetsRevision) {
         LauncherAppConfigStore.timeGapLevel(context)
@@ -970,11 +600,12 @@ fun LauncherVirtualRoad(
         sharedClock = activeClock,
     )
 
+    val bsdPulseActive = driveBlend > 0.01f && (bsdLeftActive || bsdRightActive)
     val bsdPulseState = rememberSyncedPulseState(
-        active = bsdPulseActive && !useSurface,
-        initialValue = ROAD_BSD_PULSE_MIN,
-        targetValue = ROAD_BSD_PULSE_MAX,
-        durationMillis = ROAD_BSD_PULSE_DURATION_MS,
+        active = bsdPulseActive,
+        initialValue = 0.35f,
+        targetValue = 0.95f,
+        durationMillis = 650,
         easing = FastOutSlowInEasing,
         tickDivisor = 1,
         sharedClock = activeClock,
@@ -988,113 +619,6 @@ fun LauncherVirtualRoad(
     }
 
     val drawCache = remember { VirtualRoadDrawCache() }
-
-    if (useSurface) {
-        val resolvedAmbilightState = LocalLauncherAmbilightState.current
-        val currentOnFirstFramePosted by rememberUpdatedState(onSurfaceFirstFramePosted)
-        val cornerRadiusPx = with(densityObj) { cornerRadius.toPx() }
-        // Subscribe to theme and weather-particle color state so stationary 0 FPS frames update immediately.
-        val isDarkTheme = LauncherThemeState.darkTheme
-        val weatherColorPosition = LauncherThemeState.weatherParticleColorPosition
-        val isActivelyTicking = isVirtualRoadTicking && canAnimate
-
-        DisposableEffect(Unit) {
-            onDispose {
-                surfaceViewRef.value = null
-                currentOnFirstFramePosted?.invoke(false)
-            }
-        }
-
-        // Observe in-place Ambilight / frosted-backdrop mutations without recomposing LauncherLeftPanel.
-        // While 30 FPS road ticking is active, each tick already reads the latest ambilight state.
-        val mountedSurfaceView = surfaceViewRef.value
-        LaunchedEffect(mountedSurfaceView, resolvedAmbilightState, isActivelyTicking) {
-            val view = mountedSurfaceView ?: return@LaunchedEffect
-            if (isActivelyTicking) return@LaunchedEffect
-            snapshotFlow { readLeftPanelBackdropRenderSignature(resolvedAmbilightState) }
-                .collect {
-                    view.renderIfReady()
-                }
-        }
-
-        LaunchedEffect(mountedSurfaceView, canAnimate) {
-            if (canAnimate) {
-                mountedSurfaceView?.renderIfReady()
-            }
-        }
-
-        val timeGapFlashUntilMs = adas.timeGapFlashUntilMs
-        LaunchedEffect(mountedSurfaceView, timeGapFlashUntilMs, isActivelyTicking) {
-            val view = mountedSurfaceView ?: return@LaunchedEffect
-            if (isActivelyTicking || timeGapFlashUntilMs <= 0L) return@LaunchedEffect
-            val remainingMs = timeGapFlashUntilMs - android.os.SystemClock.uptimeMillis()
-            if (remainingMs > 0L) {
-                delay(remainingMs + 16L)
-                view.renderIfReady()
-            }
-        }
-
-        AndroidView(
-            factory = { ctx ->
-                VirtualRoadSurfaceView(
-                    context = ctx,
-                    onFirstFramePosted = { currentOnFirstFramePosted?.invoke(true) },
-                ).also { view ->
-                    view.renderState.drawCache = drawCache
-                    view.renderState.snowflakes = snowflakes
-                    view.renderState.raindrops = raindrops
-                    view.renderState.leadSprites = leadSprites
-                    surfaceViewRef.value = view
-                }
-            },
-            update = { view ->
-                if (surfaceViewRef.value !== view) {
-                    surfaceViewRef.value = view
-                }
-                val state = view.renderState
-                val wasBsdPulseActive = state.bsdPulseActive
-                state.density = densityObj
-                state.layoutDirection = layoutDirection
-                state.ambilightState = resolvedAmbilightState
-                state.baseLeftPanelBg = baseLeftPanelBg
-                state.horizonHazeColor = horizonHazeColor
-                state.horizonHazeAlphaScale = horizonHazeAlphaScale
-                state.horizonHazeProvider = horizonHazeProvider
-                state.drawCache = drawCache
-                state.speedKmh = speedKmh
-                state.steerAngleDeg = steerAngleDeg
-                state.adas = adas
-                state.leadSprites = leadSprites
-                state.leadVisual = leadVisual
-                state.distanceTextSizeSp = distanceTextSizeSp
-                state.leadCarMinDistGapDp = leadCarMinDistGapDp
-                state.storedTimeGap = storedTimeGap
-                state.driveBlend = driveBlend
-                state.laneProgress = laneAnimProgress
-                state.beamProgress = cruiseBeamProgress
-                state.bsdPulseActive = bsdPulseActive
-                if (!bsdPulseActive || !wasBsdPulseActive) {
-                    state.bsdPulseElapsedMs = 0f
-                }
-                state.bsdLeftProgress = bsdLeftProgress
-                state.bsdRightProgress = bsdRightProgress
-                state.isSnow = effectiveIsSnow
-                state.snowflakes = snowflakes
-                state.isRain = effectiveIsRain
-                state.raindrops = raindrops
-                // Touch theme states so Compose tracks them in this update scope.
-                isDarkTheme.let {}
-                weatherColorPosition.let {}
-
-                val radiusChanged = view.updateCornerRadiusPx(cornerRadiusPx)
-                if (!isActivelyTicking || !view.hasPostedFirstFrame || radiusChanged) {
-                    view.renderIfReady()
-                }
-            },
-            modifier = modifier.fillMaxSize(),
-        )
-        return
-    }
 
     if (driveBlend <= 0.01f) return
     Canvas(

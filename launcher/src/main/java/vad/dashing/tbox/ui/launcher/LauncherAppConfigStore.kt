@@ -49,6 +49,7 @@ private const val KEY_EXPERIMENTAL_ENABLE_API28_RENDER_NODE_COMPAT = "exp_enable
 private const val KEY_EXPERIMENTAL_LIVE_WALLPAPER_SURFACE_VIEW = "exp_live_wallpaper_surface_view"
 private const val KEY_EXPERIMENTAL_NEVER_HIDE_LEFT_CAR_MODEL = "exp_never_hide_left_car_model"
 private const val KEY_EXPERIMENTAL_YANDEX_NAV_UI_OPTIMIZATION = "exp_yandex_nav_ui_optimization"
+private const val KEY_EXPERIMENTAL_ROAD_ANIMATION_FPS = "exp_road_animation_fps"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_MODE = "exp_virtual_display_mode"
 private const val KEY_EXPERIMENTAL_APP_MANAGEMENT_VIA_ROOT_SERVICE = "exp_app_management_via_root_service"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_ONE_APP_PER_DISPLAY = "exp_virtual_display_one_app_per_display"
@@ -121,6 +122,8 @@ private const val KEY_AUTOMATION_STARTUP_HEAT_WINDSCREEN_ENABLED =
     "automation_startup_heat_windscreen_enabled"
 private const val KEY_AUTOMATION_STARTUP_HEAT_REAR_MIRRORS_ENABLED =
     "automation_startup_heat_rear_mirrors_enabled"
+private const val KEY_AUTOMATION_STARTUP_HEAT_STEERING_WHEEL_ENABLED =
+    "automation_startup_heat_steering_wheel_enabled"
 private const val KEY_AUTOMATION_STARTUP_HEAT_SEAT_FL_ENABLED =
     "automation_startup_heat_seat_fl_enabled"
 private const val KEY_AUTOMATION_STARTUP_HEAT_SEAT_FR_ENABLED =
@@ -164,6 +167,12 @@ internal val EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS = listOf(120, 160, 200, 240)
 
 internal fun normalizeExperimentalVirtualDisplayDpi(dpi: Int): Int =
     if (dpi in EXPERIMENTAL_VIRTUAL_DISPLAY_DPIS) dpi else DEFAULT_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI
+
+internal const val DEFAULT_EXPERIMENTAL_ROAD_ANIMATION_FPS = 30
+internal val EXPERIMENTAL_ROAD_ANIMATION_FPS_OPTIONS = listOf(15, 20, 30)
+
+internal fun normalizeExperimentalRoadAnimationFps(fps: Int): Int =
+    if (fps in EXPERIMENTAL_ROAD_ANIMATION_FPS_OPTIONS) fps else DEFAULT_EXPERIMENTAL_ROAD_ANIMATION_FPS
 
 internal enum class WindowManagerMode {
     OVERLAY_LAYERS,
@@ -1008,6 +1017,9 @@ internal object LauncherAppConfigStore {
     private val experimentalYandexNavUiOptimizationRevision = registeredRevisionFlow()
     internal val experimentalYandexNavUiOptimizationRevisionFlow: StateFlow<Int> =
         experimentalYandexNavUiOptimizationRevision
+    private val experimentalRoadAnimationFpsRevision = registeredRevisionFlow()
+    internal val experimentalRoadAnimationFpsRevisionFlow: StateFlow<Int> =
+        experimentalRoadAnimationFpsRevision
     private val experimentalVirtualDisplayModeRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplayModeRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplayModeRevision
@@ -1871,6 +1883,20 @@ internal object LauncherAppConfigStore {
         experimentalYandexNavUiOptimizationRevision.value++
     }
 
+    fun experimentalRoadAnimationFps(context: Context): Int =
+        normalizeExperimentalRoadAnimationFps(
+            prefs(context).getInt(
+                KEY_EXPERIMENTAL_ROAD_ANIMATION_FPS,
+                DEFAULT_EXPERIMENTAL_ROAD_ANIMATION_FPS,
+            ),
+        )
+
+    fun setExperimentalRoadAnimationFps(context: Context, fps: Int) {
+        val normalized = normalizeExperimentalRoadAnimationFps(fps)
+        prefs(context).edit().putInt(KEY_EXPERIMENTAL_ROAD_ANIMATION_FPS, normalized).apply()
+        experimentalRoadAnimationFpsRevision.value++
+    }
+
     fun experimentalPinCanBusCpu45(context: Context): Boolean =
         prefs(context).getBoolean(KEY_EXPERIMENTAL_PIN_CAN_BUS_CPU45, false)
 
@@ -2632,6 +2658,16 @@ internal object LauncherAppConfigStore {
     fun setAutomationStartupHeatRearMirrorsEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit()
             .putBoolean(KEY_AUTOMATION_STARTUP_HEAT_REAR_MIRRORS_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationStartupHeatSteeringWheelEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_STARTUP_HEAT_STEERING_WHEEL_ENABLED, false)
+
+    fun setAutomationStartupHeatSteeringWheelEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_STARTUP_HEAT_STEERING_WHEEL_ENABLED, enabled)
             .apply()
         automationsRevision.update { it + 1 }
     }

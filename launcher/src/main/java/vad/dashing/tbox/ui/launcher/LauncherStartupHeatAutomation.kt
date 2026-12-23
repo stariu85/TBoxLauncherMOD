@@ -1,7 +1,9 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
+import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,12 +24,14 @@ import vad.dashing.tbox.ui.sendSetMbCanProperty
 
 internal const val STARTUP_HEAT_ENGINE_RPM_THRESHOLD = 100f
 internal const val STARTUP_HEAT_ENGINE_START_DELAY_MS = 5_000L
+internal const val STARTUP_HEAT_ENABLE_STAGGER_MS = 1_000L
 internal const val STARTUP_HEAT_BINARY_ON_VALUE = 2
 internal const val SEAT_HEAT_RAW_LEVEL_3 = 4
 
 internal enum class StartupHeatTarget {
     FRONT_WINDSCREEN,
     REAR_WINDOW_AND_MIRRORS,
+    STEERING_WHEEL,
     SEAT_FRONT_LEFT,
     SEAT_FRONT_RIGHT,
     SEAT_REAR_LEFT,
@@ -37,6 +41,7 @@ internal enum class StartupHeatTarget {
 internal data class StartupHeatConfig(
     val windscreenEnabled: Boolean,
     val rearMirrorsEnabled: Boolean,
+    val steeringWheelEnabled: Boolean = false,
     val seatFlEnabled: Boolean,
     val seatFrEnabled: Boolean,
     val seatRlEnabled: Boolean,
@@ -48,11 +53,15 @@ internal data class StartupHeatConfig(
     val anyGlassEnabled: Boolean
         get() = windscreenEnabled || rearMirrorsEnabled
 
-    val anySeatEnabled: Boolean
-        get() = seatFlEnabled || seatFrEnabled || seatRlEnabled || seatRrEnabled
+    val anySeatGroupEnabled: Boolean
+        get() = steeringWheelEnabled ||
+            seatFlEnabled ||
+            seatFrEnabled ||
+            seatRlEnabled ||
+            seatRrEnabled
 
     val anyElementEnabled: Boolean
-        get() = anyGlassEnabled || anySeatEnabled
+        get() = anyGlassEnabled || anySeatGroupEnabled
 
     fun clamped(): StartupHeatConfig = copy(
         seatOutsideThresholdC = seatOutsideThresholdC.coerceIn(
@@ -85,6 +94,16 @@ internal data class StartupHeatEvaluation(
     val cancelEngineDelayTimer: Boolean = false,
     val completed: Boolean = false,
 )
+
+internal fun resolveStartupHeatStaggerDelayMs(
+    lastSentAtMs: Long?,
+    nowMs: Long,
+    intervalMs: Long = STARTUP_HEAT_ENABLE_STAGGER_MS,
+): Long {
+    if (lastSentAtMs == null || intervalMs <= 0L) return 0L
+    val elapsed = (nowMs - lastSentAtMs).coerceAtLeast(0L)
+    return (intervalMs - elapsed).coerceAtLeast(0L)
+}
 
 /**
  * Pure event-driven state machine for enabling selected heaters once at system startup.
@@ -175,13 +194,14 @@ internal class StartupHeatStateMachine {
         }
 
         if (!seatsEvaluated) {
-            if (!clamped.anySeatEnabled) {
+            if (!clamped.anySeatGroupEnabled) {
                 seatsEvaluated = true
             } else if (validOutside != null && validInside != null) {
                 seatsEvaluated = true
                 if (validOutside < clamped.seatOutsideThresholdC &&
                     validInside < clamped.seatInsideThresholdC
                 ) {
+                    if (clamped.steeringWheelEnabled) targets.add(StartupHeatTarget.STEERING_WHEEL)
                     if (clamped.seatFlEnabled) targets.add(StartupHeatTarget.SEAT_FRONT_LEFT)
                     if (clamped.seatFrEnabled) targets.add(StartupHeatTarget.SEAT_FRONT_RIGHT)
                     if (clamped.seatRlEnabled) targets.add(StartupHeatTarget.SEAT_REAR_LEFT)
@@ -234,7 +254,10 @@ internal object LauncherStartupHeatAutomation {
     private val lock = Any()
     private val stateMachine = StartupHeatStateMachine()
     private val observerJobs = mutableListOf<Job>()
+    private val pendingTargetsToEnable = ArrayDeque<StartupHeatTarget>()
     private var engineDelayJob: Job? = null
+    private var enableSequenceJob: Job? = null
+    private var lastEnabledAtMs: Long? = null
     private var observersActive = false
     private var registeredSignals: Set<MbCanSignal> = emptySet()
 
@@ -248,6 +271,7 @@ internal object LauncherStartupHeatAutomation {
     private var config: StartupHeatConfig = StartupHeatConfig(
         windscreenEnabled = false,
         rearMirrorsEnabled = false,
+        steeringWheelEnabled = false,
         seatFlEnabled = false,
         seatFrEnabled = false,
         seatRlEnabled = false,
@@ -273,6 +297,8 @@ internal object LauncherStartupHeatAutomation {
     private fun readConfig(context: Context): StartupHeatConfig = StartupHeatConfig(
         windscreenEnabled = LauncherAppConfigStore.automationStartupHeatWindscreenEnabled(context),
         rearMirrorsEnabled = LauncherAppConfigStore.automationStartupHeatRearMirrorsEnabled(context),
+        steeringWheelEnabled =
+            LauncherAppConfigStore.automationStartupHeatSteeringWheelEnabled(context),
         seatFlEnabled = LauncherAppConfigStore.automationStartupHeatSeatFlEnabled(context),
         seatFrEnabled = LauncherAppConfigStore.automationStartupHeatSeatFrEnabled(context),
         seatRlEnabled = LauncherAppConfigStore.automationStartupHeatSeatRlEnabled(context),
@@ -288,6 +314,7 @@ internal object LauncherStartupHeatAutomation {
         val signals = mutableSetOf(MbCanSignal.EngineRpm)
         if (cfg.windscreenEnabled) signals.add(MbCanSignal.FrontWindscreenHeat)
         if (cfg.rearMirrorsEnabled) signals.add(MbCanSignal.HvacDefroster)
+        if (cfg.steeringWheelEnabled) signals.add(MbCanSignal.SteeringWheelHeat)
         if (cfg.seatFlEnabled) signals.add(MbCanSignal.FrontLeftSeatMode)
         if (cfg.seatFrEnabled) signals.add(MbCanSignal.FrontRightSeatMode)
         if (cfg.seatRlEnabled) signals.add(MbCanSignal.RearLeftSeatMode)
@@ -309,6 +336,7 @@ internal object LauncherStartupHeatAutomation {
 
             if (!nextEnabled) {
                 stopObserversLocked()
+                cancelEnableSequenceLocked()
                 stateMachine.reset()
                 if (registeredSignals.isNotEmpty()) {
                     registeredSignals = emptySet()
@@ -318,12 +346,14 @@ internal object LauncherStartupHeatAutomation {
             }
 
             if (!wasEnabled) {
+                cancelEnableSequenceLocked()
                 stateMachine.reset()
             }
 
             if (stateMachine.phase == StartupHeatPhase.COMPLETED || !nextConfig.anyElementEnabled) {
                 stopObserversLocked()
-                if (registeredSignals.isNotEmpty()) {
+                val queueBusy = enableSequenceJob?.isActive == true || pendingTargetsToEnable.isNotEmpty()
+                if (!queueBusy && registeredSignals.isNotEmpty()) {
                     registeredSignals = emptySet()
                     signalsToRegister = emptySet()
                 }
@@ -429,25 +459,86 @@ internal object LauncherStartupHeatAutomation {
 
     private fun handleEvaluation(evaluation: StartupHeatEvaluation) {
         val context = appContext
-        if (context != null && evaluation.targetsToEnable.isNotEmpty()) {
-            evaluation.targetsToEnable.forEach { target ->
-                enableTargetIfNeeded(context, target)
+        var clearSignalsNow = false
+        synchronized(lock) {
+            if (context != null && enabled && evaluation.targetsToEnable.isNotEmpty()) {
+                evaluation.targetsToEnable.forEach { target ->
+                    if (target !in pendingTargetsToEnable) {
+                        pendingTargetsToEnable.addLast(target)
+                    }
+                }
+                if (enableSequenceJob?.isActive != true) {
+                    enableSequenceJob = scope.launch {
+                        drainPendingTargets(context)
+                    }
+                }
+            }
+            if (evaluation.completed) {
+                stopObserversLocked()
+                val queueBusy = enableSequenceJob?.isActive == true || pendingTargetsToEnable.isNotEmpty()
+                if (!queueBusy && registeredSignals.isNotEmpty()) {
+                    registeredSignals = emptySet()
+                    clearSignalsNow = true
+                }
             }
         }
-        if (evaluation.completed) {
-            val shouldClearSignals = synchronized(lock) {
-                stopObserversLocked()
-                val hadSignals = registeredSignals.isNotEmpty()
-                registeredSignals = emptySet()
-                hadSignals
-            }
-            if (shouldClearSignals) {
-                registerSourceInterest(emptySet())
-            }
+        if (clearSignalsNow) {
+            registerSourceInterest(emptySet())
         }
     }
 
-    private fun enableTargetIfNeeded(context: Context, target: StartupHeatTarget) {
+    private suspend fun drainPendingTargets(context: Context) {
+        val clearSignalsAfterDrain: Boolean
+        while (true) {
+            val nextTarget: StartupHeatTarget
+            val delayMs: Long
+            synchronized(lock) {
+                if (!enabled) {
+                    pendingTargetsToEnable.clear()
+                    enableSequenceJob = null
+                    return
+                }
+                val polled = pendingTargetsToEnable.pollFirst()
+                if (polled == null) {
+                    enableSequenceJob = null
+                    val shouldClearSignals = stateMachine.phase == StartupHeatPhase.COMPLETED &&
+                        registeredSignals.isNotEmpty()
+                    if (shouldClearSignals) {
+                        registeredSignals = emptySet()
+                    }
+                    // Exit synchronized before dispatching source interest update.
+                    clearSignalsAfterDrain = shouldClearSignals
+                    break
+                }
+                nextTarget = polled
+                delayMs = resolveStartupHeatStaggerDelayMs(
+                    lastSentAtMs = lastEnabledAtMs,
+                    nowMs = SystemClock.elapsedRealtime(),
+                )
+            }
+            if (delayMs > 0L) {
+                delay(delayMs)
+            }
+            val stillEnabled = synchronized(lock) { enabled }
+            if (!stillEnabled) {
+                synchronized(lock) {
+                    pendingTargetsToEnable.clear()
+                    enableSequenceJob = null
+                }
+                return
+            }
+            if (enableTargetIfNeeded(context, nextTarget)) {
+                synchronized(lock) {
+                    lastEnabledAtMs = SystemClock.elapsedRealtime()
+                }
+            }
+        }
+        if (clearSignalsAfterDrain) {
+            registerSourceInterest(emptySet())
+        }
+    }
+
+    private fun enableTargetIfNeeded(context: Context, target: StartupHeatTarget): Boolean {
         val (propertyId, value, alreadyOn) = when (target) {
             StartupHeatTarget.FRONT_WINDSCREEN -> Triple(
                 MbCanKnownVehiclePropertyId.FRONT_WINDSCREEN_HEAT_SWITCH,
@@ -458,6 +549,11 @@ internal object LauncherStartupHeatAutomation {
                 MbCanKnownVehiclePropertyId.HVAC_DEFROSTER_SWITCH,
                 STARTUP_HEAT_BINARY_ON_VALUE,
                 UniversalCanRepository.hvacDefrosterState.value is MbCanBinaryState.On,
+            )
+            StartupHeatTarget.STEERING_WHEEL -> Triple(
+                MbCanKnownVehiclePropertyId.STEERING_WHEEL_HEAT_SWITCH,
+                STARTUP_HEAT_BINARY_ON_VALUE,
+                UniversalCanRepository.steeringWheelHeatState.value is MbCanBinaryState.On,
             )
             StartupHeatTarget.SEAT_FRONT_LEFT -> Triple(
                 MbCanSeatSlot.FrontLeft.propertyId,
@@ -480,10 +576,11 @@ internal object LauncherStartupHeatAutomation {
                 isAlreadyMaxHeat(UniversalCanRepository.rearRightSeatModeState.value),
             )
         }
-        if (alreadyOn) return
+        if (alreadyOn) return false
         sendSetMbCanProperty(context, propertyId, value)
         Log.i(TAG, "enabled $target (propertyId=$propertyId value=$value)")
         DclLogRecorder.log("AUTOMATION", "startupHeat $target prop=$propertyId val=$value")
+        return true
     }
 
     private fun isAlreadyMaxHeat(state: MbCanSeatModeState): Boolean =
@@ -496,5 +593,13 @@ internal object LauncherStartupHeatAutomation {
         observerJobs.clear()
         engineDelayJob?.cancel()
         engineDelayJob = null
+    }
+
+    /** Caller must hold [lock]. */
+    private fun cancelEnableSequenceLocked() {
+        enableSequenceJob?.cancel()
+        enableSequenceJob = null
+        pendingTargetsToEnable.clear()
+        lastEnabledAtMs = null
     }
 }

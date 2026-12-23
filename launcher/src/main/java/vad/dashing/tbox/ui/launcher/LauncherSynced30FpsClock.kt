@@ -90,6 +90,7 @@ class LauncherSynced30FpsClock(
         var tickDivisor: Int,
         val keepRunningWhenStopped: Boolean,
         val keepFullRateForRoad: Boolean,
+        val minIntervalNs: Long,
         val onTick: (frameNs: Long, deltaNs: Long) -> Unit,
         var ticksSinceDispatch: Int = 0,
         var accumulatedDeltaNs: Long = 0L,
@@ -100,6 +101,7 @@ class LauncherSynced30FpsClock(
     private val hasUnstoppableListenersState = mutableStateOf(false)
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
     private var minActiveDivisor: Int = 1
+    private var minActiveIntervalNs: Long = frameIntervalNs
     private var yandexNavOptimizationActive: Boolean = false
     private var lastTickFrameNs: Long = 0L
     private var lastTickWallNs: Long = 0L
@@ -108,18 +110,20 @@ class LauncherSynced30FpsClock(
     val hasUnstoppableListeners: Boolean get() = hasUnstoppableListenersState.value
 
     internal val effectiveIntervalNs: Long
-        get() = frameIntervalNs * minActiveDivisor
+        get() = minActiveIntervalNs
 
     fun registerListener(
         tickDivisor: Int = 1,
         keepRunningWhenStopped: Boolean = false,
         keepFullRateForRoad: Boolean = false,
+        minIntervalNs: Long = 0L,
         onTick: (frameNs: Long, deltaNs: Long) -> Unit,
     ): () -> Unit {
         val handle = registerListenerWithHandle(
             tickDivisor = tickDivisor,
             keepRunningWhenStopped = keepRunningWhenStopped,
             keepFullRateForRoad = keepFullRateForRoad,
+            minIntervalNs = minIntervalNs,
             onTick = onTick,
         )
         return handle::unregister
@@ -129,19 +133,21 @@ class LauncherSynced30FpsClock(
         tickDivisor: Int = 1,
         keepRunningWhenStopped: Boolean = false,
         keepFullRateForRoad: Boolean = false,
+        minIntervalNs: Long = 0L,
         onTick: (frameNs: Long, deltaNs: Long) -> Unit,
     ): ListenerHandle {
         val entry = ListenerEntry(
             tickDivisor = tickDivisor.coerceAtLeast(1),
             keepRunningWhenStopped = keepRunningWhenStopped,
             keepFullRateForRoad = keepFullRateForRoad,
+            minIntervalNs = minIntervalNs.coerceAtLeast(0L),
             onTick = onTick,
         )
-        val prevMinDiv = minActiveDivisor
+        val prevMinIntervalNs = minActiveIntervalNs
         val wasEmpty = listeners.isEmpty()
         listeners.add(entry)
         recomputeListenerState()
-        if (!wasEmpty && minActiveDivisor < prevMinDiv) {
+        if (!wasEmpty && minActiveIntervalNs < prevMinIntervalNs) {
             wakeNow()
         }
         return object : ListenerHandle {
@@ -149,10 +155,10 @@ class LauncherSynced30FpsClock(
                 val coerced = newDivisor.coerceAtLeast(1)
                 if (entry.tickDivisor == coerced) return
                 if (!listeners.contains(entry)) return
-                val previousMin = minActiveDivisor
+                val previousMinInterval = minActiveIntervalNs
                 entry.tickDivisor = coerced
                 recomputeListenerState()
-                if (minActiveDivisor < previousMin) {
+                if (minActiveIntervalNs < previousMinInterval) {
                     wakeNow()
                 }
             }
@@ -170,10 +176,10 @@ class LauncherSynced30FpsClock(
 
     fun setYandexNavOptimizationActive(active: Boolean) {
         if (yandexNavOptimizationActive == active) return
-        val previousMinDivisor = minActiveDivisor
+        val previousMinInterval = minActiveIntervalNs
         yandexNavOptimizationActive = active
         recomputeListenerState()
-        if (minActiveDivisor < previousMinDivisor) {
+        if (minActiveIntervalNs < previousMinInterval) {
             wakeNow()
         }
     }
@@ -189,20 +195,31 @@ class LauncherSynced30FpsClock(
             entry.tickDivisor
         }
 
+    private fun effectiveListenerIntervalNs(entry: ListenerEntry): Long {
+        val divisorIntervalNs = frameIntervalNs * effectiveTickDivisor(entry)
+        return maxOf(divisorIntervalNs, entry.minIntervalNs)
+    }
+
     private fun recomputeListenerState() {
         hasActiveListenersState.value = listeners.isNotEmpty()
         var minDiv = Int.MAX_VALUE
+        var minInterval = Long.MAX_VALUE
         var hasUnstoppable = false
         for (entry in listeners) {
             val effectiveDivisor = effectiveTickDivisor(entry)
+            val listenerInterval = effectiveListenerIntervalNs(entry)
             if (effectiveDivisor < minDiv) {
                 minDiv = effectiveDivisor
+            }
+            if (listenerInterval < minInterval) {
+                minInterval = listenerInterval
             }
             if (entry.keepRunningWhenStopped) {
                 hasUnstoppable = true
             }
         }
         minActiveDivisor = if (minDiv == Int.MAX_VALUE) 1 else minDiv
+        minActiveIntervalNs = if (minInterval == Long.MAX_VALUE) frameIntervalNs else minInterval
         hasUnstoppableListenersState.value = hasUnstoppable
     }
 
@@ -256,12 +273,18 @@ class LauncherSynced30FpsClock(
         if (listeners.isEmpty()) return false
 
         val stepTicks = minActiveDivisor
+        val useDeltaTiming = minActiveIntervalNs != frameIntervalNs * minActiveDivisor
         val snapshot = listeners.toTypedArray()
         var dispatchedAny = false
         for (entry in snapshot) {
             entry.ticksSinceDispatch += stepTicks
             entry.accumulatedDeltaNs += deltaFrameNs
-            if (entry.ticksSinceDispatch >= effectiveTickDivisor(entry)) {
+            val shouldDispatch = if (entry.minIntervalNs > 0L || useDeltaTiming) {
+                entry.accumulatedDeltaNs >= effectiveListenerIntervalNs(entry)
+            } else {
+                entry.ticksSinceDispatch >= effectiveTickDivisor(entry)
+            }
+            if (shouldDispatch) {
                 val listenerDeltaNs = entry.accumulatedDeltaNs
                 entry.ticksSinceDispatch = 0
                 entry.accumulatedDeltaNs = 0L
@@ -447,6 +470,7 @@ internal fun rememberSyncedFloatAsState(
     easing: Easing = FastOutSlowInEasing,
     tickDivisor: Int = 1,
     sharedClock: LauncherSynced30FpsClock? = null,
+    keepFullRate: Boolean = false,
 ): State<Float> {
     val clock = rememberSynced30FpsClock(sharedClock)
     val state = remember { mutableFloatStateOf(targetValue) }
@@ -463,9 +487,12 @@ internal fun rememberSyncedFloatAsState(
         }
     }
 
-    DisposableEffect(clock, isAnimating, tickDivisor) {
+    DisposableEffect(clock, isAnimating, tickDivisor, keepFullRate) {
         if (!isAnimating) return@DisposableEffect onDispose {}
-        val unregister = clock.registerListener(tickDivisor = tickDivisor) { _, deltaNs ->
+        val unregister = clock.registerListener(
+            tickDivisor = tickDivisor,
+            keepFullRateForRoad = keepFullRate,
+        ) { _, deltaNs ->
             val next = driver.step(deltaNs)
             state.floatValue = next
             if (driver.isFinished) {
@@ -868,6 +895,7 @@ internal fun <T> SyncedAnimatedContent(
     easing: Easing = FastOutSlowInEasing,
     tickDivisor: Int = 1,
     sharedClock: LauncherSynced30FpsClock? = null,
+    keepFullRate: Boolean = false,
     slideDirection: ((initialState: T, targetState: T) -> Int)? = null,
     content: @Composable (T) -> Unit,
 ) {
@@ -896,9 +924,12 @@ internal fun <T> SyncedAnimatedContent(
         }
     }
 
-    DisposableEffect(clock, isAnimating, tickDivisor) {
+    DisposableEffect(clock, isAnimating, tickDivisor, keepFullRate) {
         if (!isAnimating) return@DisposableEffect onDispose {}
-        val unregister = clock.registerListener(tickDivisor = tickDivisor) { _, deltaNs ->
+        val unregister = clock.registerListener(
+            tickDivisor = tickDivisor,
+            keepFullRateForRoad = keepFullRate,
+        ) { _, deltaNs ->
             val next = driver.step(deltaNs)
             progressState.floatValue = next
             if (driver.isFinished) {

@@ -733,10 +733,11 @@ class LauncherCarRigController private constructor(
         }
 
         fun logPdcOk(count: Int) {
+            if (!vad.dashing.tbox.DclLogRecorder.isLoggingActive()) return
             val now = android.os.SystemClock.uptimeMillis()
             if (now - lastPdcOkLogMs < 5000L) return
             lastPdcOkLogMs = now
-            Log.i("LauncherPdc", "PdcAnchors/rings projected: $count")
+            vad.dashing.tbox.DclLogRecorder.log("LauncherPdc", "PdcAnchors/rings projected: $count")
         }
 
         fun logPdcBasis(
@@ -745,10 +746,11 @@ class LauncherCarRigController private constructor(
             rearMidLeftDeg: Float?,
             frontMidLeftDeg: Float?,
         ) {
+            if (!vad.dashing.tbox.DclLogRecorder.isLoggingActive()) return
             val now = android.os.SystemClock.uptimeMillis()
             if (now - lastPdcBasisLogMs < 5000L) return
             lastPdcBasisLogMs = now
-            Log.i(
+            vad.dashing.tbox.DclLogRecorder.log(
                 "LauncherPdc",
                 "basis frontY=$frontScreenY rearY=$rearScreenY " +
                     "rearMidLeft=$rearMidLeftDeg frontMidLeft=$frontMidLeftDeg",

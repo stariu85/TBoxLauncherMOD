@@ -688,6 +688,7 @@ internal fun VirtualDisplaySurfaceHost(
                         VirtualDisplaySurfaceView(
                             context = ctx,
                             slot = slot,
+                            programWindowId = programWindowId,
                             densityDpi = densityDpi,
                             useGlesShader = useGlesShader,
                             cornerRadiusPx = cornerRadiusPx,
@@ -716,6 +717,7 @@ internal fun VirtualDisplaySurfaceHost(
                         VirtualDisplayTextureView(
                             context = ctx,
                             slot = slot,
+                            programWindowId = programWindowId,
                             densityDpi = densityDpi,
                             holdUntilFirstRealFrame = holdUntilFirstRealFrame,
                             onFirstRealFrameShown = onFirstRealFrameShown,
@@ -736,7 +738,7 @@ internal fun VirtualDisplaySurfaceHost(
                         view.setResizeSuspended(splitResizeInProgress)
                     },
                     onRelease = { view ->
-                        view.captureFinalSnapshotIfReady()
+                        view.onHostReleased()
                     },
                 )
             }
@@ -770,6 +772,7 @@ internal fun sortVirtualDisplayPickerPackages(
 private class VirtualDisplayTextureView(
     context: Context,
     private val slot: VirtualDisplaySlot,
+    private val programWindowId: String?,
     private var densityDpi: Int,
     private val holdUntilFirstRealFrame: Boolean = false,
     private val onFirstRealFrameShown: (() -> Unit)? = null,
@@ -781,6 +784,8 @@ private class VirtualDisplayTextureView(
     private var hasPresentedRealFrame = !holdUntilFirstRealFrame
     private var firstFrameSeenAtMs = 0L
     private var hasCapturedInitialSnapshot = false
+    private var snapshotUpToDate = false
+    private val snapshotCapturer: () -> Boolean = { captureSnapshotIfReady() }
 
     init {
         isOpaque = !holdUntilFirstRealFrame
@@ -790,6 +795,20 @@ private class VirtualDisplayTextureView(
         isFocusable = true
         isFocusableInTouchMode = true
         surfaceTextureListener = this
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!programWindowId.isNullOrBlank() && onSnapshotCaptured != null) {
+            LauncherProgramWindowSnapshotStore.registerCapturer(programWindowId, snapshotCapturer)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        if (!programWindowId.isNullOrBlank()) {
+            LauncherProgramWindowSnapshotStore.unregisterCapturer(programWindowId, snapshotCapturer)
+        }
+        super.onDetachedFromWindow()
     }
 
     override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
@@ -817,10 +836,23 @@ private class VirtualDisplayTextureView(
         if (!suspended) resizeToViewSize()
     }
 
+    fun onHostReleased() {
+        if (!programWindowId.isNullOrBlank()) {
+            LauncherProgramWindowSnapshotStore.unregisterCapturer(programWindowId, snapshotCapturer)
+        }
+        captureFinalSnapshotIfReady()
+    }
+
     fun captureFinalSnapshotIfReady() {
-        if (hasPresentedRealFrame) {
+        if (hasPresentedRealFrame && !snapshotUpToDate) {
             captureSnapshotNow()
         }
+    }
+
+    private fun captureSnapshotIfReady(): Boolean {
+        if (!hasPresentedRealFrame) return false
+        if (snapshotUpToDate) return true
+        return captureSnapshotNow()
     }
 
     private fun resizeToViewSize() {
@@ -833,6 +865,9 @@ private class VirtualDisplayTextureView(
     }
 
     override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+        if (!programWindowId.isNullOrBlank()) {
+            LauncherProgramWindowSnapshotStore.unregisterCapturer(programWindowId, snapshotCapturer)
+        }
         captureFinalSnapshotIfReady()
         val surf = boundSurface
         boundSurface = null
@@ -850,6 +885,7 @@ private class VirtualDisplayTextureView(
     }
 
     override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) {
+        snapshotUpToDate = false
         if (!holdUntilFirstRealFrame && onSnapshotCaptured == null) return
         val nowMs = SystemClock.elapsedRealtime()
         if (!hasPresentedRealFrame) {
@@ -887,6 +923,7 @@ private class VirtualDisplayTextureView(
             return false
         }
         callback(bmp)
+        snapshotUpToDate = true
         return true
     }
 
@@ -904,6 +941,7 @@ private class VirtualDisplayTextureView(
 private class VirtualDisplaySurfaceView(
     context: Context,
     private val slot: VirtualDisplaySlot,
+    private val programWindowId: String?,
     private var densityDpi: Int,
     private val useGlesShader: Boolean = false,
     private var cornerRadiusPx: Float = 0f,
@@ -918,6 +956,7 @@ private class VirtualDisplaySurfaceView(
     private var bufferHeight = 0
     private var resizeSuspended = false
     private var hostReleased = false
+    private val snapshotCapturer: () -> Boolean = { captureSnapshotNow() }
 
     init {
         holder.setFormat(PixelFormat.TRANSLUCENT)
@@ -930,9 +969,15 @@ private class VirtualDisplaySurfaceView(
     override fun onAttachedToWindow() {
         hostReleased = false
         super.onAttachedToWindow()
+        if (!programWindowId.isNullOrBlank() && onSnapshotCaptured != null && useGlesShader) {
+            LauncherProgramWindowSnapshotStore.registerCapturer(programWindowId, snapshotCapturer)
+        }
     }
 
     override fun onDetachedFromWindow() {
+        if (!programWindowId.isNullOrBlank()) {
+            LauncherProgramWindowSnapshotStore.unregisterCapturer(programWindowId, snapshotCapturer)
+        }
         val hostRoot = rootView
         detachBoundSurface()
         super.onDetachedFromWindow()
@@ -959,8 +1004,16 @@ private class VirtualDisplaySurfaceView(
         detachBoundSurface()
     }
 
+    private fun captureSnapshotNow(): Boolean {
+        if (hostReleased) return false
+        return glRenderer?.captureSnapshotBlocking() ?: false
+    }
+
     fun onHostReleased() {
         hostReleased = true
+        if (!programWindowId.isNullOrBlank()) {
+            LauncherProgramWindowSnapshotStore.unregisterCapturer(programWindowId, snapshotCapturer)
+        }
         isEnabled = false
         isFocusable = false
         isFocusableInTouchMode = false

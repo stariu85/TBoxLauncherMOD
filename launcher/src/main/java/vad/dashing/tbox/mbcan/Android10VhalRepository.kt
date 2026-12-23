@@ -57,6 +57,7 @@ private class CarPropertyBridge(private val context: Context) {
     private var eventGetValueMethod: Method? = null
     private var pushListener: Any? = null
     private val registeredPushPropertyIds = mutableSetOf<Int>()
+    private val lastCanRxLogNsByKey = java.util.concurrent.ConcurrentHashMap<Long, Long>()
     @Volatile
     private var onPushPropertyChanged: ((propertyId: Int, areaId: Int, value: Any?) -> Unit)? = null
     @Volatile
@@ -360,7 +361,16 @@ private class CarPropertyBridge(private val context: Context) {
                         valueMethod?.invoke(event)
                     }.getOrNull()
                     if (DclLogRecorder.isLoggingActive()) {
-                        DclLogRecorder.log("CAN_RX_VHAL", "propId=$propertyId areaId=$areaId value=$value")
+                        val key = (propertyId.toLong() shl 32) or (areaId.toLong() and 0xFFFF_FFFFL)
+                        val nowNs = SystemClock.elapsedRealtimeNanos()
+                        val prevNs = lastCanRxLogNsByKey[key] ?: 0L
+                        if (prevNs == 0L || nowNs - prevNs >= 500_000_000L) {
+                            if (lastCanRxLogNsByKey.size > 256) {
+                                lastCanRxLogNsByKey.clear()
+                            }
+                            lastCanRxLogNsByKey[key] = nowNs
+                            DclLogRecorder.log("CAN_RX_VHAL", "propId=$propertyId areaId=$areaId value=$value")
+                        }
                     }
                     onPushPropertyChanged?.invoke(propertyId, areaId, value)
                     null

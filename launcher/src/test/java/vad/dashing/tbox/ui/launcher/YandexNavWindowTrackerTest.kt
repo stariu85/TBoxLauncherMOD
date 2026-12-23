@@ -281,10 +281,12 @@ class YandexNavWindowTrackerTest {
         )
         val pageAway = navigator.copy(pageSuspended = true)
         val coveredByMainApp = navigator.copy(coveredByMainApp = true)
+        val coveredByOverlay = navigator.copy(coveredByOverlay = true)
 
         assertTrue(isYandexNavigationInProgramWindow(listOf(navigator)))
         assertFalse(isYandexNavigationInProgramWindow(listOf(pageAway)))
         assertFalse(isYandexNavigationInProgramWindow(listOf(coveredByMainApp)))
+        assertFalse(isYandexNavigationInProgramWindow(listOf(coveredByOverlay)))
         assertFalse(isYandexNavigationInProgramWindow(listOf(music)))
         assertFalse(isYandexNavigationInProgramWindow(emptyList()))
 

@@ -132,11 +132,6 @@ internal fun isDriveViewActive(
     }
 }
 
-internal fun shouldSkipComposeLeftPanelBackdrop(
-    effectiveRoadVisible: Boolean,
-    roadSurfaceReady: Boolean,
-): Boolean = effectiveRoadVisible && roadSurfaceReady
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LauncherLeftPanel(
@@ -861,12 +856,8 @@ fun LauncherLeftPanel(
         LocalLauncherSynced30FpsClock provides synced30FpsClock,
         LocalFloatingInnerCornerRadiusOffsetDp provides innerCornerRadiusOffsetDp,
     ) {
-    val effectiveRoadVisible = roadVisible && carModelVisible
-    var roadSurfaceReady by remember { mutableStateOf(false) }
-    val skipComposeLeftPanelBackdrop = shouldSkipComposeLeftPanelBackdrop(
-        effectiveRoadVisible = effectiveRoadVisible,
-        roadSurfaceReady = roadSurfaceReady,
-    )
+    val lastLoggedBounds = remember { arrayOf<android.graphics.Rect?>(null) }
+    val lastLoggedCarScale = remember { floatArrayOf(Float.NaN) }
     val outerModifier = modifier
         .fillMaxHeight()
         .onGloballyPositioned { coordinates ->
@@ -882,7 +873,16 @@ fun LauncherLeftPanel(
                 rect.bottom.toInt(),
             )
             LauncherEmbeddedBoundsState.leftPanelBounds = boundsRect
-            vad.dashing.tbox.DclLogRecorder.log("LeftPanel", "onGloballyPositioned leftPanelBounds=$boundsRect carModelScale=$carModelScale")
+            if (vad.dashing.tbox.DclLogRecorder.isLoggingActive() &&
+                (lastLoggedBounds[0] != boundsRect || lastLoggedCarScale[0] != carModelScale)
+            ) {
+                lastLoggedBounds[0] = android.graphics.Rect(boundsRect)
+                lastLoggedCarScale[0] = carModelScale
+                vad.dashing.tbox.DclLogRecorder.log(
+                    "LeftPanel",
+                    "onGloballyPositioned leftPanelBounds=$boundsRect carModelScale=$carModelScale",
+                )
+            }
             onCarBoundsChanged(rect)
         }
         .let { base ->
@@ -893,8 +893,6 @@ fun LauncherLeftPanel(
                     end = FLOATING_CARD_HALF_GAP,
                     bottom = FLOATING_CARD_OUTER_MARGIN,
                 )
-            } else if (skipComposeLeftPanelBackdrop) {
-                base
             } else {
                 base.launcherLeftPanelAmbilight(ambilightState, baseLeftPanelBg)
             }
@@ -947,17 +945,12 @@ fun LauncherLeftPanel(
                     it.clipToBounds()
                 }
             }
-            .let {
-                if (skipComposeLeftPanelBackdrop) {
-                    it
-                } else {
-                    it.launcherLeftPanelAmbilight(ambilightState, baseLeftPanelBg)
-                }
-            }
+            .launcherLeftPanelAmbilight(ambilightState, baseLeftPanelBg)
     } else {
         Modifier.fillMaxSize()
     }
     Box(modifier = innerCardModifier) {
+        val effectiveRoadVisible = roadVisible && carModelVisible
         if (effectiveRoadVisible) {
             LauncherVirtualRoad(
                 speedKmh = if (racing) effectiveSpeed * 0.45f else effectiveSpeed,
@@ -973,10 +966,6 @@ fun LauncherLeftPanel(
                         baseLeftPanelBg = baseLeftPanelBg,
                     )
                 },
-                useSurfaceView = true,
-                baseLeftPanelBg = baseLeftPanelBg,
-                cornerRadius = cornerRadius,
-                onSurfaceFirstFramePosted = { ready -> roadSurfaceReady = ready },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -2329,6 +2318,7 @@ internal fun LauncherAssistAndPresetsPanel(
             targetState = activeTab,
             durationMillis = 220,
             tickDivisor = 1,
+            keepFullRate = true,
             slideDirection = { initialState, targetState ->
                 if (targetState.ordinal >= initialState.ordinal) 1 else -1
             },

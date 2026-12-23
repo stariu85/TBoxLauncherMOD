@@ -485,6 +485,7 @@ fun LauncherSmartPanel(
             targetState = currentView,
             durationMillis = 220,
             tickDivisor = 1,
+            keepFullRate = true,
         ) { view ->
             when (view) {
                 SmartPanelView.SeatPresets -> {

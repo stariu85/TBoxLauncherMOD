@@ -29,6 +29,7 @@ internal object LauncherProgramWindowSnapshotStore {
     private val lock = Any()
     private val _snapshots = MutableStateFlow<Map<String, ProgramWindowSnapshot>>(emptyMap())
     val snapshots: StateFlow<Map<String, ProgramWindowSnapshot>> = _snapshots.asStateFlow()
+    private val capturers = mutableMapOf<String, () -> Boolean>()
 
     fun put(
         windowId: String,
@@ -44,6 +45,43 @@ internal object LauncherProgramWindowSnapshotStore {
         )
         synchronized(lock) {
             _snapshots.value = _snapshots.value + (windowId to entry)
+        }
+    }
+
+    fun registerCapturer(windowId: String, capturer: () -> Boolean) {
+        if (windowId.isBlank()) return
+        synchronized(lock) {
+            capturers[windowId] = capturer
+        }
+    }
+
+    fun unregisterCapturer(windowId: String, capturer: () -> Boolean) {
+        if (windowId.isBlank()) return
+        synchronized(lock) {
+            if (capturers[windowId] === capturer) {
+                capturers.remove(windowId)
+            }
+        }
+    }
+
+    /**
+     * Synchronously captures a fresh snapshot from the currently mounted host for [windowId]
+     * if one is registered. Returns `true` if a fresh (or already up-to-date) snapshot exists.
+     */
+    fun captureNow(windowId: String): Boolean {
+        if (windowId.isBlank()) return false
+        val capturer = synchronized(lock) { capturers[windowId] } ?: return false
+        return runCatching { capturer() }.getOrDefault(false)
+    }
+
+    /**
+     * Synchronously captures fresh snapshots from all currently mounted program-window hosts.
+     * Invoked before switching desktop pages to snapshot mode on confirmed scroll start.
+     */
+    fun captureAllNow() {
+        val snapshotCapturers = synchronized(lock) { capturers.values.toList() }
+        snapshotCapturers.forEach { capturer ->
+            runCatching { capturer() }
         }
     }
 
@@ -65,10 +103,47 @@ internal object LauncherProgramWindowSnapshotStore {
     }
 }
 
+internal data class ProgramWindowSurfaceState(
+    val mountSurfaceHost: Boolean,
+    val handoffToSnapshot: Boolean,
+    val renderBackdropAndSnapshot: Boolean,
+)
+
+/**
+ * Coordinates the handoff from a live top-z `SurfaceView`/`TextureView` to the Compose
+ * frosted backdrop + snapshot so the host stays alive until the snapshot layer underneath
+ * has been rendered and submitted to SurfaceFlinger.
+ */
+internal fun resolveProgramWindowSurfaceState(
+    wantSurfaceHost: Boolean,
+    wasSurfaceHostMounted: Boolean,
+    hasLiveFirstFrame: Boolean,
+    handoffReadyToUnmount: Boolean,
+    forceImmediateUnmount: Boolean,
+): ProgramWindowSurfaceState {
+    if (wantSurfaceHost) {
+        return ProgramWindowSurfaceState(
+            mountSurfaceHost = true,
+            handoffToSnapshot = false,
+            renderBackdropAndSnapshot = !hasLiveFirstFrame,
+        )
+    }
+    val keepAliveForHandoff = wasSurfaceHostMounted &&
+        hasLiveFirstFrame &&
+        !handoffReadyToUnmount &&
+        !forceImmediateUnmount
+    return ProgramWindowSurfaceState(
+        mountSurfaceHost = keepAliveForHandoff,
+        handoffToSnapshot = keepAliveForHandoff,
+        renderBackdropAndSnapshot = true,
+    )
+}
+
 internal fun shouldRenderProgramWindowBackdropAndSnapshot(
     liveSessionPresent: Boolean,
     hasLiveFirstFrame: Boolean,
-): Boolean = !(liveSessionPresent && hasLiveFirstFrame)
+    handoffToSnapshot: Boolean = false,
+): Boolean = handoffToSnapshot || !(liveSessionPresent && hasLiveFirstFrame)
 
 internal fun computeProgramWindowSnapshotDimensions(
     width: Int,

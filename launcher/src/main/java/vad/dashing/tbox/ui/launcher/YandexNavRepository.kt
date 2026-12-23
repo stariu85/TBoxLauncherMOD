@@ -1368,7 +1368,9 @@ object YandexNavRepository {
         val extras = notification.extras ?: return
 
         val allStrings = extractAllNotificationStrings(notification, extras)
-        Log.d(TAG, "onNotificationPosted from Yandex ($pkg). Extracted strings: $allStrings")
+        if (runCatching { Log.isLoggable(TAG, Log.VERBOSE) }.getOrDefault(false)) {
+            Log.d(TAG, "onNotificationPosted from Yandex ($pkg). Extracted strings: $allStrings")
+        }
         if (allStrings.isEmpty()) return
 
         val iconBitmap: Bitmap? = runCatching {

@@ -96,6 +96,9 @@ internal fun NewSettingsAutomationsSection(
     val startupHeatRearMirrorsEnabled = remember(context, revision) {
         LauncherAppConfigStore.automationStartupHeatRearMirrorsEnabled(context)
     }
+    val startupHeatSteeringWheelEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationStartupHeatSteeringWheelEnabled(context)
+    }
     val startupHeatSeatFlEnabled = remember(context, revision) {
         LauncherAppConfigStore.automationStartupHeatSeatFlEnabled(context)
     }
@@ -127,7 +130,8 @@ internal fun NewSettingsAutomationsSection(
         mutableFloatStateOf(startupHeatGlassOutsideSaved.toFloat())
     }
     val anyStartupGlassEnabled = startupHeatWindscreenEnabled || startupHeatRearMirrorsEnabled
-    val anyStartupSeatEnabled = startupHeatSeatFlEnabled ||
+    val anyStartupSeatGroupEnabled = startupHeatSteeringWheelEnabled ||
+        startupHeatSeatFlEnabled ||
         startupHeatSeatFrEnabled ||
         startupHeatSeatRlEnabled ||
         startupHeatSeatRrEnabled
@@ -562,6 +566,21 @@ internal fun NewSettingsAutomationsSection(
                 }
                 NewSettingsToggleRow(
                     label = stringResource(
+                        R.string.new_settings_automation_startup_heat_steering_title,
+                    ),
+                    description = stringResource(
+                        R.string.new_settings_automation_startup_heat_steering_desc,
+                    ),
+                    active = startupHeatSteeringWheelEnabled,
+                    onClick = {
+                        LauncherAppConfigStore.setAutomationStartupHeatSteeringWheelEnabled(
+                            context,
+                            !startupHeatSteeringWheelEnabled,
+                        )
+                    },
+                )
+                NewSettingsToggleRow(
+                    label = stringResource(
                         R.string.new_settings_automation_startup_heat_seat_fl_title,
                     ),
                     description = stringResource(
@@ -620,7 +639,7 @@ internal fun NewSettingsAutomationsSection(
                         )
                     },
                 )
-                if (anyStartupSeatEnabled) {
+                if (anyStartupSeatGroupEnabled) {
                     NewSettingsSliderRow(
                         label = stringResource(
                             R.string.new_settings_automation_startup_heat_seat_outside_temp_title,

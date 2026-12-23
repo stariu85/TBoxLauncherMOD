@@ -21,6 +21,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class VdRoundedGlRenderer(
     private val slot: VirtualDisplaySlot,
@@ -56,10 +57,15 @@ internal class VdRoundedGlRenderer(
     private var uTextureLoc = -1
 
     private val texMatrix = FloatArray(16)
+    @Volatile
     private var hasReceivedFrame = false
+    @Volatile
     private var hasPresentedRealFrame = !holdFirstRealFrame
     private var firstFrameAvailableAtMs = 0L
     private var hasCapturedInitialSnapshot = false
+    @Volatile
+    private var snapshotUpToDate = false
+    @Volatile
     private var pendingTextureUpdate = false
     private var drawScheduled = false
     @Volatile
@@ -139,6 +145,63 @@ internal class VdRoundedGlRenderer(
     }
 
     /**
+     * Synchronously captures the latest real frame into [onSnapshotCaptured] via the offscreen
+     * FBO without touching or clearing the live window surface.
+     */
+    fun captureSnapshotBlocking(timeoutMs: Long = SNAPSHOT_CAPTURE_TIMEOUT_MS): Boolean {
+        if (onSnapshotCaptured == null || released || outputDetached) return false
+        if (!hasReceivedFrame || !hasPresentedRealFrame) return false
+        if (snapshotUpToDate && !pendingTextureUpdate) return true
+        val captured = AtomicBoolean(false)
+        val latch = CountDownLatch(1)
+        val posted = glHandler.post {
+            try {
+                if (released || outputDetached || !hasReceivedFrame || !hasPresentedRealFrame) {
+                    return@post
+                }
+                if (eglDisplay != EGL14.EGL_NO_DISPLAY &&
+                    eglContext != EGL14.EGL_NO_CONTEXT &&
+                    eglSurface != EGL14.EGL_NO_SURFACE &&
+                    currentWidth > 0 &&
+                    currentHeight > 0
+                ) {
+                    runCatching {
+                        if (EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+                            if (pendingTextureUpdate) {
+                                pendingTextureUpdate = false
+                                runCatching {
+                                    surfaceTexture?.updateTexImage()
+                                    surfaceTexture?.getTransformMatrix(texMatrix)
+                                    hasReceivedFrame = true
+                                    snapshotUpToDate = false
+                                }
+                            }
+                            if (snapshotUpToDate) {
+                                captured.set(true)
+                            } else if (captureSnapshotLocked(
+                                    viewW = currentWidth,
+                                    viewH = currentHeight,
+                                    requireNonBlack = true,
+                                )
+                            ) {
+                                snapshotUpToDate = true
+                                hasCapturedInitialSnapshot = true
+                                captured.set(true)
+                            }
+                        }
+                    }
+                }
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (posted) {
+            runCatching { latch.await(timeoutMs, TimeUnit.MILLISECONDS) }
+        }
+        return captured.get()
+    }
+
+    /**
      * Synchronously detaches the EGL window surface from the dying SurfaceView's SurfaceHolder
      * while keeping the OES [surfaceTexture] alive until VdAgent finishes `setSurface(null)`.
      */
@@ -158,19 +221,26 @@ internal class VdRoundedGlRenderer(
                     runCatching {
                         if (EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
                             if (onSnapshotCaptured != null && hasReceivedFrame && hasPresentedRealFrame) {
+                                val hadPendingUpdate = pendingTextureUpdate
                                 if (pendingTextureUpdate) {
                                     pendingTextureUpdate = false
                                     runCatching {
                                         surfaceTexture?.updateTexImage()
                                         surfaceTexture?.getTransformMatrix(texMatrix)
+                                        snapshotUpToDate = false
                                     }
                                 }
-                                runCatching {
-                                    captureSnapshotLocked(
-                                        viewW = currentWidth,
-                                        viewH = currentHeight,
-                                        requireNonBlack = true,
-                                    )
+                                if (hadPendingUpdate || !snapshotUpToDate) {
+                                    runCatching {
+                                        if (captureSnapshotLocked(
+                                                viewW = currentWidth,
+                                                viewH = currentHeight,
+                                                requireNonBlack = true,
+                                            )
+                                        ) {
+                                            snapshotUpToDate = true
+                                        }
+                                    }
                                 }
                             }
                             clearTransparentAndSwap(currentWidth, currentHeight)
@@ -383,6 +453,7 @@ internal class VdRoundedGlRenderer(
                 st.updateTexImage()
                 st.getTransformMatrix(texMatrix)
                 hasReceivedFrame = true
+                snapshotUpToDate = false
             }
         }
 
@@ -453,6 +524,7 @@ internal class VdRoundedGlRenderer(
                     )
                 ) {
                     hasCapturedInitialSnapshot = true
+                    snapshotUpToDate = true
                 }
             }
         }
@@ -669,6 +741,7 @@ internal class VdRoundedGlRenderer(
         private const val TAG = "VdRoundedGlRenderer"
         private const val PROBE_SIZE = 32
         private const val SNAPSHOT_MAX_DIM = 480
+        private const val SNAPSHOT_CAPTURE_TIMEOUT_MS = 150L
         private const val FIRST_REAL_FRAME_BLACK_GRACE_MS = 2_000L
 
         private val QUAD_VERTICES = floatArrayOf(

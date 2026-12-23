@@ -101,7 +101,9 @@ internal object LauncherVirtualDisplayFocusController {
         }
     }
 
-    fun isAnyLauncherOverlayOpen(): Boolean {
+    fun isAnyLauncherOverlayOpen(
+        includeQuickMenuAndAppDrawer: Boolean = true,
+    ): Boolean {
         val hasInHomeOverlay = synchronized(inHomeOverlaySources) {
             inHomeOverlaySources.isNotEmpty()
         }
@@ -112,7 +114,7 @@ internal object LauncherVirtualDisplayFocusController {
             LauncherNewSettingsOverlayWindow.isShowing() ||
             LauncherDarkDialogOverlayWindow.isShowing() ||
             LauncherVehicleSettingsActivity.isOpen() ||
-            LauncherAppDrawerWindow.isShowing() ||
+            (includeQuickMenuAndAppDrawer && LauncherAppDrawerWindow.isShowing()) ||
             LauncherAppPickerOverlayWindow.isShowing() ||
             LauncherDockSlotPickerOverlayWindow.isShowing() ||
             LauncherTopBarPickerOverlayWindow.isShowing() ||
@@ -120,7 +122,7 @@ internal object LauncherVirtualDisplayFocusController {
             LauncherProfilesWelcomeWindow.isShowing() ||
             LauncherProfilesApplyWarningWindow.isShowing() ||
             LauncherTopShadeWindow.isShowing() ||
-            LauncherAdasQuickSettingsWindow.isShowing() ||
+            (includeQuickMenuAndAppDrawer && LauncherAdasQuickSettingsWindow.isShowing()) ||
             DriverSeatOverlayWindow.isShowing() ||
             PassengerSeatOverlayWindow.isShowing() ||
             SeatMemorySlot3SaveOverlayWindow.isShowing() ||

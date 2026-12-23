@@ -43,6 +43,7 @@ import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 // --- Experimental setting IDs ---
+internal const val NEW_SETTING_SERVICE_EXP_ROAD_ANIMATION_FPS = "service_exp_road_animation_fps"
 internal const val NEW_SETTING_SERVICE_EXP_APP_MANAGEMENT_ROOT_SVC = "service_exp_app_management_root_svc"
 internal const val NEW_SETTING_SERVICE_EXP_LIVE_WALLPAPER_SV = "service_exp_live_wallpaper_sv"
 internal const val NEW_SETTING_SERVICE_EXP_VD_MODE = "service_exp_vd_mode"
@@ -122,6 +123,7 @@ internal const val NEW_SETTING_SERVICE_SIM_TIRE_RR = "service_sim_tire_rr"
 internal const val NEW_SETTING_SERVICE_SIM_RESET = "service_sim_reset"
 
 private val EXPERIMENTAL_NEW_SETTING_IDS = setOf(
+    NEW_SETTING_SERVICE_EXP_ROAD_ANIMATION_FPS,
     NEW_SETTING_SERVICE_EXP_APP_MANAGEMENT_ROOT_SVC,
     NEW_SETTING_SERVICE_EXP_LIVE_WALLPAPER_SV,
     NEW_SETTING_SERVICE_EXP_VD_MODE,
@@ -230,6 +232,10 @@ internal fun NewSettingsExperimentalSection(
             message = stringResource(R.string.launcher_vs_exp_note),
             icon = Icons.Filled.Build,
         )
+
+        NewSettingsSectionCard {
+            RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_ROAD_ANIMATION_FPS, showLocationContext = false)
+        }
 
         NewSettingsSectionCard {
             RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_APP_MANAGEMENT_ROOT_SVC, showLocationContext = false)
@@ -918,6 +924,33 @@ internal fun RenderServiceNewSetting(
 
     when (settingId) {
         // --- Experimental: Root service app management ---
+        NEW_SETTING_SERVICE_EXP_ROAD_ANIMATION_FPS -> {
+            val rev by LauncherAppConfigStore.experimentalRoadAnimationFpsRevisionFlow
+                .collectAsStateWithLifecycle()
+            val selectedFps = remember(context, rev) {
+                LauncherAppConfigStore.experimentalRoadAnimationFps(context)
+            }
+            val options = EXPERIMENTAL_ROAD_ANIMATION_FPS_OPTIONS.map { fps ->
+                NewSettingsOption(
+                    value = fps,
+                    label = stringResource(R.string.launcher_vs_exp_road_animation_fps_option, fps),
+                )
+            }
+            NewSettingsOptionGroup(
+                title = stringResource(R.string.launcher_vs_exp_road_animation_fps_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_vs_exp_road_animation_fps_desc),
+                ),
+                options = options,
+                selectedValue = selectedFps,
+                singleRowSegmented = true,
+                settingId = settingId,
+                onSelect = { fps ->
+                    LauncherAppConfigStore.setExperimentalRoadAnimationFps(context, fps)
+                },
+            )
+        }
+
         NEW_SETTING_SERVICE_EXP_APP_MANAGEMENT_ROOT_SVC -> {
             val rev by LauncherAppConfigStore.experimentalAppManagementViaRootServiceRevisionFlow
                 .collectAsStateWithLifecycle()

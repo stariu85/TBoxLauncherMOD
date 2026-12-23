@@ -72,6 +72,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -3497,6 +3498,8 @@ private fun LauncherDesktopGridItemView(
                 }
                 val embeddedZoneBounds by LauncherEmbeddedBoundsState.embeddedZoneBoundsFlow
                     .collectAsStateWithLifecycle()
+                val desktopPageScrolling by LauncherVirtualDisplayManager.desktopPageScrolling
+                    .collectAsStateWithLifecycle()
                 val surfaceCrossedAdasZone = session != null &&
                     (
                         programWindowPastViewportLeft ||
@@ -3504,23 +3507,50 @@ private fun LauncherDesktopGridItemView(
                                 embeddedZoneBounds?.let { bounds.left < it.left } == true
                             } == true
                         )
-                val shouldMountSurfaceHost = !isDragMode &&
+                val wantSurfaceHost = !isDragMode &&
                     session != null &&
                     !session.suspended &&
                     programWindowOverlayAllowed &&
+                    !desktopPageScrolling &&
                     !surfaceCrossedAdasZone
-                val closeButtonSession = session?.takeIf { shouldMountSurfaceHost }
-                var hasLiveFirstFrame by remember(
+                val forceImmediateUnmount = session == null || surfaceCrossedAdasZone
+                var wasSurfaceHostMounted by remember(item.windowId, session?.generation) {
+                    mutableStateOf(false)
+                }
+                var hasLiveFirstFrame by remember(item.windowId, session?.generation) {
+                    mutableStateOf(false)
+                }
+                var handoffReadyToUnmount by remember(
                     item.windowId,
                     session?.generation,
-                    shouldMountSurfaceHost,
+                    wantSurfaceHost,
                 ) {
                     mutableStateOf(false)
                 }
-                val renderBackdropAndSnapshot = shouldRenderProgramWindowBackdropAndSnapshot(
-                    liveSessionPresent = closeButtonSession != null,
+                val surfaceState = resolveProgramWindowSurfaceState(
+                    wantSurfaceHost = wantSurfaceHost,
+                    wasSurfaceHostMounted = wasSurfaceHostMounted,
                     hasLiveFirstFrame = hasLiveFirstFrame,
+                    handoffReadyToUnmount = handoffReadyToUnmount,
+                    forceImmediateUnmount = forceImmediateUnmount,
                 )
+                val shouldMountSurfaceHost = surfaceState.mountSurfaceHost
+                val renderBackdropAndSnapshot = surfaceState.renderBackdropAndSnapshot
+                val closeButtonSession = session?.takeIf { wantSurfaceHost }
+                LaunchedEffect(surfaceState.handoffToSnapshot, item.windowId, session?.generation) {
+                    if (surfaceState.handoffToSnapshot) {
+                        LauncherProgramWindowSnapshotStore.captureNow(item.windowId)
+                        withFrameNanos {}
+                        withFrameNanos {}
+                        handoffReadyToUnmount = true
+                    }
+                }
+                SideEffect {
+                    wasSurfaceHostMounted = shouldMountSurfaceHost
+                    if (!shouldMountSurfaceHost) {
+                        hasLiveFirstFrame = false
+                    }
+                }
                 val placeholderBackdrop = if (LauncherThemeState.darkTheme) {
                     LauncherColors.CardDark.copy(alpha = 0.06f)
                 } else {
@@ -3679,9 +3709,10 @@ private fun LauncherDesktopGridItemView(
                     }
 
                     // A top-z SurfaceView is not clipped by the pager. Only mount it while
-                    // this page actually owns the desktop viewport, the session is not paused
-                    // by LauncherVdPauseActivity, and the card has not crossed the ADAS edge.
-                    val liveSession = closeButtonSession
+                    // this page actually owns the desktop viewport, is not scrolling, the
+                    // session is not paused by LauncherVdPauseActivity, and the card has not
+                    // crossed the ADAS edge (plus a short backdrop handoff before unmount).
+                    val liveSession = session?.takeIf { shouldMountSurfaceHost }
                     if (liveSession != null) {
                         androidx.compose.runtime.key(liveSession.generation) {
                             VirtualDisplaySurfaceHost(
