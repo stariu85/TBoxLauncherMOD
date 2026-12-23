@@ -759,4 +759,124 @@ class LauncherVirtualDisplayFreeWindowPolicyTest {
             visibleAppLaunchModes(includeFreeWindow = true),
         )
     }
+
+    @Test
+    fun overlayCoverSuspendsProgramWindowIndependentlyOfPageAndMainApp() {
+        val session = VirtualDisplayProgramWindowSession(
+            windowId = "window",
+            packageName = "nav.app",
+            slot = VirtualDisplaySlot.PRIMARY,
+            pageIndex = 0,
+        )
+        assertFalse(session.suspended)
+
+        val overlayCovered = session.copy(coveredByOverlay = true)
+        assertTrue(overlayCovered.suspended)
+        assertFalse(overlayCovered.pageSuspended)
+        assertFalse(overlayCovered.coveredByMainApp)
+
+        val plan = resolveProgramWindowPageSettle(
+            sessions = mapOf("window" to overlayCovered),
+            pageIndex = 0,
+        )
+        assertTrue(plan.sessions.getValue("window").coveredByOverlay)
+        assertTrue(plan.sessions.getValue("window").suspended)
+    }
+
+    @Test
+    fun shouldPauseProgramWindowsForOverlay_triggersOnSettingsShadeSystemOverlayCamerasOrStoppedHome() {
+        fun eval(
+            isAnyLauncherOverlayOpen: Boolean = false,
+            hasSavedStateForSettings: Boolean = false,
+            isSystemOverlayVisible: Boolean = false,
+            isAvmActive: Boolean = false,
+            isAvmBlankShowing: Boolean = false,
+            isScreenOffShowing: Boolean = false,
+            isCamdCameraActive: Boolean = false,
+            isHomeActivityStarted: Boolean = true,
+            hiddenForExternalApp: Boolean = false,
+        ): Boolean = shouldPauseProgramWindowsForOverlay(
+            isAnyLauncherOverlayOpen = isAnyLauncherOverlayOpen,
+            hasSavedStateForSettings = hasSavedStateForSettings,
+            isSystemOverlayVisible = isSystemOverlayVisible,
+            isAvmActive = isAvmActive,
+            isAvmBlankShowing = isAvmBlankShowing,
+            isScreenOffShowing = isScreenOffShowing,
+            isCamdCameraActive = isCamdCameraActive,
+            isHomeActivityStarted = isHomeActivityStarted,
+            hiddenForExternalApp = hiddenForExternalApp,
+        )
+
+        assertFalse(eval())
+        assertTrue(eval(isAnyLauncherOverlayOpen = true))
+        assertTrue(eval(hasSavedStateForSettings = true))
+        assertTrue(eval(isSystemOverlayVisible = true))
+        assertTrue(eval(isAvmActive = true))
+        assertTrue(eval(isAvmBlankShowing = true))
+        assertTrue(eval(isScreenOffShowing = true))
+        assertTrue(eval(isCamdCameraActive = true))
+        assertTrue(eval(isHomeActivityStarted = false))
+        assertTrue(eval(hiddenForExternalApp = true))
+    }
+
+    @Test
+    fun isSystemOverlayWindowCoveringDesktop_detectsSystemShadeAndIgnoresStatusBarAndOwnPackage() {
+        val ownPkg = "ras.dashing.tbox.launcher"
+        // Expanded Android notification shade (TYPE_SYSTEM, focused, fullscreen)
+        assertTrue(
+            isSystemOverlayWindowCoveringDesktop(
+                type = android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM,
+                isFocused = true,
+                isActive = true,
+                packageName = "com.android.systemui",
+                ownPackage = ownPkg,
+                left = 0,
+                top = 0,
+                right = 1920,
+                bottom = 1080,
+            ),
+        )
+        // Thin status bar is ignored even if active
+        assertFalse(
+            isSystemOverlayWindowCoveringDesktop(
+                type = android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM,
+                isFocused = false,
+                isActive = true,
+                packageName = "com.android.systemui",
+                ownPackage = ownPkg,
+                left = 0,
+                top = 0,
+                right = 1920,
+                bottom = 60,
+            ),
+        )
+        // Own package overlay is tracked via isAnyLauncherOverlayOpen, not system overlay detector
+        assertFalse(
+            isSystemOverlayWindowCoveringDesktop(
+                type = android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM,
+                isFocused = true,
+                isActive = true,
+                packageName = ownPkg,
+                ownPackage = ownPkg,
+                left = 0,
+                top = 0,
+                right = 1920,
+                bottom = 1080,
+            ),
+        )
+        // Regular app window is not treated as a system overlay
+        assertFalse(
+            isSystemOverlayWindowCoveringDesktop(
+                type = android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION,
+                isFocused = true,
+                isActive = true,
+                packageName = "ru.yandex.yandexnavi",
+                ownPackage = ownPkg,
+                left = 377,
+                top = 57,
+                right = 1920,
+                bottom = 1006,
+            ),
+        )
+    }
 }

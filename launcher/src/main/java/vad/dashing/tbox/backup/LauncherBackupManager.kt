@@ -718,7 +718,9 @@ object LauncherBackupManager {
 
                 "top_bar_left_indicators_visible", "top_bar_indicators_border_enabled",
                 "top_bar_indicators_background_enabled",
-                "media_mini_player_visible", "media_autoplay_on_start", "media_widget_autoplay_on_start",
+                "media_mini_player_visible", "media_autoplay_on_start",
+                "media_autoplay_after_engine_start", "media_widget_autoplay_on_start",
+                "media_widget_autoplay_after_engine_start",
                 "media_widget_radio_switch_station_on_start",
                 "media_radio_switch_station_on_start", "show_player_name_in_widget", "enable_media_text_animation",
                 "disable_media_card_cover_color", "exp_pin_3d_render_cpu45", "exp_pin_can_bus_cpu45",

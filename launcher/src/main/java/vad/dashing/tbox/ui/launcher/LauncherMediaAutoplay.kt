@@ -12,13 +12,20 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vad.dashing.tbox.AppContextHolder
 import vad.dashing.tbox.BLUETOOTH_MEDIA_PACKAGE
+import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.DiagFileLog
 import vad.dashing.tbox.HeadUnitCanMode
@@ -34,12 +41,15 @@ import vad.dashing.tbox.mbcan.MbCanKnownAudioPropertyId
 import vad.dashing.tbox.mbcan.MbCanKnownRadioCmdType
 import vad.dashing.tbox.mbcan.MbCanRepository
 import vad.dashing.tbox.mbcan.MbCanSignal
+import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.normalizeMediaPlayerPackages
 import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "MediaAutoplay"
 private const val STARTUP_AUTOPLAY_SOURCE_ID = "launcher_startup_autoplay"
-private const val STARTUP_AUTOPLAY_DELAY_MS = 3_000L
+private const val STARTUP_AUTOPLAY_RPM_SOURCE_ID = "launcher_startup_autoplay_rpm"
+internal const val STARTUP_AUTOPLAY_DELAY_MS = 3_000L
+internal const val STARTUP_AUTOPLAY_ENGINE_RPM_THRESHOLD = 100f
 private const val BLUETOOTH_CONNECT_WAIT_TIMEOUT_MS = 120_000L
 private const val BLUETOOTH_CONNECT_POLL_INTERVAL_MS = 5_000L
 private const val RADIO_MBCAN_RETRY_ATTEMPTS = 5
@@ -128,6 +138,66 @@ internal fun shouldSwitchRadioStationOnStartup(
         headUnitCanMode = headUnitCanMode,
         mediaWidgetSwitchStationOnStart = widgetAutoplayActive && widgetSwitchStationOnStart,
     )
+}
+
+internal fun shouldAutoplayAfterEngineStartOnStartup(
+    adasAutoplayActive: Boolean,
+    adasAfterEngineStart: Boolean,
+    widgetAutoplayActive: Boolean,
+    widgetAfterEngineStart: Boolean,
+): Boolean {
+    return (adasAutoplayActive && adasAfterEngineStart) ||
+        (widgetAutoplayActive && widgetAfterEngineStart)
+}
+
+internal enum class StartupAutoplayEngineGateAction {
+    WAIT_INITIAL_RPM,
+    WAIT_ENGINE_START,
+    WAIT_STARTUP_DELAY,
+    PLAY_NOW,
+}
+
+internal class StartupAutoplayEngineGate {
+    private var initialRpmObserved: Boolean = false
+
+    var startedWithEngineOff: Boolean = false
+        private set
+
+    fun evaluate(
+        rpm: Float?,
+        elapsedSinceReadyMs: Long,
+        delayMs: Long = STARTUP_AUTOPLAY_DELAY_MS,
+    ): StartupAutoplayEngineGateAction {
+        val validRpm = rpm?.takeIf { it.isFinite() && it >= 0f }
+        val engineRunning = validRpm != null && validRpm > STARTUP_AUTOPLAY_ENGINE_RPM_THRESHOLD
+
+        if (!initialRpmObserved) {
+            if (validRpm == null) return StartupAutoplayEngineGateAction.WAIT_INITIAL_RPM
+            initialRpmObserved = true
+            startedWithEngineOff = !engineRunning
+        }
+
+        return if (startedWithEngineOff) {
+            if (engineRunning) {
+                StartupAutoplayEngineGateAction.PLAY_NOW
+            } else {
+                StartupAutoplayEngineGateAction.WAIT_ENGINE_START
+            }
+        } else {
+            if (elapsedSinceReadyMs >= delayMs) {
+                StartupAutoplayEngineGateAction.PLAY_NOW
+            } else {
+                StartupAutoplayEngineGateAction.WAIT_STARTUP_DELAY
+            }
+        }
+    }
+}
+
+private enum class StartupEngineWaitOutcome {
+    PLAY_AFTER_ENGINE_START,
+    PLAY_NOW_AFTER_LATE_RPM,
+    WAIT_STARTUP_DELAY,
+    CANCELLED,
 }
 
 internal fun seekMbCanRadioStation(forward: Boolean) {
@@ -336,11 +406,45 @@ internal fun scheduleStartupMediaAutoplay(
     if (!initiallyEligible) return
     if (!TboxRepository.tryConsumeMediaAutoPlayOnce()) return
 
+    val readyElapsedMs = SystemClock.elapsedRealtime()
     startupAutoplayJob?.cancel()
     startupAutoplayJob = startupAutoplayScope.launch {
-        Log.i(TAG, "Launcher ready; waiting ${STARTUP_AUTOPLAY_DELAY_MS}ms before media autoplay")
-        DclLogRecorder.log("MEDIA_AUTOPLAY", "Scheduled startup autoplay after ${STARTUP_AUTOPLAY_DELAY_MS}ms delay")
-        delay(STARTUP_AUTOPLAY_DELAY_MS)
+        val btWaitStartElapsedMs = if (shouldWaitForEngineStart(appContext)) {
+            when (awaitEngineStartOrStartupDelay(appContext, readyElapsedMs)) {
+                StartupEngineWaitOutcome.CANCELLED -> {
+                    Log.i(TAG, "Startup autoplay cancelled while waiting for engine start")
+                    return@launch
+                }
+
+                StartupEngineWaitOutcome.PLAY_AFTER_ENGINE_START -> {
+                    Log.i(TAG, "Engine started (rpm > ${STARTUP_AUTOPLAY_ENGINE_RPM_THRESHOLD.toInt()}) -> starting media autoplay")
+                    DclLogRecorder.log("MEDIA_AUTOPLAY", "Engine started -> executing startup autoplay")
+                    SystemClock.elapsedRealtime()
+                }
+
+                StartupEngineWaitOutcome.PLAY_NOW_AFTER_LATE_RPM -> {
+                    Log.i(TAG, "Engine already running (late RPM sample) -> starting media autoplay")
+                    DclLogRecorder.log("MEDIA_AUTOPLAY", "Engine already running -> executing startup autoplay")
+                    launcherStartElapsedMs
+                }
+
+                StartupEngineWaitOutcome.WAIT_STARTUP_DELAY -> {
+                    val remainingMs = (readyElapsedMs + STARTUP_AUTOPLAY_DELAY_MS - SystemClock.elapsedRealtime())
+                        .coerceAtLeast(0L)
+                    if (remainingMs > 0L) {
+                        Log.i(TAG, "Engine already running; waiting ${remainingMs}ms before media autoplay")
+                        DclLogRecorder.log("MEDIA_AUTOPLAY", "Engine running; waiting ${remainingMs}ms before autoplay")
+                        delay(remainingMs)
+                    }
+                    launcherStartElapsedMs
+                }
+            }
+        } else {
+            Log.i(TAG, "Launcher ready; waiting ${STARTUP_AUTOPLAY_DELAY_MS}ms before media autoplay")
+            DclLogRecorder.log("MEDIA_AUTOPLAY", "Scheduled startup autoplay after ${STARTUP_AUTOPLAY_DELAY_MS}ms delay")
+            delay(STARTUP_AUTOPLAY_DELAY_MS)
+            launcherStartElapsedMs
+        }
 
         if (!isCurrentlyEligible(appContext)) {
             Log.i(TAG, "Startup autoplay cancelled after delay: settings no longer eligible")
@@ -378,7 +482,7 @@ internal fun scheduleStartupMediaAutoplay(
             }
 
             BLUETOOTH_MEDIA_PACKAGE -> {
-                runBluetoothStartupAutoplay(appContext, launcherStartElapsedMs)
+                runBluetoothStartupAutoplay(appContext, btWaitStartElapsedMs)
             }
 
             else -> {
@@ -452,6 +556,100 @@ private suspend fun CoroutineScope.runBluetoothStartupAutoplay(
     } finally {
         SharedMediaControlService.clearSourceSelection(STARTUP_AUTOPLAY_SOURCE_ID)
     }
+}
+
+private suspend fun awaitEngineStartOrStartupDelay(
+    appContext: Context,
+    readyElapsedMs: Long,
+): StartupEngineWaitOutcome {
+    val gate = StartupAutoplayEngineGate()
+    val initialRpm = CanDataRepository.engineRPM.value
+        ?: UniversalCanRepository.engineRpmState.value
+    when (gate.evaluate(initialRpm, elapsedSinceReadyMs = SystemClock.elapsedRealtime() - readyElapsedMs)) {
+        StartupAutoplayEngineGateAction.WAIT_STARTUP_DELAY ->
+            return StartupEngineWaitOutcome.WAIT_STARTUP_DELAY
+
+        StartupAutoplayEngineGateAction.PLAY_NOW ->
+            return StartupEngineWaitOutcome.PLAY_NOW_AFTER_LATE_RPM
+
+        StartupAutoplayEngineGateAction.WAIT_INITIAL_RPM,
+        StartupAutoplayEngineGateAction.WAIT_ENGINE_START,
+        -> Unit
+    }
+
+    Log.i(TAG, "Waiting for engine start (rpm > ${STARTUP_AUTOPLAY_ENGINE_RPM_THRESHOLD.toInt()}) before media autoplay")
+    DclLogRecorder.log("MEDIA_AUTOPLAY", "Waiting for engine start (initialRpm=$initialRpm) before autoplay")
+
+    runCatching {
+        UniversalCanRepository.setSourceSignals(
+            STARTUP_AUTOPLAY_RPM_SOURCE_ID,
+            setOf(MbCanSignal.EngineRpm),
+        )
+    }.onFailure { err ->
+        Log.w(TAG, "setSourceSignals(EngineRpm) failed: ${err.message}", err)
+    }
+
+    return try {
+        val configChangedFlow = merge(
+            LauncherAppConfigStore.mediaMiniPlayerRevisionFlow,
+            LauncherAppConfigStore.mediaAutoPlayOnStartRevisionFlow,
+            LauncherAppConfigStore.mediaWidgetAutoPlayOnStartRevisionFlow,
+            LauncherAppConfigStore.mediaAutoPlayAfterEngineStartRevisionFlow,
+            LauncherAppConfigStore.mediaWidgetAutoPlayAfterEngineStartRevisionFlow,
+        ).onStart { emit(0) }
+
+        combine(
+            CanDataRepository.engineRPM,
+            UniversalCanRepository.engineRpmState,
+            configChangedFlow,
+        ) { repoRpm, universalRpm, _ ->
+            if (!isCurrentlyEligible(appContext)) {
+                return@combine StartupEngineWaitOutcome.CANCELLED
+            }
+            if (!shouldWaitForEngineStart(appContext)) {
+                return@combine StartupEngineWaitOutcome.WAIT_STARTUP_DELAY
+            }
+            val rpm = repoRpm ?: universalRpm
+            when (gate.evaluate(rpm, elapsedSinceReadyMs = SystemClock.elapsedRealtime() - readyElapsedMs)) {
+                StartupAutoplayEngineGateAction.PLAY_NOW -> {
+                    if (gate.startedWithEngineOff) {
+                        StartupEngineWaitOutcome.PLAY_AFTER_ENGINE_START
+                    } else {
+                        StartupEngineWaitOutcome.PLAY_NOW_AFTER_LATE_RPM
+                    }
+                }
+
+                StartupAutoplayEngineGateAction.WAIT_STARTUP_DELAY ->
+                    StartupEngineWaitOutcome.WAIT_STARTUP_DELAY
+
+                StartupAutoplayEngineGateAction.WAIT_INITIAL_RPM,
+                StartupAutoplayEngineGateAction.WAIT_ENGINE_START,
+                -> null
+            }
+        }
+            .mapNotNull { it }
+            .first()
+    } finally {
+        withContext(NonCancellable) {
+            runCatching {
+                UniversalCanRepository.setSourceSignals(STARTUP_AUTOPLAY_RPM_SOURCE_ID, emptySet())
+            }.onFailure { err ->
+                Log.w(TAG, "clear setSourceSignals(EngineRpm) failed: ${err.message}", err)
+            }
+        }
+    }
+}
+
+private fun shouldWaitForEngineStart(appContext: Context): Boolean {
+    val adasAutoplayActive = LauncherAppConfigStore.mediaMiniPlayerVisible(appContext) &&
+        LauncherAppConfigStore.mediaAutoPlayOnStart(appContext)
+    val widgetAutoplayActive = LauncherAppConfigStore.mediaWidgetAutoPlayOnStart(appContext)
+    return shouldAutoplayAfterEngineStartOnStartup(
+        adasAutoplayActive = adasAutoplayActive,
+        adasAfterEngineStart = LauncherAppConfigStore.mediaAutoPlayAfterEngineStart(appContext),
+        widgetAutoplayActive = widgetAutoplayActive,
+        widgetAfterEngineStart = LauncherAppConfigStore.mediaWidgetAutoPlayAfterEngineStart(appContext),
+    )
 }
 
 private fun isCurrentlyEligible(appContext: Context): Boolean {

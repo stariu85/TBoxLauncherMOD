@@ -65,6 +65,11 @@ internal object LauncherProgramWindowSnapshotStore {
     }
 }
 
+internal fun shouldRenderProgramWindowBackdropAndSnapshot(
+    liveSessionPresent: Boolean,
+    hasLiveFirstFrame: Boolean,
+): Boolean = !(liveSessionPresent && hasLiveFirstFrame)
+
 internal fun computeProgramWindowSnapshotDimensions(
     width: Int,
     height: Int,

@@ -59,7 +59,7 @@ internal class VdRoundedGlRenderer(
     private var hasReceivedFrame = false
     private var hasPresentedRealFrame = !holdFirstRealFrame
     private var firstFrameAvailableAtMs = 0L
-    private var lastSnapshotCaptureAtMs = 0L
+    private var hasCapturedInitialSnapshot = false
     private var pendingTextureUpdate = false
     private var drawScheduled = false
     @Volatile
@@ -443,14 +443,17 @@ internal class VdRoundedGlRenderer(
 
         if (onSnapshotCaptured != null &&
             hasPresentedRealFrame &&
-            (lastSnapshotCaptureAtMs == 0L || nowMs - lastSnapshotCaptureAtMs >= SNAPSHOT_REFRESH_INTERVAL_MS)
+            !hasCapturedInitialSnapshot
         ) {
             runCatching {
-                captureSnapshotLocked(
-                    viewW = w,
-                    viewH = h,
-                    requireNonBlack = true,
-                )
+                if (captureSnapshotLocked(
+                        viewW = w,
+                        viewH = h,
+                        requireNonBlack = true,
+                    )
+                ) {
+                    hasCapturedInitialSnapshot = true
+                }
             }
         }
     }
@@ -559,7 +562,6 @@ internal class VdRoundedGlRenderer(
         buf.rewind()
         val bitmap = Bitmap.createBitmap(snapW, snapH, Bitmap.Config.ARGB_8888)
         bitmap.copyPixelsFromBuffer(buf)
-        lastSnapshotCaptureAtMs = SystemClock.elapsedRealtime()
         callback(bitmap)
         return true
     }
@@ -667,7 +669,6 @@ internal class VdRoundedGlRenderer(
         private const val TAG = "VdRoundedGlRenderer"
         private const val PROBE_SIZE = 32
         private const val SNAPSHOT_MAX_DIM = 480
-        private const val SNAPSHOT_REFRESH_INTERVAL_MS = 1_500L
         private const val FIRST_REAL_FRAME_BLACK_GRACE_MS = 2_000L
 
         private val QUAD_VERTICES = floatArrayOf(

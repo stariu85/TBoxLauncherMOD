@@ -34,6 +34,8 @@
     <string name="launcher_enable_media_text_animation_desc">Rotate player name around the play button when idle and scroll long track titles during playback</string>
     <string name="launcher_media_autoplay_on_start_title">Autoplay on startup</string>
     <string name="launcher_media_autoplay_on_start_desc">Start playing the selected widget player after full launcher startup (Android 9). For Bluetooth, waits up to 2 minutes for a phone connection</string>
+    <string name="launcher_media_autoplay_after_engine_start_title">Start music after engine start</string>
+    <string name="launcher_media_autoplay_after_engine_start_desc">If the engine is off when the launcher finishes loading, wait until engine starts (RPM &gt; 100); if already running, start music 3 seconds after loading</string>
     <string name="launcher_media_radio_switch_station_on_start_title">Switch station on start</string>
     <string name="launcher_media_radio_switch_station_on_start_desc">After starting stock radio from the widget or autoplay, immediately sends SEEK_UP to tune into an active station</string>
     <string name="launcher_close_player_after_playback_title">Close player after playback start</string>
@@ -1929,7 +1931,7 @@
     <string name="new_settings_automation_sunshade_on_drive_title">Open sunshade on D</string>
     <string name="new_settings_automation_sunshade_on_drive_desc">Fully open the sunroof sunshade (100%) when shifting into D to start driving</string>
     <string name="new_settings_automation_bright_screen_on_camera_title">Bright screen on cameras</string>
-    <string name="new_settings_automation_bright_screen_on_camera_desc">Temporarily set maximum screen brightness via launcher settings during stock 360 or camd reverse cameras, then restore auto-brightness or the previous manual level (does not apply to turn-signal or steering-angle side cameras)</string>
+    <string name="new_settings_automation_bright_screen_on_camera_desc">Temporarily set maximum screen brightness via launcher settings and turn on the rear fog light during stock 360 or camd reverse cameras, then restore auto-brightness or the previous manual level and turn off the rear fog light (does not apply to turn-signal or steering-angle side cameras)</string>
     <string name="new_settings_sub_launcher_general">General</string>
     <string name="new_settings_launcher_general_title">General settings</string>
     <string name="new_settings_launcher_general_desc">Panel appearance and launcher control settings</string>
@@ -2482,6 +2484,8 @@
     <string name="widget_builder_media_controls_size">Controls size</string>
     <string name="widget_builder_media_autoplay_on_start_title">Automatically start music after boot</string>
     <string name="widget_builder_media_autoplay_on_start_desc">After the system is fully loaded, wait 3 seconds and start playback in the selected player (Android 9). For Bluetooth, wait up to 2 minutes for a phone connection</string>
+    <string name="widget_builder_media_autoplay_after_engine_start_title">Start music after engine start</string>
+    <string name="widget_builder_media_autoplay_after_engine_start_desc">If the engine is off when the launcher finishes loading, wait until engine starts (RPM &gt; 100); if already running, start music 3 seconds after loading</string>
     <string name="widget_builder_media_radio_switch_station_on_start_title">Switch station on start</string>
     <string name="widget_builder_media_radio_switch_station_on_start_desc">After starting stock radio from the widget or autoplay, immediately sends SEEK_UP to tune to the next station</string>
     <string name="widget_builder_create_telemetry">+ Statistics</string>

@@ -45,7 +45,7 @@ enum class MbCanSignal(
 ) {
     SteeringWheelHeat(setOf("eMBCAN_CFG_VEHICLE")),
     WiperMaintenance(setOf("eMBCAN_CFG_VEHICLE")),
-    ParkingRadar(setOf("eMBCAN_CFG_VEHICLE"), MbCanSignalCategory.FAST),
+    ParkingRadar(setOf("eMBCAN_CFG_VEHICLE")),
     FrontWindscreenHeat(setOf("eMBCAN_CFG_VEHICLE")),
     HvacDefroster(setOf("eMBCAN_CFG_VEHICLE")),
     HvacAirRecirculation(setOf("eMBCAN_CFG_VEHICLE")),
@@ -247,6 +247,7 @@ object MbCanRepository {
 
     private val cfgPushHandler = Handler(Looper.getMainLooper())
     private val pendingCfgPushes = mutableMapOf<Int, Int>()
+    private val lastLoggedBinaryRefresh = mutableMapOf<Int, Pair<Int?, MbCanBinaryState>>()
     private val cfgPushScheduleLock = Any()
     private var cfgPushFlushScheduled = false
     private val flushCfgPushesRunnable = Runnable { flushPendingCfgPushes() }
@@ -1572,7 +1573,12 @@ object MbCanRepository {
             }
             val decoded = if (raw == null) MbCanBinaryState.Unknown else decode(raw)
             applyCandidate(decoded)
-            MbCanDiagnostics.log("DEBUG", "$logName raw=$raw state=${currentState()}")
+            val afterState = currentState()
+            val logEntry = raw to afterState
+            if (lastLoggedBinaryRefresh[propertyId] != logEntry) {
+                lastLoggedBinaryRefresh[propertyId] = logEntry
+                MbCanDiagnostics.log("DEBUG", "$logName raw=$raw state=$afterState")
+            }
         }
     }
 

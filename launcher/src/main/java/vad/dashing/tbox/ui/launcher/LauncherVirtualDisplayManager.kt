@@ -50,6 +50,8 @@ import vad.dashing.tbox.LauncherSafeMode
 import vad.dashing.tbox.LauncherWindowState
 import vad.dashing.tbox.R
 import vad.dashing.tbox.api.DclUiStateNotifier
+import vad.dashing.tbox.camd.CamdCameraRepository
+import vad.dashing.tbox.camd.CamdConnectionStatus
 import vad.dashing.tbox.ui.LaunchableAppEntry
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -59,6 +61,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "LauncherVirtualDisplay"
+private const val PROGRAM_WINDOW_OVERLAY_PAUSE_FALLBACK_MS = 100L
 
 private val VIRTUAL_DISPLAY_NAVIGATION_PACKAGES = setOf(
     "ru.dublgis.dgismobile",
@@ -197,7 +200,8 @@ internal data class VirtualDisplayUiState(
 /**
  * In-memory VD binding of one desktop widget ("Окно программы"). Persistent widget layout and
  * package live in [LauncherHomeItem.ProgramWindow]; the VD session disappears on process death.
- * [suspended] means the widget's desktop page is currently away and its display is covered by
+ * [suspended] means the widget is hidden behind another page, a main-app VD, or an overlay
+ * (settings, shade, system overlay, camera, or stopped Home) and its display is covered by
  * the matte [LauncherVdPauseActivity].
  */
 internal data class VirtualDisplayProgramWindowSession(
@@ -207,12 +211,37 @@ internal data class VirtualDisplayProgramWindowSession(
     val pageIndex: Int,
     val pageSuspended: Boolean = false,
     val coveredByMainApp: Boolean = false,
+    val coveredByOverlay: Boolean = false,
     val generation: Long = 0L,
 ) {
-    /** The widget is hidden: its desktop page is away or a main-app VD covers the desktop. */
+    /**
+     * The widget is hidden: its desktop page is away, a main-app VD covers the desktop,
+     * or settings/shade/system overlay/camera covers the screen.
+     */
     val suspended: Boolean
-        get() = pageSuspended || coveredByMainApp
+        get() = pageSuspended || coveredByMainApp || coveredByOverlay
 }
+
+internal fun shouldPauseProgramWindowsForOverlay(
+    isAnyLauncherOverlayOpen: Boolean,
+    hasSavedStateForSettings: Boolean,
+    isSystemOverlayVisible: Boolean,
+    isAvmActive: Boolean,
+    isAvmBlankShowing: Boolean,
+    isScreenOffShowing: Boolean,
+    isCamdCameraActive: Boolean,
+    isHomeActivityStarted: Boolean,
+    hiddenForExternalApp: Boolean,
+): Boolean =
+    isAnyLauncherOverlayOpen ||
+        hasSavedStateForSettings ||
+        isSystemOverlayVisible ||
+        isAvmActive ||
+        isAvmBlankShowing ||
+        isScreenOffShowing ||
+        isCamdCameraActive ||
+        !isHomeActivityStarted ||
+        hiddenForExternalApp
 
 internal fun shouldAutoLaunchProgramWindow(
     autoLaunchEnabled: Boolean,
@@ -763,6 +792,13 @@ internal object LauncherVirtualDisplayManager {
     private val _programWindowSessions = MutableStateFlow<Map<String, VirtualDisplayProgramWindowSession>>(emptyMap())
     val programWindowSessions: StateFlow<Map<String, VirtualDisplayProgramWindowSession>> =
         _programWindowSessions.asStateFlow()
+    private data class PendingOverlayPause(
+        val displayId: Int,
+        val generation: Long,
+        val source: String,
+    )
+
+    private val pendingOverlayPauseBySlot = LinkedHashMap<VirtualDisplaySlot, PendingOverlayPause>()
     @Volatile
     private var programWindowPageIndex: Int = -1
     @Volatile
@@ -1326,6 +1362,7 @@ internal object LauncherVirtualDisplayManager {
             holder.pendingLaunch = PendingLaunch(token, packageName, null, viewUri)
             holder.activeLaunchJob?.cancel()
             holder.activeLaunchJob = null
+            val overlayCovered = isOverlayCoveringProgramWindows(appCtx)
             _programWindowSessions.value =
                 _programWindowSessions.value + (
                     windowId to VirtualDisplayProgramWindowSession(
@@ -1333,6 +1370,7 @@ internal object LauncherVirtualDisplayManager {
                         packageName = packageName,
                         slot = candidate,
                         pageIndex = pageIndex,
+                        coveredByOverlay = overlayCovered,
                         generation = token,
                     )
                     )
@@ -1650,6 +1688,7 @@ internal object LauncherVirtualDisplayManager {
             val current = _programWindowSessions.value[session.windowId]
             if (current == null || current.generation != session.generation) return
             _programWindowSessions.value = _programWindowSessions.value - session.windowId
+            pendingOverlayPauseBySlot.remove(session.slot)
             LauncherProgramWindowSnapshotStore.clear(session.windowId)
         }
         Log.w(TAG, "closeProgramWindow window=${session.windowId} pkg=${session.packageName} slot=${session.slot}")
@@ -1740,8 +1779,10 @@ internal object LauncherVirtualDisplayManager {
         val currentPage = LauncherAppConfigStore.homeCurrentPage(appCtx)
             .coerceIn(0, HOME_PAGE_COUNT - 1)
 
+        val overlayCovered = isOverlayCoveringProgramWindows(appCtx)
         val adoptedSessions = mutableListOf<VirtualDisplayProgramWindowSession>()
-        val displayIdsToPause = mutableListOf<Int>()
+        val pageHiddenDisplayIds = mutableListOf<Int>()
+        val overlayCoveredDisplayIds = mutableListOf<Int>()
         synchronized(lock) {
             val usedWindowIds = _programWindowSessions.value.keys.toMutableSet()
             val occupiedSlots = _programWindowSessions.value.values
@@ -1760,6 +1801,7 @@ internal object LauncherVirtualDisplayManager {
                     slot = slot,
                     pageIndex = candidate.pageIndex,
                     pageSuspended = pageSuspended,
+                    coveredByOverlay = overlayCovered,
                     generation = seqGen.incrementAndGet(),
                 )
                 _programWindowSessions.value =
@@ -1767,16 +1809,25 @@ internal object LauncherVirtualDisplayManager {
                 usedWindowIds += candidate.windowId
                 occupiedSlots += slot
                 adoptedSessions += session
-                if (pageSuspended) displayIdsToPause += holder.displayId
+                if (pageSuspended) pageHiddenDisplayIds += holder.displayId
+                if (overlayCovered) overlayCoveredDisplayIds += holder.displayId
             }
         }
         if (adoptedSessions.isEmpty()) return 0
-        displayIdsToPause.distinct().forEach { displayId ->
+        pageHiddenDisplayIds.distinct().forEach { displayId ->
             LauncherVdPauseController.pauseDisplay(
                 context = appCtx,
                 displayId = displayId,
                 reason = VdPauseReason.DESKTOP_PAGE_HIDDEN,
                 source = "adopt_program_window_off_page",
+            )
+        }
+        overlayCoveredDisplayIds.distinct().forEach { displayId ->
+            LauncherVdPauseController.pauseDisplay(
+                context = appCtx,
+                displayId = displayId,
+                reason = VdPauseReason.OVERLAY_COVERED,
+                source = "adopt_program_window_overlay",
             )
         }
         Log.w(
@@ -1878,7 +1929,8 @@ internal object LauncherVirtualDisplayManager {
         val mainCoversDesktop = _uiState.value.let {
             it.hasAnyVisible && !it.isFreeWindowDesktopExposed
         }
-        if (!programWindowAutoLaunchReady || mainCoversDesktop) return
+        val overlayCoversDesktop = isOverlayCoveringProgramWindows(appCtx)
+        if (!programWindowAutoLaunchReady || mainCoversDesktop || overlayCoversDesktop) return
         val windows = LauncherHomeStore.loadItems(appCtx, page = pageIndex)
             .filterIsInstance<LauncherHomeItem.ProgramWindow>()
         windows.forEach { window ->
@@ -1891,7 +1943,7 @@ internal object LauncherVirtualDisplayManager {
             if (!shouldAutoLaunchProgramWindow(
                     autoLaunchEnabled = autoLaunchEnabled,
                     launcherFullyLoaded = programWindowAutoLaunchReady,
-                    desktopVisible = !mainCoversDesktop,
+                    desktopVisible = true,
                     hasSession = hasSession,
                 )
             ) {
@@ -1919,9 +1971,73 @@ internal object LauncherVirtualDisplayManager {
     }
 
     /**
-     * Reconciles the two independent reasons a program-window widget is hidden:
+     * Re-evaluates whether settings, top shade, launcher/system overlays, cameras, or a stopped
+     * home window currently cover desktop program-window widgets. When covered, each live widget
+     * unmounts its SurfaceView (capturing a fresh snapshot stub) and pauses its VD via
+     * [VdPauseReason.OVERLAY_COVERED] so the embedded app enters `onStop()`.
+     */
+    fun syncProgramWindowOverlayCoverage(context: Context? = null, source: String) {
+        val appCtx = context?.applicationContext ?: appContext ?: return
+        appContext = appCtx
+        reconcileProgramWindowVisibility(appCtx, source = source)
+    }
+
+    private fun isOverlayCoveringProgramWindows(appCtx: Context): Boolean {
+        val camdActive = isCamdCameraActiveForAnimation(
+            isDesktopCamerasOpen = CamdCameraRepository.isDesktopCamerasOpen.value,
+            isReverseCamerasOpen = CamdCameraRepository.isReverseCamerasOpen.value,
+            activeWidgetCameraMode = CamdCameraRepository.activeWidgetCameraMode.value,
+            activeTurnSignalCamera = CamdCameraRepository.activeTurnSignalCamera.value,
+            activeTurnSignalSide = CamdCameraRepository.activeTurnSignalSideFlow.value,
+            activeTurnSignalIsLowSpeed = CamdCameraRepository.activeTurnSignalIsLowSpeed.value,
+            isCornerTurnSignalOpening = CamdCameraRepository.isCornerTurnSignalOpening.value,
+            sideCamerasShapeCircle = LauncherAppConfigStore.camdSideCamerasShapeCircle(appCtx),
+            sideCamerasRectCorners = LauncherAppConfigStore.camdSideCamerasRectCorners(appCtx),
+            openCamdWindows = (CamdCameraRepository.status.value as? CamdConnectionStatus.Connected)
+                ?.openWindows.orEmpty(),
+        )
+        return shouldPauseProgramWindowsForOverlay(
+            isAnyLauncherOverlayOpen = LauncherVirtualDisplayFocusController.isAnyLauncherOverlayOpen(),
+            hasSavedStateForSettings = hasSavedStateForSettings(),
+            isSystemOverlayVisible = LauncherNavAccessibilityService.isSystemOverlayVisible(),
+            isAvmActive = LauncherAvmRepository.isAvmActive.value,
+            isAvmBlankShowing = LauncherAvmBlankActivity.isShowing(),
+            isScreenOffShowing = LauncherScreenOffActivity.isShowing(),
+            isCamdCameraActive = camdActive,
+            isHomeActivityStarted = LauncherHomeActivityHolder.isStarted,
+            hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
+        )
+    }
+
+    private fun flushPendingOverlayPauseForSlot(
+        slot: VirtualDisplaySlot,
+        expectedGeneration: Long? = null,
+    ) {
+        val pending = synchronized(lock) {
+            val current = pendingOverlayPauseBySlot[slot] ?: return
+            if (expectedGeneration != null && current.generation != expectedGeneration) return
+            pendingOverlayPauseBySlot.remove(slot)
+            val stillOverlayCovered = _programWindowSessions.value.values.any {
+                it.slot == slot && it.coveredByOverlay
+            }
+            if (!stillOverlayCovered) return
+            current
+        }
+        val appCtx = appContext ?: return
+        LauncherVdPauseController.pauseDisplay(
+            context = appCtx,
+            displayId = pending.displayId,
+            reason = VdPauseReason.OVERLAY_COVERED,
+            source = pending.source,
+        )
+    }
+
+    /**
+     * Reconciles the three independent reasons a program-window widget is hidden:
      * - its page is not the settled desktop page (`pageSuspended`);
-     * - a main VD covers the desktop (`coveredByMainApp`).
+     * - a main VD covers the desktop (`coveredByMainApp`);
+     * - settings, top shade, launcher/system overlay, camera, or stopped Home covers it
+     *   (`coveredByOverlay`).
      *
      * Runs on the main thread. Visibility flags and VdPause reasons are updated together;
      * widgets that become visible are task-checked asynchronously and relaunched if needed.
@@ -1940,17 +2056,23 @@ internal object LauncherVirtualDisplayManager {
         val mainCoversDesktop = _uiState.value.let {
             it.hasAnyVisible && !it.isFreeWindowDesktopExposed
         }
+        val overlayCoversDesktop = isOverlayCoveringProgramWindows(appCtx)
         val newlyPageSuspended = mutableListOf<VirtualDisplayProgramWindowSession>()
         val newlyPageResumed = mutableListOf<VirtualDisplayProgramWindowSession>()
         val newlyCovered = mutableListOf<VirtualDisplayProgramWindowSession>()
         val newlyUncovered = mutableListOf<VirtualDisplayProgramWindowSession>()
+        val newlyOverlayCovered = mutableListOf<VirtualDisplayProgramWindowSession>()
+        val newlyOverlayUncovered = mutableListOf<VirtualDisplayProgramWindowSession>()
         val becameVisible = mutableListOf<VirtualDisplayProgramWindowSession>()
         val changed = synchronized(lock) {
             val old = _programWindowSessions.value
             if (old.isEmpty()) return@synchronized false
             val pagePlan = resolveProgramWindowPageSettle(old, pageIndex)
             val updated = pagePlan.sessions.mapValues { (_, session) ->
-                session.copy(coveredByMainApp = mainCoversDesktop)
+                session.copy(
+                    coveredByMainApp = mainCoversDesktop,
+                    coveredByOverlay = overlayCoversDesktop,
+                )
             }
             if (updated == old) return@synchronized false
             old.values.forEach { before ->
@@ -1959,6 +2081,8 @@ internal object LauncherVirtualDisplayManager {
                 if (before.pageSuspended && !after.pageSuspended) newlyPageResumed += before
                 if (!before.coveredByMainApp && after.coveredByMainApp) newlyCovered += before
                 if (before.coveredByMainApp && !after.coveredByMainApp) newlyUncovered += before
+                if (!before.coveredByOverlay && after.coveredByOverlay) newlyOverlayCovered += before
+                if (before.coveredByOverlay && !after.coveredByOverlay) newlyOverlayUncovered += before
                 if (before.suspended && !after.suspended) becameVisible += before
             }
             _programWindowSessions.value = updated
@@ -1980,7 +2104,7 @@ internal object LauncherVirtualDisplayManager {
         }
 
         // Add new reasons before removing old ones so a display never loses its pause cover
-        // in between (for example when the page changes while a main VD is visible).
+        // in between (for example when settings open over a main VD, or page changes while covered).
         newlyPageSuspended.forEach { session ->
             val displayId = displayIdFor(session)
             if (displayId > 0) {
@@ -2003,6 +2127,42 @@ internal object LauncherVirtualDisplayManager {
                 )
             }
         }
+        newlyOverlayCovered.forEach { session ->
+            val displayId = displayIdFor(session)
+            if (displayId > 0) {
+                val deferUntilSurfaceDetach = synchronized(lock) {
+                    val holder = slots.getValue(session.slot)
+                    if (holder.currentSurface != null) {
+                        pendingOverlayPauseBySlot[session.slot] = PendingOverlayPause(
+                            displayId = displayId,
+                            generation = generation,
+                            source = source,
+                        )
+                        true
+                    } else {
+                        pendingOverlayPauseBySlot.remove(session.slot)
+                        false
+                    }
+                }
+                if (deferUntilSurfaceDetach) {
+                    // Wait for Compose to unmount VirtualDisplaySurfaceHost so its GL/TextureView
+                    // captures a fresh live snapshot before LauncherVdPauseActivity covers the VD.
+                    // detachSurfaceIfMatches() flushes immediately once snapshot capture finishes;
+                    // this fallback guarantees onStop() even if Home is already stopped.
+                    mainHandler.postDelayed(
+                        { flushPendingOverlayPauseForSlot(session.slot, expectedGeneration = generation) },
+                        PROGRAM_WINDOW_OVERLAY_PAUSE_FALLBACK_MS,
+                    )
+                } else {
+                    LauncherVdPauseController.pauseDisplay(
+                        context = appCtx,
+                        displayId = displayId,
+                        reason = VdPauseReason.OVERLAY_COVERED,
+                        source = source,
+                    )
+                }
+            }
+        }
         newlyPageResumed.forEach { session ->
             val displayId = displayIdFor(session)
             if (displayId > 0) {
@@ -2019,6 +2179,19 @@ internal object LauncherVirtualDisplayManager {
                 LauncherVdPauseController.resumeDisplay(
                     displayId = displayId,
                     reason = VdPauseReason.MAIN_VD_VISIBLE,
+                    source = source,
+                )
+            }
+        }
+        newlyOverlayUncovered.forEach { session ->
+            synchronized(lock) {
+                pendingOverlayPauseBySlot.remove(session.slot)
+            }
+            val displayId = displayIdFor(session)
+            if (displayId > 0) {
+                LauncherVdPauseController.resumeDisplay(
+                    displayId = displayId,
+                    reason = VdPauseReason.OVERLAY_COVERED,
                     source = source,
                 )
             }
@@ -4097,6 +4270,7 @@ internal object LauncherVirtualDisplayManager {
     fun pauseVisibleForAvm(context: Context): Int {
         val appCtx = context.applicationContext
         appContext = appCtx
+        syncProgramWindowOverlayCoverage(appCtx, source = "avm_on")
         val state = _uiState.value
         if (!state.hasAnyVisible) return 0
         val displayIds = synchronized(lock) {
@@ -4130,6 +4304,7 @@ internal object LauncherVirtualDisplayManager {
             reason = VdPauseReason.AVM,
             source = "avm_off",
         )
+        syncProgramWindowOverlayCoverage(source = "avm_off")
         Log.w(TAG, "resumeVisibleAfterAvm resumedDisplayIds=$resumed")
         DclLogRecorder.log("VD", "resumeVisibleAfterAvm resumedDisplayIds=$resumed")
         return resumed
@@ -4142,6 +4317,7 @@ internal object LauncherVirtualDisplayManager {
     fun pauseVisibleForScreenOff(context: Context): Int {
         val appCtx = context.applicationContext
         appContext = appCtx
+        syncProgramWindowOverlayCoverage(appCtx, source = "screen_off")
         val state = _uiState.value
         if (!state.hasAnyVisible) return 0
         val displayIds = synchronized(lock) {
@@ -4175,6 +4351,7 @@ internal object LauncherVirtualDisplayManager {
             reason = VdPauseReason.SCREEN_OFF,
             source = "screen_off_closed",
         )
+        syncProgramWindowOverlayCoverage(source = "screen_off_closed")
         Log.w(TAG, "resumeVisibleAfterScreenOff resumedDisplayIds=$resumed")
         DclLogRecorder.log("VD", "resumeVisibleAfterScreenOff resumedDisplayIds=$resumed")
         return resumed
@@ -4238,7 +4415,11 @@ internal object LauncherVirtualDisplayManager {
     fun hasSavedStateForSettings(): Boolean = stateBeforeSettings?.hasAnyVisible == true
 
     fun clearSavedStateForSettings() {
+        val hadSaved = stateBeforeSettings != null
         stateBeforeSettings = null
+        if (hadSaved) {
+            syncProgramWindowOverlayCoverage(source = "clear_saved_settings")
+        }
     }
 
     fun hideForSettings() {
@@ -4426,6 +4607,7 @@ internal object LauncherVirtualDisplayManager {
             }
             val releasedDisplayId = holder.displayId
             val removedPackages = holder.packages.keys.toList()
+            pendingOverlayPauseBySlot.remove(slot)
             holder.pendingLaunch = null
             holder.activeLaunchJob?.cancel()
             holder.activeLaunchJob = null
@@ -4987,6 +5169,7 @@ internal object LauncherVirtualDisplayManager {
         if (!detachNow) {
             return false
         }
+        flushPendingOverlayPauseForSlot(slot)
         val latch = if (waitForSyncDetach) CountDownLatch(1) else null
         vdExecutor.execute {
             try {

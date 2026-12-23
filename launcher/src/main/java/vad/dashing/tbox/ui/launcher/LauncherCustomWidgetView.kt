@@ -1,6 +1,7 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -33,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +62,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
 import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.R
@@ -80,6 +85,136 @@ internal enum class CustomWidgetRenderSurface {
     PREVIEW,
 }
 
+internal const val CUSTOM_WIDGET_HIGH_FREQ_CAN_INTERVAL_MS = 1_000L
+
+private val THROTTLE_UNSET = Any()
+
+/**
+ * Computes how long a phase-locked 1 FPS (or custom [intervalMs]) collector should wait
+ * before publishing a new value.
+ *
+ * - First emit (`lastEmitMs == Long.MIN_VALUE`) or after `>= intervalMs` quiet time: returns `0L`
+ *   so idle widgets react immediately.
+ * - During continuous bursts, aligns subsequent ticks to shared [intervalMs] boundaries
+ *   (`..., 1000, 2000, 3000, ...`) so multiple high-frequency CAN blocks on the same desktop
+ *   widget (speed, RPM, steer angle, brake force, instant fuel) coalesce into a single 1 FPS
+ *   Compose frame instead of staggering across the second.
+ */
+internal fun computePhaseLockedThrottleDelayMs(
+    nowMs: Long,
+    lastEmitMs: Long,
+    intervalMs: Long,
+): Long {
+    if (intervalMs <= 0L || lastEmitMs == Long.MIN_VALUE) return 0L
+    val elapsed = nowMs - lastEmitMs
+    if (elapsed >= intervalMs) return 0L
+    val nextBoundary = ((nowMs / intervalMs) + 1L) * intervalMs
+    val alignedTarget = if (nextBoundary - lastEmitMs < intervalMs / 2L) {
+        nextBoundary + intervalMs
+    } else {
+        nextBoundary
+    }
+    return (alignedTarget - nowMs).coerceAtLeast(1L)
+}
+
+internal fun <T> StateFlow<T>.throttlePhaseLockedLatest(
+    intervalMs: Long = CUSTOM_WIDGET_HIGH_FREQ_CAN_INTERVAL_MS,
+    nowMs: () -> Long = { SystemClock.elapsedRealtime() },
+    delayFn: suspend (Long) -> Unit = ::delay,
+): Flow<T> {
+    if (intervalMs <= 0L) return this
+    return flow {
+        var lastEmitMs = Long.MIN_VALUE
+        var lastEmitted: Any? = THROTTLE_UNSET
+        this@throttlePhaseLockedLatest.collect { received ->
+            if (lastEmitted !== THROTTLE_UNSET &&
+                received == lastEmitted &&
+                this@throttlePhaseLockedLatest.value == lastEmitted
+            ) {
+                return@collect
+            }
+            val waitMs = computePhaseLockedThrottleDelayMs(
+                nowMs = nowMs(),
+                lastEmitMs = lastEmitMs,
+                intervalMs = intervalMs,
+            )
+            if (waitMs > 0L) {
+                delayFn(waitMs)
+            }
+            val latest = this@throttlePhaseLockedLatest.value
+            if (lastEmitted === THROTTLE_UNSET || latest != lastEmitted) {
+                lastEmitted = latest
+                lastEmitMs = nowMs()
+                emit(latest)
+            }
+        }
+    }
+}
+
+@Suppress("StateFlowValueCalledInComposition")
+@Composable
+internal fun <T> StateFlow<T>.collectAsStateThrottled1FpsWithLifecycle(): State<T> {
+    val throttledFlow = remember(this) {
+        throttlePhaseLockedLatest(intervalMs = CUSTOM_WIDGET_HIGH_FREQ_CAN_INTERVAL_MS)
+    }
+    return throttledFlow.collectAsStateWithLifecycle(initialValue = value)
+}
+
+/**
+ * Isolated composable host for the built-in [CustomWidgetKind.MEDIA_PLAYER] widget.
+ * Keeps [rememberRightPanelAnimationSnapshot]'s 18+ camera/overlay/focus StateFlow subscriptions
+ * inside a tiny scope so changes that do not flip the resulting `shouldAnimate` boolean skip
+ * recomposing both the outer custom widget container and [LauncherMediaMiniPlayer].
+ */
+@Composable
+private fun DesktopMediaPlayerWidgetHost(
+    spec: CustomWidgetSpec,
+    surface: CustomWidgetRenderSurface,
+    isDragOrEditMode: Boolean,
+    isPageActive: Boolean,
+    cornerRadiusOverrideDp: Int?,
+    useExternalDesktopSurface: Boolean,
+    onCloseShade: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val instanceId = remember { java.util.UUID.randomUUID().toString().take(8) }
+    val mediaSourceId = remember(spec.id, surface, instanceId) {
+        "custom_widget_media_${surface.name}_${spec.id}_$instanceId"
+    }
+    val shouldAnimate = when (surface) {
+        CustomWidgetRenderSurface.DESKTOP -> {
+            val animSnapshot = rememberRightPanelAnimationSnapshot()
+            shouldAnimateDesktopMediaPlayerWidget(
+                isDragOrEditMode = isDragOrEditMode,
+                isPageActive = isPageActive,
+                rightPanelShouldAnimate = animSnapshot.shouldAnimate,
+            )
+        }
+        CustomWidgetRenderSurface.TOP_SHADE -> !isDragOrEditMode
+        CustomWidgetRenderSurface.PREVIEW -> false
+    }
+    val onAppLaunched = remember(surface, onCloseShade) {
+        {
+            if (surface == CustomWidgetRenderSurface.TOP_SHADE) {
+                onCloseShade()
+            }
+        }
+    }
+    LauncherMediaMiniPlayer(
+        modifier = modifier,
+        sourceId = mediaSourceId,
+        animate = shouldAnimate,
+        animateRotatingName = shouldAnimate,
+        adaptiveLayout = true,
+        useExternalCardSurface = useExternalDesktopSurface,
+        textScale = spec.fontScale,
+        controlsScale = spec.iconScale,
+        cornerRadiusDp = cornerRadiusOverrideDp ?: spec.cornerRadiusDp,
+        interactionEnabled = !isDragOrEditMode && surface != CustomWidgetRenderSurface.PREVIEW,
+        onAppLaunched = onAppLaunched,
+    )
+}
+
 @Composable
 internal fun LauncherCustomWidgetView(
     spec: CustomWidgetSpec,
@@ -90,6 +225,7 @@ internal fun LauncherCustomWidgetView(
     spanY: Int = spec.defaultSpanY,
     onCloseShade: () -> Unit = {},
     isDragOrEditMode: Boolean = false,
+    isPageActive: Boolean = true,
     borderEnabled: Boolean = true,
     cornerRadiusOverrideDp: Int? = null,
     selectedBlockId: String? = null,
@@ -98,40 +234,6 @@ internal fun LauncherCustomWidgetView(
     val context = LocalContext.current
     val isDark = LauncherThemeState.darkTheme
     val sourceId = remember(spec.id, surface) { "custom_widget_${surface.name}_${spec.id}" }
-
-    // Register required CAN signals dynamically only when actively rendered
-    LaunchedEffect(sourceId, isDragOrEditMode, spec.blocks) {
-        val signals = if (isDragOrEditMode) emptySet() else collectRequiredCanSignalsForWidget(spec)
-        if (signals.isNotEmpty()) {
-            UniversalCanRepository.setSourceSignals(sourceId, signals)
-        } else {
-            UniversalCanRepository.enqueueClearSource(sourceId)
-        }
-    }
-    DisposableEffect(sourceId) {
-        onDispose {
-            UniversalCanRepository.enqueueClearSource(sourceId)
-        }
-    }
-
-    // Observe PlatformAudio if any block displays audio volume or headrest mode
-    val needsPlatformAudio = remember(spec.blocks) {
-        spec.blocks.any { b ->
-            b.type == CustomWidgetBlockType.ACTION &&
-                (b.key.startsWith("vol_") || b.key == "headrest_speaker")
-        }
-    }
-    DisposableEffect(needsPlatformAudio, surface) {
-        val shouldRef = needsPlatformAudio && surface != CustomWidgetRenderSurface.TOP_SHADE && !isDragOrEditMode
-        if (shouldRef) {
-            PlatformAudioRepository.startObserving(context)
-        }
-        onDispose {
-            if (shouldRef) {
-                PlatformAudioRepository.stopObserving()
-            }
-        }
-    }
 
     if (spec.kind == CustomWidgetKind.APP_WIDGET) {
         LauncherAppWidgetHostView(
@@ -142,6 +244,44 @@ internal fun LauncherCustomWidgetView(
             modifier = modifier,
         )
         return
+    }
+
+    // Built-in media player widget manages its own CAN/audio subscriptions lazily and has no
+    // custom blocks, so skip block CAN-signal / PlatformAudio registration for it.
+    if (spec.kind != CustomWidgetKind.MEDIA_PLAYER) {
+        // Register required CAN signals dynamically only when actively rendered
+        LaunchedEffect(sourceId, isDragOrEditMode, spec.blocks) {
+            val signals = if (isDragOrEditMode) emptySet() else collectRequiredCanSignalsForWidget(spec)
+            if (signals.isNotEmpty()) {
+                UniversalCanRepository.setSourceSignals(sourceId, signals)
+            } else {
+                UniversalCanRepository.enqueueClearSource(sourceId)
+            }
+        }
+        DisposableEffect(sourceId) {
+            onDispose {
+                UniversalCanRepository.enqueueClearSource(sourceId)
+            }
+        }
+
+        // Observe PlatformAudio if any block displays audio volume or headrest mode
+        val needsPlatformAudio = remember(spec.blocks) {
+            spec.blocks.any { b ->
+                b.type == CustomWidgetBlockType.ACTION &&
+                    (b.key.startsWith("vol_") || b.key == "headrest_speaker")
+            }
+        }
+        DisposableEffect(needsPlatformAudio, surface) {
+            val shouldRef = needsPlatformAudio && surface != CustomWidgetRenderSurface.TOP_SHADE && !isDragOrEditMode
+            if (shouldRef) {
+                PlatformAudioRepository.startObserving(context)
+            }
+            onDispose {
+                if (shouldRef) {
+                    PlatformAudioRepository.stopObserving()
+                }
+            }
+        }
     }
 
     val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
@@ -247,41 +387,18 @@ internal fun LauncherCustomWidgetView(
     }
 
     if (spec.kind == CustomWidgetKind.MEDIA_PLAYER) {
-        val instanceId = remember { java.util.UUID.randomUUID().toString().take(8) }
-        val mediaSourceId = remember(spec.id, surface, instanceId) {
-            "custom_widget_media_${surface.name}_${spec.id}_$instanceId"
-        }
-        val (animate, animateRotatingName) = when (surface) {
-            CustomWidgetRenderSurface.DESKTOP -> {
-                val animSnapshot = rememberRightPanelAnimationSnapshot()
-                val shouldAnimate = !isDragOrEditMode && animSnapshot.shouldAnimate
-                shouldAnimate to shouldAnimate
-            }
-            CustomWidgetRenderSurface.TOP_SHADE -> {
-                val shouldAnimate = !isDragOrEditMode
-                shouldAnimate to shouldAnimate
-            }
-            CustomWidgetRenderSurface.PREVIEW -> false to false
-        }
         val useExternalDesktopSurface = surface == CustomWidgetRenderSurface.DESKTOP
-        LauncherMediaMiniPlayer(
+        DesktopMediaPlayerWidgetHost(
+            spec = spec,
+            surface = surface,
+            isDragOrEditMode = isDragOrEditMode,
+            isPageActive = isPageActive,
+            cornerRadiusOverrideDp = cornerRadiusOverrideDp,
+            useExternalDesktopSurface = useExternalDesktopSurface,
+            onCloseShade = onCloseShade,
             modifier = modifier
                 .fillMaxSize()
                 .then(if (useExternalDesktopSurface) surfaceModifier else Modifier),
-            sourceId = mediaSourceId,
-            animate = animate,
-            animateRotatingName = animateRotatingName,
-            adaptiveLayout = true,
-            useExternalCardSurface = useExternalDesktopSurface,
-            textScale = spec.fontScale,
-            controlsScale = spec.iconScale,
-            cornerRadiusDp = cornerRadiusOverrideDp ?: spec.cornerRadiusDp,
-            interactionEnabled = !isDragOrEditMode && surface != CustomWidgetRenderSurface.PREVIEW,
-            onAppLaunched = {
-                if (surface == CustomWidgetRenderSurface.TOP_SHADE) {
-                    onCloseShade()
-                }
-            },
         )
         return
     }
@@ -1567,21 +1684,21 @@ private fun resolveMetricValue(
 
         // 3. Dynamics
         "speed" -> {
-            val s by canViewModel.carSpeed.collectAsStateWithLifecycle()
+            val s by canViewModel.carSpeed.collectAsStateThrottled1FpsWithLifecycle()
             ResolvedMetricValue(
                 valueText = s?.let { "${it.roundToInt()} $kmh" } ?: "--",
                 progressFraction = s?.let { (it / 200f).coerceIn(0f, 1f) },
             )
         }
         "speed_accurate" -> {
-            val s by canViewModel.carSpeedAccurate.collectAsStateWithLifecycle()
+            val s by canViewModel.carSpeedAccurate.collectAsStateThrottled1FpsWithLifecycle()
             ResolvedMetricValue(
                 valueText = s?.let { "${it.roundToInt()} $kmh" } ?: "--",
                 progressFraction = s?.let { (it / 200f).coerceIn(0f, 1f) },
             )
         }
         "rpm" -> {
-            val rpm by canViewModel.engineRPM.collectAsStateWithLifecycle()
+            val rpm by canViewModel.engineRPM.collectAsStateThrottled1FpsWithLifecycle()
             val col = if (rpm != null && rpm!! >= 5500f) critText else null
             ResolvedMetricValue(
                 valueText = rpm?.let { "${it.roundToInt()} $rpmUnit" } ?: "--",
@@ -1609,11 +1726,11 @@ private fun resolveMetricValue(
             ResolvedMetricValue(label.ifBlank { "--" })
         }
         "steer_angle" -> {
-            val ang by canViewModel.steerAngle.collectAsStateWithLifecycle()
+            val ang by canViewModel.steerAngle.collectAsStateThrottled1FpsWithLifecycle()
             ResolvedMetricValue(ang?.let { "${it.roundToInt()}$degUnit" } ?: "--")
         }
         "brake_force" -> {
-            val bf by canViewModel.breakingForce.collectAsStateWithLifecycle()
+            val bf by canViewModel.breakingForce.collectAsStateThrottled1FpsWithLifecycle()
             ResolvedMetricValue(
                 valueText = bf?.let { "${it}%" } ?: "--",
                 progressFraction = bf?.let { (it.toFloat() / 100f).coerceIn(0f, 1f) },
@@ -1627,7 +1744,7 @@ private fun resolveMetricValue(
 
         // 4. Fuel & Range
         "instant_fuel" -> {
-            val f by canViewModel.currentFuelConsumption.collectAsStateWithLifecycle()
+            val f by canViewModel.currentFuelConsumption.collectAsStateThrottled1FpsWithLifecycle()
             ResolvedMetricValue(
                 valueText = f?.let { String.format(Locale.US, "%.1f %s", it, l100) } ?: "--",
                 progressFraction = f?.let { (it / 25f).coerceIn(0f, 1f) },

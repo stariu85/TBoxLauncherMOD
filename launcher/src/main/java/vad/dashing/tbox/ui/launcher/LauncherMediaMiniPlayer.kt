@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -99,9 +99,33 @@ internal const val ROTATING_PLAYER_NAME_MAX_DT_SEC = 0.15f
 private const val MEDIA_MARQUEE_ITERATIONS = 1
 private const val MEDIA_MARQUEE_INITIAL_DELAY_MS = 1_500
 private const val MEDIA_MARQUEE_REPEAT_DELAY_MS = 3_000
+internal const val MEDIA_MARQUEE_TICK_DIVISOR = PDC_CLOCK_TICK_DIVISOR // 15 FPS on shared 1-15-30 FPS clock
 
 internal fun shouldRunMediaMarquee(animate: Boolean, isPlaying: Boolean): Boolean =
     animate && isPlaying
+
+/**
+ * Returns `false` when the host (e.g. desktop custom widget card) already provides the card's
+ * rounded clip and frosted/tinted background, avoiding duplicate `clip(RoundedCornerShape)` passes,
+ * redundant transparent background draws, and unused ADAS palette/alpha subscriptions.
+ */
+internal fun shouldApplyInternalMediaCardSurface(useExternalCardSurface: Boolean): Boolean =
+    !useExternalCardSurface
+
+internal fun shouldAnimateDesktopMediaPlayerWidget(
+    isDragOrEditMode: Boolean,
+    isPageActive: Boolean,
+    rightPanelShouldAnimate: Boolean,
+): Boolean = !isDragOrEditMode && isPageActive && rightPanelShouldAnimate
+
+private val MEDIA_SQUARE_SCRIM_BRUSH = Brush.verticalGradient(
+    0.00f to Color.Black.copy(alpha = 0.76f),
+    0.23f to Color.Black.copy(alpha = 0.40f),
+    0.46f to Color.Transparent,
+    0.56f to Color.Transparent,
+    0.78f to Color.Black.copy(alpha = 0.42f),
+    1.00f to Color.Black.copy(alpha = 0.80f),
+)
 
 internal const val STOCK_RADIO_APP_PACKAGE = "com.wt.multimedia.local"
 
@@ -214,20 +238,29 @@ fun LauncherMediaMiniPlayer(
     var pickerFallback by remember { mutableStateOf(false) }
     var permissionTick by remember { mutableIntStateOf(0) }
     val playerStates by SharedMediaControlService.playerStates.collectAsStateWithLifecycle()
-    val mediaAlphaRevision by LauncherAppConfigStore.mediaCardAlphaRevisionFlow
-        .collectAsStateWithLifecycle()
-    val mediaCardAlpha = remember(context, mediaAlphaRevision) {
-        LauncherAppConfigStore.mediaCardAlpha(context)
+    val applyInternalSurface = shouldApplyInternalMediaCardSurface(useExternalCardSurface)
+    val mediaCardAlpha = if (applyInternalSurface) {
+        val mediaAlphaRevision by LauncherAppConfigStore.mediaCardAlphaRevisionFlow
+            .collectAsStateWithLifecycle()
+        remember(context, mediaAlphaRevision) {
+            LauncherAppConfigStore.mediaCardAlpha(context)
+        }
+    } else {
+        1f
     }
     val mediaHeightScaleRevision by LauncherAppConfigStore.mediaCardHeightScaleRevisionFlow
         .collectAsStateWithLifecycle()
     val mediaHeightScale = remember(context, mediaHeightScaleRevision) {
         LauncherAppConfigStore.mediaCardHeightScale(context)
     }
-    val disableCoverColorRevision by LauncherAppConfigStore.disableMediaCardCoverColorRevisionFlow
-        .collectAsStateWithLifecycle()
-    val disableCoverColor = remember(context, disableCoverColorRevision) {
-        LauncherAppConfigStore.disableMediaCardCoverColor(context)
+    val disableCoverColor = if (applyInternalSurface) {
+        val disableCoverColorRevision by LauncherAppConfigStore.disableMediaCardCoverColorRevisionFlow
+            .collectAsStateWithLifecycle()
+        remember(context, disableCoverColorRevision) {
+            LauncherAppConfigStore.disableMediaCardCoverColor(context)
+        }
+    } else {
+        true
     }
     val showPlayerNameRevision by LauncherAppConfigStore.showPlayerNameInWidgetRevisionFlow
         .collectAsStateWithLifecycle()
@@ -311,12 +344,39 @@ fun LauncherMediaMiniPlayer(
         }
     }
 
-    val mediaPickerApps by androidx.compose.runtime.produceState<List<LaunchableAppEntry>>(
-        initialValue = emptyList(),
+    // Lightweight package-to-label map without decoding PackageManager icons on every mount.
+    // Full LaunchableAppEntry icons (96..256 px bitmaps) are loaded lazily only when the picker opens.
+    val mediaPackageLabels by androidx.compose.runtime.produceState<Map<String, String>>(
+        initialValue = emptyMap(),
         key1 = context,
         key2 = res,
         key3 = mediaPackages,
     ) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val pm = context.packageManager
+            buildMap {
+                for (pkg in mediaPackages) {
+                    val supported = SupportedMediaPlayer.fromPackage(pkg)
+                    if (supported != null) {
+                        put(pkg, res.getString(supported.titleRes))
+                    } else {
+                        runCatching {
+                            val info = pm.getApplicationInfo(pkg, 0)
+                            pm.getApplicationLabel(info).toString()
+                        }.getOrNull()?.let { put(pkg, it) }
+                    }
+                }
+            }
+        }
+    }
+
+    val mediaPickerApps by androidx.compose.runtime.produceState<List<LaunchableAppEntry>>(
+        initialValue = emptyList(),
+        key1 = pickerVisible,
+        key2 = mediaPackages,
+        key3 = res,
+    ) {
+        if (!pickerVisible) return@produceState
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val pm = context.packageManager
             val sizePx = (64f * res.displayMetrics.density).toInt().coerceIn(96, 256)
@@ -360,8 +420,13 @@ fun LauncherMediaMiniPlayer(
         LauncherAppConfigStore.selectedMediaPackages(context)
     }
 
-    val activeSelectedPackages = remember(mediaPickerApps, selectedPackages, defaultPackage) {
-        val appsInSelection = mediaPickerApps.map { it.packageName }.filter { it in selectedPackages }
+    val activeSelectedPackages = remember(mediaPackageLabels, selectedPackages, defaultPackage) {
+        val appsInSelection = mediaPackageLabels.entries
+            .asSequence()
+            .filter { it.key in selectedPackages }
+            .sortedBy { it.value.lowercase() }
+            .map { it.key }
+            .toList()
         if (appsInSelection.isNotEmpty()) {
             appsInSelection
         } else {
@@ -380,12 +445,18 @@ fun LauncherMediaMiniPlayer(
         )
     }
     val activePkg = preferredPackage.ifBlank { activeSelectedPackages.firstOrNull().orEmpty() }
-    val audioSource by UniversalCanRepository.audioSourceState.collectAsStateWithLifecycle()
     val canSourceId = remember(sourceId) { "media_mini_player_$sourceId" }
     val stockRadioSelected = isStockRadioSelected(
         headUnitCanMode = headUnitCanMode,
         activePackage = activePkg,
     )
+    // Only subscribe to CAN audio source updates when stock radio is active so non-radio players
+    // (Yandex Music, Bluetooth, etc.) do not recompose on navigation prompt / audio focus changes.
+    val audioSource = if (stockRadioSelected) {
+        UniversalCanRepository.audioSourceState.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
     LaunchedEffect(stockRadioSelected, canSourceId) {
         if (stockRadioSelected) {
             UniversalCanRepository.setSourceSignals(canSourceId, setOf(MbCanSignal.AudioSource))
@@ -480,43 +551,50 @@ fun LauncherMediaMiniPlayer(
     val title = mediaState.track
     val artist = mediaState.artist
     val isPlaying = mediaState.isPlaying
-    val albumArtBitmap = remember(activePkg, playerStates, title) {
-        runCatching {
-            SharedMediaControlService.albumArtFor(activePkg)?.asImageBitmap()
-        }.getOrNull()
+    // Key the ImageBitmap wrapper by the underlying Bitmap reference so playback progress/state
+    // ticks in playerStates never allocate a new wrapper or re-trigger Palette/Image recomposition.
+    val rawAlbumArt = remember(activePkg, playerStates, title) {
+        SharedMediaControlService.albumArtFor(activePkg)
+    }
+    val albumArtBitmap = remember(rawAlbumArt) {
+        runCatching { rawAlbumArt?.asImageBitmap() }.getOrNull()
     }
 
-    // Tint the card towards the album art's accent off the Main thread.
-    val baseCardColor = rememberLeftPanelCardColor()
-    val mediaCardTarget by androidx.compose.runtime.produceState(
-        initialValue = baseCardColor,
-        key1 = albumArtBitmap,
-        key2 = isDark,
-        key3 = disableCoverColor || useExternalCardSurface,
-    ) {
-        if (useExternalCardSurface || disableCoverColor || albumArtBitmap == null) {
-            value = baseCardColor
-            return@produceState
+    // Tint the card towards the album art's accent off the Main thread (ADAS/shade internal card only).
+    val mediaCardColor = if (applyInternalSurface) {
+        val baseCardColor = rememberLeftPanelCardColor()
+        val mediaCardTarget by androidx.compose.runtime.produceState(
+            initialValue = baseCardColor,
+            key1 = albumArtBitmap,
+            key2 = isDark,
+            key3 = disableCoverColor,
+        ) {
+            if (disableCoverColor || albumArtBitmap == null) {
+                value = baseCardColor
+                return@produceState
+            }
+            value = kotlinx.coroutines.withContext(LauncherCpuAffinity.lightPollersDispatcher) {
+                runCatching {
+                    val palette = Palette.from(albumArtBitmap.asAndroidBitmap()).generate()
+                    if (isDark) {
+                        val swatch = palette.darkVibrantSwatch ?: palette.darkMutedSwatch ?: palette.dominantSwatch
+                        swatch?.let { lerp(baseCardColor, Color(it.rgb), 0.42f) }
+                    } else {
+                        val swatch = palette.lightVibrantSwatch ?: palette.lightMutedSwatch ?: palette.dominantSwatch ?: palette.vibrantSwatch
+                        swatch?.let { lerp(baseCardColor, Color(it.rgb), 0.18f) }
+                    }
+                }.getOrNull() ?: baseCardColor
+            }
         }
-        value = kotlinx.coroutines.withContext(LauncherCpuAffinity.lightPollersDispatcher) {
-            runCatching {
-                val palette = Palette.from(albumArtBitmap.asAndroidBitmap()).generate()
-                if (isDark) {
-                    val swatch = palette.darkVibrantSwatch ?: palette.darkMutedSwatch ?: palette.dominantSwatch
-                    swatch?.let { lerp(baseCardColor, Color(it.rgb), 0.42f) }
-                } else {
-                    val swatch = palette.lightVibrantSwatch ?: palette.lightMutedSwatch ?: palette.dominantSwatch ?: palette.vibrantSwatch
-                    swatch?.let { lerp(baseCardColor, Color(it.rgb), 0.18f) }
-                }
-            }.getOrNull() ?: baseCardColor
-        }
+        val animatedMediaCardColor by rememberSyncedColorAsState(
+            targetValue = mediaCardTarget.copy(alpha = mediaCardTarget.alpha * mediaCardAlpha),
+            durationMillis = 300,
+            tickDivisor = PDC_CLOCK_TICK_DIVISOR,
+        )
+        animatedMediaCardColor
+    } else {
+        Color.Transparent
     }
-    val animatedMediaCardColor by rememberSyncedColorAsState(
-        targetValue = mediaCardTarget.copy(alpha = mediaCardTarget.alpha * mediaCardAlpha),
-        durationMillis = 300,
-        tickDivisor = PDC_CLOCK_TICK_DIVISOR,
-    )
-    val mediaCardColor = if (useExternalCardSurface) Color.Transparent else animatedMediaCardColor
 
     val primaryTextColor = if (isDark) LauncherColors.LeftTextPrimary else Color(0xFF111827)
     val secondaryTextColor = if (isDark) LauncherColors.LeftTextSecondary else Color(0xFF4B5563)
@@ -534,9 +612,12 @@ fun LauncherMediaMiniPlayer(
             }
         }
     }
-    LaunchedEffect(pickerVisible, mediaPickerApps, pickerHoldKey) {
+    LaunchedEffect(pickerVisible, mediaPickerApps, mediaPackages, pickerHoldKey) {
         LauncherOverlayElevator.setHoldSource(pickerHoldKey, pickerVisible)
         if (pickerVisible) {
+            if (mediaPickerApps.isEmpty() && mediaPackages.isNotEmpty()) {
+                return@LaunchedEffect
+            }
             ownsPickerWindow = true
             val shown = LauncherAppPickerOverlayWindow.show(
                 context = context,
@@ -579,8 +660,8 @@ fun LauncherMediaMiniPlayer(
     }
 
     val fallbackLabel = stringResource(R.string.launcher_media_bind_player)
-    val activePkgLabel = remember(context, res, activePkg, mediaPickerApps, fallbackLabel) {
-        mediaPickerApps.firstOrNull { it.packageName == activePkg }?.label
+    val activePkgLabel = remember(context, res, activePkg, mediaPackageLabels, fallbackLabel) {
+        mediaPackageLabels[activePkg]
             ?: SupportedMediaPlayer.fromPackage(activePkg)?.let { res.getString(it.titleRes) }
             ?: runCatching {
                 val pm = context.packageManager
@@ -754,7 +835,7 @@ fun LauncherMediaMiniPlayer(
     } else {
         val idleView = LocalView.current
         var isFlashedState by remember { mutableStateOf(false) }
-        val isFlashed by rememberSyncedColorAsState(
+        val flashColorState = rememberSyncedColorAsState(
             targetValue = if (isFlashedState) Color.Gray.copy(alpha = 0.5f) else Color.Transparent,
             durationMillis = 120,
             tickDivisor = PDC_CLOCK_TICK_DIVISOR,
@@ -763,6 +844,13 @@ fun LauncherMediaMiniPlayer(
             if (isFlashedState) {
                 kotlinx.coroutines.delay(120L)
                 isFlashedState = false
+            }
+        }
+        val flashOverlayModifier = Modifier.drawWithContent {
+            drawContent()
+            val c = flashColorState.value
+            if (c.alpha > 0.001f) {
+                drawRect(color = c)
             }
         }
 
@@ -789,12 +877,18 @@ fun LauncherMediaMiniPlayer(
         }
 
         if (adaptiveLayout) {
+            val internalSurfaceModifier = if (applyInternalSurface) {
+                Modifier
+                    .clip(RoundedCornerShape(effectiveCardCorner))
+                    .background(mediaCardColor)
+            } else {
+                Modifier
+            }
             BoxWithConstraints(
                 modifier = modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(effectiveCardCorner))
-                    .background(mediaCardColor)
-                    .background(isFlashed)
+                    .then(internalSurfaceModifier)
+                    .then(flashOverlayModifier)
                     .then(swipeModifier)
                     .clickable(enabled = interactionEnabled, onClick = triggerPlayAction),
                 contentAlignment = Alignment.Center,
@@ -870,7 +964,7 @@ fun LauncherMediaMiniPlayer(
                     .height(activePlayerHeight)
                     .clip(RoundedCornerShape(effectiveCardCorner))
                     .background(mediaCardColor)
-                    .background(isFlashed)
+                    .then(flashOverlayModifier)
                     .then(swipeModifier)
                     .clickable(enabled = interactionEnabled, onClick = triggerPlayAction),
                 contentAlignment = Alignment.Center,
@@ -983,6 +1077,14 @@ private fun AdaptiveExpandedMediaPlayerWidget(
         val transportBaseWidthDp = if (showLike) 188.6f else 142.6f
         val maxWidthFitScale = ((maxWidth.value - 8f) / transportBaseWidthDp).coerceAtLeast(0.55f)
 
+        val internalSurfaceModifier = if (shouldApplyInternalMediaCardSurface(useExternalCardSurface)) {
+            Modifier
+                .clip(RoundedCornerShape(cardCorner))
+                .background(mediaCardColor)
+        } else {
+            Modifier
+        }
+
         when (layoutMode) {
             MediaPlayerWidgetLayoutMode.STANDARD -> {
                 val heightScale = ((maxHeight.value - 12f) / 106f).coerceIn(0.62f, 1.0f)
@@ -1003,8 +1105,7 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(cardCorner))
-                        .background(mediaCardColor)
+                        .then(internalSurfaceModifier)
                         .then(swipeModifier)
                         .padding(horizontal = stdHorizPad, vertical = vertPad),
                     verticalArrangement = Arrangement.SpaceEvenly,
@@ -1101,8 +1202,7 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(cardCorner))
-                        .background(mediaCardColor)
+                        .then(internalSurfaceModifier)
                         .then(swipeModifier),
                 ) {
                     if (squareArt != null) {
@@ -1111,41 +1211,15 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                             contentDescription = null,
                             modifier = Modifier
                                 .fillMaxSize()
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(brush = MEDIA_SQUARE_SCRIM_BRUSH)
+                                }
                                 .clickable(
                                     enabled = interactionEnabled && activePkg.isNotBlank(),
                                     onClick = onOpenActivePlayer,
                                 ),
                             contentScale = ContentScale.Crop,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .fillMaxHeight(0.46f)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Black.copy(alpha = 0.76f),
-                                            Color.Black.copy(alpha = 0.40f),
-                                            Color.Transparent,
-                                        ),
-                                    ),
-                                ),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .fillMaxHeight(0.44f)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            Color.Black.copy(alpha = 0.42f),
-                                            Color.Black.copy(alpha = 0.80f),
-                                        ),
-                                    ),
-                                ),
                         )
                     } else {
                         Box(
@@ -1265,8 +1339,7 @@ private fun AdaptiveExpandedMediaPlayerWidget(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(cardCorner))
-                        .background(mediaCardColor)
+                        .then(internalSurfaceModifier)
                         .then(swipeModifier),
                 ) {
                     Box(
@@ -1426,7 +1499,7 @@ private fun LauncherMediaTrackInfo(
                     iterations = MEDIA_MARQUEE_ITERATIONS,
                     initialDelayMillis = MEDIA_MARQUEE_INITIAL_DELAY_MS,
                     repeatDelayMillis = MEDIA_MARQUEE_REPEAT_DELAY_MS,
-                    tickDivisor = 1,
+                    tickDivisor = MEDIA_MARQUEE_TICK_DIVISOR,
                 )
             }
         } else if (!notificationAccessGranted) {
@@ -1450,7 +1523,7 @@ private fun LauncherMediaTrackInfo(
                     iterations = MEDIA_MARQUEE_ITERATIONS,
                     initialDelayMillis = MEDIA_MARQUEE_INITIAL_DELAY_MS,
                     repeatDelayMillis = MEDIA_MARQUEE_REPEAT_DELAY_MS,
-                    tickDivisor = 1,
+                    tickDivisor = MEDIA_MARQUEE_TICK_DIVISOR,
                 )
             }
             if (artist.isNotBlank()) {
@@ -1464,7 +1537,7 @@ private fun LauncherMediaTrackInfo(
                         iterations = MEDIA_MARQUEE_ITERATIONS,
                         initialDelayMillis = MEDIA_MARQUEE_INITIAL_DELAY_MS,
                         repeatDelayMillis = MEDIA_MARQUEE_REPEAT_DELAY_MS,
-                        tickDivisor = 1,
+                        tickDivisor = MEDIA_MARQUEE_TICK_DIVISOR,
                     )
                 }
             }

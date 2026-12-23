@@ -200,4 +200,41 @@ class LauncherFloatingUiShadowTest {
         assertEquals(4.dp, applyFloatingInnerCornerRadiusOffset(16.dp, -12f))
         assertEquals(0.dp, applyFloatingInnerCornerRadiusOffset(11.dp, -12f))
     }
+
+    @Test
+    fun computePreTintedFrostedPixels_blendsSrcOverAndProducesOpaqueOutput() {
+        val src = intArrayOf(
+            0xFF000000.toInt(),
+            0xFFFFFFFF.toInt(),
+            0xFF6496C8.toInt(),
+        )
+
+        // Transparent tint keeps original RGB with forced opaque alpha
+        val transparentTint = computePreTintedFrostedPixels(src, 0x00FF0000)
+        assertEquals(0xFF000000.toInt(), transparentTint[0])
+        assertEquals(0xFFFFFFFF.toInt(), transparentTint[1])
+        assertEquals(0xFF6496C8.toInt(), transparentTint[2])
+
+        // Fully opaque tint replaces all pixels with opaque tint RGB
+        val opaqueTint = computePreTintedFrostedPixels(src, 0xFF123456.toInt())
+        opaqueTint.forEach { px ->
+            assertEquals(0xFF123456.toInt(), px)
+        }
+
+        // 50% white tint over black/white/mid-blue
+        val halfWhiteTint = computePreTintedFrostedPixels(src, 0x80FFFFFF.toInt())
+        halfWhiteTint.forEach { px ->
+            assertEquals(0xFF, (px ushr 24) and 0xFF)
+        }
+        // Black + 128/255 white -> ~128
+        assertEquals(128, (halfWhiteTint[0] ushr 16) and 0xFF)
+        assertEquals(128, (halfWhiteTint[0] ushr 8) and 0xFF)
+        assertEquals(128, halfWhiteTint[0] and 0xFF)
+        // White + 128/255 white -> 255
+        assertEquals(0xFFFFFFFF.toInt(), halfWhiteTint[1])
+        // Mid-blue (100, 150, 200) + 128/255 white -> (178, 203, 228)
+        assertEquals(178, (halfWhiteTint[2] ushr 16) and 0xFF)
+        assertEquals(203, (halfWhiteTint[2] ushr 8) and 0xFF)
+        assertEquals(228, halfWhiteTint[2] and 0xFF)
+    }
 }

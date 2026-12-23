@@ -80,6 +80,8 @@ internal const val NEW_SETTING_ADAS_ZONE_WEATHER_AUTO = "adas_zone_weather_auto"
 internal const val NEW_SETTING_ADAS_ZONE_PANELS_SELECTOR = "adas_zone_panels_selector"
 internal const val NEW_SETTING_ADAS_ZONE_PLAYER_PANEL = "adas_zone_player_panel"
 internal const val NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_ON_START = "adas_zone_media_autoplay_on_start"
+internal const val NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_AFTER_ENGINE_START =
+    "adas_zone_media_autoplay_after_engine_start"
 internal const val NEW_SETTING_ADAS_ZONE_MEDIA_RADIO_SWITCH_STATION_ON_START =
     "adas_zone_media_radio_switch_station_on_start"
 internal const val NEW_SETTING_ADAS_ZONE_SHOW_PLAYER_NAME = "adas_zone_show_player_name"
@@ -147,6 +149,7 @@ private val ADAS_ZONE_PANELS_NEW_SETTING_IDS = setOf(
     NEW_SETTING_ADAS_ZONE_CRUISE_PRESET_3,
     NEW_SETTING_ADAS_ZONE_PLAYER_PANEL,
     NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_ON_START,
+    NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_AFTER_ENGINE_START,
     NEW_SETTING_ADAS_ZONE_MEDIA_RADIO_SWITCH_STATION_ON_START,
     NEW_SETTING_ADAS_ZONE_SHOW_PLAYER_NAME,
     NEW_SETTING_ADAS_ZONE_MEDIA_TEXT_ANIM,
@@ -338,6 +341,11 @@ internal fun NewSettingsAdasZonePanelsSection() {
     val miniPlayerVisible = remember(context, miniPlayerRevision) {
         LauncherAppConfigStore.mediaMiniPlayerVisible(context)
     }
+    val mediaAutoPlayRevision by LauncherAppConfigStore.mediaAutoPlayOnStartRevisionFlow
+        .collectAsStateWithLifecycle()
+    val mediaAutoPlayEnabled = remember(context, mediaAutoPlayRevision) {
+        LauncherAppConfigStore.mediaAutoPlayOnStart(context)
+    }
 
     // 3: Quick ADAS menu panel selector (collapsible)
     NewSettingsSectionCard(compact = true) {
@@ -432,6 +440,12 @@ internal fun NewSettingsAdasZonePanelsSection() {
                     settingId = NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_ON_START,
                     showLocationContext = false,
                 )
+                AnimatedVisibility(visible = mediaAutoPlayEnabled) {
+                    RenderAdasZoneNewSetting(
+                        settingId = NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_AFTER_ENGINE_START,
+                        showLocationContext = false,
+                    )
+                }
                 RenderAdasZoneNewSetting(
                     settingId = NEW_SETTING_ADAS_ZONE_MEDIA_RADIO_SWITCH_STATION_ON_START,
                     showLocationContext = false,
@@ -1257,6 +1271,29 @@ internal fun RenderAdasZoneNewSetting(
                 settingId = settingId,
                 onClick = {
                     LauncherAppConfigStore.setMediaAutoPlayOnStart(context, !autoplayEnabled)
+                },
+            )
+        }
+
+        // Панели 2a-1 (плеер). Включать музыку после старта двигателя
+        NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_AFTER_ENGINE_START -> {
+            val rev by LauncherAppConfigStore.mediaAutoPlayAfterEngineStartRevisionFlow
+                .collectAsStateWithLifecycle()
+            val afterEngineEnabled = remember(context, rev) {
+                LauncherAppConfigStore.mediaAutoPlayAfterEngineStart(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_media_autoplay_after_engine_start_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_media_autoplay_after_engine_start_desc),
+                ),
+                active = afterEngineEnabled,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setMediaAutoPlayAfterEngineStart(
+                        context,
+                        !afterEngineEnabled,
+                    )
                 },
             )
         }

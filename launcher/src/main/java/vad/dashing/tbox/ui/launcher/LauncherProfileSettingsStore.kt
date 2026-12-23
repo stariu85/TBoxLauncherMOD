@@ -84,6 +84,7 @@ private val SHARED_PANEL_TRANSPARENCY_KEYS = setOf(
 
 private val GLOBAL_EXCLUDED_APP_CONFIG_KEYS = setOf(
     "adas_custom_panels_json",
+    "home_current_page",
     "new_settings_last_category_id",
     "new_settings_last_subcategory_id",
     "initial_vehicle_setup_completed",
@@ -244,7 +245,6 @@ private val PROFILE_GROUP_SPECS: Map<LauncherProfileContentGroup, ProfileGroupSp
     ),
     LauncherProfileContentGroup.HOME to ProfileGroupSpec(
         keys = setOf(
-            "home_current_page",
             "home_auto_page_switch_enabled",
             "home_auto_page_park_start",
             "home_auto_page_drive",
@@ -1605,6 +1605,9 @@ internal object LauncherProfileSettingsStore {
             val value = decodePrefValue(savedValue)
                 ?: throw IllegalStateException("Некорректное значение $key")
             editor.putPrefValue(key, value)
+        }
+        if (group == LauncherProfileContentGroup.HOME) {
+            editor.putInt("home_current_page", HOME_PAGE_DEFAULT)
         }
         editor.apply()
         logProfile(

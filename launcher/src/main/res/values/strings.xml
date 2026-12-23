@@ -258,6 +258,8 @@
     <string name="launcher_enable_media_text_animation_desc">Вращение названия плеера по кругу при простое и прокрутка длинного названия трека при воспроизведении</string>
     <string name="launcher_media_autoplay_on_start_title">Автовоспроизведение при старте</string>
     <string name="launcher_media_autoplay_on_start_desc">Запускать выбранный в виджете плеер после полной загрузки лаунчера (Android 9). Для Bluetooth ожидание подключения телефона до 2 минут</string>
+    <string name="launcher_media_autoplay_after_engine_start_title">Включать музыку после старта двигателя</string>
+    <string name="launcher_media_autoplay_after_engine_start_desc">Если двигатель заглушен при загрузке лаунчера, ждать запуска двигателя (обороты &gt; 100); если уже работает — запустить музыку через 3 секунды после загрузки</string>
     <string name="launcher_media_radio_switch_station_on_start_title">Переключать волну при старте</string>
     <string name="launcher_media_radio_switch_station_on_start_desc">После включения штатного радио из виджета или при автовоспроизведении сразу отправляет SEEK_UP для настройки рабочей волны</string>
     <string name="launcher_close_player_after_playback_title">Закрывать плеер после начала воспроизведения</string>
@@ -1932,7 +1934,7 @@
     <string name="new_settings_automation_sunshade_on_drive_title">Открытие шторки при D</string>
     <string name="new_settings_automation_sunshade_on_drive_desc">Полностью открывать шторку люка (100%) при переключении передачи в D для начала движения</string>
     <string name="new_settings_automation_bright_screen_on_camera_title">Яркий экран при камерах</string>
-    <string name="new_settings_automation_bright_screen_on_camera_desc">Временно ставить максимальную яркость экрана через настройки лаунчера при штатном 360 или camd в заднем ходе, затем восстанавливать автояркость или прежний уровень (не действует на поворотники и боковые камеры по рулю)</string>
+    <string name="new_settings_automation_bright_screen_on_camera_desc">Временно ставить максимальную яркость экрана через настройки лаунчера и включать заднюю ПТФ при штатном 360 или camd в заднем ходе, затем восстанавливать автояркость или прежний уровень и выключать ПТФ (не действует на поворотники и боковые камеры по рулю)</string>
     <string name="new_settings_sub_launcher_general">Основное</string>
     <string name="new_settings_launcher_general_title">Основные настройки</string>
     <string name="new_settings_launcher_general_desc">Настройки внешнего вида панелей и управления лаунчером</string>
@@ -2485,6 +2487,8 @@
     <string name="widget_builder_media_controls_size">Размер элементов управления</string>
     <string name="widget_builder_media_autoplay_on_start_title">Автоматически включать музыку после старта</string>
     <string name="widget_builder_media_autoplay_on_start_desc">После полной загрузки системы выдержать 3 секунды и запустить воспроизведение выбранного плеера (Android 9). Для Bluetooth — ожидание подключения телефона до 2 минут</string>
+    <string name="widget_builder_media_autoplay_after_engine_start_title">Включать музыку после старта двигателя</string>
+    <string name="widget_builder_media_autoplay_after_engine_start_desc">Если двигатель заглушен при загрузке лаунчера, ждать запуска двигателя (обороты &gt; 100); если уже работает — запустить музыку через 3 секунды после загрузки</string>
     <string name="widget_builder_media_radio_switch_station_on_start_title">Переключать волну при старте</string>
     <string name="widget_builder_media_radio_switch_station_on_start_desc">После включения штатного радио из виджета или при автовоспроизведении сразу отправляет SEEK_UP для настройки следующей волны</string>
     <string name="widget_builder_create_telemetry">+ Статистика</string>

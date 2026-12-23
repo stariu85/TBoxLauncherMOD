@@ -1720,8 +1720,6 @@ internal fun LauncherAmbilightController(
         computeMode,
         animateLive,
         floatingUiEnabled,
-        virtualDisplayState.hasAnyVisible,
-        virtualDisplayState.isFreeWindowDesktopExposed,
     ) {
         val computed = withContext(LauncherCpuAffinity.lightPollersDispatcher) {
             val baseData = computeWallpaperAmbilightData(

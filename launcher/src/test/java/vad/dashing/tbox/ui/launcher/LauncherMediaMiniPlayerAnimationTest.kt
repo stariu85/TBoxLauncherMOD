@@ -78,4 +78,48 @@ class LauncherMediaMiniPlayerAnimationTest {
         assertEquals(MediaPlayerWidgetLayoutMode.STANDARD, resolveMediaPlayerWidgetLayoutMode(0f, 200f))
         assertEquals(MediaPlayerWidgetLayoutMode.STANDARD, resolveMediaPlayerWidgetLayoutMode(Float.NaN, 200f))
     }
+
+    @Test
+    fun shouldApplyInternalMediaCardSurface_disabledWhenExternalCardSurfaceIsUsed() {
+        assertTrue(shouldApplyInternalMediaCardSurface(useExternalCardSurface = false))
+        assertFalse(shouldApplyInternalMediaCardSurface(useExternalCardSurface = true))
+    }
+
+    @Test
+    fun shouldAnimateDesktopMediaPlayerWidget_requiresActivePageAndNonEditAndRightPanelAllowed() {
+        assertTrue(
+            shouldAnimateDesktopMediaPlayerWidget(
+                isDragOrEditMode = false,
+                isPageActive = true,
+                rightPanelShouldAnimate = true,
+            ),
+        )
+        assertFalse(
+            shouldAnimateDesktopMediaPlayerWidget(
+                isDragOrEditMode = true,
+                isPageActive = true,
+                rightPanelShouldAnimate = true,
+            ),
+        )
+        assertFalse(
+            shouldAnimateDesktopMediaPlayerWidget(
+                isDragOrEditMode = false,
+                isPageActive = false,
+                rightPanelShouldAnimate = true,
+            ),
+        )
+        assertFalse(
+            shouldAnimateDesktopMediaPlayerWidget(
+                isDragOrEditMode = false,
+                isPageActive = true,
+                rightPanelShouldAnimate = false,
+            ),
+        )
+    }
+
+    @Test
+    fun mediaMarqueeTickDivisor_runsAt15FpsOnSharedClock() {
+        assertEquals(PDC_CLOCK_TICK_DIVISOR, MEDIA_MARQUEE_TICK_DIVISOR)
+        assertEquals(2, MEDIA_MARQUEE_TICK_DIVISOR)
+    }
 }

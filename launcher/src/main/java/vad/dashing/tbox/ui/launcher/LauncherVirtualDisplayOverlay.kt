@@ -780,7 +780,7 @@ private class VirtualDisplayTextureView(
     private var resizeSuspended = false
     private var hasPresentedRealFrame = !holdUntilFirstRealFrame
     private var firstFrameSeenAtMs = 0L
-    private var lastSnapshotAtMs = 0L
+    private var hasCapturedInitialSnapshot = false
 
     init {
         isOpaque = !holdUntilFirstRealFrame
@@ -864,28 +864,30 @@ private class VirtualDisplayTextureView(
             isOpaque = true
             alpha = 1f
             onFirstRealFrameShown?.invoke()
-            captureSnapshotNow()
+            if (captureSnapshotNow()) {
+                hasCapturedInitialSnapshot = true
+            }
             return
         }
-        if (onSnapshotCaptured != null &&
-            (lastSnapshotAtMs == 0L || nowMs - lastSnapshotAtMs >= 1_500L)
-        ) {
-            captureSnapshotNow()
+        if (onSnapshotCaptured != null && !hasCapturedInitialSnapshot) {
+            if (captureSnapshotNow()) {
+                hasCapturedInitialSnapshot = true
+            }
         }
     }
 
-    private fun captureSnapshotNow() {
-        val callback = onSnapshotCaptured ?: return
-        if (!isAvailable || width <= 0 || height <= 0) return
+    private fun captureSnapshotNow(): Boolean {
+        val callback = onSnapshotCaptured ?: return false
+        if (!isAvailable || width <= 0 || height <= 0) return false
         val (snapW, snapH) = computeProgramWindowSnapshotDimensions(width, height, maxDim = 480)
-        if (snapW <= 0 || snapH <= 0) return
-        val bmp = runCatching { getBitmap(snapW, snapH) }.getOrNull() ?: return
+        if (snapW <= 0 || snapH <= 0) return false
+        val bmp = runCatching { getBitmap(snapW, snapH) }.getOrNull() ?: return false
         if (!isBitmapNonBlack(bmp)) {
             bmp.recycle()
-            return
+            return false
         }
-        lastSnapshotAtMs = SystemClock.elapsedRealtime()
         callback(bmp)
+        return true
     }
 
     @SuppressLint("ClickableViewAccessibility")

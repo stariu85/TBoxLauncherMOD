@@ -3505,6 +3505,10 @@ private fun LauncherDesktopGridItemView(
                 ) {
                     mutableStateOf(false)
                 }
+                val renderBackdropAndSnapshot = shouldRenderProgramWindowBackdropAndSnapshot(
+                    liveSessionPresent = closeButtonSession != null,
+                    hasLiveFirstFrame = hasLiveFirstFrame,
+                )
                 val placeholderBackdrop = if (LauncherThemeState.darkTheme) {
                     LauncherColors.CardDark.copy(alpha = 0.06f)
                 } else {
@@ -3545,7 +3549,34 @@ private fun LauncherDesktopGridItemView(
                             matteCardBounds = bounds
                         }
                         .then(
-                            if (!transparentBackground) {
+                            if (!renderBackdropAndSnapshot) {
+                                // Live opaque SurfaceView covers the entire interior; keep only
+                                // the outer drop shadow / border (drawn strictly outside bounds)
+                                // and skip rounded clip + frosted glass overdraw underneath.
+                                if (!transparentBackground && ambilightState.floatingUiEnabledState.value) {
+                                    Modifier.floatingCardDecoration(
+                                        isDarkTheme = LauncherThemeState.darkTheme,
+                                        cardBackgroundColor = Color.Transparent,
+                                        borderEnabled = borderEnabled,
+                                        cornerRadius = itemCornerRadiusDp.dp,
+                                    )
+                                } else if (borderEnabled) {
+                                    val borderColor = if (transparentBackground) {
+                                        LauncherColors.AccentCyan.copy(alpha = 0.30f)
+                                    } else if (LauncherThemeState.darkTheme) {
+                                        LauncherColors.TextMuted.copy(alpha = 0.25f)
+                                    } else {
+                                        Color.Black.copy(alpha = 0.15f)
+                                    }
+                                    Modifier.border(
+                                        width = 1.dp,
+                                        color = borderColor,
+                                        shape = RoundedCornerShape(itemCornerRadiusDp.dp),
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            } else if (!transparentBackground) {
                                 Modifier.floatingDesktopCardSurface(
                                     floatingUiEnabled = ambilightState.floatingUiEnabledState.value,
                                     isDarkTheme = LauncherThemeState.darkTheme,
@@ -3582,7 +3613,7 @@ private fun LauncherDesktopGridItemView(
                             },
                         ),
                 ) {
-                    if (snapshot != null) {
+                    if (renderBackdropAndSnapshot && snapshot != null) {
                         // Keep the last captured real frame over the frosted matte card while
                         // sliding past the ADAS edge, paging back, dragging, or waiting for the
                         // reattached GL/TextureView host to deliver its first real frame.
@@ -3723,6 +3754,7 @@ private fun LauncherDesktopGridItemView(
                             spanX = spanX,
                             spanY = spanY,
                             isDragOrEditMode = isDragMode,
+                            isPageActive = programWindowOverlayAllowed,
                             borderEnabled = borderEnabled,
                             cornerRadiusOverrideDp = cornerRadiusDp,
                             modifier = Modifier.fillMaxSize(),

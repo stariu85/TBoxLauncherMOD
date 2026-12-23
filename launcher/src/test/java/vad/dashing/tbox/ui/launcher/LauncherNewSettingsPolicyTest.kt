@@ -289,6 +289,7 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_PANELS_SELECTOR))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_PLAYER_PANEL))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_ON_START))
+        assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_MEDIA_AUTOPLAY_AFTER_ENGINE_START))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_MEDIA_RADIO_SWITCH_STATION_ON_START))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_SHOW_PLAYER_NAME))
         assertTrue(isAdasZoneNewSettingId(NEW_SETTING_ADAS_ZONE_MEDIA_TEXT_ANIM))
@@ -894,6 +895,102 @@ class LauncherNewSettingsPolicyTest {
                 widgetSwitchStationOnStart = true,
             ),
         )
+    }
+
+    @Test
+    fun mediaAutoplayAfterEngineStartPolicyAndGateWorkAsExpected() {
+        assertFalse(
+            shouldAutoplayAfterEngineStartOnStartup(
+                adasAutoplayActive = false,
+                adasAfterEngineStart = true,
+                widgetAutoplayActive = false,
+                widgetAfterEngineStart = true,
+            ),
+        )
+        assertTrue(
+            shouldAutoplayAfterEngineStartOnStartup(
+                adasAutoplayActive = true,
+                adasAfterEngineStart = true,
+                widgetAutoplayActive = false,
+                widgetAfterEngineStart = false,
+            ),
+        )
+        assertTrue(
+            shouldAutoplayAfterEngineStartOnStartup(
+                adasAutoplayActive = false,
+                adasAfterEngineStart = false,
+                widgetAutoplayActive = true,
+                widgetAfterEngineStart = true,
+            ),
+        )
+        assertFalse(
+            shouldAutoplayAfterEngineStartOnStartup(
+                adasAutoplayActive = true,
+                adasAfterEngineStart = false,
+                widgetAutoplayActive = false,
+                widgetAfterEngineStart = true,
+            ),
+        )
+
+        // Engine already running on launcher ready -> wait 3 seconds after ready.
+        val runningGate = StartupAutoplayEngineGate()
+        assertEquals(
+            StartupAutoplayEngineGateAction.WAIT_STARTUP_DELAY,
+            runningGate.evaluate(rpm = 850f, elapsedSinceReadyMs = 0L),
+        )
+        assertFalse(runningGate.startedWithEngineOff)
+        assertEquals(
+            StartupAutoplayEngineGateAction.WAIT_STARTUP_DELAY,
+            runningGate.evaluate(rpm = 850f, elapsedSinceReadyMs = 2_999L),
+        )
+        assertEquals(
+            StartupAutoplayEngineGateAction.PLAY_NOW,
+            runningGate.evaluate(rpm = 850f, elapsedSinceReadyMs = 3_000L),
+        )
+
+        // Engine off on launcher ready (rpm <= 100) -> wait until rpm > 100, then play immediately.
+        val offGate = StartupAutoplayEngineGate()
+        assertEquals(
+            StartupAutoplayEngineGateAction.WAIT_ENGINE_START,
+            offGate.evaluate(rpm = 0f, elapsedSinceReadyMs = 0L),
+        )
+        assertTrue(offGate.startedWithEngineOff)
+        assertEquals(
+            StartupAutoplayEngineGateAction.WAIT_ENGINE_START,
+            offGate.evaluate(rpm = 100f, elapsedSinceReadyMs = 10_000L),
+        )
+        assertEquals(
+            StartupAutoplayEngineGateAction.PLAY_NOW,
+            offGate.evaluate(rpm = 101f, elapsedSinceReadyMs = 10_500L),
+        )
+
+        // Initial RPM missing/invalid -> waits for first valid sample.
+        val lateRpmGate = StartupAutoplayEngineGate()
+        assertEquals(
+            StartupAutoplayEngineGateAction.WAIT_INITIAL_RPM,
+            lateRpmGate.evaluate(rpm = null, elapsedSinceReadyMs = 500L),
+        )
+        assertEquals(
+            StartupAutoplayEngineGateAction.WAIT_INITIAL_RPM,
+            lateRpmGate.evaluate(rpm = Float.NaN, elapsedSinceReadyMs = 1_000L),
+        )
+        assertEquals(
+            StartupAutoplayEngineGateAction.WAIT_INITIAL_RPM,
+            lateRpmGate.evaluate(rpm = -5f, elapsedSinceReadyMs = 1_200L),
+        )
+        assertEquals(
+            StartupAutoplayEngineGateAction.WAIT_STARTUP_DELAY,
+            lateRpmGate.evaluate(rpm = 750f, elapsedSinceReadyMs = 1_500L),
+        )
+        assertFalse(lateRpmGate.startedWithEngineOff)
+
+        // Late valid RPM > 100 arriving after 3s -> play immediately.
+        val veryLateRunningGate = StartupAutoplayEngineGate()
+        assertEquals(
+            StartupAutoplayEngineGateAction.PLAY_NOW,
+            veryLateRunningGate.evaluate(rpm = 900f, elapsedSinceReadyMs = 4_000L),
+        )
+        assertFalse(veryLateRunningGate.startedWithEngineOff)
     }
 
     @Test

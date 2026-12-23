@@ -51,4 +51,12 @@ class LauncherProgramWindowSnapshotStoreTest {
         assertFalse(isRgbaBufferNonBlack(skipped, pixelCount = 32, sampleStep = 16))
         assertTrue(isRgbaBufferNonBlack(skipped, pixelCount = 32, sampleStep = 1))
     }
+
+    @Test
+    fun shouldRenderProgramWindowBackdropAndSnapshot_hidesOverdrawOnlyWhenLiveFrameVisible() {
+        assertTrue(shouldRenderProgramWindowBackdropAndSnapshot(liveSessionPresent = false, hasLiveFirstFrame = false))
+        assertTrue(shouldRenderProgramWindowBackdropAndSnapshot(liveSessionPresent = false, hasLiveFirstFrame = true))
+        assertTrue(shouldRenderProgramWindowBackdropAndSnapshot(liveSessionPresent = true, hasLiveFirstFrame = false))
+        assertFalse(shouldRenderProgramWindowBackdropAndSnapshot(liveSessionPresent = true, hasLiveFirstFrame = true))
+    }
 }

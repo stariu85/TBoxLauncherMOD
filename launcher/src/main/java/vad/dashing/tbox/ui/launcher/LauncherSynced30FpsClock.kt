@@ -730,11 +730,11 @@ internal fun computeSyncedMarqueeStep(
 }
 
 /**
- * Synced 30 FPS replacement for Compose `Modifier.basicMarquee` (which otherwise runs a 60 FPS
- * `Animatable` loop). Draws scrolled text directly in [Canvas] (`DrawScope`) without mutating
- * `graphicsLayer` positional properties, avoiding recompositions and AccessibilityService
- * `onLayoutChange` overhead. Stays at 0 FPS when text fits, during [initialDelayMillis], and
- * once [iterations] complete.
+ * Synced 15 FPS (configurable via [tickDivisor]) replacement for Compose `Modifier.basicMarquee`
+ * (which otherwise runs a 60 FPS `Animatable` loop). Draws scrolled text directly in [Canvas]
+ * (`DrawScope`) without mutating `graphicsLayer` positional properties, avoiding recompositions
+ * and AccessibilityService `onLayoutChange` overhead. Stays at 0 FPS when text fits, during
+ * [initialDelayMillis], and once [iterations] complete.
  */
 @Composable
 internal fun SyncedMarqueeText(
@@ -748,7 +748,7 @@ internal fun SyncedMarqueeText(
     initialDelayMillis: Int = 1_500,
     repeatDelayMillis: Int = 3_000,
     velocity: Dp = 30.dp,
-    tickDivisor: Int = 1,
+    tickDivisor: Int = PDC_CLOCK_TICK_DIVISOR,
     sharedClock: LauncherSynced30FpsClock? = null,
 ) {
     val clock = rememberSynced30FpsClock(sharedClock)
@@ -804,7 +804,7 @@ internal fun SyncedMarqueeText(
             var elapsedScrollMs = 0f
             offsetPxState.floatValue = 0f
             val unregister = clock.registerListener(tickDivisor = tickDivisor) { _, deltaNs ->
-                val dtMs = (deltaNs / 1_000_000f).coerceIn(0f, 100f)
+                val dtMs = (deltaNs / 1_000_000f).coerceIn(0f, 150f)
                 elapsedScrollMs += dtMs
                 val step = computeSyncedMarqueeStep(
                     elapsedScrollMs = elapsedScrollMs,

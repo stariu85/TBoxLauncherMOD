@@ -57,6 +57,8 @@ import vad.dashing.tbox.SettingsManager
 import vad.dashing.tbox.SettingsViewModel
 import vad.dashing.tbox.SettingsViewModelFactory
 import vad.dashing.tbox.TboxViewModel
+import vad.dashing.tbox.camd.CamdCameraRepository
+import vad.dashing.tbox.camd.CamdConnectionStatus
 import vad.dashing.tbox.ui.ProvideUiClickSounds
 import vad.dashing.tbox.ui.theme.TboxAppTheme
 
@@ -198,6 +200,7 @@ fun TeslaLauncherScreen(
     ProvideUiClickSounds {
         TboxAppTheme(theme = 2) {
         LauncherRenderThreadAffinityEffect()
+        LauncherProgramWindowOverlaySyncEffect()
         BackHandler(LauncherEggRace.active) {
             LauncherEggRace.stop()
         }
@@ -694,5 +697,80 @@ private fun LauncherRenderThreadAffinityEffect() {
         } else if (hasEverPinnedArt) {
             LauncherCpuAffinity.applyArtRuntimeAffinityAsync(pinToLittleCores = false)
         }
+    }
+}
+
+/**
+ * Isolated observer (at [Lifecycle.State.CREATED]) that forwards Home lifecycle, external app
+ * hiding, camera overlays (AVM / Camd), ScreenOff, and system overlay changes into
+ * [LauncherVirtualDisplayManager.syncProgramWindowOverlayCoverage], so desktop ProgramWindow
+ * widgets pause (`onStop()`) and show their snapshot stub whenever covered.
+ */
+@Composable
+private fun LauncherProgramWindowOverlaySyncEffect() {
+    val context = LocalContext.current
+    val isActivityStarted by LauncherHomeActivityHolder.isStartedFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val hiddenForExternalApp by LauncherWindowState.hiddenForExternalAppFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isAvmActive by LauncherAvmRepository.isAvmActive
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isScreenOffShowing by LauncherScreenOffActivity.isShowingFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isVehicleSettingsActivityOpen by LauncherVehicleSettingsActivity.isOpenFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isSystemOverlayVisible by LauncherNavAccessibilityService.systemOverlayVisibleFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+
+    val isDesktopCamerasOpen by CamdCameraRepository.isDesktopCamerasOpen
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isReverseCamerasOpen by CamdCameraRepository.isReverseCamerasOpen
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val activeWidgetCameraMode by CamdCameraRepository.activeWidgetCameraMode
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val activeTurnSignalCamera by CamdCameraRepository.activeTurnSignalCamera
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val activeTurnSignalSide by CamdCameraRepository.activeTurnSignalSideFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val activeTurnSignalIsLowSpeed by CamdCameraRepository.activeTurnSignalIsLowSpeed
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isCornerTurnSignalOpening by CamdCameraRepository.isCornerTurnSignalOpening
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val camdStatus by CamdCameraRepository.status
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val camdConfigRevision by LauncherAppConfigStore.camdConfigRevisionFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val sideCamerasShapeCircle = remember(context, camdConfigRevision) {
+        LauncherAppConfigStore.camdSideCamerasShapeCircle(context)
+    }
+    val sideCamerasRectCorners = remember(context, camdConfigRevision) {
+        LauncherAppConfigStore.camdSideCamerasRectCorners(context)
+    }
+    val isCamdCameraActive = isCamdCameraActiveForAnimation(
+        isDesktopCamerasOpen = isDesktopCamerasOpen,
+        isReverseCamerasOpen = isReverseCamerasOpen,
+        activeWidgetCameraMode = activeWidgetCameraMode,
+        activeTurnSignalCamera = activeTurnSignalCamera,
+        activeTurnSignalSide = activeTurnSignalSide,
+        activeTurnSignalIsLowSpeed = activeTurnSignalIsLowSpeed,
+        isCornerTurnSignalOpening = isCornerTurnSignalOpening,
+        sideCamerasShapeCircle = sideCamerasShapeCircle,
+        sideCamerasRectCorners = sideCamerasRectCorners,
+        openCamdWindows = (camdStatus as? CamdConnectionStatus.Connected)?.openWindows.orEmpty(),
+    )
+
+    val coveredSignal = !isActivityStarted ||
+        hiddenForExternalApp ||
+        isAvmActive ||
+        isScreenOffShowing ||
+        isVehicleSettingsActivityOpen ||
+        isSystemOverlayVisible ||
+        isCamdCameraActive
+
+    LaunchedEffect(coveredSignal) {
+        LauncherVirtualDisplayManager.syncProgramWindowOverlayCoverage(
+            context = context,
+            source = "home_overlay_sync:$coveredSignal",
+        )
     }
 }

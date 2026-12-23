@@ -264,6 +264,7 @@ class LauncherProfilesPolicyTest {
     fun globalCustomWidgetsPanelsAndRuntimeKeysAreExcludedFromAllProfileGroups() {
         val excludedAppConfigKeys = listOf(
             "adas_custom_panels_json",
+            "home_current_page",
             "new_settings_last_category_id",
             "new_settings_last_subcategory_id",
             "initial_vehicle_setup_completed",

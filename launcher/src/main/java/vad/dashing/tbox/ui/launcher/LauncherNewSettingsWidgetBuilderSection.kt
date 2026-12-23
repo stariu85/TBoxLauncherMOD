@@ -7,6 +7,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -782,6 +783,13 @@ private fun WidgetBuilderEditorView(
     val mediaWidgetAutoplayEnabled = remember(context, mediaWidgetAutoplayRevision) {
         LauncherAppConfigStore.mediaWidgetAutoPlayOnStart(context)
     }
+    val mediaWidgetAutoplayAfterEngineStartRevision by
+        LauncherAppConfigStore.mediaWidgetAutoPlayAfterEngineStartRevisionFlow
+            .collectAsStateWithLifecycle()
+    val mediaWidgetAutoplayAfterEngineStartEnabled =
+        remember(context, mediaWidgetAutoplayAfterEngineStartRevision) {
+            LauncherAppConfigStore.mediaWidgetAutoPlayAfterEngineStart(context)
+        }
     val mediaWidgetRadioSwitchStationRevision by
         LauncherAppConfigStore.mediaWidgetRadioSwitchStationOnStartRevisionFlow
             .collectAsStateWithLifecycle()
@@ -1051,6 +1059,23 @@ private fun WidgetBuilderEditorView(
                                 )
                             },
                         )
+                        AnimatedVisibility(visible = mediaWidgetAutoplayEnabled) {
+                            NewSettingsToggleRow(
+                                label = stringResource(
+                                    R.string.widget_builder_media_autoplay_after_engine_start_title,
+                                ),
+                                description = stringResource(
+                                    R.string.widget_builder_media_autoplay_after_engine_start_desc,
+                                ),
+                                active = mediaWidgetAutoplayAfterEngineStartEnabled,
+                                onClick = {
+                                    LauncherAppConfigStore.setMediaWidgetAutoPlayAfterEngineStart(
+                                        context,
+                                        !mediaWidgetAutoplayAfterEngineStartEnabled,
+                                    )
+                                },
+                            )
+                        }
                         NewSettingsToggleRow(
                             label = stringResource(
                                 R.string.widget_builder_media_radio_switch_station_on_start_title,

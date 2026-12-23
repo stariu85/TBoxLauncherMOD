@@ -259,22 +259,26 @@
   при холодном запуске до первого кадра). Он участвует в обычном порядке
   отрисовки Compose и плавно уходит под зону ADAS вместе с остальной страницей.
   Захват последнего кадра выполняется в `VdRoundedGlRenderer` через offscreen FBO
-  (и в `VirtualDisplayTextureView` через `getBitmap`) при первом реальном кадре,
-  периодически (~1.5 с) и синхронно перед `detachOutputSurfaceBlocking()`;
-  до прихода первого реального нечёрного кадра (`holdFirstRealFrame`, проверка
-  `isRgbaBufferNonBlack` с защитным таймаутом 2 с) `SurfaceView` остаётся
-  прозрачным (а `TextureView` с `alpha = 0f`), поэтому последний снимок (или
-  матовая карточка с иконкой) не сменяется чёрным кадром при открытии или
-  возврате на страницу. При закрытии/переносе окна снимок очищается.
-  Проверяется `LauncherProgramWindowSnapshotStoreTest`. Вычисление по
+  (и в `VirtualDisplayTextureView` через `getBitmap`) строго событийно — один
+  раз при первом реальном кадре и синхронно перед `detachOutputSurfaceBlocking()`
+  / `onSurfaceTextureDestroyed()` (без периодического `glReadPixels` в фоне);
+  пока активно живое непрозрачное окно `SurfaceView` с отрисованным первым
+  кадром (`shouldRenderProgramWindowBackdropAndSnapshot == false`), внутренняя
+  матовая подложка и слой `Image(snapshot)` под ним не рисуются (сохраняются
+  только внешняя тень и рамка). До прихода первого реального нечёрного кадра
+  (`holdFirstRealFrame`, проверка `isRgbaBufferNonBlack` с защитным таймаутом 2 с)
+  `SurfaceView` остаётся прозрачным (а `TextureView` с `alpha = 0f`), поэтому
+  последний снимок (или матовая карточка с иконкой) не сменяется чёрным кадром
+  при открытии или возврате на страницу. При закрытии/переносе окна снимок
+  очищается. Проверяется `LauncherProgramWindowSnapshotStoreTest`. Вычисление по
   `currentPageOffsetFraction` (а не только по `onGloballyPositioned`, который
   не обновляется каждый кадр во время pager-анимации) обеспечивает скрытие
   **до** захода в зону ADAS.
 - Время жизни окна отдельное от основного `VirtualDisplayUiState`:
   `VirtualDisplayProgramWindowSession(windowId, packageName, slot, pageIndex,
-  pageSuspended, coveredByMainApp, generation)` в
+  pageSuspended, coveredByMainApp, coveredByOverlay, generation)` в
   `LauncherVirtualDisplayManager.programWindowSessions`; вычисляемый
-  `suspended = pageSuspended || coveredByMainApp`.
+  `suspended = pageSuspended || coveredByMainApp || coveredByOverlay`.
   `openProgramWindow()` занимает слот, которого нет ни в
   `visibleVirtualDisplaySlots()` основного режима, ни у других окон программ,
   кладёт пакет в слот как `pendingLaunch`, добавляет in-memory сессию и
@@ -446,19 +450,33 @@
   с ней. После полного завершения перелистывания `onDesktopPageSettled(page)`
   обновляет `programWindowPageIndex` и вызывает
   `reconcileProgramWindowVisibility()`.
-  У сессии два независимых признака скрытия: `pageSuspended` (её `pageIndex`
-  не равен текущей странице) и `coveredByMainApp` (основной VD видим и
-  перекрывает рабочий стол: `hasAnyVisible && !isFreeWindowDesktopExposed`).
-  Тот же reconcile подписан на `_uiState`, поэтому срабатывает и когда открывается
-  или закрывается основная программа, и когда `FREE_WINDOW` перестаёт/начинает
-  перекрывать весь рабочий стол; если desktop остаётся открытым, окна-программы
-  не приостанавливаются.
+  У сессии три независимых признака скрытия: `pageSuspended` (её `pageIndex`
+  не равен текущей странице), `coveredByMainApp` (основной VD видим и
+  перекрывает рабочий стол: `hasAnyVisible && !isFreeWindowDesktopExposed`) и
+  `coveredByOverlay` (`shouldPauseProgramWindowsForOverlay`: открыт любой
+  оверлей лаунчера из `LauncherVirtualDisplayFocusController.isAnyLauncherOverlayOpen()`,
+  настройки с сохранённым состоянием VD `hasSavedStateForSettings()`,
+  активный системный оверлей/шторка Android через
+  `LauncherNavAccessibilityService.isSystemOverlayVisible()`, AVM 360,
+  `LauncherScreenOffActivity`, активные камеры Camd кроме угловых поворотников,
+  уход `LauncherHomeActivity` в `onStop` или скрытие под внешним приложением).
+  Тот же reconcile подписан на `_uiState`, вызывается из
+  `LauncherVirtualDisplayFocusController.syncHostWindowFocus()` (мгновенно для
+  всех оверлеев лаунчера), из `LauncherNavAccessibilityService`, из
+  AVM/ScreenOff-хуков и из `LauncherProgramWindowOverlaySyncEffect()` (на
+  уровне `Lifecycle.State.CREATED`).
   Для сессий, скрывшихся из-за страницы, добавляется pause-reason
-  `DESKTOP_PAGE_HIDDEN`, для скрытых основным VD — `MAIN_VD_VISIBLE`; новые
-  причины добавляются до снятия старых, чтобы накрытие не мигало. Сессии на
-  других страницах и на текущей странице под основной программой остаются
-  закрытыми `LauncherVdPauseActivity`. Когда обе причины сняты, сессия снова
-  видима; задачи проверяются через `wm` — живая задача переиспользуется
+  `DESKTOP_PAGE_HIDDEN`, для скрытых основным VD — `MAIN_VD_VISIBLE`, для
+  перекрытых настройками/шторкой/оверлеем — `OVERLAY_COVERED`; новые причины
+  добавляются до снятия старых, чтобы накрытие не мигало. Когда живой виджет
+  перекрывается оверлеем, Compose сначала размонтирует `VirtualDisplaySurfaceHost`
+  (синхронно сохраняя свежий скриншот в `LauncherProgramWindowSnapshotStore` и
+  показывая заглушку-скриншот поверх матовой карточки), после чего
+  `detachSurfaceIfMatches()` немедленно запускает `LauncherVdPauseActivity` с
+  `OVERLAY_COVERED` (с fallback-таймером 100 мс на случай, если Home уже в
+  `onStop`), переводя приложение внутри VD в `onStop()`. Когда все причины
+  сняты, сессия снова видима; задачи проверяются через `wm` — живая задача
+  переиспользуется
   (`displayId`, пакет и задача на дисплее живы), а пропавшая закрывается и
   запускается заново в этом же виджете.
   После снятия pause-накрытия Android 9 сам не возвращает фокус задаче окна
@@ -856,8 +874,12 @@
   соответствует текущему базовому размеру (`1.0f`), а `100%` — увеличению в
   2 раза (`2.0f`), — и тумблер **«Автоматически включать музыку после старта»**
   (`media_widget_autoplay_on_start`, по умолчанию выключен) в
-  `LauncherAppConfigStore.mediaWidgetAutoPlayOnStart`, а также тумблер
-  **«Переключать волну при старте»**
+  `LauncherAppConfigStore.mediaWidgetAutoPlayOnStart`, под ним (показывается
+  только при включённом автовоспроизведении) — тумблер
+  **«Включать музыку после старта двигателя»**
+  (`media_widget_autoplay_after_engine_start`, по умолчанию выключен; в панели
+  ADAS — `media_autoplay_after_engine_start` под `media_autoplay_on_start`), а
+  также тумблер **«Переключать волну при старте»**
   (`media_widget_radio_switch_station_on_start`, по умолчанию выключен) в
   `LauncherAppConfigStore.mediaWidgetRadioSwitchStationOnStart`. Масштабы сохраняются в
   `tbox_launcher_custom_widgets` под ключами `builtin_media_player_text_scale` и
@@ -869,13 +891,21 @@
   `scheduleStartupMediaAutoplay` после полной загрузки лаунчера через 3 с
   запускает выбранный плеер; `isStartupAutoplayEligible` учитывает оба
   независимых источника, поэтому виджет работает и при скрытой панели плеера
-  ADAS. Для штатного радио на Android 9 `shouldSwitchRadioStationOnStartup`
+  ADAS. При включённом `shouldAutoplayAfterEngineStartOnStartup` у любого из
+  активных источников `StartupAutoplayEngineGate` проверяет обороты двигателя
+  (`CanDataRepository.engineRPM` / `UniversalCanRepository.engineRpmState`,
+  сигнал `MbCanSignal.EngineRpm`): если при загрузке лаунчера двигатель уже
+  работает (`rpm > 100`), музыка запускается через 3 с после полной загрузки;
+  если двигатель заглушен (`rpm <= 100`), запуск откладывается до появления
+  `rpm > 100` (подписка на `EngineRpm` снимается в `finally` с
+  `NonCancellable`). Для штатного радио на Android 9 `shouldSwitchRadioStationOnStartup`
   проверяет флаг переключения волны только для активного источника автозапуска
   (`media_radio_switch_station_on_start` для ADAS и
   `media_widget_radio_switch_station_on_start` для виджета) и после
   переключения источника на радио отправляет `SEEK_UP`; при ручном запуске
   радио `shouldSwitchRadioStationOnStart` учитывает оба флага. Для Bluetooth
-  ожидание подключения телефона — до 2 минут; на Android 10 автозапуск не
+  ожидание подключения телефона — до 2 минут (при ожидании старта двигателя
+  таймаут отсчитывается с момента запуска двигателя); на Android 10 автозапуск не
   выполняется (как и для настройки ADAS). Safe-mode сброс выключает оба
   тумблера автовоспроизведения.
 - В `LauncherCustomWidgetView` виджет рендерит `LauncherMediaMiniPlayer` с
@@ -892,7 +922,28 @@
   матовую поверхность `floatingDesktopCardSurface` с `useExternalCardSurface = true`
   и управляется настройками прозрачности панелей
   (`floatingUiPanelTransparency`), а также флагом рамки карточек
-  (`showBorder = true` в `buildBuiltinMediaPlayerWidgetSpec`).
+  (`showBorder = true` в `buildBuiltinMediaPlayerWidgetSpec`). Для снижения
+  нагрузки на CPU/GPU на рабочем столе `DesktopMediaPlayerWidgetHost` изолирует
+  подписки `rememberRightPanelAnimationSnapshot()` и учитывает активность
+  страницы (`isPageActive`), при `useExternalCardSurface = true` пропускаются
+  внутренние `Palette`/альфа-подписки, повторный `clip(RoundedCornerShape)` и
+  прозрачный `background`, градиентное затемнение в `SQUARE` рисуется одним
+  `MEDIA_SQUARE_SCRIM_BRUSH` в `drawWithContent`, вспышка нажатия уведена в
+  draw-фазу, `albumArtBitmap` кешируется по ссылке на `Bitmap`, `audioSourceState`
+  собирается только при выбранном штатном радио, бегущая строка
+  `SyncedMarqueeText` работает на 15 FPS (`MEDIA_MARQUEE_TICK_DIVISOR = 2` на
+  общем `LauncherSynced30FpsClock`), а тяжёлые иконки `mediaPickerApps`
+  загружаются лениво при открытии пикера.
+- Высокочастотные CAN-блоки в кастомных виджетах (`speed`, `speed_accurate`,
+  `rpm`, `steer_angle`, `brake_force`, `instant_fuel`) в
+  `LauncherCustomWidgetView.resolveMetricValue` обновляются с частотой 1 FPS
+  (`CUSTOM_WIDGET_HIGH_FREQ_CAN_INTERVAL_MS = 1_000L`) через
+  `collectAsStateThrottled1FpsWithLifecycle()` / `throttlePhaseLockedLatest()`:
+  первое изменение после простоя отображается сразу, частые всплески
+  объединяются с фазовым выравниванием по общим 1-секундным границам (чтобы
+  несколько CAN-блоков обновлялись за один кадр Compose) и гарантированной
+  доставкой последнего значения, а при неизменных данных не держат таймеров
+  (0 FPS). Проверяется `LauncherCustomWidgetCanThrottleTest`.
 - Виджет-список (`CustomWidgetKind.LIST`) создаётся кнопкой «+ Список» с
   размером по умолчанию `3×2` и одной колонкой. В него можно добавлять только
   блоки данных: `METRIC` и `CLOCK_DATE` (`CustomWidgetBlockType.isAllowedInListWidget()`);
@@ -1037,11 +1088,15 @@
   без нового переключения плавно скрывается.
   Последняя активная страница сохраняется синхронно (`commit()`) в
   `home_current_page`, поэтому после выключения и повторной загрузки система
-  открывается на той же странице. Страница 1 (`index = 0`) сохраняет прежние
-  ключи (`home_items_json`, `home_grid_columns`, `home_grid_rows`,
-  `home_grid_cell_spacing`, `home_icon_scale`), а страницы 2 и 3 используют
-  независимые суффиксы `_page_1` и `_page_2` (включены в профили
-  `LauncherProfileSettingsStore` и резервные копии `LauncherBackupManager`).
+  открывается на той же странице. Ключ `home_current_page` исключён из
+  синхронизации профилей (`GLOBAL_EXCLUDED_APP_CONFIG_KEYS`), чтобы перелистывание
+  рабочих столов не вызывало пересохранение снимков в остальные профили; при
+  применении группы `HOME` профиля открывается первая страница (`HOME_PAGE_DEFAULT = 0`).
+  Страница 1 (`index = 0`) сохраняет прежние ключи (`home_items_json`,
+  `home_grid_columns`, `home_grid_rows`, `home_grid_cell_spacing`,
+  `home_icon_scale`), а страницы 2 и 3 используют независимые суффиксы `_page_1`
+  и `_page_2` (включены в профили `LauncherProfileSettingsStore` и резервные
+  копии `LauncherBackupManager`).
 - В меню редактирования рабочего стола (`LauncherDesktopEditPanel`) добавлен
   выключатель **«Автоматическое переключение страниц»**
   (`home_auto_page_switch_enabled`, по умолчанию выключен). При включении
@@ -1316,22 +1371,23 @@
   или Android 10 VHAL), скорости (`carSpeedAccurate ?: carSpeed ?: UniversalCanRepository.carSpeedState`)
   и `UniversalCanRepository.parkingRadarState` с `distinctUntilChanged()`. При
   выключении отписывается, снимает интерес и сбрасывает состояние кулдауна.
-  При каждом новом снимке `resolveParkingRadarStopAction()` решает: при
-  `|speed| > 0.5 км/ч` парктроники должны быть включены, при `|speed| <= 0.5`
-  (остановка с погрешностью) — выключены. При уже совпадающем состоянии
-  `UniversalCanRepository.parkingRadarState` команда не отправляется; для
-  `Unknown/Unavailable` отправляется требуемое состояние. Команда —
-  `sendSetMbCanProperty(PARKING_RADAR_SWITCH, ...)`: значения
-  `PARKING_RADAR_SWITCH_VALUE_ON = 2` и
-  `PARKING_RADAR_SWITCH_VALUE_OFF = 1` (они же используются в
-  `ToggleBinary`-политике). Повтор одинаковой команды ограничен внутренним
-  антидребезг-кулдауном 3 с; при отключённой автоматизации состояние не меняется.
-  Ручные переключатели парктроников не имеют отдельного ownership-хука: при
-  включённой автоматизации противоречащее скорости состояние будет исправлено
-  при следующем событии скорости или `parkingRadarState` (с учётом кулдауна).
-  Проверяется `LauncherParkingRadarStopAutomationTest` (порог 0,5 км/ч,
-  граничное значение, неизвестное состояние, отсутствие скорости и значения
-  команд).
+  Управление построено на событийном конечном автомате переходов
+  (`ParkingRadarStopController`, `resolveParkingRadarStopAction`) с гистерезисом
+  и верхней отсечкой скорости: переход в `STOPPED` фиксируется при
+  `|speed| <= 0.5 км/ч` (`TURN_OFF`), переход в `MOVING` — при
+  `|speed| >= 1.5 км/ч` (`TURN_ON`, только в диапазоне `<= 20.0 км/ч`, выше
+  которого штатный ЭБУ парктроников игнорирует включение). В каждой новой фазе
+  автоматика отправляет не более `2` попыток с кулдауном `3 с`, а если состояние
+  уже подтверждено в `UniversalCanRepository.parkingRadarState` (или скорость
+  превысила `20 км/ч` при движении), ретраи прекращаются до следующего
+  перехода фазы. При запуске на трассовой скорости (`> 20 км/ч`) команды не
+  шлются. Команда — `sendSetMbCanProperty(PARKING_RADAR_SWITCH, ...)`: значения
+  `PARKING_RADAR_SWITCH_VALUE_ON = 2` и `PARKING_RADAR_SWITCH_VALUE_OFF = 1`
+  (они же используются в `ToggleBinary`-политике). Сигнал
+  `MbCanSignal.ParkingRadar` относится к категории `MbCanSignalCategory.SLOW`
+  (обновляется по push-коллбэку и редкому фоновому опросу без 30 Гц пуллинга).
+  Проверяется `LauncherParkingRadarStopAutomationTest` (пороги 0,5 / 1,5 / 20 км/ч,
+  ограничение повторов на переход, старт на трассовой скорости, категория `SLOW`).
 - Пятая автоматизация — «Автоматическое снижение обогревов сидений»
   (`automation_seat_heat_step_down_enabled`, по умолчанию `false`). При
   включении внутри карточки появляются три слайдера задержек (`1..30` мин, по
@@ -1408,8 +1464,10 @@
   `combine(LauncherAvmRepository.isAvmActive, CamdCameraRepository.isReverseCamerasOpen)`
   (`avmActive || camdReverseOpen` с `distinctUntilChanged()`). Камеры по
   повороту руля и поворотникам не влияют на `isReverseCamerasOpen` и яркость не
-  меняют. При переходе `false → true` проверяется
-  `HeadUnitBrightnessRepository.canWrite()`, запоминается текущее состояние
+  меняют. При переходе `false → true` включается задняя ПТФ
+  (`sendSetMbCanProperty(REAR_FOG_LIGHT, 2)`; на Android 10 VHAL значение
+  переводится через `encodeVhalSetValue`), а также (если доступно
+  `HeadUnitBrightnessRepository.canWrite()`) запоминается текущее состояние
   через `readAutoBrightness()` / `readBrightnessUiLevel()` (если включена
   автояркость — выключается и запоминается `Auto`; иначе запоминается ручной
   уровень `< 10`), затем выставляется максимум
@@ -1417,8 +1475,9 @@
   переходе `true → false` или выключении автоматизации во время активной сессии
   сохранённое состояние восстанавливается (`writeAutoBrightness(true)` для `Auto`
   или `writeBrightnessUiLevel(level)` для ручного уровня, также с
-  `recordInProfile = false`). Перекрывающиеся сессии штатного 360 и camd не
-  перезаписывают снимок. Проверяется
+  `recordInProfile = false`) и задняя ПТФ выключается
+  (`sendSetMbCanProperty(REAR_FOG_LIGHT, 1)`). Перекрывающиеся сессии штатного
+  360 и camd не перезаписывают снимок и не дублируют команды. Проверяется
   `LauncherBrightScreenOnCameraAutomationTest`.
 
 ## Проверка перед эксплуатацией

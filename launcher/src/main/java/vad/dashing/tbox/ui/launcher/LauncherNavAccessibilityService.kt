@@ -17,6 +17,30 @@ internal fun isImeWindowBoundsVisible(
 ): Boolean = type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && right > left && bottom > top
 
 /**
+ * Returns `true` when an active/focused non-launcher system window (such as the Android
+ * notification shade, a system dialog, or an OEM HU overlay) is large enough to cover
+ * the desktop rather than being a thin status/navigation bar or toast.
+ */
+internal fun isSystemOverlayWindowCoveringDesktop(
+    type: Int,
+    isFocused: Boolean,
+    isActive: Boolean,
+    packageName: String?,
+    ownPackage: String,
+    left: Int,
+    top: Int,
+    right: Int,
+    bottom: Int,
+): Boolean {
+    if (type != AccessibilityWindowInfo.TYPE_SYSTEM) return false
+    if (!isFocused && !isActive) return false
+    if (!packageName.isNullOrBlank() && packageName == ownPackage) return false
+    val width = right - left
+    val height = bottom - top
+    return width >= 300 && height >= 240
+}
+
+/**
  * Accessibility service for dock Back ([GLOBAL_ACTION_BACK]), tracking stock IME
  * visibility in Virtual Display mode, and noticing when a GPU-heavy overlay (AVM)
  * covers the home 3D surface.
@@ -34,6 +58,11 @@ class LauncherNavAccessibilityService : AccessibilityService() {
         val imeVisibleFlow: StateFlow<Boolean> = _imeVisibleFlow.asStateFlow()
 
         fun isImeVisible(): Boolean = _imeVisibleFlow.value
+
+        private val _systemOverlayVisibleFlow = MutableStateFlow(false)
+        val systemOverlayVisibleFlow: StateFlow<Boolean> = _systemOverlayVisibleFlow.asStateFlow()
+
+        fun isSystemOverlayVisible(): Boolean = _systemOverlayVisibleFlow.value
 
         /**
          * Hardware-like Back via the accessibility global action. Works without INJECT_EVENTS,
@@ -110,9 +139,18 @@ class LauncherNavAccessibilityService : AccessibilityService() {
                 details = "service_disconnected",
             )
         }
+        if (_systemOverlayVisibleFlow.value) {
+            _systemOverlayVisibleFlow.value = false
+            LauncherVirtualDisplayManager.syncProgramWindowOverlayCoverage(
+                context = applicationContext,
+                source = "a11y_disconnected",
+            )
+        }
     }
 
     private fun updateImeWindowState(trigger: String) {
+        val ownPackage = applicationContext.packageName
+        var systemOverlayVisible = false
         val (visible, details) = runCatching {
             val winList = windows ?: emptyList()
             val rect = Rect()
@@ -138,6 +176,26 @@ class LauncherNavAccessibilityService : AccessibilityService() {
                         .append(" active=").append(w.isActive)
                         .append(" focused=").append(w.isFocused)
                         .append(" title=").append(w.title)
+                } else if (!systemOverlayVisible &&
+                    w.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
+                    (w.isFocused || w.isActive)
+                ) {
+                    w.getBoundsInScreen(rect)
+                    val pkg = runCatching { w.root?.packageName?.toString() }.getOrNull()
+                    if (isSystemOverlayWindowCoveringDesktop(
+                            type = w.type,
+                            isFocused = w.isFocused,
+                            isActive = w.isActive,
+                            packageName = pkg,
+                            ownPackage = ownPackage,
+                            left = rect.left,
+                            top = rect.top,
+                            right = rect.right,
+                            bottom = rect.bottom,
+                        )
+                    ) {
+                        systemOverlayVisible = true
+                    }
                 }
             }
             imeVisible to "trigger=$trigger winCount=${winList.size} ime=[$imeDesc]"
@@ -151,6 +209,14 @@ class LauncherNavAccessibilityService : AccessibilityService() {
                 context = applicationContext,
                 imeVisible = visible,
                 details = details,
+            )
+        }
+        val prevSystemOverlay = _systemOverlayVisibleFlow.value
+        if (prevSystemOverlay != systemOverlayVisible) {
+            _systemOverlayVisibleFlow.value = systemOverlayVisible
+            LauncherVirtualDisplayManager.syncProgramWindowOverlayCoverage(
+                context = applicationContext,
+                source = "a11y_system_overlay:$systemOverlayVisible:$trigger",
             )
         }
     }

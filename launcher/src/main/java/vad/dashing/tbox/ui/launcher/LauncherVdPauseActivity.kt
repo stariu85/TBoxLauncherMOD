@@ -30,6 +30,7 @@ internal enum class VdPauseReason {
     SCREEN_OFF,
     DESKTOP_PAGE_HIDDEN,
     MAIN_VD_VISIBLE,
+    OVERLAY_COVERED,
 }
 
 @Suppress("DEPRECATION")

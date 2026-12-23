@@ -2,6 +2,7 @@ package vad.dashing.tbox.ui.launcher
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,10 +19,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -992,6 +995,113 @@ internal fun computeBlurredBackdropSrcRect(
     )
 }
 
+private const val PRE_TINTED_FROSTED_CACHE_MAX_ENTRIES = 12
+
+private class PreTintedFrostedKey(
+    val blurBitmap: ImageBitmap,
+    val tintOverlayArgb: Int,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PreTintedFrostedKey) return false
+        return blurBitmap === other.blurBitmap && tintOverlayArgb == other.tintOverlayArgb
+    }
+
+    override fun hashCode(): Int =
+        31 * System.identityHashCode(blurBitmap) + tintOverlayArgb
+}
+
+private val preTintedFrostedCache =
+    object : LinkedHashMap<PreTintedFrostedKey, ImageBitmap>(
+        PRE_TINTED_FROSTED_CACHE_MAX_ENTRIES + 1,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<PreTintedFrostedKey, ImageBitmap>?,
+        ): Boolean = size > PRE_TINTED_FROSTED_CACHE_MAX_ENTRIES
+    }
+
+/**
+ * Composites [tintOverlayArgb] over opaque [srcPixels] using standard SRC_OVER blending,
+ * returning fully opaque (`0xFFRRGGBB`) pixels so the resulting bitmap can be drawn in a single
+ * non-blended GPU pass.
+ */
+internal fun computePreTintedFrostedPixels(
+    srcPixels: IntArray,
+    tintOverlayArgb: Int,
+): IntArray {
+    val out = IntArray(srcPixels.size)
+    val ta = (tintOverlayArgb ushr 24) and 0xFF
+    if (ta <= 0) {
+        for (i in srcPixels.indices) {
+            out[i] = (0xFF shl 24) or (srcPixels[i] and 0x00FFFFFF)
+        }
+        return out
+    }
+    if (ta >= 255) {
+        val opaqueTint = (0xFF shl 24) or (tintOverlayArgb and 0x00FFFFFF)
+        out.fill(opaqueTint)
+        return out
+    }
+    val tr = (tintOverlayArgb ushr 16) and 0xFF
+    val tg = (tintOverlayArgb ushr 8) and 0xFF
+    val tb = tintOverlayArgb and 0xFF
+    val invTa = 255 - ta
+    val trMul = tr * ta
+    val tgMul = tg * ta
+    val tbMul = tb * ta
+    for (i in srcPixels.indices) {
+        val p = srcPixels[i]
+        val sr = (p ushr 16) and 0xFF
+        val sg = (p ushr 8) and 0xFF
+        val sb = p and 0xFF
+        val outR = (trMul + sr * invTa + 127) / 255
+        val outG = (tgMul + sg * invTa + 127) / 255
+        val outB = (tbMul + sb * invTa + 127) / 255
+        out[i] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
+    }
+    return out
+}
+
+/**
+ * Returns a cached opaque [ImageBitmap] with [tintOverlayArgb] pre-baked into [blurBitmap].
+ *
+ * Keyed by [blurBitmap] object identity so static wallpapers (`96x54`) hit the cache permanently
+ * while live video wallpapers (`48x32`) automatically refresh at their configured Ambilight FPS
+ * (`wallpaperAmbilightAnimateLiveFps`) with one tiny tint pass per published blur frame.
+ */
+private fun getOrCreatePreTintedFrostedBackdrop(
+    blurBitmap: ImageBitmap,
+    tintOverlayArgb: Int,
+): ImageBitmap? {
+    val key = PreTintedFrostedKey(blurBitmap = blurBitmap, tintOverlayArgb = tintOverlayArgb)
+    synchronized(preTintedFrostedCache) {
+        preTintedFrostedCache[key]?.let { return it }
+    }
+    val created = runCatching {
+        val src = blurBitmap.asAndroidBitmap()
+        if (src.isRecycled || src.width <= 0 || src.height <= 0) return@runCatching null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && src.config == Bitmap.Config.HARDWARE) {
+            return@runCatching null
+        }
+        val w = src.width
+        val h = src.height
+        val srcPixels = IntArray(w * h)
+        src.getPixels(srcPixels, 0, w, 0, 0, w, h)
+        val tintedPixels = computePreTintedFrostedPixels(srcPixels, tintOverlayArgb)
+        val outBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        outBitmap.setPixels(tintedPixels, 0, w, 0, 0, w, h)
+        outBitmap.setHasAlpha(false)
+        outBitmap.asImageBitmap()
+    }.getOrNull() ?: return null
+
+    synchronized(preTintedFrostedCache) {
+        preTintedFrostedCache[key] = created
+    }
+    return created
+}
+
 internal fun DrawScope.drawFloatingFrostedGlassBackground(
     blurBitmap: ImageBitmap?,
     backdropAlpha: Float,
@@ -1029,7 +1139,32 @@ internal fun DrawScope.drawFloatingFrostedGlassBackground(
     } else {
         FrostedBackdropSlice(IntOffset.Zero, IntSize(blurBitmap.width, blurBitmap.height))
     }
-    if (clampedAlpha < 0.999f) {
+    val frostScale = (clampedSurfaceAlpha / FLOATING_GLASS_SURFACE_ALPHA).coerceAtMost(1f)
+    val frostAlpha = (if (isDarkTheme) 0.04f else 0.08f) * clampedAlpha * frostScale
+    val tintOverlay = Color.White.copy(alpha = frostAlpha)
+        .compositeOver(baseColor.copy(alpha = surfaceAlpha))
+    val dstSize = IntSize(
+        size.width.roundToInt().coerceAtLeast(1),
+        size.height.roundToInt().coerceAtLeast(1),
+    )
+    if (clampedAlpha >= 0.999f) {
+        val preTinted = getOrCreatePreTintedFrostedBackdrop(
+            blurBitmap = blurBitmap,
+            tintOverlayArgb = tintOverlay.toArgb(),
+        )
+        if (preTinted != null) {
+            drawImage(
+                image = preTinted,
+                srcOffset = slice.srcOffset,
+                srcSize = slice.srcSize,
+                dstOffset = IntOffset.Zero,
+                dstSize = dstSize,
+                alpha = 1f,
+                filterQuality = FilterQuality.Low,
+            )
+            return
+        }
+    } else {
         drawRect(color = baseColor)
     }
     drawImage(
@@ -1037,14 +1172,10 @@ internal fun DrawScope.drawFloatingFrostedGlassBackground(
         srcOffset = slice.srcOffset,
         srcSize = slice.srcSize,
         dstOffset = IntOffset.Zero,
-        dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+        dstSize = dstSize,
         alpha = clampedAlpha,
         filterQuality = FilterQuality.Low,
     )
-    val frostScale = (clampedSurfaceAlpha / FLOATING_GLASS_SURFACE_ALPHA).coerceAtMost(1f)
-    val frostAlpha = (if (isDarkTheme) 0.04f else 0.08f) * clampedAlpha * frostScale
-    val tintOverlay = Color.White.copy(alpha = frostAlpha)
-        .compositeOver(baseColor.copy(alpha = surfaceAlpha))
     drawRect(color = tintOverlay)
 }
 

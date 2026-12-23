@@ -26,7 +26,10 @@ private const val KEY_MEDIA_CARD_ALPHA = "media_card_alpha"
 private const val KEY_MEDIA_CARD_HEIGHT_SCALE = "media_card_height_scale"
 private const val KEY_MEDIA_MINI_PLAYER_VISIBLE = "media_mini_player_visible"
 private const val KEY_MEDIA_AUTOPLAY_ON_START = "media_autoplay_on_start"
+private const val KEY_MEDIA_AUTOPLAY_AFTER_ENGINE_START = "media_autoplay_after_engine_start"
 private const val KEY_MEDIA_WIDGET_AUTOPLAY_ON_START = "media_widget_autoplay_on_start"
+private const val KEY_MEDIA_WIDGET_AUTOPLAY_AFTER_ENGINE_START =
+    "media_widget_autoplay_after_engine_start"
 private const val KEY_MEDIA_WIDGET_RADIO_SWITCH_STATION_ON_START =
     "media_widget_radio_switch_station_on_start"
 private const val KEY_MEDIA_RADIO_SWITCH_STATION_ON_START = "media_radio_switch_station_on_start"
@@ -952,9 +955,15 @@ internal object LauncherAppConfigStore {
     internal val mediaMiniPlayerRevisionFlow: StateFlow<Int> = mediaMiniPlayerRevision
     private val mediaAutoPlayOnStartRevision = registeredRevisionFlow()
     internal val mediaAutoPlayOnStartRevisionFlow: StateFlow<Int> = mediaAutoPlayOnStartRevision
+    private val mediaAutoPlayAfterEngineStartRevision = registeredRevisionFlow()
+    internal val mediaAutoPlayAfterEngineStartRevisionFlow: StateFlow<Int> =
+        mediaAutoPlayAfterEngineStartRevision
     private val mediaWidgetAutoPlayOnStartRevision = registeredRevisionFlow()
     internal val mediaWidgetAutoPlayOnStartRevisionFlow: StateFlow<Int> =
         mediaWidgetAutoPlayOnStartRevision
+    private val mediaWidgetAutoPlayAfterEngineStartRevision = registeredRevisionFlow()
+    internal val mediaWidgetAutoPlayAfterEngineStartRevisionFlow: StateFlow<Int> =
+        mediaWidgetAutoPlayAfterEngineStartRevision
     private val mediaWidgetRadioSwitchStationOnStartRevision = registeredRevisionFlow()
     internal val mediaWidgetRadioSwitchStationOnStartRevisionFlow: StateFlow<Int> =
         mediaWidgetRadioSwitchStationOnStartRevision
@@ -1777,6 +1786,14 @@ internal object LauncherAppConfigStore {
         mediaAutoPlayOnStartRevision.value++
     }
 
+    fun mediaAutoPlayAfterEngineStart(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MEDIA_AUTOPLAY_AFTER_ENGINE_START, false)
+
+    fun setMediaAutoPlayAfterEngineStart(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_MEDIA_AUTOPLAY_AFTER_ENGINE_START, enabled).apply()
+        mediaAutoPlayAfterEngineStartRevision.value++
+    }
+
     /** Startup autoplay configured in the built-in media player widget editor. */
     fun mediaWidgetAutoPlayOnStart(context: Context): Boolean =
         prefs(context).getBoolean(KEY_MEDIA_WIDGET_AUTOPLAY_ON_START, false)
@@ -1784,6 +1801,17 @@ internal object LauncherAppConfigStore {
     fun setMediaWidgetAutoPlayOnStart(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_MEDIA_WIDGET_AUTOPLAY_ON_START, enabled).apply()
         mediaWidgetAutoPlayOnStartRevision.value++
+    }
+
+    /** Wait for engine start before widget autoplay on startup. */
+    fun mediaWidgetAutoPlayAfterEngineStart(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MEDIA_WIDGET_AUTOPLAY_AFTER_ENGINE_START, false)
+
+    fun setMediaWidgetAutoPlayAfterEngineStart(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_MEDIA_WIDGET_AUTOPLAY_AFTER_ENGINE_START, enabled)
+            .apply()
+        mediaWidgetAutoPlayAfterEngineStartRevision.value++
     }
 
     /** Switch stock radio station on start configured in the built-in media player widget editor. */

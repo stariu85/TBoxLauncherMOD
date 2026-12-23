@@ -260,6 +260,11 @@ internal object LauncherVirtualDisplayFocusController {
                 retryOnNextTouch = wasNotFocusable && reason == "home_on_resume",
             )
         }
+
+        LauncherVirtualDisplayManager.syncProgramWindowOverlayCoverage(
+            context = home,
+            source = "focus_sync:$reason",
+        )
     }
 
     fun restoreHostFocusAfterHiddenVdPause(context: Context? = null, reason: String) {

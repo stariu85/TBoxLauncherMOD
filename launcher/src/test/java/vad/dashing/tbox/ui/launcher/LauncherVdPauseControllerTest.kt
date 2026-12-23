@@ -121,4 +121,25 @@ class LauncherVdPauseControllerTest {
         assertTrue(lightMinAlpha in 25..40)
         assertEquals(0xFF, (lightMinOverlay ushr 16) and 0xFF)
     }
+
+    @Test
+    fun tracker_overlayCoveredStacksIndependentlyWithMainVdAndPageHidden() {
+        val tracker = VdPauseStateTracker()
+
+        // ProgramWindow is visible, then settings/shade overlay opens.
+        assertTrue(tracker.addReason(5, VdPauseReason.OVERLAY_COVERED))
+        assertTrue(tracker.shouldStayPaused(5))
+
+        // Main VD also opens underneath settings -> already paused, no second launch.
+        assertFalse(tracker.addReason(5, VdPauseReason.MAIN_VD_VISIBLE))
+
+        // Closing settings removes OVERLAY_COVERED but keeps MAIN_VD_VISIBLE paused.
+        assertFalse(tracker.removeReason(5, VdPauseReason.OVERLAY_COVERED))
+        assertTrue(tracker.shouldStayPaused(5))
+        assertTrue(tracker.isPausedForReason(5, VdPauseReason.MAIN_VD_VISIBLE))
+
+        // Returning to desktop clears MAIN_VD_VISIBLE and resumes the ProgramWindow.
+        assertTrue(tracker.removeReason(5, VdPauseReason.MAIN_VD_VISIBLE))
+        assertFalse(tracker.shouldStayPaused(5))
+    }
 }
