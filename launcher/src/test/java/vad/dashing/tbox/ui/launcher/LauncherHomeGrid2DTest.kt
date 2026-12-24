@@ -1,10 +1,12 @@
 package vad.dashing.tbox.ui.launcher
 
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import vad.dashing.tbox.BackgroundService
 
 class LauncherHomeGrid2DTest {
 
@@ -409,5 +411,152 @@ class LauncherHomeGrid2DTest {
             manuallySwipedInPhase = false,
         )
         assertEquals(2, clamped.targetPage)
+    }
+
+    @Test
+    fun nextHomePageCyclesForwardAndWrapsAround() {
+        assertEquals(1, LauncherAppConfigStore.nextHomePage(0, pageCount = 3))
+        assertEquals(2, LauncherAppConfigStore.nextHomePage(1, pageCount = 3))
+        assertEquals(0, LauncherAppConfigStore.nextHomePage(2, pageCount = 3))
+        // Clamps out-of-range values before wrapping
+        assertEquals(1, LauncherAppConfigStore.nextHomePage(-1, pageCount = 3))
+        assertEquals(0, LauncherAppConfigStore.nextHomePage(9, pageCount = 3))
+        // Single page stays on 0
+        assertEquals(0, LauncherAppConfigStore.nextHomePage(0, pageCount = 1))
+    }
+
+    @Test
+    fun leftWheelPressFilterAndDebounce() {
+        assertTrue(BackgroundService.isLeftWheelPress(keyCode = 33, keyAction = 0))
+        // Release event is ignored
+        assertFalse(BackgroundService.isLeftWheelPress(keyCode = 33, keyAction = 1))
+        // Other steering wheel keys are ignored
+        assertFalse(BackgroundService.isLeftWheelPress(keyCode = 29, keyAction = 0))
+        assertFalse(BackgroundService.isLeftWheelPress(keyCode = 30, keyAction = 0))
+        assertFalse(BackgroundService.isLeftWheelPress(keyCode = 28, keyAction = 0))
+
+        val lastElapsed = AtomicLong(-1L)
+        assertTrue(BackgroundService.acceptLeftWheelPress(lastElapsed, nowElapsedMs = 1_000L, debounceMs = 120L))
+        assertFalse(BackgroundService.acceptLeftWheelPress(lastElapsed, nowElapsedMs = 1_050L, debounceMs = 120L))
+        assertFalse(BackgroundService.acceptLeftWheelPress(lastElapsed, nowElapsedMs = 1_119L, debounceMs = 120L))
+        assertTrue(BackgroundService.acceptLeftWheelPress(lastElapsed, nowElapsedMs = 1_120L, debounceMs = 120L))
+    }
+
+    @Test
+    fun desktopGridNeverAddsOverflowRowsBeyondConfiguredGridRows() {
+        val geom = computeDesktopGridGeometry(
+            availWidthPx = 1000f,
+            availHeightPx = 600f,
+            gridColumns = 6,
+            gridRows = 4,
+            maxOccupiedRowEnd = 9,
+            colGapPx = 6f,
+            rowGapPx = 6f,
+        )
+        assertEquals(4, geom.totalRows)
+        assertEquals(600f, geom.canvasHeightPx, 0.01f)
+    }
+
+    @Test
+    fun widgetPlacementShrinksMinimallyWithinGridAndRejectsWhenMinSizeDoesNotFit() {
+        // Fill rows 0..1 completely and leave only a 3x2 pocket on rows 2..3 (cols 0..2) in a 6x4 grid
+        val occupied = mutableListOf<LauncherHomeItem>()
+        for (r in 0 until 2) {
+            for (c in 0 until 6) {
+                occupied += LauncherHomeItem.App("pkg.$r.$c", slotIndex = r * 6 + c)
+            }
+        }
+        for (r in 2 until 4) {
+            for (c in 3 until 6) {
+                occupied += LauncherHomeItem.App("pkg.$r.$c", slotIndex = r * 6 + c)
+            }
+        }
+
+        // Default 4x2 widget shrinks minimally to 3x2 inside the 4-row grid (never overflows to row 4)
+        val shrunk = findWidgetPlacement2D(
+            items = occupied,
+            desiredSpanX = 4,
+            desiredSpanY = 2,
+            gridColumns = 6,
+            gridRows = 4,
+            constraint = CustomWidgetSizeConstraint(),
+        )
+        assertEquals(HomeWidgetPlacement(col = 0, row = 2, spanX = 3, spanY = 2), shrunk)
+
+        // Constraint with minSpanX = 4 cannot fit into the 3x2 pocket -> returns null
+        val rejected = findWidgetPlacement2D(
+            items = occupied,
+            desiredSpanX = 4,
+            desiredSpanY = 2,
+            gridColumns = 6,
+            gridRows = 4,
+            constraint = CustomWidgetSizeConstraint(minSpanX = 4, maxSpanX = 6, minSpanY = 1, maxSpanY = 2),
+        )
+        assertEquals(null, rejected)
+
+        // Single 1x1 slot rejects ODOMETER-like constraint (minSpanX = 2, minSpanY = 1, maxSpanY = 1)
+        val onlyOneCell = occupied.toMutableList()
+        for (r in 2 until 4) {
+            for (c in 0 until 3) {
+                if (!(r == 3 && c == 2)) {
+                    onlyOneCell += LauncherHomeItem.App("pkg.fill.$r.$c", slotIndex = r * 6 + c)
+                }
+            }
+        }
+        val odometerRejected = findWidgetPlacement2D(
+            items = onlyOneCell,
+            desiredSpanX = 3,
+            desiredSpanY = 1,
+            gridColumns = 6,
+            gridRows = 4,
+            constraint = CustomWidgetSizeConstraint(minSpanX = 2, maxSpanX = 6, minSpanY = 1, maxSpanY = 1),
+        )
+        assertEquals(null, odometerRejected)
+
+        // Freeform 2x2 widget shrinks to 1x1 when only one cell remains
+        val freeformShrunkTo1x1 = findWidgetPlacement2D(
+            items = onlyOneCell,
+            desiredSpanX = 2,
+            desiredSpanY = 2,
+            gridColumns = 6,
+            gridRows = 4,
+            constraint = CustomWidgetSizeConstraint(),
+        )
+        assertEquals(HomeWidgetPlacement(col = 2, row = 3, spanX = 1, spanY = 1), freeformShrunkTo1x1)
+
+        // Move/drag rejects moving below configured maxRows
+        val movable = LauncherHomeItem.CustomWidget("w", col = 0, row = 0, spanX = 1, spanY = 2, slotIndex = 0)
+        assertFalse(canMoveHomeItem2D(listOf(movable), movable, targetCol = 0, targetRow = 3, gridColumns = 6, maxRows = 4))
+        assertEquals(listOf(movable), moveHomeItem2D(listOf(movable), movable, targetCol = 0, targetRow = 3, gridColumns = 6, maxRows = 4))
+        assertTrue(canMoveHomeItem2D(listOf(movable), movable, targetCol = 0, targetRow = 2, gridColumns = 6, maxRows = 4))
+    }
+
+    @Test
+    fun widgetPlacementCandidatesRespectAllowedSizesAndGridLimits() {
+        val vsConstraint = CustomWidgetSizeConstraint(
+            allowedSizes = listOf(1 to 1, 2 to 1),
+            minSpanX = 1,
+            maxSpanX = 2,
+            minSpanY = 1,
+            maxSpanY = 1,
+        )
+        assertEquals(
+            listOf(2 to 1, 1 to 1),
+            buildWidgetPlacementCandidates(2, 1, gridColumns = 6, gridRows = 4, constraint = vsConstraint),
+        )
+        assertEquals(
+            listOf(1 to 1),
+            buildWidgetPlacementCandidates(2, 1, gridColumns = 1, gridRows = 4, constraint = vsConstraint),
+        )
+        assertEquals(
+            emptyList<Pair<Int, Int>>(),
+            buildWidgetPlacementCandidates(
+                desiredSpanX = 3,
+                desiredSpanY = 1,
+                gridColumns = 1,
+                gridRows = 4,
+                constraint = CustomWidgetSizeConstraint(minSpanX = 2, maxSpanX = 6, minSpanY = 1, maxSpanY = 1),
+            ),
+        )
     }
 }

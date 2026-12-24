@@ -76,6 +76,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
@@ -374,6 +375,7 @@ fun LauncherRightPanel(
     }
 
     var pickerSlotIndex by remember { mutableIntStateOf(-1) }
+    val desktopFullToastMsg = stringResource(R.string.widget_builder_desktop_full_toast)
 
     LauncherAppPickerDialog(
         visible = appPickerVisible || replaceIndex >= 0,
@@ -388,7 +390,10 @@ fun LauncherRightPanel(
             if (replaceIndex >= 0) {
                 LauncherHomeStore.replaceAtSlot(context, replaceIndex, LauncherHomeItem.App(app.packageName, replaceIndex), page = pickerPageIndex)
             } else {
-                LauncherHomeStore.addApp(context, app.packageName, targetSlot = pickerSlotIndex, page = pickerPageIndex)
+                val added = LauncherHomeStore.addApp(context, app.packageName, targetSlot = pickerSlotIndex, page = pickerPageIndex)
+                if (!added) {
+                    Toast.makeText(context, desktopFullToastMsg, Toast.LENGTH_SHORT).show()
+                }
             }
             onConfigChanged()
             appPickerVisible = false
@@ -442,7 +447,10 @@ fun LauncherRightPanel(
             if (splitEditPreset == null) {
                 val latestPreset = LauncherSplitPresetStore.loadPresets(context).lastOrNull()
                 if (latestPreset != null) {
-                    LauncherHomeStore.addSplit(context, latestPreset.id, targetSlot = pickerSlotIndex, page = pickerPageIndex)
+                    val added = LauncherHomeStore.addSplit(context, latestPreset.id, targetSlot = pickerSlotIndex, page = pickerPageIndex)
+                    if (!added) {
+                        Toast.makeText(context, desktopFullToastMsg, Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             onConfigChanged()
@@ -513,12 +521,15 @@ fun LauncherRightPanel(
                         openInProgramWindow = openInProgramWindow,
                     ),
                 )
-                LauncherHomeStore.addDestinationPreset(
+                val added = LauncherHomeStore.addDestinationPreset(
                     context = context,
                     preset = saved,
                     targetSlot = pickerSlotIndex,
                     page = pickerPageIndex,
                 )
+                if (!added) {
+                    Toast.makeText(context, desktopFullToastMsg, Toast.LENGTH_SHORT).show()
+                }
             }
             destinationDialogVisible = false
             destinationEditSlot = -1
@@ -551,12 +562,15 @@ fun LauncherRightPanel(
             if (editing != null) {
                 LauncherHomeStore.syncPhonePresetSnapshots(context, saved)
             } else {
-                LauncherHomeStore.addPhoneContact(
+                val added = LauncherHomeStore.addPhoneContact(
                     context = context,
                     preset = saved,
                     targetSlot = pickerSlotIndex,
                     page = pickerPageIndex,
                 )
+                if (!added) {
+                    Toast.makeText(context, desktopFullToastMsg, Toast.LENGTH_SHORT).show()
+                }
             }
             phoneCreateDialogVisible = false
             phoneEditPreset = null
@@ -600,7 +614,7 @@ fun LauncherRightPanel(
                 LauncherHomeStore.updateTbmAutomation(context, changeIconSlotIndex, iconName, customTitle, page = pickerPageIndex)
             } else {
                 selectedTbmAutomation?.let { auto ->
-                    LauncherHomeStore.addTbmAutomation(
+                    val added = LauncherHomeStore.addTbmAutomation(
                         context = context,
                         automationId = auto.id,
                         automationName = customTitle,
@@ -608,6 +622,9 @@ fun LauncherRightPanel(
                         targetSlot = pickerSlotIndex,
                         page = pickerPageIndex,
                     )
+                    if (!added) {
+                        Toast.makeText(context, desktopFullToastMsg, Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             onConfigChanged()
@@ -788,12 +805,15 @@ fun LauncherRightPanel(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(LauncherColors.CardDark)
                                     .clickable {
-                                        LauncherHomeStore.addDestinationPreset(
+                                        val added = LauncherHomeStore.addDestinationPreset(
                                             context = context,
                                             preset = preset,
                                             targetSlot = pickerSlotIndex,
                                             page = pickerPageIndex,
                                         )
+                                        if (!added) {
+                                            Toast.makeText(context, desktopFullToastMsg, Toast.LENGTH_SHORT).show()
+                                        }
                                         onConfigChanged()
                                         destinationPickerVisible = false
                                         pickerSlotIndex = -1
@@ -907,12 +927,15 @@ fun LauncherRightPanel(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(LauncherColors.CardDark)
                                     .clickable {
-                                        LauncherHomeStore.addPhoneContact(
+                                        val added = LauncherHomeStore.addPhoneContact(
                                             context = context,
                                             preset = preset,
                                             targetSlot = pickerSlotIndex,
                                             page = pickerPageIndex,
                                         )
+                                        if (!added) {
+                                            Toast.makeText(context, desktopFullToastMsg, Toast.LENGTH_SHORT).show()
+                                        }
                                         onConfigChanged()
                                         phonePickerVisible = false
                                         pickerSlotIndex = -1
@@ -1261,7 +1284,6 @@ fun LauncherRightPanel(
                 val pagerHeightPx = with(density) { maxHeight.toPx() }
                 val gridAvailWidthPx = (pagerWidthPx - gridPadStartPx - gridPadEndPx).coerceAtLeast(1f)
                 val gridAvailHeightPx = (pagerHeightPx - gridPadTopPx - gridPadBottomPx).coerceAtLeast(1f)
-                val viewportMinHeightDp = (maxHeight - gridPadTopDp - gridPadBottomDp).coerceAtLeast(0.dp)
                 val longSwipeThresholdPx = remember(gridAvailWidthPx, density) {
                     maxOf(with(density) { 160.dp.toPx() }, gridAvailWidthPx * 0.22f)
                 }
@@ -1368,9 +1390,6 @@ fun LauncherRightPanel(
                         val hasShortcuts = activePageHomeItems.isNotEmpty()
                         val colGapDp = pageGridCellSpacingDp.dp
                         val rowGapDp = pageGridCellSpacingDp.dp
-                        val maxOccupiedRowEnd = remember(activePageHomeItems, pageGridColumns) {
-                            activePageHomeItems.maxOfOrNull { homeItemRow(it, pageGridColumns) + homeItemSpanY(it) } ?: 0
-                        }
                         val colGapPx = with(density) { colGapDp.toPx() }
                         val rowGapPx = with(density) { rowGapDp.toPx() }
                         val geometry = computeDesktopGridGeometry(
@@ -1378,7 +1397,6 @@ fun LauncherRightPanel(
                             availHeightPx = gridAvailHeightPx,
                             gridColumns = pageGridColumns,
                             gridRows = pageGridRows,
-                            maxOccupiedRowEnd = maxOccupiedRowEnd,
                             colGapPx = colGapPx,
                             rowGapPx = rowGapPx,
                         )
@@ -1387,23 +1405,21 @@ fun LauncherRightPanel(
                         val cellWidthDp = with(density) { cellWidthPx.toDp() }
                         val cellHeightDp = with(density) { cellHeightPx.toDp() }
                         val totalRows = geometry.totalRows
-                        val canvasHeightDp = with(density) { geometry.canvasHeightPx.toDp() }
 
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .verticalScroll(rememberScrollState()),
+                                .clipToBounds(),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .fillMaxSize()
                                     .padding(
                                         start = gridPadStartDp,
                                         end = gridPadEndDp,
                                         top = gridPadTopDp,
                                         bottom = gridPadBottomDp,
                                     )
-                                    .height(maxOf(canvasHeightDp, viewportMinHeightDp))
                                     .combinedClickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
@@ -1531,11 +1547,25 @@ fun LauncherRightPanel(
                                                 contextMenuItemKey = item.key
                                             },
                                             onMoveItem2D = { targetCol, targetRow ->
-                                                LauncherHomeStore.moveItem2D(context, item, targetCol, targetRow, page = pageIndex)
+                                                LauncherHomeStore.moveItem2D(
+                                                    context = context,
+                                                    item = item,
+                                                    targetCol = targetCol,
+                                                    targetRow = targetRow,
+                                                    page = pageIndex,
+                                                    maxRows = pageGridRows,
+                                                )
                                                 onConfigChanged()
                                             },
                                             onResizeItem2D = { nextSpanX, nextSpanY ->
-                                                LauncherHomeStore.resizeItem2D(context, item, nextSpanX, nextSpanY, page = pageIndex)
+                                                LauncherHomeStore.resizeItem2D(
+                                                    context = context,
+                                                    item = item,
+                                                    newSpanX = nextSpanX,
+                                                    newSpanY = nextSpanY,
+                                                    maxRows = pageGridRows,
+                                                    page = pageIndex,
+                                                )
                                                 onConfigChanged()
                                             },
                                             onRemoveItem = {
@@ -1747,7 +1777,7 @@ internal fun computeDesktopGridGeometry(
     availHeightPx: Float,
     gridColumns: Int,
     gridRows: Int,
-    maxOccupiedRowEnd: Int,
+    @Suppress("UNUSED_PARAMETER") maxOccupiedRowEnd: Int = 0,
     colGapPx: Float,
     rowGapPx: Float,
 ): DesktopGridGeometry {
@@ -1760,19 +1790,13 @@ internal fun computeDesktopGridGeometry(
 
     val cellWidthPx = ((safeWidth - safeColGap * (safeCols - 1)) / safeCols).coerceAtLeast(1f)
     val cellHeightPx = ((safeHeight - safeRowGap * (safeRows - 1)) / safeRows).coerceAtLeast(1f)
-    val totalRows = maxOf(safeRows, maxOccupiedRowEnd).coerceAtLeast(1)
-    val canvasHeightPx = if (totalRows == safeRows) {
-        safeHeight
-    } else {
-        totalRows * cellHeightPx + (totalRows - 1) * safeRowGap
-    }
     return DesktopGridGeometry(
         cellWidthPx = cellWidthPx,
         cellHeightPx = cellHeightPx,
         colGapPx = safeColGap,
         rowGapPx = safeRowGap,
-        totalRows = totalRows,
-        canvasHeightPx = canvasHeightPx,
+        totalRows = safeRows,
+        canvasHeightPx = safeHeight,
     )
 }
 
@@ -1820,6 +1844,10 @@ internal fun LauncherDesktopEditPanel(
     }
     val autoPageParkReturn = remember(context, homeAutoPageSwitchRevision) {
         LauncherAppConfigStore.homeAutoPageParkReturn(context)
+    }
+    val homeWheelPageSwitchRevision by LauncherAppConfigStore.homeWheelPageSwitchRevisionFlow.collectAsStateWithLifecycle()
+    val wheelPageSwitchEnabled = remember(context, homeWheelPageSwitchRevision) {
+        LauncherAppConfigStore.homeWheelPageSwitchEnabled(context)
     }
     val floatingCornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow
         .collectAsStateWithLifecycle()
@@ -2107,6 +2135,48 @@ internal fun LauncherDesktopEditPanel(
                         },
                     )
                 }
+            }
+
+            HorizontalDivider(color = LauncherColors.TextMuted.copy(alpha = 0.22f))
+
+            // Cycle desktop pages on left steering wheel joystick press (A9 mbCAN keyCode = 33)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickableWithSound {
+                        LauncherAppConfigStore.setHomeWheelPageSwitchEnabled(context, !wheelPageSwitchEnabled)
+                        onConfigChanged()
+                    }
+                    .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.launcher_home_wheel_page_switch_title),
+                    color = LauncherColors.LeftTextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
+                )
+                Switch(
+                    checked = wheelPageSwitchEnabled,
+                    onCheckedChange = { checked ->
+                        LauncherAppConfigStore.setHomeWheelPageSwitchEnabled(context, checked)
+                        onConfigChanged()
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = LauncherColors.AccentCyan,
+                        uncheckedThumbColor = LauncherColors.LeftTextSecondary,
+                        uncheckedTrackColor = Color.White.copy(alpha = 0.14f),
+                        uncheckedBorderColor = LauncherColors.TextMuted.copy(alpha = 0.35f),
+                    ),
+                )
             }
         }
     }
@@ -2673,6 +2743,7 @@ private fun LauncherRightPanelContextMenu(
     val item = homeItems.firstOrNull { it.key == contextMenuItemKey }
     val appLang = LocalConfiguration.current.locales[0]?.language ?: "en"
     val copySuffix = if (appLang == "ru") " (копия)" else " (copy)"
+    val desktopFullMsg = stringResource(R.string.widget_builder_desktop_full_toast)
     LauncherDarkAlertDialog(
         onDismissRequest = onClear,
         maxWidth = LAUNCHER_ENLARGED_DIALOG_MAX_WIDTH,
@@ -2949,14 +3020,19 @@ private fun LauncherRightPanelContextMenu(
                                             copySuffix,
                                         )
                                         if (copy != null) {
-                                            LauncherHomeStore.addCustomWidget(
+                                            val added = LauncherHomeStore.addCustomWidget(
                                                 context = context,
                                                 widgetId = copy.id,
                                                 spanX = item.spanX,
                                                 spanY = item.spanY,
                                                 page = pageIndex,
                                             )
-                                            onConfigChanged()
+                                            if (added) {
+                                                onConfigChanged()
+                                            } else {
+                                                LauncherCustomWidgetStore.deleteWidget(context, copy.id)
+                                                Toast.makeText(context, desktopFullMsg, Toast.LENGTH_SHORT).show()
+                                            }
                                         }
                                         onClear()
                                     }
@@ -3090,13 +3166,13 @@ private fun LauncherDesktopGridItemView(
         val rawTargetRow = row + rowShift
         val draggedAboveGrid = rawTargetRow < 0 && offsetY < -cellHeightPx * (row + 0.6f)
         val clampedCol = (col + colShift).coerceIn(0, (gridColumns - spanX).coerceAtLeast(0))
-        val clampedRow = rawTargetRow.coerceAtLeast(0)
+        val clampedRow = rawTargetRow.coerceIn(0, (totalRows - spanY).coerceAtLeast(0))
         return Triple(clampedCol, clampedRow, draggedAboveGrid)
     }
 
     val (targetCol, targetRow, rawDraggedAboveGrid) = resolveMoveTarget(moveOffsetX, moveOffsetY)
     val isDraggedAboveGrid = isDraggingMove && rawDraggedAboveGrid
-    val canDropMove = !isDraggedAboveGrid && canMoveHomeItem2D(homeItems, item, targetCol, targetRow, gridColumns)
+    val canDropMove = !isDraggedAboveGrid && canMoveHomeItem2D(homeItems, item, targetCol, targetRow, gridColumns, maxRows = totalRows)
 
     val sizeConstraint = customSpec?.sizeConstraint() ?: CustomWidgetSizeConstraint()
     val maxSpanX = (gridColumns - col).coerceAtLeast(1).coerceAtMost(GRID_COLUMNS_MAX)
@@ -3130,6 +3206,7 @@ private fun LauncherDesktopGridItemView(
         gridColumns = gridColumns,
         items = homeItems,
         excluded = setOf(item),
+        maxRows = totalRows,
     )
 
     val baseWDp = with(density) { baseWPx.toDp() }
@@ -3969,6 +4046,7 @@ private fun LauncherDesktopGridItemView(
                                         gridColumns = gridColumns,
                                         items = latestHomeItems,
                                         excluded = setOf(item),
+                                        maxRows = totalRows,
                                     )
                                     isResizing = false
                                     resizeDragX = 0f
@@ -4023,6 +4101,7 @@ private fun LauncherDesktopGridItemView(
                                         gridColumns = gridColumns,
                                         items = latestHomeItems,
                                         excluded = setOf(item),
+                                        maxRows = totalRows,
                                     )
                                     isResizing = false
                                     resizeDragX = 0f
@@ -4090,6 +4169,7 @@ private fun LauncherDesktopGridItemView(
                                         gridColumns = gridColumns,
                                         items = latestHomeItems,
                                         excluded = setOf(item),
+                                        maxRows = totalRows,
                                     )
                                     isResizing = false
                                     resizeDragX = 0f

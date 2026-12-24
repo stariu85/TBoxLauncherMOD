@@ -1444,6 +1444,7 @@
     <string name="launcher_home_auto_page_p_start">Startup (before trip)</string>
     <string name="launcher_home_auto_page_p_to_d">Driving (D / M)</string>
     <string name="launcher_home_auto_page_d_to_p">Parked (after trip)</string>
+    <string name="launcher_home_wheel_page_switch_title">Switch desktops on left steering wheel press</string>
     <string name="launcher_grid_long_press_fullscreen">Hold for fullscreen</string>
     <string name="launcher_grid_pick_app">Select Application</string>
     <string name="launcher_grid_remove_cd">Remove from screen</string>

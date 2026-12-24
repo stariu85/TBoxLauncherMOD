@@ -249,6 +249,7 @@ private val PROFILE_GROUP_SPECS: Map<LauncherProfileContentGroup, ProfileGroupSp
             "home_auto_page_park_start",
             "home_auto_page_drive",
             "home_auto_page_park_return",
+            "home_wheel_page_switch_enabled",
             "home_items_json",
             "home_items_json_page_1",
             "home_items_json_page_2",

@@ -758,6 +758,7 @@ object LauncherBackupManager {
                 "classic_speed_limit_visible", "speed_limit_warning_sound_enabled",
                 "launcher_settings_on_double_tap", "dock_second_row_enabled",
                 "home_auto_page_switch_enabled",
+                "home_wheel_page_switch_enabled",
                 "wallpaper_ambilight_animate_live" -> PrefType.BOOLEAN
                 "panel_swipe_left_map", "panel_swipe_right_map" -> PrefType.STRING
 

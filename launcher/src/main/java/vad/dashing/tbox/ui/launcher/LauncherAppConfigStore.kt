@@ -505,6 +505,7 @@ private const val KEY_HOME_AUTO_PAGE_SWITCH_ENABLED = "home_auto_page_switch_ena
 private const val KEY_HOME_AUTO_PAGE_PARK_START = "home_auto_page_park_start"
 private const val KEY_HOME_AUTO_PAGE_DRIVE = "home_auto_page_drive"
 private const val KEY_HOME_AUTO_PAGE_PARK_RETURN = "home_auto_page_park_return"
+private const val KEY_HOME_WHEEL_PAGE_SWITCH_ENABLED = "home_wheel_page_switch_enabled"
 private const val KEY_GRID_COLUMNS = "home_grid_columns"
 private const val KEY_GRID_ROWS = "home_grid_rows"
 private const val KEY_GRID_ROW_SPACING = "home_grid_row_spacing"
@@ -1313,6 +1314,8 @@ internal object LauncherAppConfigStore {
     internal val homeCurrentPageRevisionFlow: StateFlow<Int> = homeCurrentPageRevision
     private val homeAutoPageSwitchRevision = registeredRevisionFlow()
     internal val homeAutoPageSwitchRevisionFlow: StateFlow<Int> = homeAutoPageSwitchRevision
+    private val homeWheelPageSwitchRevision = registeredRevisionFlow()
+    internal val homeWheelPageSwitchRevisionFlow: StateFlow<Int> = homeWheelPageSwitchRevision
     private val gridColumnsRevision = registeredRevisionFlow()
     internal val gridColumnsRevisionFlow: StateFlow<Int> = gridColumnsRevision
     private val gridRowsRevision = registeredRevisionFlow()
@@ -3188,6 +3191,14 @@ internal object LauncherAppConfigStore {
             else -> "${KEY_HOME_ICON_SCALE}_page_$normalized"
         }
 
+    private val homePageLock = Any()
+
+    internal fun nextHomePage(currentPage: Int, pageCount: Int = HOME_PAGE_COUNT): Int {
+        if (pageCount <= 1) return 0
+        val normalized = currentPage.coerceIn(0, pageCount - 1)
+        return (normalized + 1) % pageCount
+    }
+
     fun homeCurrentPage(context: Context): Int =
         normalizeHomePage(prefs(context).getInt(KEY_HOME_CURRENT_PAGE, HOME_PAGE_DEFAULT))
 
@@ -3197,7 +3208,23 @@ internal object LauncherAppConfigStore {
         if (p.getInt(KEY_HOME_CURRENT_PAGE, HOME_PAGE_DEFAULT) == next) return
         // commit() ensures the last active desktop page survives sudden head-unit power loss.
         p.edit().putInt(KEY_HOME_CURRENT_PAGE, next).commit()
-        homeCurrentPageRevision.value++
+        homeCurrentPageRevision.update { it + 1 }
+    }
+
+    fun cycleHomeCurrentPage(context: Context): Int = synchronized(homePageLock) {
+        val next = nextHomePage(homeCurrentPage(context))
+        setHomeCurrentPage(context, next)
+        next
+    }
+
+    fun homeWheelPageSwitchEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_HOME_WHEEL_PAGE_SWITCH_ENABLED, false)
+
+    fun setHomeWheelPageSwitchEnabled(context: Context, enabled: Boolean) {
+        val p = prefs(context)
+        if (p.getBoolean(KEY_HOME_WHEEL_PAGE_SWITCH_ENABLED, false) == enabled) return
+        p.edit().putBoolean(KEY_HOME_WHEEL_PAGE_SWITCH_ENABLED, enabled).apply()
+        homeWheelPageSwitchRevision.update { it + 1 }
     }
 
     fun homeAutoPageSwitchEnabled(context: Context): Boolean =

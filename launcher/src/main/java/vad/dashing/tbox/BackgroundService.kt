@@ -10,18 +10,23 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import vad.dashing.tbox.mbcan.CcsRememberedSetpoint
 import vad.dashing.tbox.mbcan.MbCanCommand
 import vad.dashing.tbox.mbcan.MbCanDiagnostics
 import vad.dashing.tbox.mbcan.MbCanEngineFacade
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
+import vad.dashing.tbox.ui.launcher.HOME_PAGE_COUNT
+import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.LauncherEmbeddedBoundsState
 import vad.dashing.tbox.ui.launcher.LauncherOemDelegate
 import vad.dashing.tbox.ui.launcher.LauncherOemFullscreenPolicy
@@ -39,6 +44,7 @@ class BackgroundService : Service() {
     private var tboxLink: TboxLinkManager? = null
     @Volatile
     private var canBoundByService: Boolean = false
+    private val lastLeftWheelPressElapsedMs = AtomicLong(-1L)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -54,6 +60,9 @@ class BackgroundService : Service() {
             MbCanEngineFacade.ensureInitialized()
             MbCanEngineFacade.setTurnLightCallback { left, right ->
                 vad.dashing.tbox.camd.CamdCameraRepository.onTurnLightSignal(applicationContext, left, right)
+            }
+            MbCanEngineFacade.setHardKeyCallback { keyCode, keyAction, _ ->
+                onHardKeyEvent(keyCode, keyAction)
             }
         }
         vad.dashing.tbox.camd.CamdCameraRepository.startSideCamerasMonitor(applicationContext)
@@ -132,6 +141,7 @@ class BackgroundService : Service() {
 
     override fun onDestroy() {
         MbCanEngineFacade.setTurnLightCallback(null)
+        MbCanEngineFacade.setHardKeyCallback(null)
         runCatching {
             val tbmRepo = TbmRepositoryProvider.get(applicationContext)
             tbmRepo.stopPolling()
@@ -287,9 +297,39 @@ class BackgroundService : Service() {
         }
     }
 
+    private fun onHardKeyEvent(keyCode: Int, keyAction: Int) {
+        if (!isLeftWheelPress(keyCode, keyAction)) return
+        val now = SystemClock.elapsedRealtime()
+        if (!acceptLeftWheelPress(lastLeftWheelPressElapsedMs, now)) return
+        scope.launch(Dispatchers.IO) {
+            if (!LauncherAppConfigStore.homeWheelPageSwitchEnabled(applicationContext)) return@launch
+            val nextPage = LauncherAppConfigStore.cycleHomeCurrentPage(applicationContext)
+            Log.i(TAG, "Left wheel press ($keyCode): switched desktop page to ${nextPage + 1}/$HOME_PAGE_COUNT")
+        }
+    }
+
     companion object {
         private const val TAG = "LauncherService"
         private const val NOTIFICATION_ID = 1601
+
+        /** A9 mbCAN: left steering wheel joystick press (WHEEL_LEFT_JOY_PRESS). */
+        internal const val HARDKEY_WHEEL_LEFT_JOY_PRESS = 33
+
+        internal fun isLeftWheelPress(keyCode: Int, keyAction: Int): Boolean =
+            keyCode == HARDKEY_WHEEL_LEFT_JOY_PRESS &&
+                keyAction == CcsRememberedSetpoint.HARDKEY_STATUS_PRESSED
+
+        internal fun acceptLeftWheelPress(
+            lastElapsedMs: AtomicLong,
+            nowElapsedMs: Long,
+            debounceMs: Long = CcsRememberedSetpoint.HARDKEY_DEBOUNCE_MS,
+        ): Boolean {
+            while (true) {
+                val prev = lastElapsedMs.get()
+                if (prev >= 0L && nowElapsedMs - prev < debounceMs) return false
+                if (lastElapsedMs.compareAndSet(prev, nowElapsedMs)) return true
+            }
+        }
 
         const val ACTION_START = "vad.dashing.tbox.START"
         const val ACTION_STOP = "vad.dashing.tbox.STOP"
