@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1111,6 +1112,86 @@ private fun LauncherNavBgMinimapFrameContent(
     }
 }
 
+internal sealed class MinimapTapAction {
+    data object OpenYandexNavInWorkArea : MinimapTapAction()
+    data class SwitchToProgramWindowPage(val pageIndex: Int) : MinimapTapAction()
+    data class HideWorkAreaAndShowProgramWindowPage(val pageIndex: Int) : MinimapTapAction()
+}
+
+internal fun isWorkAreaCoveredByOtherApp(
+    vdState: VirtualDisplayUiState,
+    isVirtualDisplayMode: Boolean,
+    hasActiveTrackedApp: Boolean,
+    activeTrackedPackage: String?,
+    hiddenForExternalApp: Boolean = false,
+): Boolean {
+    if (vdState.hasAnyVisible) {
+        if (vdState.isFreeWindowDesktopExposed) return false
+        return !isYandexNavigationOnVirtualDisplay(vdState)
+    }
+    if (hiddenForExternalApp) {
+        return !isYandexNavigationPackage(activeTrackedPackage)
+    }
+    if (isVirtualDisplayMode) {
+        return false
+    }
+    return hasActiveTrackedApp && !isYandexNavigationPackage(activeTrackedPackage)
+}
+
+internal fun resolveMinimapTapAction(
+    programWindowSessions: Collection<VirtualDisplayProgramWindowSession>,
+    currentPage: Int,
+    workAreaCoveredByOtherApp: Boolean,
+): MinimapTapAction {
+    val activeWidgetSession = programWindowSessions
+        .filter { it.openedInProgramWindow && isYandexNavigationPackage(it.packageName) }
+        .sortedWith(
+            compareBy<VirtualDisplayProgramWindowSession>(
+                { if (it.pageIndex == currentPage) 0 else 1 },
+                { -it.generation },
+            ),
+        )
+        .firstOrNull()
+        ?: return MinimapTapAction.OpenYandexNavInWorkArea
+
+    val targetPage = activeWidgetSession.pageIndex.coerceIn(0, HOME_PAGE_COUNT - 1)
+    return when {
+        workAreaCoveredByOtherApp ->
+            MinimapTapAction.HideWorkAreaAndShowProgramWindowPage(targetPage)
+        targetPage != currentPage ->
+            MinimapTapAction.SwitchToProgramWindowPage(targetPage)
+        else ->
+            MinimapTapAction.OpenYandexNavInWorkArea
+    }
+}
+
+private fun handleMinimapTap(context: Context) {
+    val vdState = LauncherVirtualDisplayManager.uiState.value
+    val sessions = LauncherVirtualDisplayManager.programWindowSessions.value.values
+    val currentPage = LauncherAppConfigStore.homeCurrentPage(context)
+        .coerceIn(0, HOME_PAGE_COUNT - 1)
+    val isVdMode = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)
+    val coveredByOtherApp = isWorkAreaCoveredByOtherApp(
+        vdState = vdState,
+        isVirtualDisplayMode = isVdMode,
+        hasActiveTrackedApp = LauncherActiveAppTracker.hasActiveApp(),
+        activeTrackedPackage = LauncherActiveAppTracker.activeAppPackage(),
+        hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
+    )
+    when (val action = resolveMinimapTapAction(sessions, currentPage, coveredByOtherApp)) {
+        is MinimapTapAction.HideWorkAreaAndShowProgramWindowPage -> {
+            LauncherAppConfigStore.setHomeCurrentPage(context, action.pageIndex)
+            goLauncherHome(context, source = "minimap_to_program_window")
+        }
+        is MinimapTapAction.SwitchToProgramWindowPage -> {
+            LauncherAppConfigStore.setHomeCurrentPage(context, action.pageIndex)
+        }
+        MinimapTapAction.OpenYandexNavInWorkArea -> {
+            launchLauncherApp(context, "ru.yandex.yandexnavi")
+        }
+    }
+}
+
 @Composable
 internal fun LauncherNavBgMinimapInteractionOverlay(
     onDrag: (Offset) -> Unit = {},
@@ -1137,7 +1218,7 @@ internal fun LauncherNavBgMinimapInteractionOverlay(
                     onDragCancel = { currentOnDragEnd() },
                 )
             }
-            .clickable { launchLauncherApp(context, "ru.yandex.yandexnavi") },
+            .clickable { handleMinimapTap(context) },
     )
 }
 

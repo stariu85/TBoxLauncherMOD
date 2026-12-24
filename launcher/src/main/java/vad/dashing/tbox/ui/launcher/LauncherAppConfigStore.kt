@@ -506,6 +506,7 @@ private const val KEY_HOME_AUTO_PAGE_PARK_START = "home_auto_page_park_start"
 private const val KEY_HOME_AUTO_PAGE_DRIVE = "home_auto_page_drive"
 private const val KEY_HOME_AUTO_PAGE_PARK_RETURN = "home_auto_page_park_return"
 private const val KEY_HOME_WHEEL_PAGE_SWITCH_ENABLED = "home_wheel_page_switch_enabled"
+private const val KEY_HOME_WHEEL_PAGE_SWITCH_PAGES = "home_wheel_page_switch_pages"
 private const val KEY_GRID_COLUMNS = "home_grid_columns"
 private const val KEY_GRID_ROWS = "home_grid_rows"
 private const val KEY_GRID_ROW_SPACING = "home_grid_row_spacing"
@@ -733,6 +734,11 @@ internal const val CLIMATE_SCALE_MIN = 1.05f
 internal const val CLIMATE_SCALE_MAX = 1.70f
 internal const val HOME_PAGE_COUNT = 3
 internal const val HOME_PAGE_DEFAULT = 0
+internal const val HOME_WHEEL_PAGES_1_2_3 = "1-2-3"
+internal const val HOME_WHEEL_PAGES_1_2 = "1-2"
+internal const val HOME_WHEEL_PAGES_1_3 = "1-3"
+internal const val HOME_WHEEL_PAGES_2_3 = "2-3"
+internal const val DEFAULT_HOME_WHEEL_PAGES = HOME_WHEEL_PAGES_1_2_3
 internal const val GRID_COLUMNS_DEFAULT = 13
 internal const val GRID_COLUMNS_MIN = 6
 internal const val GRID_COLUMNS_MAX = 16
@@ -3193,10 +3199,41 @@ internal object LauncherAppConfigStore {
 
     private val homePageLock = Any()
 
-    internal fun nextHomePage(currentPage: Int, pageCount: Int = HOME_PAGE_COUNT): Int {
+    internal fun normalizeHomeWheelPages(mode: String?): String = when (mode) {
+        HOME_WHEEL_PAGES_1_2 -> HOME_WHEEL_PAGES_1_2
+        HOME_WHEEL_PAGES_1_3 -> HOME_WHEEL_PAGES_1_3
+        HOME_WHEEL_PAGES_2_3 -> HOME_WHEEL_PAGES_2_3
+        else -> HOME_WHEEL_PAGES_1_2_3
+    }
+
+    internal fun homeWheelPageIndices(mode: String?): List<Int> = when (normalizeHomeWheelPages(mode)) {
+        HOME_WHEEL_PAGES_1_2 -> listOf(0, 1)
+        HOME_WHEEL_PAGES_1_3 -> listOf(0, 2)
+        HOME_WHEEL_PAGES_2_3 -> listOf(1, 2)
+        else -> listOf(0, 1, 2)
+    }
+
+    internal fun nextHomePage(
+        currentPage: Int,
+        pageCount: Int = HOME_PAGE_COUNT,
+        allowedPages: List<Int>? = null,
+    ): Int {
         if (pageCount <= 1) return 0
         val normalized = currentPage.coerceIn(0, pageCount - 1)
-        return (normalized + 1) % pageCount
+        val cycle = allowedPages
+            ?.asSequence()
+            ?.map { it.coerceIn(0, pageCount - 1) }
+            ?.distinct()
+            ?.sorted()
+            ?.toList()
+            .orEmpty()
+        if (cycle.isEmpty()) return (normalized + 1) % pageCount
+        val idx = cycle.indexOf(normalized)
+        return if (idx >= 0) {
+            cycle[(idx + 1) % cycle.size]
+        } else {
+            cycle.first()
+        }
     }
 
     fun homeCurrentPage(context: Context): Int =
@@ -3212,7 +3249,8 @@ internal object LauncherAppConfigStore {
     }
 
     fun cycleHomeCurrentPage(context: Context): Int = synchronized(homePageLock) {
-        val next = nextHomePage(homeCurrentPage(context))
+        val allowed = homeWheelPageIndices(homeWheelPageSwitchPages(context))
+        val next = nextHomePage(homeCurrentPage(context), allowedPages = allowed)
         setHomeCurrentPage(context, next)
         next
     }
@@ -3224,6 +3262,19 @@ internal object LauncherAppConfigStore {
         val p = prefs(context)
         if (p.getBoolean(KEY_HOME_WHEEL_PAGE_SWITCH_ENABLED, false) == enabled) return
         p.edit().putBoolean(KEY_HOME_WHEEL_PAGE_SWITCH_ENABLED, enabled).apply()
+        homeWheelPageSwitchRevision.update { it + 1 }
+    }
+
+    fun homeWheelPageSwitchPages(context: Context): String =
+        normalizeHomeWheelPages(prefs(context).getString(KEY_HOME_WHEEL_PAGE_SWITCH_PAGES, DEFAULT_HOME_WHEEL_PAGES))
+
+    fun setHomeWheelPageSwitchPages(context: Context, mode: String) {
+        val next = normalizeHomeWheelPages(mode)
+        val p = prefs(context)
+        if (normalizeHomeWheelPages(p.getString(KEY_HOME_WHEEL_PAGE_SWITCH_PAGES, DEFAULT_HOME_WHEEL_PAGES)) == next) {
+            return
+        }
+        p.edit().putString(KEY_HOME_WHEEL_PAGE_SWITCH_PAGES, next).apply()
         homeWheelPageSwitchRevision.update { it + 1 }
     }
 

@@ -322,4 +322,167 @@ class YandexNavWindowTrackerTest {
         assertTrue(shouldShowYandexBroadcastWidget(isYandexWindowOpen = true, hasData = true))
         assertFalse(shouldShowYandexBroadcastWidget(isYandexWindowOpen = true, hasData = false))
     }
+
+    @Test
+    fun resolveMinimapTapAction_routesBetweenWidgetPageAndWorkArea() {
+        val widgetNavPage2 = VirtualDisplayProgramWindowSession(
+            windowId = "navi-widget",
+            packageName = "ru.yandex.yandexnavi",
+            slot = VirtualDisplaySlot.APP_3,
+            pageIndex = 1,
+            pageSuspended = true,
+            generation = 10L,
+            openedInProgramWindow = true,
+        )
+        val adoptedNavPage2 = widgetNavPage2.copy(openedInProgramWindow = false)
+        val musicWidget = widgetNavPage2.copy(
+            windowId = "music-widget",
+            packageName = "ru.yandex.music",
+        )
+
+        // Widget navigator on another page while desktop is exposed -> switch to its page
+        assertEquals(
+            MinimapTapAction.SwitchToProgramWindowPage(pageIndex = 1),
+            resolveMinimapTapAction(
+                programWindowSessions = listOf(widgetNavPage2),
+                currentPage = 0,
+                workAreaCoveredByOtherApp = false,
+            ),
+        )
+
+        // Another app covers the work area while widget navigator ran on page 2 -> hide & switch
+        assertEquals(
+            MinimapTapAction.HideWorkAreaAndShowProgramWindowPage(pageIndex = 1),
+            resolveMinimapTapAction(
+                programWindowSessions = listOf(widgetNavPage2.copy(coveredByMainApp = true)),
+                currentPage = 0,
+                workAreaCoveredByOtherApp = true,
+            ),
+        )
+        assertEquals(
+            MinimapTapAction.HideWorkAreaAndShowProgramWindowPage(pageIndex = 1),
+            resolveMinimapTapAction(
+                programWindowSessions = listOf(widgetNavPage2.copy(pageSuspended = false, coveredByMainApp = true)),
+                currentPage = 1,
+                workAreaCoveredByOtherApp = true,
+            ),
+        )
+
+        // Already on the widget page and nothing covers work area -> open in full work area
+        assertEquals(
+            MinimapTapAction.OpenYandexNavInWorkArea,
+            resolveMinimapTapAction(
+                programWindowSessions = listOf(widgetNavPage2.copy(pageSuspended = false)),
+                currentPage = 1,
+                workAreaCoveredByOtherApp = false,
+            ),
+        )
+
+        // Navigator launched in work area and minimized (no session, or adopted into widget on Home)
+        // -> open in full work area
+        assertEquals(
+            MinimapTapAction.OpenYandexNavInWorkArea,
+            resolveMinimapTapAction(
+                programWindowSessions = emptyList(),
+                currentPage = 0,
+                workAreaCoveredByOtherApp = false,
+            ),
+        )
+        assertEquals(
+            MinimapTapAction.OpenYandexNavInWorkArea,
+            resolveMinimapTapAction(
+                programWindowSessions = listOf(adoptedNavPage2),
+                currentPage = 0,
+                workAreaCoveredByOtherApp = false,
+            ),
+        )
+        assertEquals(
+            MinimapTapAction.OpenYandexNavInWorkArea,
+            resolveMinimapTapAction(
+                programWindowSessions = listOf(adoptedNavPage2.copy(coveredByMainApp = true)),
+                currentPage = 0,
+                workAreaCoveredByOtherApp = true,
+            ),
+        )
+
+        // Non-navigation widget is ignored
+        assertEquals(
+            MinimapTapAction.OpenYandexNavInWorkArea,
+            resolveMinimapTapAction(
+                programWindowSessions = listOf(musicWidget),
+                currentPage = 0,
+                workAreaCoveredByOtherApp = false,
+            ),
+        )
+    }
+
+    @Test
+    fun isWorkAreaCoveredByOtherApp_distinguishesVdAndNonVdModes() {
+        val emptyVd = VirtualDisplayUiState()
+        val otherEmbeddedVd = VirtualDisplayUiState(
+            mode = VirtualDisplayLayoutMode.EMBEDDED,
+            primaryPackage = "com.google.android.youtube",
+        )
+        val navEmbeddedVd = VirtualDisplayUiState(
+            mode = VirtualDisplayLayoutMode.EMBEDDED,
+            primaryPackage = "ru.yandex.yandexnavi",
+        )
+        val otherFreeWindowVd = VirtualDisplayUiState(
+            mode = VirtualDisplayLayoutMode.FREE_WINDOW,
+            primaryPackage = "com.google.android.youtube",
+            freeWindowWorkWidth = 1000,
+            freeWindowWorkHeight = 600,
+            freeWindowBounds = VirtualDisplayWindowBounds(left = 0, top = 0, right = 500, bottom = 600),
+        )
+
+        assertTrue(
+            isWorkAreaCoveredByOtherApp(
+                vdState = otherEmbeddedVd,
+                isVirtualDisplayMode = true,
+                hasActiveTrackedApp = true,
+                activeTrackedPackage = "com.google.android.youtube",
+            ),
+        )
+        assertFalse(
+            isWorkAreaCoveredByOtherApp(
+                vdState = navEmbeddedVd,
+                isVirtualDisplayMode = true,
+                hasActiveTrackedApp = true,
+                activeTrackedPackage = "ru.yandex.yandexnavi",
+            ),
+        )
+        assertFalse(
+            isWorkAreaCoveredByOtherApp(
+                vdState = otherFreeWindowVd,
+                isVirtualDisplayMode = true,
+                hasActiveTrackedApp = true,
+                activeTrackedPackage = "com.google.android.youtube",
+            ),
+        )
+        assertFalse(
+            isWorkAreaCoveredByOtherApp(
+                vdState = emptyVd,
+                isVirtualDisplayMode = true,
+                hasActiveTrackedApp = true,
+                activeTrackedPackage = "com.google.android.youtube",
+            ),
+        )
+        assertTrue(
+            isWorkAreaCoveredByOtherApp(
+                vdState = emptyVd,
+                isVirtualDisplayMode = true,
+                hasActiveTrackedApp = true,
+                activeTrackedPackage = "com.google.android.youtube",
+                hiddenForExternalApp = true,
+            ),
+        )
+        assertTrue(
+            isWorkAreaCoveredByOtherApp(
+                vdState = emptyVd,
+                isVirtualDisplayMode = false,
+                hasActiveTrackedApp = true,
+                activeTrackedPackage = "com.google.android.youtube",
+            ),
+        )
+    }
 }

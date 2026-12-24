@@ -213,6 +213,12 @@ internal data class VirtualDisplayProgramWindowSession(
     val coveredByMainApp: Boolean = false,
     val coveredByOverlay: Boolean = false,
     val generation: Long = 0L,
+    /**
+     * True when the session was opened directly inside the program-window widget
+     * (`openProgramWindow`). False when a work-area app was adopted into the widget on Home
+     * press (`adoptVisibleDisplaysIntoProgramWindows`).
+     */
+    val openedInProgramWindow: Boolean = true,
 ) {
     /**
      * The widget is hidden: its desktop page is away, a main-app VD covers the desktop,
@@ -1476,6 +1482,7 @@ internal object LauncherVirtualDisplayManager {
                         pageIndex = pageIndex,
                         coveredByOverlay = overlayCovered,
                         generation = token,
+                        openedInProgramWindow = true,
                     )
                     )
             lastTouchedSlot = candidate
@@ -1920,6 +1927,7 @@ internal object LauncherVirtualDisplayManager {
                     pageSuspended = pageSuspended,
                     coveredByOverlay = overlayCovered,
                     generation = seqGen.incrementAndGet(),
+                    openedInProgramWindow = false,
                 )
                 _programWindowSessions.value =
                     _programWindowSessions.value + (candidate.windowId to session)

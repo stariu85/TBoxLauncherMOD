@@ -227,6 +227,7 @@
     <string name="launcher_home_auto_page_p_to_d">Поездка (D / M)</string>
     <string name="launcher_home_auto_page_d_to_p">Парковка (после)</string>
     <string name="launcher_home_wheel_page_switch_title">Переключать рабочие столы по нажатию левого колесика на руле</string>
+    <string name="launcher_home_wheel_page_switch_pages_title">Листать эти столы</string>
     <string name="launcher_grid_edit_off">Основной экран</string>
     <string name="launcher_grid_pick_app">Выберите приложение</string>
     <string name="launcher_grid_remove_cd">Убрать с экрана</string>

@@ -67,6 +67,7 @@ internal object AssistantOrchestrator {
     var cloudFallback: AssistantCloudFallback = UnconfiguredAssistantCloudFallback
 
     private var activeJob: Job? = null
+    private var unloadJob: Job? = null
     private var autoHideJob: Job? = null
 
     private val _state = MutableStateFlow(AssistantUiState())
@@ -213,7 +214,7 @@ internal object AssistantOrchestrator {
                 scheduleOverlayHide()
             } finally {
                 if (AssistantConfig.isAutoUnloadEnabled(appContext)) {
-                    unloadModels()
+                    unloadModels(updateStatus = false)
                 }
             }
         }
@@ -290,6 +291,7 @@ internal object AssistantOrchestrator {
 
     fun cancel() {
         audioEngine.requestStopListening()
+        llmEngine.cancelActiveInference()
         activeJob?.cancel()
         activeJob = null
         autoHideJob?.cancel()
@@ -303,23 +305,34 @@ internal object AssistantOrchestrator {
         }
     }
 
-    fun unloadModels() {
+    fun unloadModels(updateStatus: Boolean = true) {
+        audioEngine.requestStopListening()
+        llmEngine.cancelActiveInference()
         activeJob?.cancel()
         activeJob = null
         audioEngine.release()
-        llmEngine.release()
         history.clear()
-        DclLogRecorder.log("Assistant", "Models unloaded from RAM")
-        _state.update {
-            it.copy(
-                stage = AssistantStage.IDLE,
-                statusText = "Модели выгружены из памяти",
-                modelsLoaded = false,
-            )
+        val previousUnload = unloadJob
+        unloadJob = scope.launch {
+            previousUnload?.join()
+            llmEngine.release()
+            DclLogRecorder.log("Assistant", "Models unloaded from RAM")
+            _state.update {
+                if (updateStatus && activeJob == null) {
+                    it.copy(
+                        stage = AssistantStage.IDLE,
+                        statusText = "Модели выгружены из памяти",
+                        modelsLoaded = false,
+                    )
+                } else {
+                    it.copy(modelsLoaded = false)
+                }
+            }
         }
     }
 
     private suspend fun ensureModelsLoaded(context: Context): Boolean {
+        unloadJob?.join()
         if (audioEngine.isLoaded && llmEngine.isLoaded) {
             _state.update { it.copy(modelsLoaded = true) }
             return true

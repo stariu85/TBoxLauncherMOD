@@ -397,6 +397,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("home_auto_page_drive", HOME_PAGE_DEFAULT)
         putIfMissing("home_auto_page_park_return", HOME_PAGE_DEFAULT)
         putIfMissing("home_wheel_page_switch_enabled", false)
+        putIfMissing("home_wheel_page_switch_pages", DEFAULT_HOME_WHEEL_PAGES)
         putIfMissing("home_grid_cell_spacing", GRID_CELL_SPACING_DEFAULT)
         putIfMissing("home_items_json", LauncherHomeStore.DEFAULT_HOME_ITEMS_RAW)
         putIfMissing("bottom_bar_height_dp", 65)

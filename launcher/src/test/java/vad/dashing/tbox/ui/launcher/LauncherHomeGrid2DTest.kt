@@ -426,6 +426,38 @@ class LauncherHomeGrid2DTest {
     }
 
     @Test
+    fun homeWheelPageModesNormalizeAndCycleSelectedPages() {
+        assertEquals(HOME_WHEEL_PAGES_1_2_3, LauncherAppConfigStore.normalizeHomeWheelPages(null))
+        assertEquals(HOME_WHEEL_PAGES_1_2_3, LauncherAppConfigStore.normalizeHomeWheelPages("invalid"))
+        assertEquals(HOME_WHEEL_PAGES_1_2, LauncherAppConfigStore.normalizeHomeWheelPages("1-2"))
+        assertEquals(HOME_WHEEL_PAGES_1_3, LauncherAppConfigStore.normalizeHomeWheelPages("1-3"))
+        assertEquals(HOME_WHEEL_PAGES_2_3, LauncherAppConfigStore.normalizeHomeWheelPages("2-3"))
+
+        assertEquals(listOf(0, 1, 2), LauncherAppConfigStore.homeWheelPageIndices(HOME_WHEEL_PAGES_1_2_3))
+        assertEquals(listOf(0, 1), LauncherAppConfigStore.homeWheelPageIndices(HOME_WHEEL_PAGES_1_2))
+        assertEquals(listOf(0, 2), LauncherAppConfigStore.homeWheelPageIndices(HOME_WHEEL_PAGES_1_3))
+        assertEquals(listOf(1, 2), LauncherAppConfigStore.homeWheelPageIndices(HOME_WHEEL_PAGES_2_3))
+
+        // 1 - 2
+        val p12 = LauncherAppConfigStore.homeWheelPageIndices(HOME_WHEEL_PAGES_1_2)
+        assertEquals(1, LauncherAppConfigStore.nextHomePage(0, allowedPages = p12))
+        assertEquals(0, LauncherAppConfigStore.nextHomePage(1, allowedPages = p12))
+        assertEquals(0, LauncherAppConfigStore.nextHomePage(2, allowedPages = p12))
+
+        // 1 - 3
+        val p13 = LauncherAppConfigStore.homeWheelPageIndices(HOME_WHEEL_PAGES_1_3)
+        assertEquals(2, LauncherAppConfigStore.nextHomePage(0, allowedPages = p13))
+        assertEquals(0, LauncherAppConfigStore.nextHomePage(1, allowedPages = p13))
+        assertEquals(0, LauncherAppConfigStore.nextHomePage(2, allowedPages = p13))
+
+        // 2 - 3
+        val p23 = LauncherAppConfigStore.homeWheelPageIndices(HOME_WHEEL_PAGES_2_3)
+        assertEquals(1, LauncherAppConfigStore.nextHomePage(0, allowedPages = p23))
+        assertEquals(2, LauncherAppConfigStore.nextHomePage(1, allowedPages = p23))
+        assertEquals(1, LauncherAppConfigStore.nextHomePage(2, allowedPages = p23))
+    }
+
+    @Test
     fun leftWheelPressFilterAndDebounce() {
         assertTrue(BackgroundService.isLeftWheelPress(keyCode = 33, keyAction = 0))
         // Release event is ignored

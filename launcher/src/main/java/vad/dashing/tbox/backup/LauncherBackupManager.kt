@@ -688,6 +688,7 @@ object LauncherBackupManager {
                 "edge_gesture_action_left", "edge_gesture_action_right", "edge_gesture_action_bottom",
                 "exp_player_launch_mode", "seat_mirror_launch_mode",
                 "head_unit_android_version",
+                "home_wheel_page_switch_pages",
                 "speed_limit_warning_sound_channel" -> PrefType.STRING
 
                 "home_current_page",

@@ -77,6 +77,12 @@ android {
     androidResources {
         ignoreAssetsPattern = "jetour720:models/web:.DS_Store:thumbs.db"
     }
+    packaging {
+        jniLibs {
+            // Remote RPC backend is unused for local on-device assistant inference.
+            excludes += "**/libggml-rpc.so"
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -152,7 +158,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.savedstate)
     implementation(libs.androidx.profileinstaller.profileinstaller)
     implementation(libs.sceneview)
-    implementation(libs.kmp.ai.llm)
+    implementation(libs.llama.android)
     implementation(libs.sherpa.onnx)
     implementation(libs.okhttp)
     implementation(libs.zxing.core)

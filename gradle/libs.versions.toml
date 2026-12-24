@@ -33,7 +33,7 @@ palette = "1.0.0"
 media3 = "1.11.1"
 snakeyamlEngine = "3.0.1"
 sceneview = "4.20.0"
-kmpAi = "0.4.0"
+llamaAndroid = "6.0.0"
 sherpaOnnx = "2.0.1"
 
 [libraries]
@@ -76,7 +76,7 @@ media3-effect = { group = "androidx.media3", name = "media3-effect", version.ref
 media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
 snakeyaml-engine = { group = "org.snakeyaml", name = "snakeyaml-engine", version.ref = "snakeyamlEngine" }
 sceneview = { group = "io.github.sceneview", name = "sceneview", version.ref = "sceneview" }
-kmp-ai-llm = { group = "io.github.fadizg.kmpai", name = "llm", version.ref = "kmpAi" }
+llama-android = { group = "net.ladenthin", name = "llama-android", version.ref = "llamaAndroid" }
 sherpa-onnx = { group = "com.github.k2-fsa.sherpa-onnx", name = "sherpa-onnx", version.ref = "sherpaOnnx" }
 
 [plugins]

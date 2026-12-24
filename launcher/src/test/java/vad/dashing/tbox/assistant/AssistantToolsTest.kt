@@ -1,6 +1,5 @@
 package vad.dashing.tbox.assistant
 
-import io.github.fadizg.kmpai.llm.ChatMessage
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,13 +66,33 @@ class AssistantToolsTest {
     fun qwen3NoThinkTemplate_appendsEmptyThinkBlock() {
         val formatted = Qwen3NoThinkChatTemplate.format(
             listOf(
-                ChatMessage(ChatMessage.Role.SYSTEM, "sys"),
-                ChatMessage(ChatMessage.Role.USER, "привет"),
+                AssistantChatMessage(AssistantChatMessage.Role.SYSTEM, "sys"),
+                AssistantChatMessage(AssistantChatMessage.Role.USER, "привет"),
+                AssistantChatMessage(AssistantChatMessage.Role.ASSISTANT, """{"tool":"reply_only","args":{},"reply":"Привет"}"""),
+                AssistantChatMessage(AssistantChatMessage.Role.USER, "сделай теплее"),
             ),
         )
         assertTrue(formatted.contains("<|im_start|>system\nsys<|im_end|>\n"))
         assertTrue(formatted.contains("<|im_start|>user\nпривет<|im_end|>\n"))
+        assertTrue(formatted.contains("<|im_start|>assistant\n{\"tool\":\"reply_only\",\"args\":{},\"reply\":\"Привет\"}<|im_end|>\n"))
+        assertTrue(formatted.contains("<|im_start|>user\nсделай теплее<|im_end|>\n"))
         assertTrue(formatted.endsWith("<|im_start|>assistant\n<think>\n\n</think>\n\n"))
+    }
+
+    @Test
+    fun toolCallGbnf_usesStandardLlamaCppSyntaxAndCoversAllAllowedTools() {
+        assertTrue(AssistantLlmEngine.TOOL_CALL_GBNF.contains("root ::="))
+        assertFalse(AssistantLlmEngine.TOOL_CALL_GBNF.contains("{4}"))
+        assertTrue(AssistantLlmEngine.TOOL_CALL_GBNF.contains("[^\"\\\\\\x7F\\x00-\\x1F]"))
+        for (toolName in AssistantToolParser.ALLOWED_TOOLS) {
+            assertTrue(
+                "GBNF missing allowed tool: $toolName",
+                AssistantLlmEngine.TOOL_CALL_GBNF.contains("\\\"$toolName\\\""),
+            )
+        }
+        assertEquals(2048, AssistantConfig.LLM_CONTEXT_SIZE)
+        assertEquals(512, AssistantConfig.LLM_BATCH_SIZE)
+        assertEquals(512, AssistantConfig.LLM_UBATCH_SIZE)
     }
 
     @Test

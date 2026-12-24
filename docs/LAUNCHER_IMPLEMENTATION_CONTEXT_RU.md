@@ -526,6 +526,14 @@
   стола сессия получает `pageSuspended`/`coveredByMainApp` (`suspended=true`),
   и миникарта снова показывается; при возврате на страницу с навигатором или
   закрытии основного VD обе причины снимаются, и виджеты снова скрываются.
+  Тап по фоновой миникарте (`LauncherNavBgMinimapInteractionOverlay`) учитывает
+  источник запуска сессии (`VirtualDisplayProgramWindowSession.openedInProgramWindow`):
+  если навигатор запущен в окне-виджете (`openProgramWindow`, `openedInProgramWindow = true`)
+  и открыт на другой странице, рабочий стол перелистывается на страницу этого виджета;
+  если в рабочей зоне поверх открыто другое приложение, оно скрывается через
+  `goLauncherHome()` и показывается страница виджета; если же навигатор запускался
+  на всю рабочую зону (в том числе если при нажатии «Домой» он был усыновлён в виджет
+  с `openedInProgramWindow = false`), тап открывает его обратно на всю рабочую зону.
 - Строки пункта меню, описания лимита, picker-заголовка и ошибок добавлены в
   оба flavor (`home_add_program_window*`, `home_program_window_*`). Общая
   документация: `launcher/README.md`. Новых пользовательских настроек нет.
@@ -1176,8 +1184,11 @@
   включении `BackgroundService` через `MbCanEngineFacade.setHardKeyCallback`
   реагирует на нажатие (`keyAction = 0`, антидребезг 120 мс) левого джойстика
   руля A9 mbCAN (`keyCode = 33`, `WHEEL_LEFT_JOY_PRESS`) и циклически
-  переключает страницы рабочего стола `1 → 2 → 3 → 1`
-  (`LauncherAppConfigStore.cycleHomeCurrentPage`). Ключ включён в
+  переключает страницы рабочего стола по выбранному набору
+  (`home_wheel_page_switch_pages`, по умолчанию `1-2-3`; варианты в UI под
+  тумблером: `1 - 2 - 3`, `1 - 2`, `1 - 3`, `2 - 3`, при нахождении на странице
+  вне выбранного набора переходит на первую страницу набора) через
+  `LauncherAppConfigStore.cycleHomeCurrentPage`. Ключи включены в
   `LauncherFirstInstallDefaults`, группу `HOME` в
   `LauncherProfileSettingsStore` и резервные копии `LauncherBackupManager`.
 
@@ -1582,20 +1593,30 @@
 ## Локальный голосовой ассистент
 
 - Пайплайн: `Silero VAD` + `GigaAM-v4 CTC int8` (`sherpa-onnx:2.0.1`) →
-  `Qwen3-1.7B Q4_0` (`io.github.fadizg.kmpai:llm:0.4.0`, prebuilt `llama.cpp`
-  AAR для `arm64-v8a`, без NDK/CMake на хосте).
+  `Qwen3-1.7B Q4_0` (`net.ladenthin:llama-android:6.0.0`, prebuilt `llama.cpp`
+  server-core AAR для `arm64-v8a` с `minSdk = 28`, модульными CPU-бэкендами
+  `armv8.0`–`armv9` включая `armv8.2` `dotprod` для Snapdragon 8155, без
+  NDK/CMake на хосте; неиспользуемый `libggml-rpc.so` исключён в
+  `launcher/build.gradle.kts`).
 - Пакет `vad.dashing.tbox.assistant`:
   - `AssistantConfig` — хранение URL папки Облака Mail.ru, автовыгрузки, пути к
-    файлам моделей (`filesDir/assistant_models`) и спецификаций 4 файлов:
-    `silero_vad.onnx`, `model.int8.onnx`, `tokens.txt`, `Qwen3-1.7B-Q4_0.gguf`.
+    файлам моделей (`filesDir/assistant_models`), параметров LLM (`ctx=2048`,
+    `batch=512`, `ubatch=512`, `maxOutputTokens=128`, `tMaxPredictMs=20000`) и
+    спецификаций 4 файлов: `silero_vad.onnx`, `model.int8.onnx`, `tokens.txt`,
+    `Qwen3-1.7B-Q4_0.gguf`.
   - `AssistantModelStore` — загрузка недостающих файлов через существующий
     `YandexDiskClient` (поддерживает публичные ссылки Облака Mail.ru), проверка
     свободного места, прогресс, отмена и удаление.
   - `AssistantAudioEngine` — запись 16 кГц через `AudioRecord` с `AudioFocus`
     ducking, `Silero VAD` и оффлайн-распознавание `GigaAM-v4` (greedy CTC).
-  - `AssistantLlmEngine` — `ChatSession` с KV-cache, `Qwen3NoThinkChatTemplate`
+  - `AssistantLlmEngine` — обёртка над `net.ladenthin.llama.LlamaModel`
+    (`LoadMode.MMAP`, `offline=true`, `fit=false`, `cache_prompt=true` на слоте
+    0 с автоматическим разбиением длинного промпта по `n_batch` и корректной
+    буферизацией многобайтового UTF-8 для кириллицы), `Qwen3NoThinkChatTemplate`
     (отключает reasoning `<think>` для скорости и сохраняет постоянный system
-    prompt в кэше) и GBNF-грамматикой `TOOL_CALL_GBNF`.
+    prompt в KV-кэше), каноническая GBNF-грамматика `TOOL_CALL_GBNF`,
+    кооперативная отмена через `CancellationToken` и проброс нативных ошибок
+    `llama.cpp` в `DclLogRecorder`.
   - `AssistantTools` — 12 сгруппированных инструментов (`set_climate`,
     `set_heating`, `set_drive_mode`, `set_adas`, `set_body`, `set_audio`,
     `set_display`, `open_camera`, `open_app`, `navigate_to`, `call_contact`,
@@ -1613,6 +1634,7 @@
 - Разрешение `android.permission.RECORD_AUDIO` добавлено в `AndroidManifest.xml`
   и запрашивается лениво из настроек ассистента или при нажатии кнопки в доке
   (без принудительного показа в стартовом диалоге прав).
-- В `proguard-rules.pro` добавлены правила `-keep` для `com.k2fsa.sherpa.onnx.**`
-  и `io.github.fadizg.kmpai.**`.
+- В `proguard-rules.pro` сохранены правила `-keep` для
+  `com.k2fsa.sherpa.onnx.**`; для `net.ladenthin:llama-android` используются
+  встроенные consumer-правила R8/ProGuard из самого AAR.
 

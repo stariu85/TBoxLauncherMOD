@@ -47,8 +47,11 @@ internal object AssistantConfig {
     const val STT_FEATURE_DIM = 64
     const val STT_THREADS = 2
     const val LLM_THREADS = 4
-    const val LLM_CONTEXT_SIZE = 1536
+    const val LLM_CONTEXT_SIZE = 2048
+    const val LLM_BATCH_SIZE = 512
+    const val LLM_UBATCH_SIZE = 512
     const val LLM_MAX_OUTPUT_TOKENS = 128
+    const val LLM_MAX_PREDICT_MS = 20_000
     const val MAX_HISTORY_TURNS = 3
     const val MIN_FREE_SPACE_BYTES = 1_550L * 1024L * 1024L
 

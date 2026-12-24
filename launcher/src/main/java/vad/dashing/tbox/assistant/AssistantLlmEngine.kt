@@ -3,20 +3,34 @@ package vad.dashing.tbox.assistant
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
-import io.github.fadizg.kmpai.llm.ChatMessage
-import io.github.fadizg.kmpai.llm.ChatSession
-import io.github.fadizg.kmpai.llm.ChatTemplate
-import io.github.fadizg.kmpai.llm.EngineConfig
-import io.github.fadizg.kmpai.llm.Grammar
-import io.github.fadizg.kmpai.llm.LlmEngine
-import io.github.fadizg.kmpai.llm.LlmEnvironment
-import io.github.fadizg.kmpai.llm.ModelSource
-import io.github.fadizg.kmpai.llm.SamplingParams
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import net.ladenthin.llama.LlamaModel
+import net.ladenthin.llama.args.LoadMode
+import net.ladenthin.llama.args.LogFormat
+import net.ladenthin.llama.callback.CancellationToken
+import net.ladenthin.llama.parameters.InferenceParameters
+import net.ladenthin.llama.parameters.ModelParameters
+import net.ladenthin.llama.value.LogLevel
 import vad.dashing.tbox.DclLogRecorder
+
+internal data class AssistantChatMessage(
+    val role: Role,
+    val content: String,
+) {
+    enum class Role {
+        SYSTEM,
+        USER,
+        ASSISTANT,
+    }
+}
 
 internal data class AssistantLlmResult(
     val rawJson: String,
@@ -29,27 +43,29 @@ internal data class AssistantLlmResult(
  * Keeps the system prompt identical across turns so llama.cpp KV-cache reuse hits consistently,
  * and pre-fills an empty `<think>` block so Qwen3 skips reasoning tokens on mobile CPUs.
  */
-internal val Qwen3NoThinkChatTemplate: ChatTemplate = ChatTemplate.Custom(
-    formatter = { messages ->
-        buildString {
-            for (m in messages) {
-                val role = when (m.role) {
-                    ChatMessage.Role.SYSTEM -> "system"
-                    ChatMessage.Role.USER -> "user"
-                    ChatMessage.Role.ASSISTANT -> "assistant"
-                }
-                append("<|im_start|>").append(role).append('\n')
-                append(m.content).append("<|im_end|>\n")
+internal object Qwen3NoThinkChatTemplate {
+    val stops: List<String> = listOf("<|im_end|>", "<|endoftext|>")
+
+    fun format(messages: List<AssistantChatMessage>): String = buildString {
+        for ((roleEnum, content) in messages) {
+            val role = when (roleEnum) {
+                AssistantChatMessage.Role.SYSTEM -> "system"
+                AssistantChatMessage.Role.USER -> "user"
+                AssistantChatMessage.Role.ASSISTANT -> "assistant"
             }
-            append("<|im_start|>assistant\n<think>\n\n</think>\n\n")
+            append("<|im_start|>").append(role).append('\n')
+            append(content).append("<|im_end|>\n")
         }
-    },
-    stops = listOf("<|im_end|>", "<|endoftext|>"),
-)
+        append("<|im_start|>assistant\n<think>\n\n</think>\n\n")
+    }
+}
 
 internal class AssistantLlmEngine {
     companion object {
         private const val TAG = "AssistantLlmEngine"
+        private const val SLOT_ID = 0
+
+        private val nativeLoggerConfigured = AtomicBoolean(false)
 
         /**
          * Strict JSON grammar forcing Qwen3 to emit a single compact tool call object.
@@ -61,7 +77,7 @@ internal class AssistantLlmEngine {
             pair ::= string ws ":" ws value
             value ::= string | number | "true" | "false" | "null"
             string ::= "\"" char* "\""
-            char ::= [^"\\\x00-\x1F] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4})
+            char ::= [^"\\\x7F\x00-\x1F] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F])
             number ::= "-"? ([0-9] | [1-9][0-9]*) ("." [0-9]+)?
             ws ::= [ \t\n]*
         """.trimIndent()
@@ -89,58 +105,87 @@ internal class AssistantLlmEngine {
             - «Выключи всё лишнее» / «назад как было» учитывай по предыдущим сообщениям.
             - Поле reply всегда короткое (2–6 слов), по-русски.
         """.trimIndent()
+
+        private fun ensureNativeLoggerConfigured() {
+            if (!nativeLoggerConfigured.compareAndSet(false, true)) return
+            runCatching {
+                LlamaModel.setLogger(LogFormat.TEXT) { level, message ->
+                    val trimmed = message.trim()
+                    if (trimmed.isEmpty()) return@setLogger
+                    when (level) {
+                        LogLevel.ERROR -> {
+                            Log.e(TAG, "llama.cpp: $trimmed")
+                            DclLogRecorder.log("Assistant", "llama.cpp ERR: $trimmed")
+                        }
+                        LogLevel.WARN -> Log.w(TAG, "llama.cpp: $trimmed")
+                        else -> Log.d(TAG, "llama.cpp: $trimmed")
+                    }
+                }
+            }.onFailure { error ->
+                nativeLoggerConfigured.set(false)
+                Log.w(TAG, "Failed to install llama.cpp native logger", error)
+            }
+        }
+    }
+
+    private class ActiveInferenceCancel {
+        val token = CancellationToken()
+        val cancelled = AtomicBoolean(false)
+
+        fun cancel() {
+            cancelled.set(true)
+            token.cancel()
+        }
     }
 
     private val mutex = Mutex()
 
     @Volatile
-    private var engine: LlmEngine? = null
+    private var model: LlamaModel? = null
 
     @Volatile
-    private var session: ChatSession? = null
+    private var activeCancel: ActiveInferenceCancel? = null
+
+    private val messages = mutableListOf(
+        AssistantChatMessage(AssistantChatMessage.Role.SYSTEM, SYSTEM_PROMPT),
+    )
 
     private var completedTurns: Int = 0
 
     val isLoaded: Boolean
-        get() = engine != null && session != null
+        get() = model != null
 
     suspend fun load(context: Context): Result<Unit> = withContext(Dispatchers.IO) {
         mutex.withLock {
             runCatching {
-                if (engine != null && session != null) return@runCatching
+                if (model != null) return@runCatching
                 val modelFile = AssistantConfig.modelFile(context, AssistantModelKind.LLM)
-                require(modelFile.isFile && modelFile.length() > 0L) {
+                require(modelFile.isFile && (modelFile.length() > 0L)) {
                     "Не найден файл ${modelFile.name}"
                 }
 
-                val env = LlmEnvironment(context.applicationContext)
-                val config = EngineConfig(
-                    contextSize = AssistantConfig.LLM_CONTEXT_SIZE,
-                    gpuLayers = 0,
-                    threads = AssistantConfig.LLM_THREADS,
-                    mmap = true,
-                )
-                val loadedEngine = env.load(
-                    source = ModelSource.LocalFile(modelFile.absolutePath),
-                    config = config,
-                )
-                val sampling = SamplingParams(
-                    maxTokens = AssistantConfig.LLM_MAX_OUTPUT_TOKENS,
-                    temperature = 0.1f,
-                    topP = 0.9f,
-                    topK = 20,
-                    repeatPenalty = 1.05f,
-                    grammar = Grammar.raw(TOOL_CALL_GBNF),
-                )
-                engine = loadedEngine
-                session = ChatSession(
-                    engine = loadedEngine,
-                    template = Qwen3NoThinkChatTemplate,
-                    systemPrompt = SYSTEM_PROMPT,
-                    defaults = sampling,
-                )
-                completedTurns = 0
-                val msg = "Qwen3-1.7B Q4_0 loaded (KV-cache enabled, ctx=${config.contextSize}, threads=${config.threads})"
+                ensureNativeLoggerConfigured()
+
+                val params = ModelParameters()
+                    .setModel(modelFile.absolutePath)
+                    .setOffline(true)
+                    .setFit(false)
+                    .setCtxSize(AssistantConfig.LLM_CONTEXT_SIZE)
+                    .setBatchSize(AssistantConfig.LLM_BATCH_SIZE)
+                    .setUbatchSize(AssistantConfig.LLM_UBATCH_SIZE)
+                    .setThreads(AssistantConfig.LLM_THREADS)
+                    .setThreadsBatch(AssistantConfig.LLM_THREADS)
+                    .setGpuLayers(0)
+                    .setParallel(1)
+                    .setLoadMode(LoadMode.MMAP)
+                    .enableSlotsEndpoint()
+
+                val loadedModel = LlamaModel(params)
+                model = loadedModel
+                resetHistoryLocked()
+                val buildInfo = runCatching { LlamaModel.getLlamaCppBuildInfo() }.getOrDefault("unknown")
+                val msg = "Qwen3-1.7B Q4_0 loaded (llama-android, ctx=${AssistantConfig.LLM_CONTEXT_SIZE}, " +
+                    "batch=${AssistantConfig.LLM_BATCH_SIZE}, threads=${AssistantConfig.LLM_THREADS}, build=$buildInfo)"
                 Log.i(TAG, msg)
                 DclLogRecorder.log("Assistant", msg)
             }
@@ -152,20 +197,72 @@ internal class AssistantLlmEngine {
         vehicleStateSnapshot: String,
     ): Result<AssistantLlmResult> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            runCatching {
-                val activeSession = session ?: error("LLM-модель не загружена")
-                if (completedTurns >= AssistantConfig.MAX_HISTORY_TURNS) {
-                    activeSession.reset()
-                    completedTurns = 0
+            currentCoroutineContext().ensureActive()
+            val activeModel = model ?: return@withLock Result.failure(IllegalStateException("LLM-модель не загружена"))
+            if (completedTurns >= AssistantConfig.MAX_HISTORY_TURNS) {
+                resetHistoryLocked()
+                runCatching { activeModel.eraseSlot(SLOT_ID) }
+            }
+
+            val promptWithState = if (vehicleStateSnapshot.isNotBlank()) {
+                "[Состояние: $vehicleStateSnapshot]\nЗапрос: $userText"
+            } else {
+                userText
+            }
+            val turnMessages = messages + AssistantChatMessage(
+                role = AssistantChatMessage.Role.USER,
+                content = promptWithState,
+            )
+            val prompt = Qwen3NoThinkChatTemplate.format(turnMessages)
+            val inferenceParams = InferenceParameters(prompt)
+                .withCachePrompt(true)
+                .withSlotId(SLOT_ID)
+                .withNPredict(AssistantConfig.LLM_MAX_OUTPUT_TOKENS)
+                .withTMaxPredictMs(AssistantConfig.LLM_MAX_PREDICT_MS)
+                .withTemperature(0.1f)
+                .withTopP(0.9f)
+                .withTopK(20)
+                .withRepeatPenalty(1.05f)
+                .withGrammar(TOOL_CALL_GBNF)
+                .withStopStrings(*Qwen3NoThinkChatTemplate.stops.toTypedArray())
+
+            val cancelHandle = ActiveInferenceCancel()
+            activeCancel = cancelHandle
+            val cancelRegistration = currentCoroutineContext().job.invokeOnCompletion { cause ->
+                if (cause is CancellationException) {
+                    cancelHandle.cancel()
                 }
-                val startMs = SystemClock.elapsedRealtime()
-                val promptWithState = if (vehicleStateSnapshot.isNotBlank()) {
-                    "[Состояние: $vehicleStateSnapshot]\nЗапрос: $userText"
+            }
+            val startMs = SystemClock.elapsedRealtime()
+            val rawResult = try {
+                currentCoroutineContext().ensureActive()
+                val raw = activeModel.complete(inferenceParams, cancelHandle.token).trim()
+                if (cancelHandle.cancelled.get()) {
+                    throw CancellationException("LLM inference canceled")
+                }
+                if (raw.isBlank()) {
+                    Result.failure(IllegalStateException("LLM вернула пустой ответ"))
                 } else {
-                    userText
+                    Result.success(raw)
                 }
-                val raw = activeSession.complete(promptWithState)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                if (cancelHandle.cancelled.get()) {
+                    throw CancellationException("LLM inference canceled")
+                }
+                Result.failure(error)
+            } finally {
+                cancelRegistration.dispose()
+                if (activeCancel === cancelHandle) {
+                    activeCancel = null
+                }
+            }
+
+            rawResult.map { raw ->
                 val elapsed = SystemClock.elapsedRealtime() - startMs
+                messages += AssistantChatMessage(AssistantChatMessage.Role.USER, promptWithState)
+                messages += AssistantChatMessage(AssistantChatMessage.Role.ASSISTANT, raw)
                 completedTurns += 1
                 val reused = (completedTurns - 1).coerceAtLeast(0)
                 Log.i(TAG, "LLM reply in ${elapsed}ms (turns=$completedTurns): $raw")
@@ -179,18 +276,31 @@ internal class AssistantLlmEngine {
         }
     }
 
-    suspend fun resetContext() {
+    fun cancelActiveInference() {
+        activeCancel?.cancel()
+    }
+
+    suspend fun resetContext() = withContext(Dispatchers.IO) {
+        cancelActiveInference()
         mutex.withLock {
-            session?.reset()
-            completedTurns = 0
+            resetHistoryLocked()
+            runCatching { model?.eraseSlot(SLOT_ID) }
         }
     }
 
-    fun release() {
-        runCatching { session?.reset() }
-        runCatching { engine?.close() }
-        session = null
-        engine = null
+    suspend fun release() = withContext(Dispatchers.IO) {
+        cancelActiveInference()
+        mutex.withLock {
+            val toClose = model
+            model = null
+            resetHistoryLocked()
+            runCatching { toClose?.close() }
+        }
+    }
+
+    private fun resetHistoryLocked() {
+        messages.clear()
+        messages += AssistantChatMessage(AssistantChatMessage.Role.SYSTEM, SYSTEM_PROMPT)
         completedTurns = 0
     }
 }

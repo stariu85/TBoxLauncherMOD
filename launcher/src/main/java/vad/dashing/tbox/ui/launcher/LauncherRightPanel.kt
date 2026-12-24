@@ -1849,6 +1849,9 @@ internal fun LauncherDesktopEditPanel(
     val wheelPageSwitchEnabled = remember(context, homeWheelPageSwitchRevision) {
         LauncherAppConfigStore.homeWheelPageSwitchEnabled(context)
     }
+    val wheelPageSwitchPages = remember(context, homeWheelPageSwitchRevision) {
+        LauncherAppConfigStore.homeWheelPageSwitchPages(context)
+    }
     val floatingCornerRadiusRevision by LauncherAppConfigStore.floatingUiCornerRadiusRevisionFlow
         .collectAsStateWithLifecycle()
     val panelCornerRadius = remember(context, floatingUiEnabled, floatingCornerRadiusRevision) {
@@ -2177,6 +2180,65 @@ internal fun LauncherDesktopEditPanel(
                         uncheckedBorderColor = LauncherColors.TextMuted.copy(alpha = 0.35f),
                     ),
                 )
+            }
+
+            AnimatedVisibility(visible = wheelPageSwitchEnabled) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.launcher_home_wheel_page_switch_pages_title),
+                        color = LauncherColors.LeftTextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val pageOptions = listOf(
+                            HOME_WHEEL_PAGES_1_2_3 to "1 - 2 - 3",
+                            HOME_WHEEL_PAGES_1_2 to "1 - 2",
+                            HOME_WHEEL_PAGES_1_3 to "1 - 3",
+                            HOME_WHEEL_PAGES_2_3 to "2 - 3",
+                        )
+                        pageOptions.forEach { (mode, label) ->
+                            val selected = wheelPageSwitchPages == mode
+                            TextButton(
+                                onClick = {
+                                    LauncherAppConfigStore.setHomeWheelPageSwitchPages(context, mode)
+                                    onConfigChanged()
+                                },
+                                modifier = Modifier
+                                    .weight(if (mode == HOME_WHEEL_PAGES_1_2_3) 1.3f else 1f)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (selected) LauncherColors.AccentCyan.copy(alpha = 0.24f)
+                                        else Color.White.copy(alpha = 0.08f),
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) LauncherColors.AccentCyan.copy(alpha = 0.85f)
+                                        else LauncherColors.TextMuted.copy(alpha = 0.25f),
+                                        shape = RoundedCornerShape(10.dp),
+                                    ),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) LauncherColors.AccentCyan else LauncherColors.LeftTextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
