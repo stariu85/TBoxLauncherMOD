@@ -42,6 +42,8 @@ adb shell appops set ras.dashing.tbox.launcher WRITE_SETTINGS allow
 adb shell pm grant ras.dashing.tbox.launcher android.permission.MANAGE_ACTIVITY_STACKS
 adb shell pm grant ras.dashing.tbox.launcher android.permission.ACTIVITY_EMBEDDING
 adb shell appops set ras.dashing.tbox.launcher SYSTEM_ALERT_WINDOW allow
+# Для локального голосового ассистента (также можно выдать в Настройки -> Ассистент):
+adb shell pm grant ras.dashing.tbox.launcher android.permission.RECORD_AUDIO
 # Кнопка «Назад» в доке работает через accessibility-сервис:
 adb shell settings put secure enabled_accessibility_services ras.dashing.tbox.launcher/vad.dashing.tbox.ui.launcher.LauncherNavAccessibilityService
 adb shell settings put secure accessibility_enabled 1

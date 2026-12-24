@@ -122,6 +122,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.R
+import vad.dashing.tbox.assistant.AssistantOrchestrator
+import vad.dashing.tbox.assistant.AssistantStage
 import vad.dashing.tbox.mbcan.HvacCustomMode
 import vad.dashing.tbox.mbcan.MbCanBinaryState
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
@@ -288,6 +290,7 @@ internal val ALL_CLIMATE_DOCK_BUTTONS = listOf(
     LauncherDockButtonDescriptor("avm_camera", "Камеры 360", R.drawable.ic_launcher_avm),
     LauncherDockButtonDescriptor("camd_widget", "Виджет камер", R.drawable.ic_camd_widget_eye),
     LauncherDockButtonDescriptor("screen_off", "Экран выкл", R.drawable.ic_widget_screen_off),
+    LauncherDockButtonDescriptor("assistant", "Ассистент", R.drawable.ic_widget_assistant_mic),
 )
 
 @Composable
@@ -1675,6 +1678,32 @@ private fun LauncherBottomDockButtonContent(
                 colorFilter = ColorFilter.tint(LauncherColors.TextSecondary),
                 modifier = Modifier.size(dockDp(26f)),
             )
+        }
+        "assistant" -> {
+            val assistantState by AssistantOrchestrator.state.collectAsStateWithLifecycle()
+            val tintColor = when (assistantState.stage) {
+                AssistantStage.LISTENING -> Color(0xFF38BDF8)
+                AssistantStage.LOADING_MODELS,
+                AssistantStage.TRANSCRIBING,
+                AssistantStage.THINKING,
+                AssistantStage.EXECUTING,
+                -> Color(0xFFF59E0B)
+                AssistantStage.RESULT -> Color(0xFF22C55E)
+                AssistantStage.ERROR -> Color(0xFFEF4444)
+                AssistantStage.IDLE -> LauncherColors.TextSecondary
+            }
+            LauncherDockIcon(
+                onClick = {
+                    AssistantOrchestrator.toggleListening(context)
+                },
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_widget_assistant_mic),
+                    contentDescription = stringResource(R.string.assistant_dock_button_label),
+                    colorFilter = ColorFilter.tint(tintColor),
+                    modifier = Modifier.size(dockDp(26f)),
+                )
+            }
         }
         "temp_driver" -> {
             val driverTemp by canViewModel.climateSetTemperature1.collectAsStateWithLifecycle()

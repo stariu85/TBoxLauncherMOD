@@ -21,6 +21,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature
         android:name="android.hardware.telephony"
         android:required="false" />
@@ -211,6 +212,14 @@
 
         <activity
             android:name="vad.dashing.tbox.phone.PhoneDialCallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.TBox.Transparent" />
+
+        <activity
+            android:name="vad.dashing.tbox.assistant.AssistantPermissionActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="true"

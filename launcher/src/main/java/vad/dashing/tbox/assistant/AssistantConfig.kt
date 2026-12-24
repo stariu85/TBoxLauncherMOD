@@ -1,0 +1,147 @@
+package vad.dashing.tbox.assistant
+
+import android.content.Context
+import java.io.File
+
+internal enum class AssistantModelKind {
+    VAD,
+    STT_MODEL,
+    STT_TOKENS,
+    LLM,
+}
+
+internal data class AssistantModelSpec(
+    val kind: AssistantModelKind,
+    val fileName: String,
+    val approxSizeBytes: Long,
+    val descriptionRu: String,
+    val descriptionEn: String,
+)
+
+internal object AssistantConfig {
+    private const val PREFS_NAME = "tbox_assistant_prefs"
+    private const val KEY_MODELS_MAILRU_URL = "assistant_models_mailru_url"
+    private const val KEY_AUTO_UNLOAD_ENABLED = "assistant_auto_unload_enabled"
+    private const val KEY_VAD_MIN_SILENCE_MS = "assistant_vad_min_silence_ms"
+    private const val KEY_VAD_THRESHOLD_PERCENT = "assistant_vad_threshold_percent"
+
+    const val DEFAULT_VAD_MIN_SILENCE_MS = 700
+    const val MIN_VAD_MIN_SILENCE_MS = 500
+    const val MAX_VAD_MIN_SILENCE_MS = 2_000
+    const val VAD_MIN_SILENCE_STEP_MS = 100
+
+    const val DEFAULT_VAD_THRESHOLD_PERCENT = 45
+    const val MIN_VAD_THRESHOLD_PERCENT = 10
+    const val MAX_VAD_THRESHOLD_PERCENT = 90
+    const val VAD_THRESHOLD_STEP_PERCENT = 5
+
+    /**
+     * Public Mail.ru Cloud folder URL hosting the assistant model files.
+     * Can be populated here once provided, or overridden in the Assistant settings UI.
+     */
+    const val DEFAULT_MODELS_MAILRU_URL = "https://cloud.mail.ru/public/1rQs/w2sLmFzFh"
+
+    const val MODELS_DIR_NAME = "assistant_models"
+    const val SAMPLE_RATE = 16_000
+    const val VAD_WINDOW_SIZE = 512
+    const val STT_FEATURE_DIM = 64
+    const val STT_THREADS = 2
+    const val LLM_THREADS = 4
+    const val LLM_CONTEXT_SIZE = 1536
+    const val LLM_MAX_OUTPUT_TOKENS = 128
+    const val MAX_HISTORY_TURNS = 3
+    const val MIN_FREE_SPACE_BYTES = 1_550L * 1024L * 1024L
+
+    val REQUIRED_MODELS: List<AssistantModelSpec> = listOf(
+        AssistantModelSpec(
+            kind = AssistantModelKind.VAD,
+            fileName = "silero_vad.onnx",
+            approxSizeBytes = 2L * 1024L * 1024L,
+            descriptionRu = "Silero VAD — детектор речи",
+            descriptionEn = "Silero VAD — voice activity detector",
+        ),
+        AssistantModelSpec(
+            kind = AssistantModelKind.STT_MODEL,
+            fileName = "model.int8.onnx",
+            approxSizeBytes = 240L * 1024L * 1024L,
+            descriptionRu = "GigaAM-v4 CTC int8 — распознавание речи",
+            descriptionEn = "GigaAM-v4 CTC int8 — speech-to-text model",
+        ),
+        AssistantModelSpec(
+            kind = AssistantModelKind.STT_TOKENS,
+            fileName = "tokens.txt",
+            approxSizeBytes = 2L * 1024L,
+            descriptionRu = "Словарь токенов GigaAM-v4",
+            descriptionEn = "GigaAM-v4 tokens vocabulary",
+        ),
+        AssistantModelSpec(
+            kind = AssistantModelKind.LLM,
+            fileName = "Qwen3-1.7B-Q4_0.gguf",
+            approxSizeBytes = 1_060L * 1024L * 1024L,
+            descriptionRu = "Qwen3-1.7B Q4_0 — локальная LLM для команд",
+            descriptionEn = "Qwen3-1.7B Q4_0 — local command LLM",
+        ),
+    )
+
+    fun modelsDir(context: Context): File = File(context.filesDir, MODELS_DIR_NAME)
+
+    fun modelFile(context: Context, kind: AssistantModelKind): File {
+        val spec = REQUIRED_MODELS.first { it.kind == kind }
+        return File(modelsDir(context), spec.fileName)
+    }
+
+    fun getModelsMailRuUrl(context: Context): String {
+        val stored = prefs(context).getString(KEY_MODELS_MAILRU_URL, null)?.trim()
+        return if (!stored.isNullOrBlank()) stored else DEFAULT_MODELS_MAILRU_URL
+    }
+
+    fun setModelsMailRuUrl(context: Context, url: String) {
+        prefs(context).edit().putString(KEY_MODELS_MAILRU_URL, url.trim()).apply()
+    }
+
+    fun isAutoUnloadEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_UNLOAD_ENABLED, false)
+
+    fun setAutoUnloadEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_UNLOAD_ENABLED, enabled).apply()
+    }
+
+    fun normalizeVadMinSilenceMs(ms: Int): Int {
+        val clamped = ms.coerceIn(MIN_VAD_MIN_SILENCE_MS, MAX_VAD_MIN_SILENCE_MS)
+        val steps = Math.round((clamped - MIN_VAD_MIN_SILENCE_MS).toFloat() / VAD_MIN_SILENCE_STEP_MS)
+        return (MIN_VAD_MIN_SILENCE_MS + steps * VAD_MIN_SILENCE_STEP_MS)
+            .coerceIn(MIN_VAD_MIN_SILENCE_MS, MAX_VAD_MIN_SILENCE_MS)
+    }
+
+    fun getVadMinSilenceMs(context: Context): Int =
+        normalizeVadMinSilenceMs(
+            prefs(context).getInt(KEY_VAD_MIN_SILENCE_MS, DEFAULT_VAD_MIN_SILENCE_MS),
+        )
+
+    fun setVadMinSilenceMs(context: Context, ms: Int) {
+        prefs(context).edit().putInt(KEY_VAD_MIN_SILENCE_MS, normalizeVadMinSilenceMs(ms)).apply()
+    }
+
+    fun normalizeVadThresholdPercent(percent: Int): Int {
+        val clamped = percent.coerceIn(MIN_VAD_THRESHOLD_PERCENT, MAX_VAD_THRESHOLD_PERCENT)
+        val steps = Math.round(
+            (clamped - MIN_VAD_THRESHOLD_PERCENT).toFloat() / VAD_THRESHOLD_STEP_PERCENT,
+        )
+        return (MIN_VAD_THRESHOLD_PERCENT + steps * VAD_THRESHOLD_STEP_PERCENT)
+            .coerceIn(MIN_VAD_THRESHOLD_PERCENT, MAX_VAD_THRESHOLD_PERCENT)
+    }
+
+    fun getVadThresholdPercent(context: Context): Int =
+        normalizeVadThresholdPercent(
+            prefs(context).getInt(KEY_VAD_THRESHOLD_PERCENT, DEFAULT_VAD_THRESHOLD_PERCENT),
+        )
+
+    fun setVadThresholdPercent(context: Context, percent: Int) {
+        prefs(context).edit()
+            .putInt(KEY_VAD_THRESHOLD_PERCENT, normalizeVadThresholdPercent(percent))
+            .apply()
+    }
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+}

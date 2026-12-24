@@ -16,3 +16,7 @@
 -keepclassmembers class vad.dashing.tbox.ui.launcher.LauncherProfileSettingsStore {
     private static final java.util.concurrent.CopyOnWriteArrayList registeredPrefsObservers;
 }
+
+# Prebuilt native bridges for local voice assistant (sherpa-onnx & llama.cpp via kmp-ai).
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keep class io.github.fadizg.kmpai.** { *; }

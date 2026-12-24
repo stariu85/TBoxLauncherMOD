@@ -25,10 +25,13 @@ android {
         applicationId = "ras.dashing.tbox.launcher"
         minSdk = 28
         targetSdk = 36
-        versionCode = 135
-        versionName = "0.9.5"
+        versionCode = 136
+        versionName = "0.9.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
         buildConfigField("String", "TBOX_PROXY_VERSION", "\"${libs.versions.tboxProxy.get()}\"")
         // Set in local.properties (Mail.ru Cloud or Yandex Disk public link):
         //   launcher.update.releasePublicKey=https://cloud.mail.ru/public/yT4V/JC5C1FwA9
@@ -149,6 +152,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.savedstate)
     implementation(libs.androidx.profileinstaller.profileinstaller)
     implementation(libs.sceneview)
+    implementation(libs.kmp.ai.llm)
+    implementation(libs.sherpa.onnx)
     implementation(libs.okhttp)
     implementation(libs.zxing.core)
     implementation(libs.androidx.palette)

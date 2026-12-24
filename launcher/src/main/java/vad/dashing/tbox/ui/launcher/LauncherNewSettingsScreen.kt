@@ -94,6 +94,7 @@ import vad.dashing.tbox.ui.rememberWrappedOnClick
 internal const val NEW_SETTINGS_CATEGORY_FAVORITES_ID = "favorites"
 internal const val NEW_SETTINGS_CATEGORY_LAUNCHER_ID = "launcher"
 internal const val NEW_SETTINGS_CATEGORY_AUTOMATIONS_ID = "automations"
+internal const val NEW_SETTINGS_CATEGORY_ASSISTANT_ID = "assistant"
 internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_GENERAL_ID = "general"
 internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_THEME_ID = "theme"
 internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_WIDGETS_ID = "widget_builder"
@@ -307,6 +308,12 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
         titleRes = R.string.new_settings_category_automations,
         iconRes = R.drawable.ic_widget_hvac_auto,
         descriptionRes = R.string.new_settings_category_automations_desc,
+    ),
+    NewSettingsCategory(
+        id = NEW_SETTINGS_CATEGORY_ASSISTANT_ID,
+        titleRes = R.string.new_settings_category_assistant,
+        iconRes = R.drawable.ic_widget_assistant_mic,
+        descriptionRes = R.string.new_settings_category_assistant_desc,
     ),
     NewSettingsCategory(
         id = NEW_SETTINGS_CATEGORY_CONTACTS_ID,
@@ -1436,6 +1443,9 @@ fun LauncherNewSettingsScreen(
                                 }
                                 NEW_SETTINGS_CATEGORY_AUTOMATIONS_ID -> {
                                     NewSettingsAutomationsSection()
+                                }
+                                NEW_SETTINGS_CATEGORY_ASSISTANT_ID -> {
+                                    NewSettingsAssistantSection()
                                 }
                                 NEW_SETTINGS_CATEGORY_CONTACTS_ID -> {
                                     NewSettingsContactsSection(

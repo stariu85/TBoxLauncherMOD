@@ -1578,3 +1578,41 @@
 - На момент проверки TPMS не отдавал валидные pressure/temperature, поэтому
   сноски корректно скрыты. Проверка wheel spin на движущемся автомобиле и
   внешних voice-toggle климата требует физического заезда/голосовой команды.
+
+## Локальный голосовой ассистент
+
+- Пайплайн: `Silero VAD` + `GigaAM-v4 CTC int8` (`sherpa-onnx:2.0.1`) →
+  `Qwen3-1.7B Q4_0` (`io.github.fadizg.kmpai:llm:0.4.0`, prebuilt `llama.cpp`
+  AAR для `arm64-v8a`, без NDK/CMake на хосте).
+- Пакет `vad.dashing.tbox.assistant`:
+  - `AssistantConfig` — хранение URL папки Облака Mail.ru, автовыгрузки, пути к
+    файлам моделей (`filesDir/assistant_models`) и спецификаций 4 файлов:
+    `silero_vad.onnx`, `model.int8.onnx`, `tokens.txt`, `Qwen3-1.7B-Q4_0.gguf`.
+  - `AssistantModelStore` — загрузка недостающих файлов через существующий
+    `YandexDiskClient` (поддерживает публичные ссылки Облака Mail.ru), проверка
+    свободного места, прогресс, отмена и удаление.
+  - `AssistantAudioEngine` — запись 16 кГц через `AudioRecord` с `AudioFocus`
+    ducking, `Silero VAD` и оффлайн-распознавание `GigaAM-v4` (greedy CTC).
+  - `AssistantLlmEngine` — `ChatSession` с KV-cache, `Qwen3NoThinkChatTemplate`
+    (отключает reasoning `<think>` для скорости и сохраняет постоянный system
+    prompt в кэше) и GBNF-грамматикой `TOOL_CALL_GBNF`.
+  - `AssistantTools` — 12 сгруппированных инструментов (`set_climate`,
+    `set_heating`, `set_drive_mode`, `set_adas`, `set_body`, `set_audio`,
+    `set_display`, `open_camera`, `open_app`, `navigate_to`, `call_contact`,
+    `delegate_to_cloud` + `reply_only`), проверки безопасности (ограничение
+    температуры/скорости для багажника и режима мойки).
+  - `AssistantCloudFallback` — интерфейс и заглушка
+    `UnconfiguredAssistantCloudFallback` для будущего облачного фоллбэка.
+  - `AssistantOrchestrator`, `AssistantStatusOverlayWindow` и
+    `AssistantPermissionActivity` (запрос `RECORD_AUDIO` из overlay/дока).
+- UI:
+  - Категория **«Ассистент»** (`NEW_SETTINGS_CATEGORY_ASSISTANT_ID = "assistant"`)
+    в `LauncherNewSettingsScreen` / `LauncherNewSettingsAssistantSection`.
+  - Кнопка активации `"assistant"` в `ALL_CLIMATE_DOCK_BUTTONS`
+    (`LauncherBottomBar.kt`).
+- Разрешение `android.permission.RECORD_AUDIO` добавлено в `AndroidManifest.xml`
+  и запрашивается лениво из настроек ассистента или при нажатии кнопки в доке
+  (без принудительного показа в стартовом диалоге прав).
+- В `proguard-rules.pro` добавлены правила `-keep` для `com.k2fsa.sherpa.onnx.**`
+  и `io.github.fadizg.kmpai.**`.
+
