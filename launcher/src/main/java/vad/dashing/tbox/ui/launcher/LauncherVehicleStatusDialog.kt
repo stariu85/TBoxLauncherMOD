@@ -126,32 +126,32 @@ internal data class LauncherVehicleStatusDetailItem(
     val severity: LauncherAlertSeverity,
 )
 
-private val LauncherAlertId.detailDescription: String
+private val LauncherAlertId.detailDescriptionRes: Int
     get() = when (this) {
-        LauncherAlertId.SeatBeltDriver -> "Водитель не пристёгнут. Зафиксируйте ремень безопасности перед началом движения."
-        LauncherAlertId.SeatBeltPassenger -> "Передний пассажир не пристёгнут. Зафиксируйте ремень безопасности."
-        LauncherAlertId.SeatBeltRearLeft -> "Пассажир на заднем левом сиденье не пристёгнут."
-        LauncherAlertId.SeatBeltRearMid -> "Пассажир на заднем среднем сиденье не пристёгнут."
-        LauncherAlertId.SeatBeltRearRight -> "Пассажир на заднем правом сиденье не пристёгнут."
-        LauncherAlertId.DoorDriver -> "Водительская дверь не закрыта полностью."
-        LauncherAlertId.DoorPassenger -> "Передняя пассажирская дверь не закрыта полностью."
-        LauncherAlertId.DoorRearLeft -> "Задняя левая дверь не закрыта полностью."
-        LauncherAlertId.DoorRearRight -> "Задняя правая дверь не закрыта полностью."
-        LauncherAlertId.HoodOpen -> "Крышка капота неплотно закрыта. Проверьте фиксацию защёлки."
-        LauncherAlertId.TrunkOpen -> "Дверь багажного отделения открыта."
-        LauncherAlertId.TirePressure -> "Давление в колёсах ниже установленного порога."
-        LauncherAlertId.TireTemperature -> "Температура в шинах ниже нормы. Прогрейте шины при движении."
-        LauncherAlertId.LowFuel -> "Минимальный остаток топлива в баке. Пополните запас топлива."
-        LauncherAlertId.Speeding -> "Текущая скорость превышает установленное ограничение."
-        LauncherAlertId.HighTemperature -> "Высокая температура охлаждающей жидкости. Остановите движение и дайте двигателю остыть."
-        LauncherAlertId.PressBrake -> "Для продолжения или смены режима нажмите педаль тормоза."
-        LauncherAlertId.SysFault -> "Зафиксирована ошибка системы управления ICM или блоков CAN."
-        LauncherAlertId.BattFault -> "Неисправность аккумулятора 12V или системы контроля батареи."
-        LauncherAlertId.ChargeFault -> "Ошибка процесса зарядки АКБ или генератора."
-        LauncherAlertId.HvFaultStop -> "Критический сбой высоковольтной системы HV. Требуется остановка и сервисная диагностика."
-        LauncherAlertId.PowerModeFail -> "Ошибка переключения режимов питания Power Mode."
-        LauncherAlertId.LowBatterySoc -> "Низкий уровень заряда аккумулятора (Low SOC)."
-        LauncherAlertId.KeyBatteryLow -> "Низкий уровень заряда батарейки смарт-ключа (CR2032). Требуется замена."
+        LauncherAlertId.SeatBeltDriver -> R.string.launcher_alert_seatbelt_driver_desc
+        LauncherAlertId.SeatBeltPassenger -> R.string.launcher_alert_seatbelt_passenger_desc
+        LauncherAlertId.SeatBeltRearLeft -> R.string.launcher_alert_seatbelt_rl_desc
+        LauncherAlertId.SeatBeltRearMid -> R.string.launcher_alert_seatbelt_rm_desc
+        LauncherAlertId.SeatBeltRearRight -> R.string.launcher_alert_seatbelt_rr_desc
+        LauncherAlertId.DoorDriver -> R.string.launcher_alert_door_fl_desc
+        LauncherAlertId.DoorPassenger -> R.string.launcher_alert_door_fr_desc
+        LauncherAlertId.DoorRearLeft -> R.string.launcher_alert_door_rl_desc
+        LauncherAlertId.DoorRearRight -> R.string.launcher_alert_door_rr_desc
+        LauncherAlertId.HoodOpen -> R.string.launcher_alert_hood_desc
+        LauncherAlertId.TrunkOpen -> R.string.launcher_alert_trunk_desc
+        LauncherAlertId.TirePressure -> R.string.launcher_alert_tire_desc
+        LauncherAlertId.TireTemperature -> R.string.launcher_alert_tire_temperature_desc
+        LauncherAlertId.LowFuel -> R.string.launcher_alert_fuel_desc
+        LauncherAlertId.Speeding -> R.string.launcher_alert_speeding_desc
+        LauncherAlertId.HighTemperature -> R.string.launcher_alert_high_temp_desc
+        LauncherAlertId.PressBrake -> R.string.launcher_alert_press_brake_desc
+        LauncherAlertId.SysFault -> R.string.launcher_alert_sys_fault_desc
+        LauncherAlertId.BattFault -> R.string.launcher_alert_batt_fault_desc
+        LauncherAlertId.ChargeFault -> R.string.launcher_alert_charge_fault_desc
+        LauncherAlertId.HvFaultStop -> R.string.launcher_alert_hv_fault_desc
+        LauncherAlertId.PowerModeFail -> R.string.launcher_alert_power_mode_desc
+        LauncherAlertId.LowBatterySoc -> R.string.launcher_alert_low_soc_desc
+        LauncherAlertId.KeyBatteryLow -> R.string.launcher_alert_key_battery_desc
     }
 
 @Composable
@@ -185,17 +185,17 @@ internal fun rememberVehicleStatusDetailItems(): List<LauncherVehicleStatusDetai
             add(
                 LauncherVehicleStatusDetailItem(
                     title = stringResource(alert.id.labelRes),
-                    description = alert.id.detailDescription,
+                    description = stringResource(alert.id.detailDescriptionRes),
                     severity = alert.severity,
                 )
             )
         }
 
         val corners = listOf(
-            "Переднее левое" to effectiveTires.fl,
-            "Переднее правое" to effectiveTires.fr,
-            "Заднее левое" to effectiveTires.rl,
-            "Заднее правое" to effectiveTires.rr,
+            stringResource(R.string.launcher_vehicle_status_tire_fl) to effectiveTires.fl,
+            stringResource(R.string.launcher_vehicle_status_tire_fr) to effectiveTires.fr,
+            stringResource(R.string.launcher_vehicle_status_tire_rl) to effectiveTires.rl,
+            stringResource(R.string.launcher_vehicle_status_tire_rr) to effectiveTires.rr,
         )
         val lowPressureCorners = corners.filter { it.second.isLowPressure(tirePressureLowThreshold) }
         lowPressureCorners.forEach { (cornerName, wheel) ->
@@ -203,8 +203,12 @@ internal fun rememberVehicleStatusDetailItems(): List<LauncherVehicleStatusDetai
             val press = wheel.pressureBar?.let { "${valueToString(it, accuracy)} bar" } ?: "—"
             add(
                 LauncherVehicleStatusDetailItem(
-                    title = "Низкое давление: $cornerName",
-                    description = "Текущее давление $press ниже установленного порога (${valueToString(tirePressureLowThreshold, 1)} bar). Проверьте колесо.",
+                    title = stringResource(R.string.launcher_vehicle_status_tire_low_pressure_title, cornerName),
+                    description = stringResource(
+                        R.string.launcher_vehicle_status_tire_low_pressure_desc,
+                        press,
+                        valueToString(tirePressureLowThreshold, 1),
+                    ),
                     severity = LauncherAlertSeverity.Critical,
                 )
             )
@@ -216,8 +220,11 @@ internal fun rememberVehicleStatusDetailItems(): List<LauncherVehicleStatusDetai
                 val tempStr = wheel.temperatureC?.let { "$it°C" } ?: "—"
                 add(
                     LauncherVehicleStatusDetailItem(
-                        title = "Низкая температура: $cornerName",
-                        description = "Текущая температура $tempStr слишком низкая. Рекомендуется прогреть шины при плавном движении.",
+                        title = stringResource(R.string.launcher_vehicle_status_tire_low_temp_title, cornerName),
+                        description = stringResource(
+                            R.string.launcher_vehicle_status_tire_low_temp_desc,
+                            tempStr,
+                        ),
                         severity = LauncherAlertSeverity.Warning,
                     )
                 )
@@ -227,8 +234,8 @@ internal fun rememberVehicleStatusDetailItems(): List<LauncherVehicleStatusDetai
         if (adas.srrSystem == LauncherSrrSystemState.Fault) {
             add(
                 LauncherVehicleStatusDetailItem(
-                    title = "Ошибка боковых радаров (SRR)",
-                    description = "Неисправность или перекрытие датчиков слепых зон.",
+                    title = stringResource(R.string.launcher_vehicle_status_srr_fault_title),
+                    description = stringResource(R.string.launcher_vehicle_status_srr_fault_desc),
                     severity = LauncherAlertSeverity.Critical,
                 )
             )
@@ -262,7 +269,7 @@ internal fun LauncherVehicleStatusDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Состояние систем авто",
+                    text = stringResource(R.string.launcher_vehicle_status_dialog_title),
                     color = LauncherColors.TextPrimary,
                     fontSize = 34.sp,
                     fontWeight = FontWeight.Bold,
@@ -329,7 +336,7 @@ internal fun LauncherVehicleStatusDialog(
                                 )
                             }
                             Text(
-                                text = "Тут нечего смотреть, у Дашки всё отлично!",
+                                text = stringResource(R.string.launcher_vehicle_status_all_good),
                                 color = LauncherColors.TextPrimary,
                                 fontSize = 30.sp,
                                 fontWeight = FontWeight.SemiBold,
