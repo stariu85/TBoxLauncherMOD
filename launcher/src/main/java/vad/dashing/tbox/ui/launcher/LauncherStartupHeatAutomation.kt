@@ -49,6 +49,7 @@ internal data class StartupHeatConfig(
     val seatOutsideThresholdC: Int,
     val seatInsideThresholdC: Int,
     val glassOutsideThresholdC: Int,
+    val seatUseInsideTemp: Boolean = true,
 ) {
     val anyGlassEnabled: Boolean
         get() = windscreenEnabled || rearMirrorsEnabled
@@ -196,11 +197,11 @@ internal class StartupHeatStateMachine {
         if (!seatsEvaluated) {
             if (!clamped.anySeatGroupEnabled) {
                 seatsEvaluated = true
-            } else if (validOutside != null && validInside != null) {
+            } else if (validOutside != null && (!clamped.seatUseInsideTemp || validInside != null)) {
                 seatsEvaluated = true
-                if (validOutside < clamped.seatOutsideThresholdC &&
-                    validInside < clamped.seatInsideThresholdC
-                ) {
+                val insideOk = !clamped.seatUseInsideTemp ||
+                    (validInside != null && validInside < clamped.seatInsideThresholdC)
+                if (validOutside < clamped.seatOutsideThresholdC && insideOk) {
                     if (clamped.steeringWheelEnabled) targets.add(StartupHeatTarget.STEERING_WHEEL)
                     if (clamped.seatFlEnabled) targets.add(StartupHeatTarget.SEAT_FRONT_LEFT)
                     if (clamped.seatFrEnabled) targets.add(StartupHeatTarget.SEAT_FRONT_RIGHT)
@@ -307,6 +308,7 @@ internal object LauncherStartupHeatAutomation {
         seatInsideThresholdC = LauncherAppConfigStore.automationStartupHeatSeatInsideTempC(context),
         glassOutsideThresholdC =
             LauncherAppConfigStore.automationStartupHeatGlassOutsideTempC(context),
+        seatUseInsideTemp = LauncherAppConfigStore.automationStartupHeatSeatUseInsideTemp(context),
     ).clamped()
 
     private fun requiredSignals(cfg: StartupHeatConfig): Set<MbCanSignal> {

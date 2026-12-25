@@ -611,8 +611,6 @@
     <string name="launcher_vs_auto_theme_system_desc">Следовать системной теме головного устройства (светлая/тёмная)</string>
     <string name="launcher_vs_auto_theme_solar">Авто-тема по восходу/закату (GPS)</string>
     <string name="launcher_vs_auto_theme_solar_desc">Светлая тема днём, тёмная ночью по астрономическому времени</string>
-    <string name="launcher_vs_theme_button_visible_title">Кнопка смены темы в левом углу</string>
-    <string name="launcher_vs_theme_button_visible_desc">Отображать круглую кнопку быстрой смены темы в левом нижнем углу</string>
     <string name="launcher_vs_winter_theme">Анимация снега</string>
     <string name="launcher_vs_winter_theme_desc">Включить падающие снежинки во всех режимах вождения</string>
     <string name="launcher_weather_particle_color_title">Цвет снега и дождя</string>
@@ -1970,6 +1968,8 @@
     <string name="new_settings_automation_startup_heat_seat_desc">Включать обогрев на максимум (3) при старте</string>
     <string name="new_settings_automation_startup_heat_seat_outside_temp_title">Сиденья и руль при наружней температуре ниже</string>
     <string name="new_settings_automation_startup_heat_seat_outside_temp_desc">Порог уличной температуры, ниже которого сработает обогрев сидений и руля (от 0 до 20 °C)</string>
+    <string name="new_settings_automation_startup_heat_seat_use_inside_temp_title">Учитывать температуру в салоне</string>
+    <string name="new_settings_automation_startup_heat_seat_use_inside_temp_desc">Если выключено, сиденья и руль включаются только по наружней температуре, без ожидания и учёта температуры в салоне</string>
     <string name="new_settings_automation_startup_heat_seat_inside_temp_title">Сиденья и руль при внутренней температуре ниже</string>
     <string name="new_settings_automation_startup_heat_seat_inside_temp_desc">Порог температуры в салоне, ниже которого сработает обогрев сидений и руля (от 0 до 20 °C)</string>
     <string name="new_settings_automation_startup_heat_glass_outside_temp_title">Обогрев стекол и зеркал при наружней температуре ниже</string>
@@ -2896,7 +2896,7 @@
     <string name="launcher_permission_call_phone_desc">Быстрый набор номера по Bluetooth (HFP) из виджетов, рабочего стола и шторки.</string>
     <string name="launcher_permission_request_action">Запросить</string>
     <string name="new_settings_category_assistant">Ассистент</string>
-    <string name="new_settings_category_assistant_desc">Локальный голосовой ассистент (Silero VAD + GigaAM-v4 + Qwen3-1.7B)</string>
+    <string name="new_settings_category_assistant_desc">Локальный голосовой ассистент (Silero VAD + GigaAM-v4 + Qwen3-0.6B)</string>
     <string name="assistant_dock_button_label">Ассистент</string>
     <string name="assistant_status_title">Состояние</string>
     <string name="assistant_activate_button">Активировать ассистент</string>
@@ -2908,7 +2908,7 @@
     <string name="assistant_permission_mic_granted_toast">Разрешение на микрофон выдано</string>
     <string name="assistant_permission_mic_denied_toast">Разрешение на микрофон не выдано</string>
     <string name="assistant_models_title">Файлы моделей (Облако Mail.ru)</string>
-    <string name="assistant_models_desc">Укажите публичную ссылку на папку Облака Mail.ru, где лежат silero_vad.onnx, model.int8.onnx, tokens.txt и Qwen3-1.7B-Q4_0.gguf.</string>
+    <string name="assistant_models_desc">Укажите публичную ссылку на папку Облака Mail.ru, где лежат silero_vad.onnx, model.int8.onnx, tokens.txt и Qwen3-0.6B-Dashing-Q8_0.gguf.</string>
     <string name="assistant_models_url_label">Ссылка на папку Облака Mail.ru</string>
     <string name="assistant_models_url_placeholder">https://cloud.mail.ru/public/...</string>
     <string name="assistant_models_download_button">Скачать необходимые файлы</string>

@@ -103,7 +103,6 @@ private val THEME_PREFS_THEME_KEYS = setOf(
     "dark_theme",
     "auto_theme_system_enabled",
     "auto_theme_solar_enabled",
-    "theme_button_visible",
 )
 
 private val THEME_PREFS_SETTINGS_KEYS = setOf(
@@ -271,8 +270,6 @@ private val PROFILE_GROUP_SPECS: Map<LauncherProfileContentGroup, ProfileGroupSp
             "hidden_packages",
             "grid_packages",
             "dock_packages",
-            "theme_button_offset_x_dp",
-            "theme_button_offset_y_dp",
             "seat_memory_button_offset_x_dp",
             "seat_memory_button_offset_y_dp",
             "passenger_seat_button_offset_x_dp",

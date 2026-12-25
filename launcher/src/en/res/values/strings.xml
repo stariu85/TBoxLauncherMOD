@@ -350,8 +350,6 @@
     <string name="launcher_vs_auto_theme_system_desc">Follow head unit system theme (light/dark)</string>
     <string name="launcher_vs_auto_theme_solar">Auto theme by sunrise/sunset (GPS)</string>
     <string name="launcher_vs_auto_theme_solar_desc">Light theme during the day, dark theme at night by solar time</string>
-    <string name="launcher_vs_theme_button_visible_title">Theme toggle button in bottom-left corner</string>
-    <string name="launcher_vs_theme_button_visible_desc">Show the round quick theme toggle button in the bottom-left corner</string>
     <string name="launcher_vs_winter_theme">Snow Animation</string>
     <string name="launcher_vs_winter_theme_desc">Enable falling snowflakes across all driving modes</string>
     <string name="launcher_weather_particle_color_title">Snow and rain color</string>
@@ -1967,6 +1965,8 @@
     <string name="new_settings_automation_startup_heat_seat_desc">Turn seat heater on at maximum (level 3) on startup</string>
     <string name="new_settings_automation_startup_heat_seat_outside_temp_title">Seats and steering wheel when outside temp is below</string>
     <string name="new_settings_automation_startup_heat_seat_outside_temp_desc">Outside temperature threshold below which seat and steering wheel heaters turn on (0 to 20 °C)</string>
+    <string name="new_settings_automation_startup_heat_seat_use_inside_temp_title">Use cabin temperature</string>
+    <string name="new_settings_automation_startup_heat_seat_use_inside_temp_desc">When disabled, seats and steering wheel heaters rely only on outside temperature and ignore cabin temperature</string>
     <string name="new_settings_automation_startup_heat_seat_inside_temp_title">Seats and steering wheel when cabin temp is below</string>
     <string name="new_settings_automation_startup_heat_seat_inside_temp_desc">Cabin temperature threshold below which seat and steering wheel heaters turn on (0 to 20 °C)</string>
     <string name="new_settings_automation_startup_heat_glass_outside_temp_title">Glass and mirrors when outside temp is below</string>
@@ -2893,7 +2893,7 @@
     <string name="launcher_permission_call_phone_desc">One-tap Bluetooth (HFP) quick dial from custom widgets, desktop, and top shade.</string>
     <string name="launcher_permission_request_action">Request</string>
     <string name="new_settings_category_assistant">Assistant</string>
-    <string name="new_settings_category_assistant_desc">Local voice assistant (Silero VAD + GigaAM-v4 + Qwen3-1.7B)</string>
+    <string name="new_settings_category_assistant_desc">Local voice assistant (Silero VAD + GigaAM-v4 + Qwen3-0.6B)</string>
     <string name="assistant_dock_button_label">Assistant</string>
     <string name="assistant_status_title">Status</string>
     <string name="assistant_activate_button">Activate assistant</string>
@@ -2905,7 +2905,7 @@
     <string name="assistant_permission_mic_granted_toast">Microphone permission granted</string>
     <string name="assistant_permission_mic_denied_toast">Microphone permission denied</string>
     <string name="assistant_models_title">Model files (Mail.ru Cloud)</string>
-    <string name="assistant_models_desc">Enter a public Mail.ru Cloud folder link containing silero_vad.onnx, model.int8.onnx, tokens.txt, and Qwen3-1.7B-Q4_0.gguf.</string>
+    <string name="assistant_models_desc">Enter a public Mail.ru Cloud folder link containing silero_vad.onnx, model.int8.onnx, tokens.txt, and Qwen3-0.6B-Dashing-Q8_0.gguf.</string>
     <string name="assistant_models_url_label">Mail.ru Cloud folder URL</string>
     <string name="assistant_models_url_placeholder">https://cloud.mail.ru/public/...</string>
     <string name="assistant_models_download_button">Download required files</string>

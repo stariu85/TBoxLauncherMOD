@@ -1,0 +1,1013 @@
+{
+  "schema_version": 1,
+  "locale": "ru-RU",
+  "generated": "2026-12-24",
+  "description": "Словарь и обучающий датасет голосовых команд TBox Launcher (Jetour Dashing, локальный ассистент).",
+  "contract_sources": {
+    "prompt_and_grammar": "launcher/src/main/java/vad/dashing/tbox/assistant/AssistantLlmEngine.kt",
+    "execution": "launcher/src/main/java/vad/dashing/tbox/assistant/AssistantTools.kt",
+    "fast_path": "launcher/src/main/java/vad/dashing/tbox/assistant/AssistantFastPathRouter.kt",
+    "notes": "Снимок контракта на дату generated. Перед обучением сверяйте SYSTEM_PROMPT и AssistantTools."
+  },
+  "output_format": {
+    "tool": "имя инструмента из AssistantToolParser.ALLOWED_TOOLS",
+    "args": "аргументы инструмента",
+    "reply": "короткая реплика ассистента; AssistantTools исполняет args, а не reply"
+  },
+  "categories": [
+    {
+      "id": "climate",
+      "title": "Климат",
+      "count": 1766
+    },
+    {
+      "id": "seats",
+      "title": "Обогрев и вентиляция",
+      "count": 1322
+    },
+    {
+      "id": "drive_mode",
+      "title": "Режимы движения",
+      "count": 128
+    },
+    {
+      "id": "adas",
+      "title": "Ассистенты водителя",
+      "count": 419
+    },
+    {
+      "id": "body",
+      "title": "Кузов, окна, люк и зеркала",
+      "count": 938
+    },
+    {
+      "id": "audio",
+      "title": "Медиа и громкость",
+      "count": 1103
+    },
+    {
+      "id": "display",
+      "title": "Экран и тема",
+      "count": 298
+    },
+    {
+      "id": "camera",
+      "title": "Камеры 360",
+      "count": 44
+    },
+    {
+      "id": "apps",
+      "title": "Приложения",
+      "count": 414
+    },
+    {
+      "id": "navigation",
+      "title": "Навигация по сохранённым адресам",
+      "count": 133
+    },
+    {
+      "id": "phone",
+      "title": "Звонки по сохранённым контактам",
+      "count": 128
+    },
+    {
+      "id": "fallback",
+      "title": "Вне домена автомобиля",
+      "count": 36
+    }
+  ],
+  "styles": {
+    "imperative": "Прямая команда в повелительном наклонении.",
+    "polite": "Команда с «пожалуйста» или «будь добр».",
+    "request": "Вопросительная просьба: «можно…?», «можешь…?».",
+    "colloquial": "Разговорная форма: «слушай», «вруби», «давай».",
+    "indirect": "Желание или состояние вместо приказа: «мне жарко», «лобовое запотело».",
+    "elliptical": "Короткая/назывная форма без глагола: «температура 22», «ночной режим».",
+    "explicit": "Явная форма с числительным словом или необычной записью.",
+    "complex": "Один вызов инструмента с несколькими аргументами.",
+    "smalltalk": "Нейтральная реплика без управления автомобилем.",
+    "cloud": "Вопрос вне домена автомобиля."
+  },
+  "domains": {
+    "temperature_c": {
+      "type": "number",
+      "min": 16,
+      "max": 30,
+      "step": 0.5
+    },
+    "temp_delta_c": {
+      "type": "number",
+      "min": -5,
+      "max": 5,
+      "exclude": [
+        0
+      ]
+    },
+    "fan_speed": {
+      "type": "integer",
+      "min": 1,
+      "max": 8
+    },
+    "seat_heat": {
+      "type": "integer",
+      "min": 0,
+      "max": 3
+    },
+    "seat_vent": {
+      "type": "integer",
+      "min": 0,
+      "max": 3,
+      "seats": [
+        "fl",
+        "fr",
+        "front"
+      ]
+    },
+    "window_percent": {
+      "type": "integer",
+      "min": 0,
+      "max": 100,
+      "dataset_values": [
+        20,
+        80,
+        100
+      ]
+    },
+    "audio_volume": {
+      "media": {
+        "min": 0,
+        "max": 30
+      },
+      "phone": {
+        "min": 1,
+        "max": 30
+      },
+      "navi": {
+        "min": 0,
+        "max": 10
+      },
+      "voice": {
+        "min": 2,
+        "max": 10
+      }
+    },
+    "audio_delta": {
+      "type": "integer",
+      "min": -10,
+      "max": 10,
+      "exclude": [
+        0
+      ]
+    },
+    "brightness": {
+      "type": "integer",
+      "min": 1,
+      "max": 10
+    },
+    "brightness_delta": {
+      "type": "integer",
+      "min": -5,
+      "max": 5,
+      "exclude": [
+        0
+      ]
+    }
+  },
+  "safety": {
+    "speed_max_2_kmh": "Выполнять только при скорости не выше 2 км/ч; иначе AssistantTools вернёт Blocked.",
+    "gear_p": "Для багажника дополнительно требуется положение КПП P (если включена настройка trunkRequirePark)."
+  },
+  "known_caveats": [
+    {
+      "id": "single_tool_call",
+      "text": "Один ответ TOOL_CALL_GBNF содержит один инструмент; совмещать можно только аргументы одного инструмента (интенты *.combined)."
+    },
+    {
+      "id": "esc_off_state_inverted",
+      "text": "Для adas.esc_off state=on включает переключатель ESC OFF (отключает стабилизацию); «включи ESP» → state=off."
+    },
+    {
+      "id": "trunk_is_toggle",
+      "text": "body.trunk.state=open_close — переключатель; отдельного open/close нет. Guard: скорость ≤ 2 км/ч и P (если trunkRequirePark)."
+    },
+    {
+      "id": "play_pause_toggle",
+      "text": "В AssistantTools action=play и action=pause оба вызывают SharedMediaControlService.playPause, то есть переключают воспроизведение."
+    },
+    {
+      "id": "defrost_shared_property",
+      "text": "climate.front_defrost и climate.rear_defrost пишут один HVAC_DEFROSTER_SWITCH; ac использует тот же HVAC_POWER, что power."
+    },
+    {
+      "id": "open_camera_mode_ignored",
+      "text": "open_camera.mode не влияет на запуск: и avm_360, и toggle открывают com.mengbo.avm."
+    },
+    {
+      "id": "percent_quantization",
+      "text": "Окна: Android 9 использует 0/20/80/100%. На Android 10 state имеет приоритет над percent: percent-строки датасета (state=open) откроют окно полностью. Люк и шторка — шаг 10%."
+    },
+    {
+      "id": "saved_presets_only",
+      "text": "navigate_to и call_contact работают только по сохранённым пресетам; примеры названий в датасете нужно заменить на реальные."
+    },
+    {
+      "id": "volume_channel_ranges",
+      "text": "Границы громкости: media 0..30, phone 1..30, navi 0..10, voice 2..10. В SYSTEM_PROMPT указан общий 0..30."
+    },
+    {
+      "id": "cloud_not_configured",
+      "text": "delegate_to_cloud возвращает CloudDelegation, но текущий UnconfiguredAssistantCloudFallback не настроен."
+    },
+    {
+      "id": "screen_off_one_way",
+      "text": "set_display screen_off=true только выключает экран; обратного действия в инструменте нет."
+    },
+    {
+      "id": "no_read_tools",
+      "text": "Статусные вопросы не размечены: read-инструментов в AssistantTools нет, снимок состояния в промпте ограничен."
+    },
+    {
+      "id": "fast_path_precedes_llm",
+      "text": "AssistantOrchestrator всегда вызывает AssistantFastPathRouter до LLM. Для части коротких фраз он сейчас возвращает другой args (дробные температуры, числовые шаги громкости/яркости, часть окон и обогревов, «подруливание» как «руль»). Датасет — целевой контракт AssistantTools; при использовании с текущим роутером отключайте/исправляйте fast path или исключайте конфликтующие фразы."
+    }
+  ],
+  "intents": [
+    {
+      "id": "climate.power",
+      "category": "climate",
+      "title": "Питание климата",
+      "tool": "set_climate",
+      "args_schema": {
+        "power": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает климатическую систему (HVAC_POWER).",
+      "count": 49,
+      "sample": "включи климат"
+    },
+    {
+      "id": "climate.air_conditioning",
+      "category": "climate",
+      "title": "Кондиционер",
+      "tool": "set_climate",
+      "args_schema": {
+        "ac": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает кондиционер. В текущей реализации ac пишет тот же HVAC_POWER, что и power.",
+      "notes": "В AssistantTools.executeClimate ac и power используют один и тот же HVAC_POWER.",
+      "count": 37,
+      "sample": "включи кондиционер"
+    },
+    {
+      "id": "climate.auto",
+      "category": "climate",
+      "title": "Авторежим климата",
+      "tool": "set_climate",
+      "args_schema": {
+        "auto": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает автоматический режим климата (HVAC_AUTO_STATE).",
+      "count": 42,
+      "sample": "включи авторежим климата"
+    },
+    {
+      "id": "climate.sync",
+      "category": "climate",
+      "title": "Синхронизация климата",
+      "tool": "set_climate",
+      "args_schema": {
+        "sync": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает синхронизацию температурных зон (HVAC_SYNC_SWITCH).",
+      "count": 47,
+      "sample": "включи синхронизацию температур"
+    },
+    {
+      "id": "climate.recirculation",
+      "category": "climate",
+      "title": "Рециркуляция воздуха",
+      "tool": "set_climate",
+      "args_schema": {
+        "recirc": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает рециркуляцию воздуха (HVAC_AIR_RECIRCULATION).",
+      "count": 45,
+      "sample": "включи рециркуляцию"
+    },
+    {
+      "id": "climate.front_defrost",
+      "category": "climate",
+      "title": "Обдув лобового стекла",
+      "tool": "set_climate",
+      "args_schema": {
+        "front_defrost": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает обдув лобового стекла (HVAC_DEFROSTER_SWITCH).",
+      "notes": "В текущем коде front_defrost и rear_defrost пишут один и тот же HVAC_DEFROSTER_SWITCH.",
+      "count": 43,
+      "sample": "включи обдув лобового стекла"
+    },
+    {
+      "id": "climate.rear_defrost",
+      "category": "climate",
+      "title": "Обогрев заднего стекла",
+      "tool": "set_climate",
+      "args_schema": {
+        "rear_defrost": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает обогрев заднего стекла (HVAC_DEFROSTER_SWITCH).",
+      "notes": "В текущем коде front_defrost и rear_defrost пишут один и тот же HVAC_DEFROSTER_SWITCH.",
+      "count": 41,
+      "sample": "включи обогрев заднего стекла"
+    },
+    {
+      "id": "climate.windscreen_heat",
+      "category": "climate",
+      "title": "Обогрев лобового стекла",
+      "tool": "set_climate",
+      "args_schema": {
+        "windscreen_heat": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает электрообогрев лобового стекла (FRONT_WINDSCREEN_HEAT_SWITCH).",
+      "count": 45,
+      "sample": "включи обогрев лобового стекла"
+    },
+    {
+      "id": "climate.pm25",
+      "category": "climate",
+      "title": "Мониторинг PM2.5",
+      "tool": "set_climate",
+      "args_schema": {
+        "pm25": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает мониторинг качества воздуха PM2.5 (HVAC_PM25_MONITORING).",
+      "count": 37,
+      "sample": "включи мониторинг pm2.5"
+    },
+    {
+      "id": "climate.driver_temperature",
+      "category": "climate",
+      "title": "Температура водителя",
+      "tool": "set_climate",
+      "args_schema": {
+        "driver_temp": "16..30, шаг 0.5"
+      },
+      "effect": "Задаёт температуру зоны водителя. Значение округляется до 0.5 и ограничивается диапазоном 16–30 °C.",
+      "count": 565,
+      "sample": "поставь 16 градусов"
+    },
+    {
+      "id": "climate.passenger_temperature",
+      "category": "climate",
+      "title": "Температура пассажира",
+      "tool": "set_climate",
+      "args_schema": {
+        "pass_temp": "16..30, шаг 0.5"
+      },
+      "effect": "Задаёт температуру зоны переднего пассажира. Значение округляется до 0.5 и ограничивается диапазоном 16–30 °C.",
+      "count": 420,
+      "sample": "поставь пассажиру 16 градусов"
+    },
+    {
+      "id": "climate.temperature_delta",
+      "category": "climate",
+      "title": "Изменение температуры на шаг",
+      "tool": "set_climate",
+      "args_schema": {
+        "temp_delta": "−5..5, без нуля"
+      },
+      "notes": "Положительный temp_delta = теплее, отрицательный = холоднее. Без явного числа «теплее»/«холоднее» — +2/−2.",
+      "effect": "Прибавляет temp_delta к текущей температуре водителя (HVAC_TEMPERATURE). Без явного числа «теплее»/«холоднее» трактуются как +2/−2.",
+      "count": 178,
+      "sample": "сделай на 1 градус теплее"
+    },
+    {
+      "id": "climate.fan_speed",
+      "category": "climate",
+      "title": "Скорость обдува",
+      "tool": "set_climate",
+      "args_schema": {
+        "fan_speed": "1..8"
+      },
+      "effect": "Задаёт скорость вентилятора климата (HVAC_FAN_SPEED).",
+      "count": 123,
+      "sample": "поставь обдув на 1"
+    },
+    {
+      "id": "climate.fan_direction",
+      "category": "climate",
+      "title": "Направление обдува",
+      "tool": "set_climate",
+      "args_schema": {
+        "fan_dir": "face|foot|face_foot|defrost|defrost_foot"
+      },
+      "effect": "Задаёт направление потока воздуха (HVAC_FAN_DIRECTION): в лицо, в ноги, лицо+ноги, на стекло, стекло+ноги.",
+      "count": 73,
+      "sample": "направь поток воздуха в лицо"
+    },
+    {
+      "id": "climate.combined",
+      "category": "climate",
+      "title": "Несколько параметров климата одним запросом",
+      "tool": "set_climate",
+      "args_schema": "комбинация допустимых аргументов set_climate",
+      "effect": "Один вызов set_climate с несколькими аргументами (например, power, driver_temp, fan_speed).",
+      "notes": "Схема допускает несколько аргументов одного инструмента, но не два разных инструмента в одном JSON.",
+      "count": 21,
+      "sample": "сделай 22 градуса и включи обдув на 3"
+    },
+    {
+      "id": "heating.steering_wheel",
+      "category": "seats",
+      "title": "Обогрев руля",
+      "tool": "set_heating",
+      "args_schema": {
+        "steering_wheel": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает обогрев рулевого колеса (STEERING_WHEEL_HEAT_SWITCH).",
+      "count": 37,
+      "sample": "включи обогрев руля"
+    },
+    {
+      "id": "heating.seat_heat",
+      "category": "seats",
+      "title": "Обогрев сидений",
+      "tool": "set_heating",
+      "args_schema": {
+        "seat": "fl|fr|rl|rr|front|all",
+        "heat": "0..3"
+      },
+      "effect": "Задаёт обогрев выбранного сиденья: 0 — выключить, 1–3 — ступени. seat=front — оба передних, seat=all — все четыре.",
+      "notes": "Задние сиденья поддерживают только обогрев, без вентиляции.",
+      "count": 858,
+      "sample": "включи обогрев водительского сиденья на минимальный уровень"
+    },
+    {
+      "id": "heating.seat_ventilation",
+      "category": "seats",
+      "title": "Вентиляция сидений",
+      "tool": "set_heating",
+      "args_schema": {
+        "seat": "fl|fr|front",
+        "vent": "0..3"
+      },
+      "effect": "Задаёт вентиляцию переднего сиденья: 0 — выключить, 1–3 — ступени. seat=front — оба передних.",
+      "notes": "Для задних сидений вентиляция недоступна: код молча пропускает vent-значения.",
+      "count": 414,
+      "sample": "включи вентиляцию водительского сиденья на минимальный уровень"
+    },
+    {
+      "id": "heating.combined",
+      "category": "seats",
+      "title": "Руль и сиденье одним запросом",
+      "tool": "set_heating",
+      "args_schema": "steering_wheel + seat + heat",
+      "effect": "Один вызов set_heating одновременно управляет обогревом руля и сиденья.",
+      "count": 13,
+      "sample": "включи обогрев руля и водительского сиденья"
+    },
+    {
+      "id": "drive_mode.set",
+      "category": "drive_mode",
+      "title": "Режим движения",
+      "tool": "set_drive_mode",
+      "args_schema": {
+        "mode": "eco|normal|sport|snow|mud|sand|smart"
+      },
+      "effect": "Переключает режим движения (VEHICLE_DRIVEMODE и, для не-МКПП, VEHICLE_DRIVEMODE_6DCT_WET).",
+      "count": 128,
+      "sample": "включи эко режим"
+    },
+    {
+      "id": "adas.parking_radar",
+      "category": "adas",
+      "title": "Парктроники",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "parking_radar",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает парковочный радар (PARKING_RADAR_SWITCH).",
+      "count": 35,
+      "sample": "включи парктроники"
+    },
+    {
+      "id": "adas.avh",
+      "category": "adas",
+      "title": "Auto Hold (AVH)",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "avh",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает автоудержание (AVH_SWITCH).",
+      "count": 43,
+      "sample": "включи автохолд"
+    },
+    {
+      "id": "adas.hdc",
+      "category": "adas",
+      "title": "Помощь при спуске (HDC)",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "hdc",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает помощь при спуске (HDC_SWITCH).",
+      "count": 41,
+      "sample": "включи помощь при спуске"
+    },
+    {
+      "id": "adas.esc_off",
+      "category": "adas",
+      "title": "ESC OFF (система стабилизации)",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "esc_off",
+        "state": "on|off|toggle"
+      },
+      "effect": "state=on включает переключатель ESC OFF, то есть отключает стабилизацию; state=off возвращает её.",
+      "notes": "Важно: state относится к переключателю ESC_OFF_SWITCH, а не к самой стабилизации. Фразы «отключи ESP» → state=on, «включи ESP» → state=off.",
+      "count": 58,
+      "sample": "отключи esp"
+    },
+    {
+      "id": "adas.fcw",
+      "category": "adas",
+      "title": "Предупреждение о столкновении (FCW)",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "fcw",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает предупреждение о фронтальном столкновении (FCW_SWITCH).",
+      "count": 37,
+      "sample": "включи предупреждение о столкновении"
+    },
+    {
+      "id": "adas.bsd",
+      "category": "adas",
+      "title": "Контроль слепых зон (BSD)",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "bsd",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает контроль слепых зон (BSD_SWITCH).",
+      "count": 39,
+      "sample": "включи контроль слепых зон"
+    },
+    {
+      "id": "adas.dow",
+      "category": "adas",
+      "title": "Предупреждение при открытии дверей (DOW)",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "dow",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает предупреждение об опасности при открытии дверей (DOW_SWITCH).",
+      "count": 39,
+      "sample": "включи предупреждение об открытии дверей"
+    },
+    {
+      "id": "adas.ldw",
+      "category": "adas",
+      "title": "Предупреждение о сходе с полосы (LDW)",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "ldw",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает предупреждение о выезде из полосы (LDW_SWITCH).",
+      "count": 41,
+      "sample": "включи предупреждение о выезде из полосы"
+    },
+    {
+      "id": "adas.lka",
+      "category": "adas",
+      "title": "Удержание в полосе (LKA/LAS)",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "lka",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает удержание в полосе (LAS_MODE_SELECTION). target=las — допустимый синоним lka.",
+      "count": 45,
+      "sample": "включи удержание в полосе"
+    },
+    {
+      "id": "adas.hma",
+      "category": "adas",
+      "title": "Автоматический дальний свет (HMA)",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "hma",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает автоматическое переключение дальнего света (HMA_SWITCH).",
+      "count": 41,
+      "sample": "включи автоматический дальний свет"
+    },
+    {
+      "id": "body.windows",
+      "category": "body",
+      "title": "Стёкла дверей",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "window_fl|window_fr|window_rl|window_rr|windows|windows_front|windows_rear",
+        "state": "open|close|vent",
+        "percent": "0..100 в контракте; в датасете только достижимые 20|80|100"
+      },
+      "effect": "Открывает, закрывает или приоткрывает выбранные стёкла. Без percent open/close/vent используют штатные ступени; percent задаёт положение в процентах.",
+      "notes": "На Android 9 окна сводятся к шагам 0/20/80/100%, поэтому в датасете для окон только percent 20/80/100 (и close без percent для 0). На Android 10 при state=open/vent/close состояние имеет приоритет и percent не учитывается; в датасете percent-строки всегда state=open, поэтому на A10 они откроют окно полностью. Проверяйте на своём ГУ.",
+      "count": 547,
+      "sample": "открой водительское окно"
+    },
+    {
+      "id": "body.sunroof",
+      "category": "body",
+      "title": "Люк",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "sunroof",
+        "state": "open|close|tilt",
+        "percent": "0..100, необязательно"
+      },
+      "effect": "Открывает, закрывает, наклоняет люк или задаёт положение в процентах (SUNROOF_CONTROL).",
+      "count": 100,
+      "sample": "открой люк"
+    },
+    {
+      "id": "body.sunshade",
+      "category": "body",
+      "title": "Шторка люка",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "sunshade",
+        "state": "open|close|vent",
+        "percent": "0..100, необязательно"
+      },
+      "effect": "Открывает, закрывает или приоткрывает шторку люка; percent задаёт положение (SUNSHADE_POS).",
+      "count": 91,
+      "sample": "открой шторку люка"
+    },
+    {
+      "id": "body.mirrors",
+      "category": "body",
+      "title": "Складывание зеркал",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "mirrors",
+        "state": "fold|unfold|toggle"
+      },
+      "effect": "Складывает, раскладывает или переключает боковые зеркала (MIRROR_FOLD_SWITCH).",
+      "count": 35,
+      "sample": "сложи зеркала"
+    },
+    {
+      "id": "body.trunk",
+      "category": "body",
+      "title": "Багажник",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "trunk",
+        "state": "open_close|pause"
+      },
+      "effect": "open_close запускает открытие/закрытие электробагажника (одна команда-переключатель), pause останавливает движение.",
+      "safety": [
+        "speed_max_2_kmh",
+        "gear_p"
+      ],
+      "notes": "Команда open_close не различает открытие и закрытие. При скорости >2 км/ч или КПП не в P AssistantTools вернёт Blocked.",
+      "count": 33,
+      "sample": "открой багажник"
+    },
+    {
+      "id": "body.rear_fog",
+      "category": "body",
+      "title": "Задняя противотуманная фара",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "rear_fog",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает заднюю ПТФ (REAR_FOG_LIGHT).",
+      "count": 37,
+      "sample": "включи заднюю противотуманку"
+    },
+    {
+      "id": "body.wireless_charging",
+      "category": "body",
+      "title": "Беспроводная зарядка",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "wireless_charging",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает беспроводную зарядку (CHG_WIRELESS_SWITCH).",
+      "count": 31,
+      "sample": "включи беспроводную зарядку"
+    },
+    {
+      "id": "body.door_autolock",
+      "category": "body",
+      "title": "Автоблокировка дверей",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "door_autolock",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает автоматическую блокировку дверей (DOOR_AUTO_LOCK).",
+      "count": 34,
+      "sample": "включи автоблокировку дверей"
+    },
+    {
+      "id": "body.car_wash_mode",
+      "category": "body",
+      "title": "Режим мойки",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "car_wash_mode",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает режим мойки (VEHICLE_VEHWASH_MODESET).",
+      "safety": [
+        "speed_max_2_kmh"
+      ],
+      "notes": "При скорости >2 км/ч AssistantTools вернёт Blocked.",
+      "count": 30,
+      "sample": "включи режим мойки"
+    },
+    {
+      "id": "audio.mute",
+      "category": "audio",
+      "title": "Отключить звук",
+      "tool": "set_audio",
+      "args_schema": {
+        "action": "mute"
+      },
+      "effect": "Отключает звук медиа-потока (AudioManager.ADJUST_MUTE для STREAM_MUSIC).",
+      "count": 27,
+      "sample": "выключи звук"
+    },
+    {
+      "id": "audio.unmute",
+      "category": "audio",
+      "title": "Вернуть звук",
+      "tool": "set_audio",
+      "args_schema": {
+        "action": "unmute"
+      },
+      "effect": "Снимает mute с медиа-потока (AudioManager.ADJUST_UNMUTE для STREAM_MUSIC).",
+      "count": 19,
+      "sample": "включи звук"
+    },
+    {
+      "id": "audio.playback",
+      "category": "audio",
+      "title": "Управление воспроизведением",
+      "tool": "set_audio",
+      "args_schema": {
+        "action": "play|pause|next|prev"
+      },
+      "effect": "play/pause вызывают playPause активного плеера, next/prev переключают трек (SharedMediaControlService).",
+      "notes": "В текущем AssistantTools.action play и pause оба вызывают playPause (toggle). См. раздел «Известные оговорки» в README.",
+      "count": 79,
+      "sample": "включи музыку"
+    },
+    {
+      "id": "audio.volume_set",
+      "category": "audio",
+      "title": "Громкость канала",
+      "tool": "set_audio",
+      "args_schema": {
+        "channel": "media|navi|phone|voice",
+        "volume": "media 0..30; phone 1..30; navi 0..10; voice 2..10"
+      },
+      "effect": "Устанавливает абсолютную громкость выбранного канала (PlatformAudioRepository.setChannelVolume).",
+      "notes": "SYSTEM_PROMPT называет общий диапазон 0..30, но PlatformVolumeChannel имеет свои границы; датасет использует реальные границы канала.",
+      "count": 655,
+      "sample": "громкость 0"
+    },
+    {
+      "id": "audio.volume_delta",
+      "category": "audio",
+      "title": "Громкость канала на шаг",
+      "tool": "set_audio",
+      "args_schema": {
+        "channel": "media|navi|phone|voice",
+        "delta": "-10..10, не 0"
+      },
+      "effect": "Прибавляет delta к текущей громкости канала; результат ограничивается границами канала.",
+      "notes": "Без названного канала используется media. Без явного числа «громче»/«тише» датасет использует +3/−3, как быстрый роутер.",
+      "count": 323,
+      "sample": "громче"
+    },
+    {
+      "id": "display.brightness_set",
+      "category": "display",
+      "title": "Яркость экрана",
+      "tool": "set_display",
+      "args_schema": {
+        "brightness": "1..10"
+      },
+      "effect": "Устанавливает яркость интерфейса ГУ (HeadUnitBrightnessRepository.writeBrightnessUiLevel).",
+      "count": 107,
+      "sample": "яркость 1"
+    },
+    {
+      "id": "display.brightness_delta",
+      "category": "display",
+      "title": "Яркость экрана на шаг",
+      "tool": "set_display",
+      "args_schema": {
+        "delta": "-5..5, не 0"
+      },
+      "effect": "Изменяет яркость на delta; итог ограничивается диапазоном 1..10.",
+      "count": 119,
+      "sample": "ярче"
+    },
+    {
+      "id": "display.theme",
+      "category": "display",
+      "title": "Тема оформления",
+      "tool": "set_display",
+      "args_schema": {
+        "theme": "light|dark|toggle"
+      },
+      "effect": "Переключает светлую/тёмную тему лаунчера (LauncherThemeState.setDarkTheme).",
+      "count": 45,
+      "sample": "включи тёмную тему"
+    },
+    {
+      "id": "display.screen_off",
+      "category": "display",
+      "title": "Выключить экран",
+      "tool": "set_display",
+      "args_schema": {
+        "screen_off": "true"
+      },
+      "effect": "Открывает LauncherScreenOffActivity — экран ГУ гаснет; обратное включение этим инструментом не предусмотрено.",
+      "count": 18,
+      "sample": "выключи экран"
+    },
+    {
+      "id": "display.combined",
+      "category": "display",
+      "title": "Яркость и тема одним запросом",
+      "tool": "set_display",
+      "args_schema": "brightness/delta + theme",
+      "effect": "Один вызов set_display с несколькими аргументами.",
+      "count": 9,
+      "sample": "поставь яркость 4 и включи тёмную тему"
+    },
+    {
+      "id": "camera.avm360",
+      "category": "camera",
+      "title": "Камеры кругового обзора",
+      "tool": "open_camera",
+      "args_schema": {
+        "mode": "avm_360|toggle"
+      },
+      "effect": "Открывает штатное приложение камер 360 (com.mengbo.avm) в рабочей области лаунчера. mode в текущем коде не влияет на запуск.",
+      "count": 44,
+      "sample": "открой камеры 360"
+    },
+    {
+      "id": "open_app",
+      "category": "apps",
+      "title": "Открыть приложение",
+      "tool": "open_app",
+      "args_schema": {
+        "query": "название установленного приложения или известный алиас"
+      },
+      "effect": "Находит установленное приложение через AssistantAppMatcher и открывает его в лаунчере. query лучше приводить к именительному падежу названия.",
+      "notes": "Работает только для установленных launchable-приложений. Неизвестное имя вернёт «Приложение … не найдено».",
+      "count": 414,
+      "sample": "открой Яндекс Навигатор"
+    },
+    {
+      "id": "navigate_to",
+      "category": "navigation",
+      "title": "Маршрут к сохранённому адресу",
+      "tool": "navigate_to",
+      "args_schema": {
+        "query": "название сохранённого пункта назначения"
+      },
+      "effect": "Ищет точное или частичное совпадение среди сохранённых пунктов назначения и открывает маршрут.",
+      "notes": "Произвольный адрес или POI не поддерживаются этим инструментом. В датасете использованы примеры названий «Дом», «Работа» и т. п.; замените их на реальные пресеты.",
+      "count": 133,
+      "sample": "поехали домой"
+    },
+    {
+      "id": "call_contact",
+      "category": "phone",
+      "title": "Звонок сохранённому контакту",
+      "tool": "call_contact",
+      "args_schema": {
+        "query": "имя сохранённого контакта"
+      },
+      "effect": "Ищет контакт среди сохранённых телефонных пресетов и запускает набор номера.",
+      "notes": "Телефонная книга и произвольные номера не поддерживаются. Примеры имён в датасете — «Мама», «Папа» и т. п.; замените на реальные пресеты.",
+      "count": 128,
+      "sample": "позвони маме"
+    },
+    {
+      "id": "reply_only",
+      "category": "fallback",
+      "title": "Короткий ответ без действия",
+      "tool": "reply_only",
+      "args_schema": {},
+      "effect": "Ничего не меняет в автомобиле; возвращает короткую реплику.",
+      "count": 16,
+      "sample": "привет"
+    },
+    {
+      "id": "delegate_to_cloud",
+      "category": "fallback",
+      "title": "Передать вопрос в облако",
+      "tool": "delegate_to_cloud",
+      "args_schema": {
+        "query": "вопрос не про автомобиль"
+      },
+      "effect": "Возвращает CloudDelegation; в текущей сборке облачный fallback не настроен (UnconfiguredAssistantCloudFallback).",
+      "notes": "Инструмент есть в схеме, но облачный ответ зависит от будущей реализации AssistantCloudFallback.",
+      "count": 20,
+      "sample": "какая сегодня погода"
+    }
+  ],
+  "counts": {
+    "total": 6729,
+    "by_intent": {
+      "adas.avh": 43,
+      "adas.bsd": 39,
+      "adas.dow": 39,
+      "adas.esc_off": 58,
+      "adas.fcw": 37,
+      "adas.hdc": 41,
+      "adas.hma": 41,
+      "adas.ldw": 41,
+      "adas.lka": 45,
+      "adas.parking_radar": 35,
+      "audio.mute": 27,
+      "audio.playback": 79,
+      "audio.unmute": 19,
+      "audio.volume_delta": 323,
+      "audio.volume_set": 655,
+      "body.car_wash_mode": 30,
+      "body.door_autolock": 34,
+      "body.mirrors": 35,
+      "body.rear_fog": 37,
+      "body.sunroof": 100,
+      "body.sunshade": 91,
+      "body.trunk": 33,
+      "body.windows": 547,
+      "body.wireless_charging": 31,
+      "call_contact": 128,
+      "camera.avm360": 44,
+      "climate.air_conditioning": 37,
+      "climate.auto": 42,
+      "climate.combined": 21,
+      "climate.driver_temperature": 565,
+      "climate.fan_direction": 73,
+      "climate.fan_speed": 123,
+      "climate.front_defrost": 43,
+      "climate.passenger_temperature": 420,
+      "climate.pm25": 37,
+      "climate.power": 49,
+      "climate.rear_defrost": 41,
+      "climate.recirculation": 45,
+      "climate.sync": 47,
+      "climate.temperature_delta": 178,
+      "climate.windscreen_heat": 45,
+      "delegate_to_cloud": 20,
+      "display.brightness_delta": 119,
+      "display.brightness_set": 107,
+      "display.combined": 9,
+      "display.screen_off": 18,
+      "display.theme": 45,
+      "drive_mode.set": 128,
+      "heating.combined": 13,
+      "heating.seat_heat": 858,
+      "heating.seat_ventilation": 414,
+      "heating.steering_wheel": 37,
+      "navigate_to": 133,
+      "open_app": 414,
+      "reply_only": 16
+    },
+    "by_category": {
+      "climate": 1766,
+      "seats": 1322,
+      "drive_mode": 128,
+      "adas": 419,
+      "body": 938,
+      "audio": 1103,
+      "display": 298,
+      "camera": 44,
+      "apps": 414,
+      "navigation": 133,
+      "phone": 128,
+      "fallback": 36
+    }
+  }
+}

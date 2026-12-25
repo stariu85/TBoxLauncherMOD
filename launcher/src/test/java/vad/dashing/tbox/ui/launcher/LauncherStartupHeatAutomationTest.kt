@@ -334,6 +334,60 @@ class LauncherStartupHeatAutomationTest {
     }
 
     @Test
+    fun disablingInsideTempIgnoresCabinTemperatureAndDoesNotWaitForIt() {
+        val machine = StartupHeatStateMachine()
+        val outsideOnlySeatsConfig = allEnabledConfig.copy(
+            windscreenEnabled = false,
+            rearMirrorsEnabled = false,
+            seatUseInsideTemp = false,
+        )
+
+        // Inside temperature is absent, yet seats and steering wheel trigger immediately.
+        val missingInside = machine.evaluate(
+            firstDrawComplete = true,
+            rpm = 900f,
+            outsideTempC = 5f,
+            insideTempC = null,
+            config = outsideOnlySeatsConfig,
+        )
+        assertTrue(missingInside.completed)
+        assertEquals(
+            setOf(
+                StartupHeatTarget.STEERING_WHEEL,
+                StartupHeatTarget.SEAT_FRONT_LEFT,
+                StartupHeatTarget.SEAT_FRONT_RIGHT,
+                StartupHeatTarget.SEAT_REAR_LEFT,
+                StartupHeatTarget.SEAT_REAR_RIGHT,
+            ),
+            missingInside.targetsToEnable.toSet(),
+        )
+
+        // Warm cabin temperature above threshold is ignored when outside is cold enough.
+        machine.reset()
+        val warmCabin = machine.evaluate(
+            firstDrawComplete = true,
+            rpm = 900f,
+            outsideTempC = 9f,
+            insideTempC = 30f,
+            config = outsideOnlySeatsConfig,
+        )
+        assertTrue(warmCabin.completed)
+        assertEquals(5, warmCabin.targetsToEnable.size)
+
+        // Outside threshold remains strict (<) even when cabin temperature is ignored.
+        machine.reset()
+        val outsideBoundary = machine.evaluate(
+            firstDrawComplete = true,
+            rpm = 900f,
+            outsideTempC = 10f,
+            insideTempC = -5f,
+            config = outsideOnlySeatsConfig,
+        )
+        assertTrue(outsideBoundary.completed)
+        assertTrue(outsideBoundary.targetsToEnable.isEmpty())
+    }
+
+    @Test
     fun staggerDelayWaitsOneSecondBetweenSentCommands() {
         assertEquals(0L, resolveStartupHeatStaggerDelayMs(lastSentAtMs = null, nowMs = 5_000L))
         assertEquals(1_000L, resolveStartupHeatStaggerDelayMs(lastSentAtMs = 5_000L, nowMs = 5_000L))

@@ -317,6 +317,17 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
+    fun programWindowAutoLaunchSpacingWaitsTwoSecondsBetweenLaunches() {
+        assertEquals(5_000L, PROGRAM_WINDOW_AUTO_LAUNCH_INITIAL_DELAY_MS)
+        assertEquals(2_000L, PROGRAM_WINDOW_AUTO_LAUNCH_STEP_DELAY_MS)
+        assertEquals(0L, resolveProgramWindowAutoLaunchDelayMs(lastLaunchAtMs = null, nowElapsedMs = 10_000L))
+        assertEquals(2_000L, resolveProgramWindowAutoLaunchDelayMs(lastLaunchAtMs = 10_000L, nowElapsedMs = 10_000L))
+        assertEquals(1_250L, resolveProgramWindowAutoLaunchDelayMs(lastLaunchAtMs = 10_000L, nowElapsedMs = 10_750L))
+        assertEquals(0L, resolveProgramWindowAutoLaunchDelayMs(lastLaunchAtMs = 10_000L, nowElapsedMs = 12_000L))
+        assertEquals(0L, resolveProgramWindowAutoLaunchDelayMs(lastLaunchAtMs = 10_000L, nowElapsedMs = 15_000L))
+    }
+
+    @Test
     fun resolveVirtualDisplayGroup_splitsIntoNavigationPairAndFourOtherSlots() {
         assertEquals(
             listOf(VirtualDisplayGroup.NAVIGATION, VirtualDisplayGroup.OTHER),

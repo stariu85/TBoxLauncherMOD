@@ -134,6 +134,8 @@ private const val KEY_AUTOMATION_STARTUP_HEAT_SEAT_RR_ENABLED =
     "automation_startup_heat_seat_rr_enabled"
 private const val KEY_AUTOMATION_STARTUP_HEAT_SEAT_OUTSIDE_TEMP_C =
     "automation_startup_heat_seat_outside_temp_c"
+private const val KEY_AUTOMATION_STARTUP_HEAT_SEAT_USE_INSIDE_TEMP =
+    "automation_startup_heat_seat_use_inside_temp"
 private const val KEY_AUTOMATION_STARTUP_HEAT_SEAT_INSIDE_TEMP_C =
     "automation_startup_heat_seat_inside_temp_c"
 private const val KEY_AUTOMATION_STARTUP_HEAT_GLASS_OUTSIDE_TEMP_C =
@@ -472,8 +474,6 @@ private const val KEY_SEAT_MEMORY_ADAS_PANEL_ENABLED = "seat_memory_adas_panel_e
 private const val KEY_SEAT_MEMORY_PRESET_1_NAME = "seat_memory_preset_1_name"
 private const val KEY_SEAT_MEMORY_PRESET_2_NAME = "seat_memory_preset_2_name"
 private const val KEY_SEAT_MEMORY_PRESET_3_NAME = "seat_memory_preset_3_name"
-private const val KEY_THEME_BUTTON_OFFSET_X = "theme_button_offset_x_dp"
-private const val KEY_THEME_BUTTON_OFFSET_Y = "theme_button_offset_y_dp"
 private const val KEY_SEAT_MEMORY_BUTTON_OFFSET_X = "seat_memory_button_offset_x_dp"
 private const val KEY_SEAT_MEMORY_BUTTON_OFFSET_Y = "seat_memory_button_offset_y_dp"
 private const val KEY_PASSENGER_SEAT_BUTTON_ENABLED = "passenger_seat_button_enabled"
@@ -1176,8 +1176,6 @@ internal object LauncherAppConfigStore {
     internal val adasCompassTextScaleRevisionFlow: StateFlow<Int> = adasCompassTextScaleRevision
     private val seatMemoryAdasPanelRevision = registeredRevisionFlow()
     internal val seatMemoryAdasPanelRevisionFlow: StateFlow<Int> = seatMemoryAdasPanelRevision
-    private val themeButtonOffsetRevision = registeredRevisionFlow()
-    internal val themeButtonOffsetRevisionFlow: StateFlow<Int> = themeButtonOffsetRevision
     private val seatMemoryButtonOffsetRevision = registeredRevisionFlow()
     internal val seatMemoryButtonOffsetRevisionFlow: StateFlow<Int> = seatMemoryButtonOffsetRevision
     private val passengerSeatButtonOffsetRevision = registeredRevisionFlow()
@@ -2744,6 +2742,16 @@ internal object LauncherAppConfigStore {
         automationsRevision.update { it + 1 }
     }
 
+    fun automationStartupHeatSeatUseInsideTemp(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_STARTUP_HEAT_SEAT_USE_INSIDE_TEMP, true)
+
+    fun setAutomationStartupHeatSeatUseInsideTemp(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_STARTUP_HEAT_SEAT_USE_INSIDE_TEMP, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
     fun automationStartupHeatSeatInsideTempC(context: Context): Int =
         prefs(context)
             .getInt(
@@ -3345,8 +3353,21 @@ internal object LauncherAppConfigStore {
             .coerceIn(GRID_ROWS_MIN, GRID_ROWS_MAX)
 
     fun setGridRows(context: Context, rows: Int, page: Int = homeCurrentPage(context)) {
+        val normalizedPage = normalizeHomePage(page)
         val next = rows.coerceIn(GRID_ROWS_MIN, GRID_ROWS_MAX)
-        prefs(context).edit().putInt(gridRowsKeyForPage(page), next).apply()
+        prefs(context).edit().putInt(gridRowsKeyForPage(normalizedPage), next).apply()
+        val removedWindows = LauncherHomeStore.removeProgramWindowsOutsideRows(
+            context = context,
+            gridRows = next,
+            page = normalizedPage,
+        )
+        removedWindows.forEach { removed ->
+            LauncherVirtualDisplayManager.closeProgramWindow(
+                windowId = removed.windowId,
+                dismissTask = true,
+                markManualClose = false,
+            )
+        }
         gridRowsRevision.value++
     }
 
@@ -3638,20 +3659,6 @@ internal object LauncherAppConfigStore {
         val cleanName = name.trim().ifBlank { "M$slot" }
         prefs(context).edit().putString(key, cleanName).apply()
         seatMemoryAdasPanelRevision.value++
-    }
-
-    fun themeButtonOffsetX(context: Context): Float =
-        prefs(context).getFloat(KEY_THEME_BUTTON_OFFSET_X, 0f)
-
-    fun themeButtonOffsetY(context: Context): Float =
-        prefs(context).getFloat(KEY_THEME_BUTTON_OFFSET_Y, 0f)
-
-    fun setThemeButtonOffset(context: Context, xDp: Float, yDp: Float) {
-        prefs(context).edit()
-            .putFloat(KEY_THEME_BUTTON_OFFSET_X, xDp)
-            .putFloat(KEY_THEME_BUTTON_OFFSET_Y, yDp)
-            .apply()
-        themeButtonOffsetRevision.value++
     }
 
     fun seatMemoryButtonOffsetX(context: Context): Float =

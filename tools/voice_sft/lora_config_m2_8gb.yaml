@@ -1,0 +1,35 @@
+# Round-2 LoRA configuration for MacBook Air M2 (8 GB unified memory) with mlx-lm.
+# Note: in mlx_lm.lora, `iters` counts micro-batches (each of size `batch_size`).
+# With ~4,526 train rows and batch_size=4: 1800 iters = 7,200 examples (~1.6 epochs),
+# 900 optimizer updates (grad_accumulation_steps=2 -> effective batch=8).
+model: "Qwen/Qwen3-0.6B"
+train: true
+fine_tune_type: lora
+data: "${SFT_DATA_DIR}"
+adapter_path: "${SFT_ADAPTER_DIR}"
+
+iters: 1800
+batch_size: 4
+grad_accumulation_steps: 2
+num_layers: 28
+max_seq_length: 256
+grad_checkpoint: true
+mask_prompt: true
+
+learning_rate: 2.0e-4
+lr_schedule:
+  name: cosine_decay
+  warmup: 100
+  arguments: [2.0e-4, 1700, 1.0e-5]
+
+optimizer: adamw
+steps_per_report: 50
+steps_per_eval: 300
+val_batches: 20
+save_every: 450
+seed: 42
+
+lora_parameters:
+  rank: 16
+  dropout: 0.05
+  scale: 2.0

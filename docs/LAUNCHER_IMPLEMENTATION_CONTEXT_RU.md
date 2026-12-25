@@ -417,13 +417,25 @@
   снимается (а при удалении виджета очищается в `syncProgramWindowWidgets()`).
   Запуск выполняется в `reconcileProgramWindowVisibility()` при
   переходе на страницу и при снятии перекрытия основным VD; при старте
-  `LauncherHomeActivity` вызывает `onLauncherStartupStage3()` в Stage 3 (после
-  autostart-ярлыка). Пока основной VD перекрывает рабочий стол — в том числе
-  если ярлык основного приложения автоматически переключил страницу на ту, где
-  есть окно-виджет, — автозапуск отложен; после скрытия основной программы он
-  срабатывает для текущей страницы. Уже существующая сессия не запускается
-  повторно. Открытый `FREE_WINDOW`, не перекрывающий рабочий стол, считается
-  видимым рабочим столом.
+  `LauncherHomeActivity` вызывает `onLauncherStartupStage3()` уже после
+  завершения Stage 3, готовности обоев/3D-модели и стартового снимка
+  (`waitForDesktopReadyAndCaptureInitialSnapshot()`), после чего выдерживается
+  дополнительная пауза `PROGRAM_WINDOW_AUTO_LAUNCH_INITIAL_DELAY_MS = 5 с` до
+  запуска первого виджета. Если на странице несколько виджетов с автозапуском,
+  они открываются строго последовательно через очередь
+  `runSequentialProgramWindowAutoLaunch()`: после вызова `openProgramWindow()`
+  ожидается завершение подключения VD и стартового запуска (`pendingLaunch ==
+  null`, с таймаутом `10 с`), затем выдерживается пауза
+  `PROGRAM_WINDOW_AUTO_LAUNCH_STEP_DELAY_MS = 2 с` (контролируется
+  `resolveProgramWindowAutoLaunchDelayMs()`) перед созданием следующего VD.
+  При скролле, уходе со страницы, перекрытии основным VD/оверлеем или fallback
+  очередь прерывается и возобновляется после возврата на видимый рабочий стол.
+  Пока основной VD перекрывает рабочий стол — в том числе если ярлык основного
+  приложения автоматически переключил страницу на ту, где есть окно-виджет, —
+  автозапуск отложен; после скрытия основной программы он срабатывает для
+  текущей страницы. Уже существующая сессия не запускается повторно. Открытый
+  `FREE_WINDOW`, не перекрывающий рабочий стол, считается видимым рабочим
+  столом.
 - Там же добавлены переключатели внешнего вида placeholder:
   «Показывать иконку» (`exp_virtual_display_program_window_show_icon_<windowId>`,
   по умолчанию `false`,
@@ -1138,7 +1150,14 @@
   снизу никогда не добавляются, а вертикальный скролл сетки отключён:
   `computeDesktopGridGeometry` всегда возвращает `totalRows = gridRows` и
   `canvasHeightPx = availHeightPx`, а добавление, перетаскивание и изменение
-  размера ограничены `0 until gridRows`. При добавлении пользовательских и
+  размера ограничены `0 until gridRows`. При уменьшении числа строк окна
+  программ (`ProgramWindow`), которые перестают помещаться по вертикали
+  (`row < 0 || row + spanY > gridRows`), автоматически удаляются со страницы
+  (`LauncherHomeStore.removeProgramWindowsOutsideRows`) с закрытием их VD-сессий;
+  при рендере и автозапуске (`programWindowFitsVertically`,
+  `programWindowPastViewportVertical` и проверка `top`/`bottom` против
+  `embeddedZoneBounds`) выход `SurfaceView` окна программы за вертикальные
+  границы рабочей зоны также блокируется. При добавлении пользовательских и
   стандартных виджетов `findWidgetPlacement2D` / `buildWidgetPlacementCandidates`
   сначала пытаются разместить желаемый размер в пределах рабочей сетки, затем
   минимально сжимают виджет с учётом `CustomWidgetSizeConstraint` (убывание
@@ -1504,8 +1523,12 @@
   Ползунки температур показываются только когда включён хотя бы один элемент
   соответствующей группы: пороги наружной и внутренней температуры для сидений
   и руля (`0..20 °C`, по умолчанию `10` и `15`) и порог наружной температуры
-  для стёкол и зеркал (`-10..+10 °C`, по умолчанию `3`). Все ключи обновляют
-  `automationsRevisionFlow`.
+  для стёкол и зеркал (`-10..+10 °C`, по умолчанию `3`). Учёт температуры в
+  салоне для сидений и руля сделан опциональным через переключатель
+  `automation_startup_heat_seat_use_inside_temp` (по умолчанию `true`); при
+  выключении ползунок внутренней температуры скрывается, а группа оценивается
+  сразу по наружной температуре без ожидания и учёта `insideTemperature`. Все
+  ключи обновляют `automationsRevisionFlow`.
   Рантайм `LauncherStartupHeatAutomation.start()` (из
   `LauncherApplication.onCreate()`) полностью событийный: слушает
   `LauncherHomeActivityHolder.firstDrawFlow`, `CanDataRepository.engineRPM`,
@@ -1519,9 +1542,10 @@
   мере прихода нужных температур; если лаунчер загрузился до старта (`rpm <=
   100`), автоматизация ждёт `rpm > 100`, выдерживает одноразовую задержку 5 с
   и затем включает элементы после получения температур. Условие строгое (`<`),
-  для сидений и обогрева руля требуются обе температуры ниже порогов, для
-  стёкол/зеркал — только наружная; каждая группа оценивается однократно за
-  запуск. Команды: `FRONT_WINDSCREEN_HEAT_SWITCH = 2`,
+  для сидений и обогрева руля требуются наружная температура ниже порога и
+  (если включён `automation_startup_heat_seat_use_inside_temp`) внутренняя
+  температура ниже порога, для стёкол/зеркал — только наружная; каждая группа
+  оценивается однократно за запуск. Команды: `FRONT_WINDSCREEN_HEAT_SWITCH = 2`,
   `HVAC_DEFROSTER_SWITCH = 2`, `STEERING_WHEEL_HEAT_SWITCH = 2`, сиденья — raw
   `4` (`Heat(3)`), если элемент ещё не включён в нужное состояние. Если
   включается несколько элементов, команды отправляются последовательно с паузой
@@ -1593,38 +1617,67 @@
 ## Локальный голосовой ассистент
 
 - Пайплайн: `Silero VAD` + `GigaAM-v4 CTC int8` (`sherpa-onnx:2.0.1`) →
-  `Qwen3-1.7B Q4_0` (`net.ladenthin:llama-android:6.0.0`, prebuilt `llama.cpp`
-  server-core AAR для `arm64-v8a` с `minSdk = 28`, модульными CPU-бэкендами
-  `armv8.0`–`armv9` включая `armv8.2` `dotprod` для Snapdragon 8155, без
-  NDK/CMake на хосте; неиспользуемый `libggml-rpc.so` исключён в
-  `launcher/build.gradle.kts`).
+  быстрый детерминированный роутер `AssistantFastPathRouter` → дообученная
+  `Qwen3-0.6B-Dashing Q8_0` (`net.ladenthin:llama-android:6.0.0`, prebuilt
+  `llama.cpp` server-core AAR для `arm64-v8a` с `minSdk = 28`, модульными
+  CPU-бэкендами `armv8.0`–`armv9` включая `armv8.2` `dotprod` для
+  SM6150/`arm64-v8a`, без NDK/CMake на хосте; неиспользуемый `libggml-rpc.so`
+  исключён в `launcher/build.gradle.kts`). Пайплайн дообучения находится в
+  `tools/voice_sft/`.
 - Пакет `vad.dashing.tbox.assistant`:
   - `AssistantConfig` — хранение URL папки Облака Mail.ru, автовыгрузки, пути к
-    файлам моделей (`filesDir/assistant_models`), параметров LLM (`ctx=2048`,
-    `batch=512`, `ubatch=512`, `maxOutputTokens=128`, `tMaxPredictMs=20000`) и
+    файлам моделей (`filesDir/assistant_models`), параметров LLM (`threads=2`,
+    `threadsBatch=4`, `ctx=2048`, `batch=512`, `ubatch=512`,
+    `maxOutputTokens=96`, `tMaxPredictMs=15000`, `minFreeSpace=1000 МБ`) и
     спецификаций 4 файлов: `silero_vad.onnx`, `model.int8.onnx`, `tokens.txt`,
-    `Qwen3-1.7B-Q4_0.gguf`.
+    `Qwen3-0.6B-Dashing-Q8_0.gguf` (~610 МБ).
   - `AssistantModelStore` — загрузка недостающих файлов через существующий
     `YandexDiskClient` (поддерживает публичные ссылки Облака Mail.ru), проверка
     свободного места, прогресс, отмена и удаление.
   - `AssistantAudioEngine` — запись 16 кГц через `AudioRecord` с `AudioFocus`
     ducking, `Silero VAD` и оффлайн-распознавание `GigaAM-v4` (greedy CTC).
+  - `AssistantFastPathRouter` — нулевая задержка для однозначных частых команд
+    (окна/люк/шторка, громкость/медиа, камеры 360, подогревы/вентиляция,
+    базовый климат, багажник/зеркала, дисплей, режим движения, подтверждённый
+    `open_app` и базовый smalltalk `reply_only`: приветствия, «как дела»,
+    «кто ты», «что ты умеешь», «спасибо», «отмена» и т. п., включая фразы со
+    знаком `?`); общие вопросы, многосоставные и свободные фразы уходят в Qwen3. В
+    `AssistantOrchestrator.runTextCommand` роутер проверяется ещё до загрузки
+    моделей.
   - `AssistantLlmEngine` — обёртка над `net.ladenthin.llama.LlamaModel`
     (`LoadMode.MMAP`, `offline=true`, `fit=false`, `cache_prompt=true` на слоте
-    0 с автоматическим разбиением длинного промпта по `n_batch` и корректной
-    буферизацией многобайтового UTF-8 для кириллицы), `Qwen3NoThinkChatTemplate`
-    (отключает reasoning `<think>` для скорости и сохраняет постоянный system
-    prompt в KV-кэше), каноническая GBNF-грамматика `TOOL_CALL_GBNF`,
-    кооперативная отмена через `CancellationToken` и проброс нативных ошибок
-    `llama.cpp` в `DclLogRecorder`.
+    0, `setThreads(2)` / `setThreadsBatch(4)` для SM6150 `6×little + 2×big` и
+    корректной буферизацией многобайтового UTF-8 для кириллицы), короткий
+    `SYSTEM_PROMPT` 1:1 с `tools/voice_sft` (`data/system_prompt.txt`, 254
+    символа), прогрев постоянного system-префикса в KV-кэше при `load()`
+    (`nPredict=0`), stateless single-turn инференс (без `vehicleStateSnapshot` и
+    накопления прошлых ответов, чтобы не ломать KV-кэш и не отравлять следующие
+    команды неудачным JSON), `Qwen3NoThinkChatTemplate` (отключает reasoning
+    `<think>`), каноническая GBNF-грамматика `TOOL_CALL_GBNF`, кооперативная
+    отмена через `CancellationToken`, проброс диагностики `llama.cpp`
+    (`setLogVerbosity(4)`) и буферизация стартовых строк (`load_backend`,
+    `system_info`, `cpu_type`, `dotprod`) с однократным воспроизведением при
+    включённой записи `DclLogRecorder`.
   - `AssistantTools` — 12 сгруппированных инструментов (`set_climate`,
     `set_heating`, `set_drive_mode`, `set_adas`, `set_body`, `set_audio`,
     `set_display`, `open_camera`, `open_app`, `navigate_to`, `call_contact`,
-    `delegate_to_cloud` + `reply_only`), проверки безопасности (ограничение
-    температуры/скорости для багажника и режима мойки).
+    `delegate_to_cloud` + `reply_only`), управление окнами
+    (`window_fl`/`window_fr`/`window_rl`/`window_rr`/`windows`/`windows_front`/`windows_rear`),
+    люком (`sunroof`) и шторкой (`sunshade`) для режимов `Android9MbCan` и
+    `Android10Vhal`, безопасный fallback `seat="fl"` при подогреве/вентиляции
+    без указания сиденья, формирование короткого русского ответа на стороне
+    Kotlin при пустом `"reply":""` (SFT-модель возвращает пустой `reply` для
+    вызовов инструментов, ускоряя генерацию), нормализованный/алиасный поиск
+    приложений `AssistantAppMatcher` (пунктуация, `ё` → `е`, токены, алиасы
+    вроде `ru.yandex.yandexnavi` для «Яндекс.Навигатор»), компактный снимок
+    состояния авто (только для облачного фоллбэка) и проверки безопасности
+    (ограничение температуры/скорости для багажника и режима мойки).
   - `AssistantCloudFallback` — интерфейс и заглушка
     `UnconfiguredAssistantCloudFallback` для будущего облачного фоллбэка.
-  - `AssistantOrchestrator`, `AssistantStatusOverlayWindow` и
+  - `AssistantOrchestrator`, `AssistantStatusOverlayWindow` (увеличенная в 2×
+    плашка статуса в верхней части экрана по центру, на `16dp` ниже нижней
+    границы статус-бара через `LauncherEmbeddedBoundsState.topHeaderBottomPx` с
+    fallback на `LauncherAppConfigStore.topBarHeightDp`) и
     `AssistantPermissionActivity` (запрос `RECORD_AUDIO` из overlay/дока).
 - UI:
   - Категория **«Ассистент»** (`NEW_SETTINGS_CATEGORY_ASSISTANT_ID = "assistant"`)

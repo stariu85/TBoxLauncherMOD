@@ -219,7 +219,6 @@ class LauncherProfilesPolicyTest {
         assertEquals(LauncherProfileContentGroup.THEME, resolveThemePrefsGroupForKey("dark_theme"))
         assertEquals(LauncherProfileContentGroup.THEME, resolveThemePrefsGroupForKey("auto_theme_system_enabled"))
         assertEquals(LauncherProfileContentGroup.THEME, resolveThemePrefsGroupForKey("auto_theme_solar_enabled"))
-        assertEquals(LauncherProfileContentGroup.THEME, resolveThemePrefsGroupForKey("theme_button_visible"))
         assertEquals(LauncherProfileContentGroup.THEME, resolveDataStoreGroupForKey("current_theme"))
 
         assertEquals(LauncherProfileContentGroup.HOME, resolveAppConfigGroupForKey("dock_packages"))
@@ -317,7 +316,6 @@ class LauncherProfilesPolicyTest {
         assertTrue(shouldIgnoreAutoThemeDarkChange("dark_theme", autoThemeSystemEnabled = true, autoThemeSolarEnabled = false))
         assertTrue(shouldIgnoreAutoThemeDarkChange("current_theme", autoThemeSystemEnabled = false, autoThemeSolarEnabled = true))
         assertFalse(shouldIgnoreAutoThemeDarkChange("dark_theme", autoThemeSystemEnabled = false, autoThemeSolarEnabled = false))
-        assertFalse(shouldIgnoreAutoThemeDarkChange("theme_button_visible", autoThemeSystemEnabled = true, autoThemeSolarEnabled = false))
     }
 
     @Test

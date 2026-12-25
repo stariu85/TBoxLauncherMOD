@@ -1503,6 +1503,12 @@ fun LauncherRightPanel(
                                                     (pageIndex - currentHomePage -
                                                         pagerState.currentPageOffsetFraction) *
                                                     pagerWidthPx < 0f,
+                                            programWindowPastViewportVertical =
+                                                item is LauncherHomeItem.ProgramWindow && (
+                                                    !programWindowFitsVertically(item, pageGridRows) ||
+                                                        baseYPx < -1f ||
+                                                        baseYPx + baseHPx > gridAvailHeightPx + 1f
+                                                    ),
                                             col = col,
                                             row = row,
                                             spanX = sx,
@@ -1641,77 +1647,6 @@ fun LauncherRightPanel(
                     LauncherEmbeddedBoundsState.rightFooterBottomPx = rect.bottom.toInt()
                 },
         )
-
-        // Round Theme Toggle Button in the bottom-left corner
-        val themeOffsetRevision by LauncherAppConfigStore.themeButtonOffsetRevisionFlow.collectAsStateWithLifecycle()
-        var themeOffsetX by remember(context, themeOffsetRevision) {
-            mutableFloatStateOf(LauncherAppConfigStore.themeButtonOffsetX(context))
-        }
-        var themeOffsetY by remember(context, themeOffsetRevision) {
-            mutableFloatStateOf(LauncherAppConfigStore.themeButtonOffsetY(context))
-        }
-
-        if (LauncherThemeState.themeButtonVisible) {
-            val isDark = LauncherThemeState.darkTheme
-            val latestIsDark by rememberUpdatedState(isDark)
-            val latestOnSetDragMode by rememberUpdatedState(onSetDragMode)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .zIndex(500f)
-                    .graphicsLayer {
-                        alpha = if (hideDesktopContentForFloatingVd) 0f else 1f
-                    }
-                    .offset { IntOffset(themeOffsetX.roundToInt(), themeOffsetY.roundToInt()) }
-                    .padding(start = 12.dp, bottom = 12.dp)
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (isDark) LauncherColors.CardDarkElevated.copy(alpha = 0.90f)
-                        else Color.White.copy(alpha = 0.90f)
-                    )
-                    .border(
-                        width = if (isDragMode) 1.5.dp else 1.dp,
-                        color = when {
-                            isDragMode -> LauncherColors.AccentCyan
-                            isDark -> LauncherColors.AccentCyan.copy(alpha = 0.50f)
-                            else -> Color.Black.copy(alpha = 0.20f)
-                        },
-                        shape = CircleShape,
-                    )
-                    .pointerInput(isDragMode) {
-                        if (isDragMode) {
-                            detectDragGestures(
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    themeOffsetX += dragAmount.x
-                                    themeOffsetY += dragAmount.y
-                                },
-                                onDragEnd = {
-                                    LauncherAppConfigStore.setThemeButtonOffset(context, themeOffsetX, themeOffsetY)
-                                },
-                            )
-                        } else {
-                            detectTapGestures(
-                                onTap = { LauncherThemeState.setDarkTheme(context, !latestIsDark) },
-                                onLongPress = { latestOnSetDragMode(true) },
-                            )
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(
-                        if (isDark) R.drawable.ic_theme_sun else R.drawable.ic_theme_moon
-                    ),
-                    contentDescription = if (isDark) "Переключить на светлую тему" else "Переключить на тёмную тему",
-                    modifier = Modifier.size(22.dp),
-                    colorFilter = ColorFilter.tint(
-                        if (isDark) Color(0xFFF59E0B) else Color(0xFF475569)
-                    ),
-                )
-            }
-        }
 
         LauncherRightPanelContextMenu(
             contextMenuItemKey = contextMenuItemKey,
@@ -3167,6 +3102,7 @@ private fun LauncherDesktopGridItemView(
     pageIndex: Int,
     programWindowOverlayAllowed: Boolean,
     programWindowPastViewportLeft: Boolean,
+    programWindowPastViewportVertical: Boolean = false,
     col: Int,
     row: Int,
     spanX: Int,
@@ -3642,8 +3578,13 @@ private fun LauncherDesktopGridItemView(
                 val surfaceCrossedAdasZone = session != null &&
                     (
                         programWindowPastViewportLeft ||
+                            programWindowPastViewportVertical ||
                             closeButtonBounds?.let { bounds ->
-                                embeddedZoneBounds?.let { bounds.left < it.left } == true
+                                embeddedZoneBounds?.let {
+                                    bounds.left < it.left ||
+                                        bounds.top < it.top - 2 ||
+                                        bounds.bottom > it.bottom + 2
+                                } == true
                             } == true
                         )
                 val wantSurfaceHost = !isDragMode &&

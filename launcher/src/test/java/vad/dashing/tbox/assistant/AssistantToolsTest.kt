@@ -114,7 +114,7 @@ class AssistantToolsTest {
                 "silero_vad.onnx",
                 "model.int8.onnx",
                 "tokens.txt",
-                "Qwen3-1.7B-Q4_0.gguf",
+                "Qwen3-0.6B-Dashing-Q8_0.gguf",
             ),
             names,
         )
@@ -145,5 +145,142 @@ class AssistantToolsTest {
         assertEquals(50, AssistantConfig.normalizeVadThresholdPercent(48))
         assertEquals(90, AssistantConfig.normalizeVadThresholdPercent(90))
         assertEquals(90, AssistantConfig.normalizeVadThresholdPercent(99))
+    }
+
+    @Test
+    fun appMatcher_handlesPunctuationYoAliasesAndTokens() {
+        val installed = listOf(
+            "ru.yandex.yandexnavi" to "Яндекс.Навигатор",
+            "ru.yandex.music" to "Яндекс Музыка",
+            "ru.dublgis.dgismobile" to "2GIS",
+            "com.android.settings" to "Настройки",
+        )
+        assertEquals(
+            "ru.yandex.yandexnavi",
+            AssistantAppMatcher.findBestMatch("Яндекс навигатор", installed)?.first,
+        )
+        assertEquals(
+            "ru.yandex.yandexnavi",
+            AssistantAppMatcher.findBestMatch("Yandex Navi", installed)?.first,
+        )
+        assertEquals(
+            "ru.yandex.music",
+            AssistantAppMatcher.findBestMatch("я.музыка", installed)?.first,
+        )
+        assertEquals(
+            "ru.dublgis.dgismobile",
+            AssistantAppMatcher.findBestMatch("два гис", installed)?.first,
+        )
+        assertEquals(
+            null,
+            AssistantAppMatcher.findBestMatch("Окно водитель", installed),
+        )
+        assertEquals("еж", AssistantAppMatcher.normalize("Ёж._-"))
+    }
+
+    @Test
+    fun resolveWindowWriteValue_mapsAndroid9AndAndroid10Commands() {
+        assertEquals(0, AssistantToolSafety.resolveWindowWriteValue("close", null, isAndroid10 = false))
+        assertEquals(20, AssistantToolSafety.resolveWindowWriteValue("vent", null, isAndroid10 = false))
+        assertEquals(100, AssistantToolSafety.resolveWindowWriteValue("open", null, isAndroid10 = false))
+        assertEquals(80, AssistantToolSafety.resolveWindowWriteValue("open", 75, isAndroid10 = false))
+        assertEquals(20, AssistantToolSafety.resolveWindowWriteValue("open", 25, isAndroid10 = false))
+
+        assertEquals(1, AssistantToolSafety.resolveWindowWriteValue("close", null, isAndroid10 = true))
+        assertEquals(2, AssistantToolSafety.resolveWindowWriteValue("open", null, isAndroid10 = true))
+        assertEquals(3, AssistantToolSafety.resolveWindowWriteValue("vent", null, isAndroid10 = true))
+        assertEquals(3, AssistantToolSafety.resolveWindowWriteValue("open", 30, isAndroid10 = true))
+        assertEquals(2, AssistantToolSafety.resolveWindowWriteValue("open", 70, isAndroid10 = true))
+    }
+
+    @Test
+    fun resolveSunroofAndSunshadeWriteValue_mapsActionsAndPercents() {
+        assertEquals(1, AssistantToolSafety.resolveSunroofWriteValue("close", null))
+        assertEquals(11, AssistantToolSafety.resolveSunroofWriteValue("open", null))
+        assertEquals(12, AssistantToolSafety.resolveSunroofWriteValue("tilt", null))
+        assertEquals(6, AssistantToolSafety.resolveSunroofWriteValue("open", 50))
+
+        assertEquals(1, AssistantToolSafety.resolveSunshadeWriteValue("close", null))
+        assertEquals(11, AssistantToolSafety.resolveSunshadeWriteValue("open", null))
+        assertEquals(3, AssistantToolSafety.resolveSunshadeWriteValue("vent", null))
+        assertEquals(6, AssistantToolSafety.resolveSunshadeWriteValue("open", 50))
+    }
+
+    @Test
+    fun fastPathRouter_handlesUnambiguousCommandsAndFallsBackOnComplexQueries() {
+        val vol = AssistantFastPathRouter.route("громкость 5")
+        assertEquals("set_audio", vol?.tool)
+        assertEquals("media", vol?.stringArgs?.get("channel"))
+        assertEquals(5, vol?.intArgs?.get("volume"))
+
+        val driverWindow = AssistantFastPathRouter.route("открой окно водитель") { true }
+        assertEquals("set_body", driverWindow?.tool)
+        assertEquals("window_fl", driverWindow?.stringArgs?.get("target"))
+        assertEquals("open", driverWindow?.stringArgs?.get("state"))
+
+        val sunroof = AssistantFastPathRouter.route("приоткрой люк")
+        assertEquals("set_body", sunroof?.tool)
+        assertEquals("sunroof", sunroof?.stringArgs?.get("target"))
+        assertEquals("tilt", sunroof?.stringArgs?.get("state"))
+
+        val windowPercent = AssistantFastPathRouter.route("открой все окна на 50%")
+        assertEquals("set_body", windowPercent?.tool)
+        assertEquals("windows", windowPercent?.stringArgs?.get("target"))
+        assertEquals(50, windowPercent?.intArgs?.get("percent"))
+
+        val openNaviMatched = AssistantFastPathRouter.route("запусти Яндекс навигатор") {
+            it == "яндекс навигатор"
+        }
+        assertEquals("open_app", openNaviMatched?.tool)
+        assertEquals("яндекс навигатор", openNaviMatched?.stringArgs?.get("query"))
+
+        val openNaviMissing = AssistantFastPathRouter.route("запусти Яндекс навигатор") { false }
+        assertEquals(null, openNaviMissing)
+
+        // Vehicle nouns must never hit open_app even if hasInstalledApp returns true.
+        assertEquals(null, AssistantFastPathRouter.route("открой климат непонятный") { true })
+
+        // Complex / conversational / multi-clause utterances must fall through to Qwen3.
+        assertEquals(null, AssistantFastPathRouter.route("что-то прохладно стало"))
+        assertEquals(null, AssistantFastPathRouter.route("открой окно и включи музыку"))
+        assertEquals(null, AssistantFastPathRouter.route("какая громкость сейчас?"))
+    }
+
+    @Test
+    fun fastPathRouter_handlesBasicSmallTalkLocally() {
+        val howAreYou = AssistantFastPathRouter.route("Как дела?")
+        assertEquals("reply_only", howAreYou?.tool)
+        assertTrue(!howAreYou?.reply.isNullOrBlank())
+
+        assertEquals("reply_only", AssistantFastPathRouter.route("привет, как дела?")?.tool)
+        assertEquals("reply_only", AssistantFastPathRouter.route("Привет!")?.tool)
+        assertEquals("reply_only", AssistantFastPathRouter.route("Кто ты?")?.tool)
+        assertEquals("reply_only", AssistantFastPathRouter.route("что ты умеешь")?.tool)
+        assertEquals("reply_only", AssistantFastPathRouter.route("спасибо большое")?.tool)
+        assertEquals("reply_only", AssistantFastPathRouter.route("отмена")?.tool)
+        assertEquals("reply_only", AssistantFastPathRouter.route("ты здесь?")?.tool)
+
+        // General world questions must still fall through to LLM/cloud.
+        assertEquals(null, AssistantFastPathRouter.route("какая погода завтра?"))
+        assertEquals(null, AssistantFastPathRouter.route("расскажи анекдот"))
+    }
+
+    @Test
+    fun systemPrompt_matchesFineTunedSftPromptAndConfigIsTuned() {
+        assertEquals(
+            """Команды Jetour Dashing. Отвечай ТОЛЬКО JSON {"tool":"...","args":{...},"reply":"..."}. Инструменты: set_climate,set_heating,set_drive_mode,set_adas,set_body,set_audio,set_display,open_camera,open_app,navigate_to,call_contact,delegate_to_cloud,reply_only.""",
+            AssistantLlmEngine.SYSTEM_PROMPT,
+        )
+        for (toolName in AssistantToolParser.ALLOWED_TOOLS) {
+            assertTrue(
+                "SYSTEM_PROMPT missing tool: $toolName",
+                AssistantLlmEngine.SYSTEM_PROMPT.contains(toolName),
+            )
+        }
+        assertEquals(2, AssistantConfig.LLM_THREADS)
+        assertEquals(4, AssistantConfig.LLM_THREADS_BATCH)
+        assertEquals(96, AssistantConfig.LLM_MAX_OUTPUT_TOKENS)
+        assertEquals(15_000, AssistantConfig.LLM_MAX_PREDICT_MS)
+        assertEquals(1_000L * 1024L * 1024L, AssistantConfig.MIN_FREE_SPACE_BYTES)
     }
 }

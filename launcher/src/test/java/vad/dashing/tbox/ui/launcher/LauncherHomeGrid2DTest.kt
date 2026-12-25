@@ -591,4 +591,27 @@ class LauncherHomeGrid2DTest {
             ),
         )
     }
+
+    @Test
+    fun programWindowVerticalBoundsFilterRemovesOnlyOverflowingWindows() {
+        val fitsAtTop = LauncherHomeItem.ProgramWindow("w1", "pkg.a", col = 0, row = 0, spanX = 2, spanY = 3, slotIndex = 0)
+        val fitsAtBottom = LauncherHomeItem.ProgramWindow("w2", "pkg.b", col = 2, row = 3, spanX = 2, spanY = 3, slotIndex = 20)
+        val overflowsBottom = LauncherHomeItem.ProgramWindow("w3", "pkg.c", col = 4, row = 4, spanX = 2, spanY = 3, slotIndex = 28)
+        val completelyBelow = LauncherHomeItem.ProgramWindow("w4", "pkg.d", col = 0, row = 6, spanX = 2, spanY = 2, slotIndex = 36)
+        val negativeRow = LauncherHomeItem.ProgramWindow("w5", "pkg.e", col = 0, row = -1, spanX = 2, spanY = 2, slotIndex = 0)
+        val regularApp = LauncherHomeItem.App("pkg.app", slotIndex = 60)
+
+        assertTrue(programWindowFitsVertically(fitsAtTop, gridRows = 6))
+        assertTrue(programWindowFitsVertically(fitsAtBottom, gridRows = 6))
+        assertFalse(programWindowFitsVertically(overflowsBottom, gridRows = 6))
+        assertFalse(programWindowFitsVertically(completelyBelow, gridRows = 6))
+        assertFalse(programWindowFitsVertically(negativeRow, gridRows = 6))
+
+        val (kept, removed) = removeOutOfBoundsProgramWindows(
+            items = listOf(fitsAtTop, fitsAtBottom, overflowsBottom, completelyBelow, negativeRow, regularApp),
+            gridRows = 6,
+        )
+        assertEquals(listOf(fitsAtTop, fitsAtBottom, regularApp), kept)
+        assertEquals(listOf(overflowsBottom, completelyBelow, negativeRow), removed)
+    }
 }

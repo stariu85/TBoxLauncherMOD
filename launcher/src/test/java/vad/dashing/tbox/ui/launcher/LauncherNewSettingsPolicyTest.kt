@@ -214,7 +214,6 @@ class LauncherNewSettingsPolicyTest {
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_DARK_THEME))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_AUTO_THEME_SYSTEM))
         assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_AUTO_THEME_SOLAR))
-        assertTrue(isLauncherNewSettingId(NEW_SETTING_LAUNCHER_THEME_BUTTON_VISIBLE))
         assertFalse(isLauncherNewSettingId("unknown_launcher_setting"))
     }
 

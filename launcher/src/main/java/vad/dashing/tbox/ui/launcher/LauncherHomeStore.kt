@@ -162,6 +162,33 @@ internal fun homeItemSpanY(item: LauncherHomeItem): Int =
         else -> 1
     }
 
+/**
+ * Returns true when a program-window widget fits vertically inside `[0, gridRows)`.
+ */
+internal fun programWindowFitsVertically(
+    item: LauncherHomeItem.ProgramWindow,
+    gridRows: Int,
+): Boolean {
+    val safeRows = gridRows.coerceAtLeast(1)
+    return item.row >= 0 && item.row + homeItemSpanY(item) <= safeRows
+}
+
+internal fun removeOutOfBoundsProgramWindows(
+    items: List<LauncherHomeItem>,
+    gridRows: Int,
+): Pair<List<LauncherHomeItem>, List<LauncherHomeItem.ProgramWindow>> {
+    val kept = mutableListOf<LauncherHomeItem>()
+    val removed = mutableListOf<LauncherHomeItem.ProgramWindow>()
+    for (item in items) {
+        if (item is LauncherHomeItem.ProgramWindow && !programWindowFitsVertically(item, gridRows)) {
+            removed += item
+        } else {
+            kept += item
+        }
+    }
+    return kept to removed
+}
+
 internal fun homeItemOccupiedCells2D(
     item: LauncherHomeItem,
     gridColumns: Int,
@@ -1135,6 +1162,23 @@ internal object LauncherHomeStore {
         if (!items.remove(item)) return
         saveItems(context, items, page = normalizedPage)
         if (autostartKey(context) == item.key) setAutostartKey(context, null)
+    }
+
+    fun removeProgramWindowsOutsideRows(
+        context: Context,
+        gridRows: Int,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
+    ): List<LauncherHomeItem.ProgramWindow> {
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage)
+        val (kept, removed) = removeOutOfBoundsProgramWindows(items, gridRows)
+        if (removed.isEmpty()) return emptyList()
+        saveItems(context, kept, page = normalizedPage)
+        val currentAutostart = autostartKey(context)
+        if (currentAutostart != null && removed.any { it.key == currentAutostart }) {
+            setAutostartKey(context, null)
+        }
+        return removed
     }
 
     fun removeWidgetReferences(context: Context, widgetId: String) {

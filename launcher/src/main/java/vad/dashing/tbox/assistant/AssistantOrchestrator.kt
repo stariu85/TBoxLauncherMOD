@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import vad.dashing.tbox.DclLogRecorder
 
 internal enum class AssistantStage {
@@ -224,16 +225,6 @@ internal object AssistantOrchestrator {
         val trimmed = text.trim()
         if (trimmed.isBlank()) return
         val appContext = context.applicationContext
-        if (!AssistantModelStore.areAllModelsPresent(appContext)) {
-            _state.update {
-                it.copy(
-                    stage = AssistantStage.ERROR,
-                    statusText = "Модели не скачаны",
-                    errorMessage = "Сначала скачайте необходимые файлы моделей",
-                )
-            }
-            return
-        }
 
         autoHideJob?.cancel()
         activeJob?.cancel()
@@ -241,7 +232,6 @@ internal object AssistantOrchestrator {
 
         activeJob = scope.launch {
             try {
-                if (!ensureModelsLoaded(appContext)) return@launch
                 _state.update {
                     it.copy(
                         lastTranscript = trimmed,
@@ -251,6 +241,33 @@ internal object AssistantOrchestrator {
                     )
                 }
                 DclLogRecorder.log("Assistant", "Text command: \"$trimmed\"")
+                val fastStart = SystemClock.elapsedRealtime()
+                val fastMatch = tryFastPath(appContext, trimmed)
+                if (fastMatch != null) {
+                    val elapsed = SystemClock.elapsedRealtime() - fastStart
+                    executeParsedTool(
+                        context = appContext,
+                        userText = trimmed,
+                        parsed = fastMatch.toToolCall(),
+                        rawJson = "",
+                        latencyMs = elapsed,
+                        isFastPath = true,
+                    )
+                    return@launch
+                }
+
+                if (!AssistantModelStore.areAllModelsPresent(appContext)) {
+                    _state.update {
+                        it.copy(
+                            stage = AssistantStage.ERROR,
+                            statusText = "Модели не скачаны",
+                            errorMessage = "Сначала скачайте необходимые файлы моделей",
+                        )
+                    }
+                    scheduleOverlayHide()
+                    return@launch
+                }
+                if (!ensureModelsLoaded(appContext)) return@launch
                 processTextInternal(appContext, trimmed)
             } catch (_: CancellationException) {
                 _state.update { it.copy(stage = AssistantStage.IDLE, statusText = "Отменено") }
@@ -369,30 +386,76 @@ internal object AssistantOrchestrator {
     }
 
     private suspend fun processTextInternal(context: Context, userText: String) {
+        val fastStart = SystemClock.elapsedRealtime()
+        val fastMatch = tryFastPath(context, userText)
+        if (fastMatch != null) {
+            val elapsed = SystemClock.elapsedRealtime() - fastStart
+            executeParsedTool(
+                context = context,
+                userText = userText,
+                parsed = fastMatch.toToolCall(),
+                rawJson = "",
+                latencyMs = elapsed,
+                isFastPath = true,
+            )
+            return
+        }
+
         _state.update {
             it.copy(
                 stage = AssistantStage.THINKING,
                 statusText = "Анализирую команду…",
             )
         }
-        val snapshot = AssistantTools.buildVehicleStateSnapshot()
-        val llmResult = llmEngine.infer(userText, snapshot).getOrThrow()
+        val llmResult = llmEngine.infer(userText).getOrThrow()
         val parsed = AssistantToolParser.parse(llmResult.rawJson).getOrThrow()
+        executeParsedTool(
+            context = context,
+            userText = userText,
+            parsed = parsed,
+            rawJson = llmResult.rawJson,
+            latencyMs = llmResult.inferenceMs,
+            isFastPath = false,
+        )
+    }
 
+    private fun tryFastPath(context: Context, userText: String): AssistantFastPathMatch? =
+        AssistantFastPathRouter.route(userText) { query ->
+            AssistantTools.matchInstalledApp(context, query) != null
+        }
+
+    private fun AssistantFastPathMatch.toToolCall(): AssistantToolCall {
+        val json = JSONObject()
+        for ((k, v) in stringArgs) json.put(k, v)
+        for ((k, v) in intArgs) json.put(k, v)
+        for ((k, v) in boolArgs) json.put(k, v)
+        return AssistantToolCall(tool = tool, args = json, reply = reply)
+    }
+
+    private suspend fun executeParsedTool(
+        context: Context,
+        userText: String,
+        parsed: AssistantToolCall,
+        rawJson: String,
+        latencyMs: Long,
+        isFastPath: Boolean,
+        snapshot: String = "",
+    ) {
         _state.update {
             it.copy(
                 stage = AssistantStage.EXECUTING,
                 statusText = "Выполняю…",
                 lastToolName = parsed.tool,
-                lastRawJson = llmResult.rawJson,
-                lastLlmMs = llmResult.inferenceMs,
+                lastRawJson = if (isFastPath) "[fast-path] ${parsed.tool} ${parsed.args}" else rawJson,
+                lastLlmMs = latencyMs,
             )
         }
 
         val execution = AssistantTools.execute(context, parsed)
+        val sourceTag = if (isFastPath) "FastPath (${latencyMs}ms)" else "Tool call"
         DclLogRecorder.log(
             "Assistant",
-            "Tool call: tool=${parsed.tool} args=${parsed.args} reply=\"${parsed.reply}\"",
+            "$sourceTag: tool=${parsed.tool} args=${parsed.args} reply=\"${parsed.reply}\"",
         )
         when (execution) {
             is AssistantToolExecutionResult.Executed -> {
@@ -432,8 +495,9 @@ internal object AssistantOrchestrator {
             }
             is AssistantToolExecutionResult.CloudDelegation -> {
                 val query = execution.query.ifBlank { userText }
+                val effectiveSnapshot = snapshot.ifBlank { AssistantTools.buildVehicleStateSnapshot() }
                 DclLogRecorder.log("Assistant", "CloudDelegation: \"$query\"")
-                val cloudReply = when (val res = cloudFallback.ask(query, snapshot, history.toList())) {
+                val cloudReply = when (val res = cloudFallback.ask(query, effectiveSnapshot, history.toList())) {
                     is AssistantCloudResult.Answer -> res.text
                     is AssistantCloudResult.NotConfigured -> res.reason
                     is AssistantCloudResult.Error -> "Ошибка облачной модели: ${res.message}"

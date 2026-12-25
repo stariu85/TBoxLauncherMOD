@@ -67,7 +67,6 @@ internal const val NEW_SETTING_LAUNCHER_WALLPAPER_ANIMATE_LIVE = "launcher_wallp
 internal const val NEW_SETTING_LAUNCHER_DARK_THEME = "launcher_dark_theme"
 internal const val NEW_SETTING_LAUNCHER_AUTO_THEME_SYSTEM = "launcher_auto_theme_system"
 internal const val NEW_SETTING_LAUNCHER_AUTO_THEME_SOLAR = "launcher_auto_theme_solar"
-internal const val NEW_SETTING_LAUNCHER_THEME_BUTTON_VISIBLE = "launcher_theme_button_visible"
 
 private val LAUNCHER_THEME_NEW_SETTING_IDS = setOf(
     NEW_SETTING_LAUNCHER_INTERFACE_STYLE,
@@ -83,7 +82,6 @@ private val LAUNCHER_THEME_NEW_SETTING_IDS = setOf(
     NEW_SETTING_LAUNCHER_DARK_THEME,
     NEW_SETTING_LAUNCHER_AUTO_THEME_SYSTEM,
     NEW_SETTING_LAUNCHER_AUTO_THEME_SOLAR,
-    NEW_SETTING_LAUNCHER_THEME_BUTTON_VISIBLE,
 )
 
 private val LAUNCHER_NEW_SETTING_IDS = setOf(
@@ -240,10 +238,6 @@ internal fun NewSettingsLauncherThemeSection() {
         )
         RenderLauncherNewSetting(
             settingId = NEW_SETTING_LAUNCHER_AUTO_THEME_SOLAR,
-            showLocationContext = false,
-        )
-        RenderLauncherNewSetting(
-            settingId = NEW_SETTING_LAUNCHER_THEME_BUTTON_VISIBLE,
             showLocationContext = false,
         )
     }
@@ -1024,24 +1018,6 @@ internal fun RenderLauncherNewSetting(
                         }
                     }
                     LauncherThemeState.setAutoThemeSolarEnabled(context, next)
-                },
-            )
-        }
-
-        // Тема 8. Кнопка смены темы в левом углу
-        NEW_SETTING_LAUNCHER_THEME_BUTTON_VISIBLE -> {
-            NewSettingsToggleRow(
-                label = stringResource(R.string.launcher_vs_theme_button_visible_title),
-                description = descWithLocation(
-                    stringResource(R.string.launcher_vs_theme_button_visible_desc),
-                ),
-                active = LauncherThemeState.themeButtonVisible,
-                settingId = settingId,
-                onClick = {
-                    LauncherThemeState.setThemeButtonVisible(
-                        context,
-                        !LauncherThemeState.themeButtonVisible,
-                    )
                 },
             )
         }

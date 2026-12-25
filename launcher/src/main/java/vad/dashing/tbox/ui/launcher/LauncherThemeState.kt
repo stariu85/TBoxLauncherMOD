@@ -74,7 +74,6 @@ object LauncherThemeState {
     private const val KEY_DARK = "dark_theme"
     private const val KEY_AUTO_SYSTEM = "auto_theme_system_enabled"
     private const val KEY_AUTO_SOLAR = "auto_theme_solar_enabled"
-    private const val KEY_THEME_BUTTON_VISIBLE = "theme_button_visible"
     private const val KEY_WINTER_THEME = "winter_theme_enabled"
     private const val KEY_WINTER_TEMP_ZERO = "winter_theme_temp_zero_enabled"
     private const val KEY_RAIN_THEME = "rain_theme_enabled"
@@ -97,9 +96,6 @@ object LauncherThemeState {
         private set
 
     var autoThemeSolarEnabled by mutableStateOf(false)
-        private set
-
-    var themeButtonVisible by mutableStateOf(false)
         private set
 
     var winterThemeEnabled by mutableStateOf(false)
@@ -191,7 +187,6 @@ object LauncherThemeState {
         publishCurrentTheme(darkTheme)
         autoThemeSystemEnabled = prefs.getBoolean(KEY_AUTO_SYSTEM, false)
         autoThemeSolarEnabled = prefs.getBoolean(KEY_AUTO_SOLAR, false)
-        themeButtonVisible = prefs.getBoolean(KEY_THEME_BUTTON_VISIBLE, false)
         winterThemeEnabled = prefs.getBoolean(KEY_WINTER_THEME, false)
         winterThemeTempBelowZeroEnabled = prefs.getBoolean(KEY_WINTER_TEMP_ZERO, true)
         rainThemeEnabled = prefs.getBoolean(KEY_RAIN_THEME, false)
@@ -311,13 +306,6 @@ object LauncherThemeState {
         refocusYandexAppIfActive(context)
     }
 
-    fun setThemeButtonVisible(context: Context, visible: Boolean) {
-        if (themeButtonVisible == visible) return
-        themeButtonVisible = visible
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_THEME_BUTTON_VISIBLE, visible).apply()
-    }
-
     fun setAutoThemeSystemEnabled(context: Context, enabled: Boolean) {
         if (autoThemeSystemEnabled == enabled) return
         autoThemeSystemEnabled = enabled
@@ -405,7 +393,6 @@ object LauncherThemeState {
         }
         autoThemeSystemEnabled = nextAutoSystem
         autoThemeSolarEnabled = nextAutoSolar
-        themeButtonVisible = prefs.getBoolean(KEY_THEME_BUTTON_VISIBLE, false)
         refreshContentSaturation(appContext)
 
         if (nextAutoSystem) {

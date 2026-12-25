@@ -114,6 +114,9 @@ internal fun NewSettingsAutomationsSection(
     val startupHeatSeatOutsideSaved = remember(context, revision) {
         LauncherAppConfigStore.automationStartupHeatSeatOutsideTempC(context)
     }
+    val startupHeatSeatUseInsideTemp = remember(context, revision) {
+        LauncherAppConfigStore.automationStartupHeatSeatUseInsideTemp(context)
+    }
     val startupHeatSeatInsideSaved = remember(context, revision) {
         LauncherAppConfigStore.automationStartupHeatSeatInsideTempC(context)
     }
@@ -671,37 +674,54 @@ internal fun NewSettingsAutomationsSection(
                             )
                         },
                     )
-                    NewSettingsSliderRow(
+                    NewSettingsToggleRow(
                         label = stringResource(
-                            R.string.new_settings_automation_startup_heat_seat_inside_temp_title,
+                            R.string.new_settings_automation_startup_heat_seat_use_inside_temp_title,
                         ),
-                        value = startupHeatSeatInsideSlider,
-                        valueText = stringResource(
-                            R.string.new_settings_automation_temp_c_value,
-                            startupHeatSeatInsideSlider.roundToInt(),
-                        ),
-                        valueRange = AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C.toFloat()..
-                            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C.toFloat(),
-                        steps = AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C -
-                            AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C - 1,
                         description = stringResource(
-                            R.string.new_settings_automation_startup_heat_seat_inside_temp_desc,
+                            R.string.new_settings_automation_startup_heat_seat_use_inside_temp_desc,
                         ),
-                        onValueChange = { value ->
-                            startupHeatSeatInsideSlider = value.roundToInt()
-                                .coerceIn(
-                                    AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C,
-                                    AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C,
-                                )
-                                .toFloat()
-                        },
-                        onValueChangeFinished = {
-                            LauncherAppConfigStore.setAutomationStartupHeatSeatInsideTempC(
+                        active = startupHeatSeatUseInsideTemp,
+                        onClick = {
+                            LauncherAppConfigStore.setAutomationStartupHeatSeatUseInsideTemp(
                                 context,
-                                startupHeatSeatInsideSlider.roundToInt(),
+                                !startupHeatSeatUseInsideTemp,
                             )
                         },
                     )
+                    if (startupHeatSeatUseInsideTemp) {
+                        NewSettingsSliderRow(
+                            label = stringResource(
+                                R.string.new_settings_automation_startup_heat_seat_inside_temp_title,
+                            ),
+                            value = startupHeatSeatInsideSlider,
+                            valueText = stringResource(
+                                R.string.new_settings_automation_temp_c_value,
+                                startupHeatSeatInsideSlider.roundToInt(),
+                            ),
+                            valueRange = AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C.toFloat()..
+                                AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C.toFloat(),
+                            steps = AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C -
+                                AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C - 1,
+                            description = stringResource(
+                                R.string.new_settings_automation_startup_heat_seat_inside_temp_desc,
+                            ),
+                            onValueChange = { value ->
+                                startupHeatSeatInsideSlider = value.roundToInt()
+                                    .coerceIn(
+                                        AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MIN_C,
+                                        AUTOMATION_STARTUP_HEAT_SEAT_TEMP_MAX_C,
+                                    )
+                                    .toFloat()
+                            },
+                            onValueChangeFinished = {
+                                LauncherAppConfigStore.setAutomationStartupHeatSeatInsideTempC(
+                                    context,
+                                    startupHeatSeatInsideSlider.roundToInt(),
+                                )
+                            },
+                        )
+                    }
                 }
             }
         }

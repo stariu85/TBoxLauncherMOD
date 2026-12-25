@@ -3,6 +3,7 @@ package vad.dashing.tbox.assistant
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -64,8 +65,10 @@ internal class AssistantLlmEngine {
     companion object {
         private const val TAG = "AssistantLlmEngine"
         private const val SLOT_ID = 0
+        private const val MAX_STARTUP_DIAGNOSTICS = 32
 
         private val nativeLoggerConfigured = AtomicBoolean(false)
+        private val startupDiagnosticsBuffer = Collections.synchronizedList(mutableListOf<String>())
 
         /**
          * Strict JSON grammar forcing Qwen3 to emit a single compact tool call object.
@@ -82,29 +85,42 @@ internal class AssistantLlmEngine {
             ws ::= [ \t\n]*
         """.trimIndent()
 
-        val SYSTEM_PROMPT: String = """
-            Ты локальный голосовой ассистент автомобиля Jetour Dashing.
-            Понимай живую русскую речь и контекст диалога без точных команд.
-            Отвечай ТОЛЬКО одним JSON-объектом: {"tool":"...","args":{...},"reply":"короткий ответ на русском"}.
-            Доступные инструменты (12 групп):
-            1. set_climate: {"power":"on|off|toggle","ac":"on|off|toggle","auto":"on|off|toggle","sync":"on|off|toggle","recirc":"on|off|toggle","front_defrost":"on|off|toggle","rear_defrost":"on|off|toggle","windscreen_heat":"on|off|toggle","pm25":"on|off|toggle","driver_temp":16..32,"pass_temp":16..32,"temp_delta":-5..5,"fan_speed":1..8,"fan_dir":"face|foot|face_foot|defrost|defrost_foot"}
-            2. set_heating: {"steering_wheel":"on|off|toggle","seat":"fl|fr|rl|rr|front|all","heat":0..3,"vent":0..3}
-            3. set_drive_mode: {"mode":"eco|normal|sport|snow|mud|sand|smart"}
-            4. set_adas: {"target":"parking_radar|avh|hdc|esc_off|fcw|bsd|dow|ldw|lka|hma","state":"on|off|toggle"}
-            5. set_body: {"target":"mirrors|trunk|rear_fog|wireless_charging|door_autolock|car_wash_mode","state":"on|off|toggle|fold|unfold|open_close|pause"}
-            6. set_audio: {"channel":"media|navi|phone|voice","volume":0..30,"delta":-10..10,"action":"mute|unmute|play|pause|next|prev"}
-            7. set_display: {"brightness":1..10,"delta":-5..5,"theme":"light|dark|toggle","screen_off":true}
-            8. open_camera: {"mode":"avm_360|toggle"}
-            9. open_app: {"query":"название приложения"}
-            10. navigate_to: {"query":"название сохранённого адреса"}
-            11. call_contact: {"query":"имя контакта"}
-            12. delegate_to_cloud: {"query":"исходный вопрос пользователя"} — используй, если вопрос НЕ про управление машиной (погода, факты, советы, общение).
-            Правила:
-            - Если пользователь говорит «жарко/душно» — уменьши температуру (temp_delta:-2) или включи AC/вентиляцию.
-            - Если «холодно/замёрз» — увеличь температуру (temp_delta:2) или включи подогрев сиденья/руля.
-            - «Выключи всё лишнее» / «назад как было» учитывай по предыдущим сообщениям.
-            - Поле reply всегда короткое (2–6 слов), по-русски.
-        """.trimIndent()
+        // Must match /tools/voice_sft (data/system_prompt.txt) verbatim for the fine-tuned model.
+        const val SYSTEM_PROMPT: String =
+            """Команды Jetour Dashing. Отвечай ТОЛЬКО JSON {"tool":"...","args":{...},"reply":"..."}. Инструменты: set_climate,set_heating,set_drive_mode,set_adas,set_body,set_audio,set_display,open_camera,open_app,navigate_to,call_contact,delegate_to_cloud,reply_only."""
+
+        private val STARTUP_DIAGNOSTIC_MARKERS = listOf(
+            "load_backend",
+            "system_info",
+            "cpu_type",
+            "dotprod",
+        )
+
+        private val DIAGNOSTIC_LOG_MARKERS = STARTUP_DIAGNOSTIC_MARKERS + listOf(
+            "prompt eval time",
+            "eval time",
+            "total time",
+            "slot print_timing",
+        )
+
+        private fun shouldForwardDiagnostic(message: String): Boolean {
+            val lower = message.lowercase()
+            return DIAGNOSTIC_LOG_MARKERS.any { lower.contains(it) }
+        }
+
+        private fun shouldBufferStartupDiagnostic(message: String): Boolean {
+            val lower = message.lowercase()
+            return STARTUP_DIAGNOSTIC_MARKERS.any { lower.contains(it) }
+        }
+
+        private fun recordStartupDiagnostic(line: String) {
+            synchronized(startupDiagnosticsBuffer) {
+                if (startupDiagnosticsBuffer.size >= MAX_STARTUP_DIAGNOSTICS) return
+                if (!startupDiagnosticsBuffer.contains(line)) {
+                    startupDiagnosticsBuffer.add(line)
+                }
+            }
+        }
 
         private fun ensureNativeLoggerConfigured() {
             if (!nativeLoggerConfigured.compareAndSet(false, true)) return
@@ -112,13 +128,28 @@ internal class AssistantLlmEngine {
                 LlamaModel.setLogger(LogFormat.TEXT) { level, message ->
                     val trimmed = message.trim()
                     if (trimmed.isEmpty()) return@setLogger
+                    if (shouldBufferStartupDiagnostic(trimmed)) {
+                        recordStartupDiagnostic(trimmed)
+                    }
                     when (level) {
                         LogLevel.ERROR -> {
                             Log.e(TAG, "llama.cpp: $trimmed")
                             DclLogRecorder.log("Assistant", "llama.cpp ERR: $trimmed")
                         }
-                        LogLevel.WARN -> Log.w(TAG, "llama.cpp: $trimmed")
-                        else -> Log.d(TAG, "llama.cpp: $trimmed")
+                        LogLevel.WARN -> {
+                            Log.w(TAG, "llama.cpp: $trimmed")
+                            if (shouldForwardDiagnostic(trimmed)) {
+                                DclLogRecorder.log("Assistant", "llama.cpp WARN: $trimmed")
+                            }
+                        }
+                        else -> {
+                            if (shouldForwardDiagnostic(trimmed)) {
+                                Log.i(TAG, "llama.cpp: $trimmed")
+                                DclLogRecorder.log("Assistant", "llama.cpp: $trimmed")
+                            } else {
+                                Log.d(TAG, "llama.cpp: $trimmed")
+                            }
+                        }
                     }
                 }
             }.onFailure { error ->
@@ -146,11 +177,14 @@ internal class AssistantLlmEngine {
     @Volatile
     private var activeCancel: ActiveInferenceCancel? = null
 
-    private val messages = mutableListOf(
-        AssistantChatMessage(AssistantChatMessage.Role.SYSTEM, SYSTEM_PROMPT),
-    )
+    @Volatile
+    private var systemPrefixWarmed: Boolean = false
 
-    private var completedTurns: Int = 0
+    @Volatile
+    private var loadedModelSummary: String? = null
+
+    @Volatile
+    private var diagnosticsLoggedInSession: Boolean = false
 
     val isLoaded: Boolean
         get() = model != null
@@ -165,6 +199,10 @@ internal class AssistantLlmEngine {
                 }
 
                 ensureNativeLoggerConfigured()
+                synchronized(startupDiagnosticsBuffer) {
+                    startupDiagnosticsBuffer.clear()
+                }
+                diagnosticsLoggedInSession = DclLogRecorder.isLoggingActive()
 
                 val params = ModelParameters()
                     .setModel(modelFile.absolutePath)
@@ -174,44 +212,81 @@ internal class AssistantLlmEngine {
                     .setBatchSize(AssistantConfig.LLM_BATCH_SIZE)
                     .setUbatchSize(AssistantConfig.LLM_UBATCH_SIZE)
                     .setThreads(AssistantConfig.LLM_THREADS)
-                    .setThreadsBatch(AssistantConfig.LLM_THREADS)
+                    .setThreadsBatch(AssistantConfig.LLM_THREADS_BATCH)
                     .setGpuLayers(0)
                     .setParallel(1)
                     .setLoadMode(LoadMode.MMAP)
+                    .setLogVerbosity(4)
                     .enableSlotsEndpoint()
 
                 val loadedModel = LlamaModel(params)
                 model = loadedModel
-                resetHistoryLocked()
+                systemPrefixWarmed = false
                 val buildInfo = runCatching { LlamaModel.getLlamaCppBuildInfo() }.getOrDefault("unknown")
-                val msg = "Qwen3-1.7B Q4_0 loaded (llama-android, ctx=${AssistantConfig.LLM_CONTEXT_SIZE}, " +
-                    "batch=${AssistantConfig.LLM_BATCH_SIZE}, threads=${AssistantConfig.LLM_THREADS}, build=$buildInfo)"
+                val msg = "${modelFile.name} loaded (llama-android, ctx=${AssistantConfig.LLM_CONTEXT_SIZE}, " +
+                    "batch=${AssistantConfig.LLM_BATCH_SIZE}, threads=${AssistantConfig.LLM_THREADS}/" +
+                    "${AssistantConfig.LLM_THREADS_BATCH}, stateless=true, build=$buildInfo)"
+                loadedModelSummary = msg
                 Log.i(TAG, msg)
                 DclLogRecorder.log("Assistant", msg)
+
+                warmUpSystemPromptLocked(loadedModel)
             }
         }
     }
 
-    suspend fun infer(
-        userText: String,
-        vehicleStateSnapshot: String,
-    ): Result<AssistantLlmResult> = withContext(Dispatchers.IO) {
+    private fun warmUpSystemPromptLocked(loadedModel: LlamaModel) {
+        runCatching {
+            val startMs = SystemClock.elapsedRealtime()
+            val systemPrefix = "<|im_start|>system\n$SYSTEM_PROMPT<|im_end|>\n"
+            val warmupParams = InferenceParameters(systemPrefix)
+                .withCachePrompt(true)
+                .withSlotId(SLOT_ID)
+                .withNPredict(0)
+            loadedModel.complete(warmupParams)
+            systemPrefixWarmed = true
+            val elapsed = SystemClock.elapsedRealtime() - startMs
+            Log.i(TAG, "System prompt KV-cache warmed in ${elapsed}ms")
+            DclLogRecorder.log("Assistant", "LLM warmup (${elapsed}ms)")
+        }.onFailure { error ->
+            systemPrefixWarmed = false
+            Log.w(TAG, "System prompt warmup skipped", error)
+        }
+    }
+
+    private fun replayStartupDiagnosticsIfNeeded() {
+        if (!DclLogRecorder.isLoggingActive()) {
+            diagnosticsLoggedInSession = false
+            return
+        }
+        if (diagnosticsLoggedInSession) return
+        diagnosticsLoggedInSession = true
+        loadedModelSummary?.let { summary ->
+            DclLogRecorder.log("Assistant", "init: $summary")
+        }
+        val lines = synchronized(startupDiagnosticsBuffer) {
+            startupDiagnosticsBuffer.toList()
+        }
+        for (line in lines) {
+            DclLogRecorder.log("Assistant", "llama.cpp (init): $line")
+        }
+    }
+
+    /**
+     * Stateless single-turn inference: sends only the constant fine-tuned SYSTEM_PROMPT plus
+     * the raw user utterance (no vehicleStateSnapshot, no accumulated history turns) so
+     * llama.cpp keeps reusing the warmed system KV-cache prefix and failed outputs never poison
+     * subsequent commands.
+     */
+    suspend fun infer(userText: String): Result<AssistantLlmResult> = withContext(Dispatchers.IO) {
         mutex.withLock {
             currentCoroutineContext().ensureActive()
             val activeModel = model ?: return@withLock Result.failure(IllegalStateException("LLM-модель не загружена"))
-            if (completedTurns >= AssistantConfig.MAX_HISTORY_TURNS) {
-                resetHistoryLocked()
-                runCatching { activeModel.eraseSlot(SLOT_ID) }
-            }
+            replayStartupDiagnosticsIfNeeded()
 
-            val promptWithState = if (vehicleStateSnapshot.isNotBlank()) {
-                "[Состояние: $vehicleStateSnapshot]\nЗапрос: $userText"
-            } else {
-                userText
-            }
-            val turnMessages = messages + AssistantChatMessage(
-                role = AssistantChatMessage.Role.USER,
-                content = promptWithState,
+            val turnMessages = listOf(
+                AssistantChatMessage(AssistantChatMessage.Role.SYSTEM, SYSTEM_PROMPT),
+                AssistantChatMessage(AssistantChatMessage.Role.USER, userText),
             )
             val prompt = Qwen3NoThinkChatTemplate.format(turnMessages)
             val inferenceParams = InferenceParameters(prompt)
@@ -234,6 +309,7 @@ internal class AssistantLlmEngine {
                 }
             }
             val startMs = SystemClock.elapsedRealtime()
+            val wasPrefixWarmed = systemPrefixWarmed
             val rawResult = try {
                 currentCoroutineContext().ensureActive()
                 val raw = activeModel.complete(inferenceParams, cancelHandle.token).trim()
@@ -261,11 +337,9 @@ internal class AssistantLlmEngine {
 
             rawResult.map { raw ->
                 val elapsed = SystemClock.elapsedRealtime() - startMs
-                messages += AssistantChatMessage(AssistantChatMessage.Role.USER, promptWithState)
-                messages += AssistantChatMessage(AssistantChatMessage.Role.ASSISTANT, raw)
-                completedTurns += 1
-                val reused = (completedTurns - 1).coerceAtLeast(0)
-                Log.i(TAG, "LLM reply in ${elapsed}ms (turns=$completedTurns): $raw")
+                systemPrefixWarmed = true
+                val reused = if (wasPrefixWarmed) 1 else 0
+                Log.i(TAG, "LLM reply in ${elapsed}ms (prefixReused=$reused): $raw")
                 DclLogRecorder.log("Assistant", "LLM (${elapsed}ms, reused=$reused): $raw")
                 AssistantLlmResult(
                     rawJson = raw,
@@ -283,7 +357,7 @@ internal class AssistantLlmEngine {
     suspend fun resetContext() = withContext(Dispatchers.IO) {
         cancelActiveInference()
         mutex.withLock {
-            resetHistoryLocked()
+            systemPrefixWarmed = false
             runCatching { model?.eraseSlot(SLOT_ID) }
         }
     }
@@ -293,14 +367,10 @@ internal class AssistantLlmEngine {
         mutex.withLock {
             val toClose = model
             model = null
-            resetHistoryLocked()
+            systemPrefixWarmed = false
+            loadedModelSummary = null
+            diagnosticsLoggedInSession = false
             runCatching { toClose?.close() }
         }
-    }
-
-    private fun resetHistoryLocked() {
-        messages.clear()
-        messages += AssistantChatMessage(AssistantChatMessage.Role.SYSTEM, SYSTEM_PROMPT)
-        completedTurns = 0
     }
 }

@@ -36,6 +36,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import vad.dashing.dclwm.Client as DclwmClient
 import vad.dashing.dclwm.Protocol
@@ -62,6 +63,10 @@ import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "LauncherVirtualDisplay"
 private const val PROGRAM_WINDOW_OVERLAY_PAUSE_FALLBACK_MS = 100L
+internal const val PROGRAM_WINDOW_AUTO_LAUNCH_INITIAL_DELAY_MS = 5_000L
+internal const val PROGRAM_WINDOW_AUTO_LAUNCH_STEP_DELAY_MS = 2_000L
+private const val PROGRAM_WINDOW_AUTO_LAUNCH_SETTLE_TIMEOUT_MS = 10_000L
+private const val PROGRAM_WINDOW_AUTO_LAUNCH_POLL_INTERVAL_MS = 150L
 
 private val VIRTUAL_DISPLAY_NAVIGATION_PACKAGES = setOf(
     "ru.dublgis.dgismobile",
@@ -256,6 +261,16 @@ internal fun shouldAutoLaunchProgramWindow(
     hasSession: Boolean,
     manuallyClosed: Boolean = false,
 ): Boolean = autoLaunchEnabled && launcherFullyLoaded && desktopVisible && !hasSession && !manuallyClosed
+
+internal fun resolveProgramWindowAutoLaunchDelayMs(
+    lastLaunchAtMs: Long?,
+    nowElapsedMs: Long,
+    intervalMs: Long = PROGRAM_WINDOW_AUTO_LAUNCH_STEP_DELAY_MS,
+): Long {
+    if (lastLaunchAtMs == null || intervalMs <= 0L) return 0L
+    val elapsed = (nowElapsedMs - lastLaunchAtMs).coerceAtLeast(0L)
+    return (intervalMs - elapsed).coerceAtLeast(0L)
+}
 
 internal sealed interface DestinationProgramWindowTarget {
     data class ActiveSession(
@@ -868,6 +883,11 @@ internal object LauncherVirtualDisplayManager {
     private var programWindowReconcileGeneration: Long = 0L
     @Volatile
     private var programWindowAutoLaunchReady: Boolean = false
+    private var programWindowAutoLaunchScheduled: Boolean = false
+    private var programWindowAutoLaunchDelayJob: Job? = null
+    private var programWindowAutoLaunchQueueJob: Job? = null
+    private var programWindowAutoLaunchQueuePage: Int = -1
+    private var lastProgramWindowAutoLaunchAtMs: Long? = null
 
     init {
         scope.launch {
@@ -1409,6 +1429,9 @@ internal object LauncherVirtualDisplayManager {
         _programWindowSessions.value.values.mapTo(mutableSetOf()) { it.slot }
 
     private fun clearProgramWindowSessionsLocked() {
+        programWindowAutoLaunchQueueJob?.cancel()
+        programWindowAutoLaunchQueueJob = null
+        programWindowAutoLaunchQueuePage = -1
         if (_programWindowSessions.value.isNotEmpty()) {
             _programWindowSessions.value = emptyMap()
         }
@@ -2035,20 +2058,83 @@ internal object LauncherVirtualDisplayManager {
     }
 
     /**
-     * Called once the launcher finishes its staged warmup (stage 3). Enabled program-window
-     * widgets on the startup page are launched only from this point, not while booting.
+     * Called once the launcher has finished staged startup, wallpaper/3D car readiness, and
+     * initial snapshot capture. Waits an extra [PROGRAM_WINDOW_AUTO_LAUNCH_INITIAL_DELAY_MS]
+     * settle period before starting enabled program-window widgets so boot-time processes finish
+     * settling before the first virtual display is created.
      */
     fun onLauncherStartupStage3(context: Context) {
         val appCtx = context.applicationContext
         appContext = appCtx
-        if (programWindowAutoLaunchReady) return
-        programWindowAutoLaunchReady = true
-        autoLaunchProgramWindowsOnVisibleDesktop(appCtx, source = "startup_stage3")
+        synchronized(lock) {
+            if (programWindowAutoLaunchScheduled || programWindowAutoLaunchReady) return
+            programWindowAutoLaunchScheduled = true
+        }
+        programWindowAutoLaunchDelayJob?.cancel()
+        programWindowAutoLaunchDelayJob = scope.launch {
+            Log.i(
+                TAG,
+                "programWindowAutoLaunch scheduled in ${PROGRAM_WINDOW_AUTO_LAUNCH_INITIAL_DELAY_MS}ms",
+            )
+            DclLogRecorder.log(
+                "VD",
+                "programWindowAutoLaunch scheduled delayMs=$PROGRAM_WINDOW_AUTO_LAUNCH_INITIAL_DELAY_MS",
+            )
+            delay(PROGRAM_WINDOW_AUTO_LAUNCH_INITIAL_DELAY_MS)
+            mainHandler.post {
+                synchronized(lock) {
+                    programWindowAutoLaunchDelayJob = null
+                    programWindowAutoLaunchReady = true
+                }
+                autoLaunchProgramWindowsOnVisibleDesktop(appCtx, source = "startup_settled")
+            }
+        }
+    }
+
+    private fun canAutoLaunchOnCurrentPage(appCtx: Context, pageIndex: Int): Boolean {
+        if (!programWindowAutoLaunchReady) return false
+        if (!isVirtualDisplayModeEffective(appCtx)) return false
+        if (programWindowPageIndex != pageIndex) return false
+        if (_desktopPageScrolling.value) return false
+        val mainCoversDesktop = _uiState.value.let {
+            it.hasAnyVisible && !it.isFreeWindowDesktopExposed
+        }
+        if (mainCoversDesktop) return false
+        if (isOverlayCoveringProgramWindows(appCtx)) return false
+        return true
+    }
+
+    private fun collectEligibleAutoLaunchProgramWindows(
+        appCtx: Context,
+        pageIndex: Int,
+    ): List<LauncherHomeItem.ProgramWindow> {
+        val pageGridRows = LauncherAppConfigStore.gridRows(appCtx, page = pageIndex)
+        return LauncherHomeStore.loadItems(appCtx, page = pageIndex)
+            .filterIsInstance<LauncherHomeItem.ProgramWindow>()
+            .filter { programWindowFitsVertically(it, pageGridRows) }
+            .filter { window ->
+                val autoLaunchEnabled =
+                    LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowAutoLaunch(
+                        appCtx,
+                        window.windowId,
+                    )
+                val hasSession = _programWindowSessions.value.containsKey(window.windowId)
+                val manuallyClosed = window.windowId in manuallyClosedProgramWindowIds
+                shouldAutoLaunchProgramWindow(
+                    autoLaunchEnabled = autoLaunchEnabled,
+                    launcherFullyLoaded = programWindowAutoLaunchReady,
+                    desktopVisible = true,
+                    hasSession = hasSession,
+                    manuallyClosed = manuallyClosed,
+                )
+            }
     }
 
     /**
      * Starts enabled program-window widgets whose desktop page is currently visible.
-     * Deferred while a main VD covers the desktop and until stage 3 of launcher startup.
+     * Launches strictly one widget at a time, waiting for the previous VD attach + launch to
+     * finish and spacing subsequent VD creations by [PROGRAM_WINDOW_AUTO_LAUNCH_STEP_DELAY_MS].
+     * Deferred while a main VD/overlay covers the desktop and until the post-startup settle delay.
      */
     private fun autoLaunchProgramWindowsOnVisibleDesktop(appCtx: Context, source: String) {
         if (programWindowPageIndex < 0) {
@@ -2056,38 +2142,94 @@ internal object LauncherVirtualDisplayManager {
                 .coerceIn(0, HOME_PAGE_COUNT - 1)
         }
         val pageIndex = programWindowPageIndex
-        val mainCoversDesktop = _uiState.value.let {
-            it.hasAnyVisible && !it.isFreeWindowDesktopExposed
-        }
-        val overlayCoversDesktop = isOverlayCoveringProgramWindows(appCtx)
-        if (!programWindowAutoLaunchReady || mainCoversDesktop || overlayCoversDesktop) return
-        val windows = LauncherHomeStore.loadItems(appCtx, page = pageIndex)
-            .filterIsInstance<LauncherHomeItem.ProgramWindow>()
-        windows.forEach { window ->
-            val autoLaunchEnabled =
-                LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowAutoLaunch(
-                    appCtx,
-                    window.windowId,
-                )
-            val hasSession = _programWindowSessions.value.containsKey(window.windowId)
-            val manuallyClosed = window.windowId in manuallyClosedProgramWindowIds
-            if (!shouldAutoLaunchProgramWindow(
-                    autoLaunchEnabled = autoLaunchEnabled,
-                    launcherFullyLoaded = programWindowAutoLaunchReady,
-                    desktopVisible = true,
-                    hasSession = hasSession,
-                    manuallyClosed = manuallyClosed,
-                )
-            ) {
-                return@forEach
+        if (!canAutoLaunchOnCurrentPage(appCtx, pageIndex)) {
+            synchronized(lock) {
+                programWindowAutoLaunchQueueJob?.cancel()
+                programWindowAutoLaunchQueueJob = null
+                programWindowAutoLaunchQueuePage = -1
             }
-            val opened = openProgramWindow(
-                context = appCtx,
-                windowId = window.windowId,
-                packageName = window.packageName,
-                pageIndex = pageIndex,
-            )
-            if (opened) {
+            return
+        }
+        val eligible = collectEligibleAutoLaunchProgramWindows(appCtx, pageIndex)
+        if (eligible.isEmpty()) return
+        synchronized(lock) {
+            if (programWindowAutoLaunchQueueJob?.isActive == true &&
+                programWindowAutoLaunchQueuePage == pageIndex
+            ) {
+                return
+            }
+            programWindowAutoLaunchQueueJob?.cancel()
+            programWindowAutoLaunchQueuePage = pageIndex
+            programWindowAutoLaunchQueueJob = scope.launch {
+                try {
+                    runSequentialProgramWindowAutoLaunch(
+                        appCtx = appCtx,
+                        pageIndex = pageIndex,
+                        windows = eligible,
+                        source = source,
+                    )
+                } finally {
+                    synchronized(lock) {
+                        if (programWindowAutoLaunchQueuePage == pageIndex) {
+                            programWindowAutoLaunchQueuePage = -1
+                            programWindowAutoLaunchQueueJob = null
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun runSequentialProgramWindowAutoLaunch(
+        appCtx: Context,
+        pageIndex: Int,
+        windows: List<LauncherHomeItem.ProgramWindow>,
+        source: String,
+    ) {
+        for (window in windows) {
+            val waitBeforeMs = synchronized(lock) {
+                resolveProgramWindowAutoLaunchDelayMs(
+                    lastLaunchAtMs = lastProgramWindowAutoLaunchAtMs,
+                    nowElapsedMs = SystemClock.elapsedRealtime(),
+                )
+            }
+            if (waitBeforeMs > 0L) {
+                delay(waitBeforeMs)
+            }
+            val launchSession = withContext(Dispatchers.Main) {
+                if (!canAutoLaunchOnCurrentPage(appCtx, pageIndex)) return@withContext null
+                val currentPageGridRows = LauncherAppConfigStore.gridRows(appCtx, page = pageIndex)
+                val stillOnPage = LauncherHomeStore.loadItems(appCtx, page = pageIndex)
+                    .filterIsInstance<LauncherHomeItem.ProgramWindow>()
+                    .any {
+                        it.windowId == window.windowId &&
+                            programWindowFitsVertically(it, currentPageGridRows)
+                    }
+                if (!stillOnPage) return@withContext null
+                val autoLaunchEnabled =
+                    LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowAutoLaunch(
+                        appCtx,
+                        window.windowId,
+                    )
+                val hasSession = _programWindowSessions.value.containsKey(window.windowId)
+                val manuallyClosed = window.windowId in manuallyClosedProgramWindowIds
+                if (!shouldAutoLaunchProgramWindow(
+                        autoLaunchEnabled = autoLaunchEnabled,
+                        launcherFullyLoaded = programWindowAutoLaunchReady,
+                        desktopVisible = true,
+                        hasSession = hasSession,
+                        manuallyClosed = manuallyClosed,
+                    )
+                ) {
+                    return@withContext null
+                }
+                val opened = openProgramWindow(
+                    context = appCtx,
+                    windowId = window.windowId,
+                    packageName = window.packageName,
+                    pageIndex = pageIndex,
+                )
+                if (!opened) return@withContext null
                 Log.w(
                     TAG,
                     "autoLaunchProgramWindow window=${window.windowId} pkg=${window.packageName} " +
@@ -2098,8 +2240,47 @@ internal object LauncherVirtualDisplayManager {
                     "autoLaunchProgramWindow window=${window.windowId} pkg=${window.packageName} " +
                         "page=$pageIndex source=$source",
                 )
+                synchronized(lock) {
+                    lastProgramWindowAutoLaunchAtMs = SystemClock.elapsedRealtime()
+                    _programWindowSessions.value[window.windowId]
+                }
+            }
+            if (launchSession == null) {
+                if (!canAutoLaunchOnCurrentPage(appCtx, pageIndex)) return
+                continue
+            }
+            val shouldContinue = awaitProgramWindowAutoLaunchSettled(
+                appCtx = appCtx,
+                pageIndex = pageIndex,
+                session = launchSession,
+            )
+            if (!shouldContinue) return
+            synchronized(lock) {
+                lastProgramWindowAutoLaunchAtMs = SystemClock.elapsedRealtime()
             }
         }
+    }
+
+    private suspend fun awaitProgramWindowAutoLaunchSettled(
+        appCtx: Context,
+        pageIndex: Int,
+        session: VirtualDisplayProgramWindowSession,
+    ): Boolean {
+        val deadlineMs = SystemClock.elapsedRealtime() + PROGRAM_WINDOW_AUTO_LAUNCH_SETTLE_TIMEOUT_MS
+        while (SystemClock.elapsedRealtime() < deadlineMs) {
+            if (!canAutoLaunchOnCurrentPage(appCtx, pageIndex)) return false
+            val settled = synchronized(lock) {
+                val active = _programWindowSessions.value[session.windowId]
+                if (active == null || active.generation != session.generation) {
+                    true
+                } else {
+                    slots.getValue(active.slot).pendingLaunch?.token != active.generation
+                }
+            }
+            if (settled) return true
+            delay(PROGRAM_WINDOW_AUTO_LAUNCH_POLL_INTERVAL_MS)
+        }
+        return canAutoLaunchOnCurrentPage(appCtx, pageIndex)
     }
 
     /**

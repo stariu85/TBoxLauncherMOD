@@ -39,13 +39,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import kotlin.math.roundToInt
 import vad.dashing.tbox.ui.MyLifecycleOwner
+import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
+import vad.dashing.tbox.ui.launcher.LauncherEmbeddedBoundsState
 
 /**
- * Compact non-blocking status pill shown over launcher/apps while the voice assistant is active.
+ * Non-blocking status pill shown at the top over launcher/apps while the voice assistant is active.
  */
 internal object AssistantStatusOverlayWindow {
     private const val TAG = "AssistantOverlay"
+    private const val TOP_MARGIN_BELOW_STATUS_BAR_DP = 16f
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
@@ -72,6 +76,10 @@ internal object AssistantStatusOverlayWindow {
                     }
                 }
 
+                val density = appContext.resources.displayMetrics.density
+                val topOffsetPx = resolveStatusBarBottomPx(appContext) +
+                    (TOP_MARGIN_BELOW_STATUS_BAR_DP * density).roundToInt()
+
                 val params = WindowManager.LayoutParams(
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.WRAP_CONTENT,
@@ -81,8 +89,8 @@ internal object AssistantStatusOverlayWindow {
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT,
                 ).apply {
-                    gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                    y = 120
+                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    y = topOffsetPx
                 }
                 wm.addView(view, params)
                 windowManager = wm
@@ -92,6 +100,14 @@ internal object AssistantStatusOverlayWindow {
                 Log.w(TAG, "Failed to show assistant overlay", error)
             }
         }
+    }
+
+    private fun resolveStatusBarBottomPx(context: Context): Int {
+        val measured = LauncherEmbeddedBoundsState.topHeaderBottomPx
+        if (measured > 0) return measured
+        val density = context.resources.displayMetrics.density
+        val configuredPx = (LauncherAppConfigStore.topBarHeightDp(context) * density).roundToInt()
+        return if (configuredPx > 0) configuredPx else (51 * density).roundToInt()
     }
 
     fun hide() {
@@ -126,12 +142,12 @@ private fun AssistantStatusPill(onDismiss: () -> Unit) {
 
     Row(
         modifier = Modifier
-            .widthIn(min = 240.dp, max = 640.dp)
-            .clip(RoundedCornerShape(24.dp))
+            .widthIn(min = 480.dp, max = 1280.dp)
+            .clip(RoundedCornerShape(48.dp))
             .background(Color(0xE6111827))
-            .border(1.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(24.dp))
+            .border(2.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(48.dp))
             .clickable(onClick = onDismiss)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 40.dp, vertical = 28.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start,
     ) {
@@ -141,24 +157,24 @@ private fun AssistantStatusPill(onDismiss: () -> Unit) {
             state.stage == AssistantStage.EXECUTING
         ) {
             CircularProgressIndicator(
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(44.dp),
                 color = accent,
-                strokeWidth = 2.5.dp,
+                strokeWidth = 5.dp,
             )
         } else {
             Box(
                 modifier = Modifier
-                    .size(14.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
                     .background(accent),
             )
         }
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Spacer(modifier = Modifier.width(28.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = state.statusText.ifBlank { "Ассистент" },
                 color = Color.White,
-                fontSize = 18.sp,
+                fontSize = 36.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -167,7 +183,7 @@ private fun AssistantStatusPill(onDismiss: () -> Unit) {
                 Text(
                     text = "«${state.lastTranscript}»",
                     color = Color(0xFFCBD5E1),
-                    fontSize = 13.sp,
+                    fontSize = 26.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -180,7 +196,7 @@ private fun AssistantStatusPill(onDismiss: () -> Unit) {
                         if (state.lastLlmMs > 0L) append("LLM ${state.lastLlmMs}мс")
                     },
                     color = Color(0xFF94A3B8),
-                    fontSize = 11.sp,
+                    fontSize = 22.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
