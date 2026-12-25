@@ -4,6 +4,7 @@ import android.content.Context
 import java.io.File
 
 internal enum class AssistantModelKind {
+    NATIVE_LIBS,
     VAD,
     STT_MODEL,
     STT_TOKENS,
@@ -22,6 +23,7 @@ internal object AssistantConfig {
     private const val PREFS_NAME = "tbox_assistant_prefs"
     private const val KEY_MODELS_MAILRU_URL = "assistant_models_mailru_url"
     private const val KEY_AUTO_UNLOAD_ENABLED = "assistant_auto_unload_enabled"
+    private const val KEY_WHEEL_BUTTON_ENABLED = "assistant_wheel_button_enabled"
     private const val KEY_VAD_MIN_SILENCE_MS = "assistant_vad_min_silence_ms"
     private const val KEY_VAD_THRESHOLD_PERCENT = "assistant_vad_threshold_percent"
 
@@ -59,6 +61,13 @@ internal object AssistantConfig {
     const val MIN_FREE_SPACE_BYTES = 1_000L * 1024L * 1024L
 
     val REQUIRED_MODELS: List<AssistantModelSpec> = listOf(
+        AssistantModelSpec(
+            kind = AssistantModelKind.NATIVE_LIBS,
+            fileName = AssistantNativeLoader.BUNDLE_FILE_NAME,
+            approxSizeBytes = AssistantNativeLoader.BUNDLE_APPROX_SIZE_BYTES,
+            descriptionRu = "Движок ассистента (llama.cpp + sherpa-onnx, arm64)",
+            descriptionEn = "Assistant runtime (llama.cpp + sherpa-onnx, arm64)",
+        ),
         AssistantModelSpec(
             kind = AssistantModelKind.VAD,
             fileName = "silero_vad.onnx",
@@ -110,6 +119,13 @@ internal object AssistantConfig {
 
     fun setAutoUnloadEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO_UNLOAD_ENABLED, enabled).apply()
+    }
+
+    fun isWheelButtonEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_WHEEL_BUTTON_ENABLED, false)
+
+    fun setWheelButtonEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_WHEEL_BUTTON_ENABLED, enabled).apply()
     }
 
     fun normalizeVadMinSilenceMs(ms: Int): Int {

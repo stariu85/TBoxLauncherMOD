@@ -2902,13 +2902,15 @@
     <string name="assistant_activate_button">Активировать ассистент</string>
     <string name="assistant_stop_button">Остановить</string>
     <string name="assistant_preload_button">Прогреть модели</string>
+    <string name="assistant_wheel_button_title">Вызов ассистента кнопкой на руле</string>
+    <string name="assistant_wheel_button_desc">Назначает правую нижнюю кнопку руля (WHEEL_RIGHT_BTN_BOTTOM, код 582) на запуск и остановку ассистента.</string>
     <string name="assistant_mic_permission_title">Доступ к микрофону (RECORD_AUDIO)</string>
     <string name="assistant_mic_permission_granted">Выдано</string>
     <string name="assistant_mic_permission_missing">Не выдано</string>
     <string name="assistant_permission_mic_granted_toast">Разрешение на микрофон выдано</string>
     <string name="assistant_permission_mic_denied_toast">Разрешение на микрофон не выдано</string>
     <string name="assistant_models_title">Файлы моделей (Облако Mail.ru)</string>
-    <string name="assistant_models_desc">Укажите публичную ссылку на папку Облака Mail.ru, где лежат silero_vad.onnx, model.int8.onnx, tokens.txt и Qwen3-0.6B-Dashing-Q8_0.gguf.</string>
+    <string name="assistant_models_desc">Укажите публичную ссылку на папку Облака Mail.ru, где лежат assistant_libs_arm64.zip, silero_vad.onnx, model.int8.onnx, tokens.txt и Qwen3-0.6B-Dashing-Q8_0.gguf.</string>
     <string name="assistant_models_url_label">Ссылка на папку Облака Mail.ru</string>
     <string name="assistant_models_url_placeholder">https://cloud.mail.ru/public/...</string>
     <string name="assistant_models_download_button">Скачать необходимые файлы</string>

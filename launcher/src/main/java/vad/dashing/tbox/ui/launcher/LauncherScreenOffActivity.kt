@@ -176,6 +176,9 @@ class LauncherScreenOffActivity : ComponentActivity() {
 
         fun isShowing(): Boolean = shouldBeShowing || instance != null
 
+        internal fun activeTaskId(): Int? =
+            instance?.takeIf { !it.isFinishing && !it.isDestroyed }?.taskId
+
         fun show(context: Context) {
             val appCtx = context.applicationContext
             val startAction = Runnable {

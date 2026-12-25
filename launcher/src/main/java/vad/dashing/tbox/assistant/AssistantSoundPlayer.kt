@@ -12,8 +12,13 @@ import vad.dashing.tbox.R
 internal object AssistantSoundPlayer {
     private const val TAG = "AssistantSoundPlayer"
 
-    /** Exact duration of `assistant_activate.ogg` (~480 ms) plus a tiny margin. */
-    const val ACTIVATE_PLAYBACK_GUARD_MS = 500L
+    /**
+     * Most of `assistant_activate.ogg` (~480 ms with a trailing fade-out).
+     * Because `AudioRecord` is already running before playback starts and Silero VAD requires
+     * `minSpeechDuration = 0.25s`, guarding 420 ms suppresses the cue while catching speech
+     * that starts immediately at the end of the chime.
+     */
+    const val ACTIVATE_PLAYBACK_GUARD_MS = 420L
 
     private var soundPool: SoundPool? = null
     private var activateSoundId: Int = 0

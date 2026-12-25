@@ -20,6 +20,7 @@ import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -31,6 +32,10 @@ internal data class AssistantSpeechCapture(
     val samples: FloatArray,
     val captureDurationMs: Long,
     val timedOut: Boolean,
+    val preRollMs: Int = 0,
+    val postCueMs: Long = 0L,
+    val maxRms: Float = 0f,
+    val readErrors: Int = 0,
 )
 
 internal class AssistantAudioEngine {
@@ -41,6 +46,44 @@ internal class AssistantAudioEngine {
         private const val VAD_MIN_SPEECH_S = 0.25f
         private const val VAD_MAX_SPEECH_S = 12.0f
         private const val MIN_UTTERANCE_SAMPLES = AssistantConfig.SAMPLE_RATE / 4 // 0.25s
+        private const val EXTRA_PRE_ROLL_MS = 300
+        private const val EXTRA_PRE_ROLL_SAMPLES = AssistantConfig.SAMPLE_RATE * EXTRA_PRE_ROLL_MS / 1000
+
+        /**
+         * Prepends up to [extraLeadSamples] from [postCuePcm] immediately preceding [segmentStart]
+         * so soft initial consonants/syllables clipped by the VAD trigger are preserved.
+         * Returns the updated audio array and the exact number of prepended samples.
+         */
+        internal fun prependPreRollSamples(
+            mergedSamples: FloatArray,
+            segmentStart: Long,
+            postCuePcm: ByteArray,
+            extraLeadSamples: Int = EXTRA_PRE_ROLL_SAMPLES,
+        ): Pair<FloatArray, Int> {
+            if (mergedSamples.isEmpty() || extraLeadSamples <= 0 || segmentStart <= 0L) {
+                return mergedSamples to 0
+            }
+            val totalSamples = postCuePcm.size / 2
+            if (segmentStart > totalSamples.toLong()) {
+                return mergedSamples to 0
+            }
+            val segStart = segmentStart.toInt()
+            val leadStart = (segStart - extraLeadSamples).coerceAtLeast(0)
+            val leadCount = segStart - leadStart
+            if (leadCount <= 0) {
+                return mergedSamples to 0
+            }
+            val result = FloatArray(leadCount + mergedSamples.size)
+            for (i in 0 until leadCount) {
+                val byteIdx = (leadStart + i) * 2
+                val lo = postCuePcm[byteIdx].toInt() and 0xFF
+                val hi = postCuePcm[byteIdx + 1].toInt()
+                val sample = (hi shl 8) or lo
+                result[i] = sample.toShort() / 32768.0f
+            }
+            mergedSamples.copyInto(result, destinationOffset = leadCount)
+            return result to leadCount
+        }
     }
 
     @Volatile
@@ -86,6 +129,8 @@ internal class AssistantAudioEngine {
                 require(tokensFile.isFile && tokensFile.length() > 0L) {
                     "Не найден файл ${tokensFile.name}"
                 }
+
+                AssistantNativeLoader.ensureSherpaLoaded(context).getOrThrow()
 
                 val createdVad = createVadLocked(
                     modelPath = vadFile.absolutePath,
@@ -176,7 +221,11 @@ internal class AssistantAudioEngine {
     }
 
     @SuppressLint("MissingPermission")
-    suspend fun captureUtterance(context: Context): Result<AssistantSpeechCapture> =
+    suspend fun captureUtterance(
+        context: Context,
+        cueGuardMs: Long = 0L,
+        onRecorderReady: (() -> Unit)? = null,
+    ): Result<AssistantSpeechCapture> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val activeVad = synchronized(lock) {
@@ -234,18 +283,42 @@ internal class AssistantAudioEngine {
                 val floatBuf = FloatArray(windowSize)
                 val segmentsOut = ArrayList<FloatArray>()
                 val rawFallback = ByteArrayOutputStream()
+                var firstSegmentStart = -1L
                 var speechDetected = false
                 var timedOut = false
+                var readErrors = 0
+                var maxRms = 0f
                 val startMs = SystemClock.elapsedRealtime()
+                var cueEndMs = 0L
+                var listenStartMs = 0L
+                var postCueSamples = 0L
 
                 try {
                     recorder.startRecording()
+                    // Trigger the activation chime only after the capture stream is already live
+                    // so AudioFocus/AudioRecord startup never clips the user's first word.
+                    if (cueGuardMs > 0L) {
+                        cueEndMs = SystemClock.elapsedRealtime() + cueGuardMs
+                    }
+                    onRecorderReady?.invoke()
+
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         if (cancelCaptureRequested.get()) {
                             break
                         }
-                        val elapsedMs = SystemClock.elapsedRealtime() - startMs
+                        val nowMs = SystemClock.elapsedRealtime()
+                        if (cueEndMs > 0L && nowMs < cueEndMs) {
+                            val drained = recorder.read(shortBuf, 0, windowSize)
+                            if (drained <= 0) {
+                                readErrors++
+                            }
+                            continue
+                        }
+                        if (listenStartMs == 0L) {
+                            listenStartMs = nowMs
+                        }
+                        val elapsedMs = nowMs - listenStartMs
                         if (elapsedMs >= MAX_LISTEN_DURATION_MS) {
                             timedOut = true
                             break
@@ -257,10 +330,19 @@ internal class AssistantAudioEngine {
 
                         val read = recorder.read(shortBuf, 0, windowSize)
                         if (read <= 0) {
+                            readErrors++
                             continue
                         }
+                        postCueSamples += read
+                        var sumSq = 0.0
                         for (i in 0 until read) {
-                            floatBuf[i] = shortBuf[i] / 32768.0f
+                            val sample = shortBuf[i] / 32768.0f
+                            floatBuf[i] = sample
+                            sumSq += sample * sample
+                        }
+                        val chunkRms = sqrt((sumSq / read).toFloat())
+                        if (chunkRms > maxRms) {
+                            maxRms = chunkRms
                         }
                         val chunk = if (read == windowSize) floatBuf else floatBuf.copyOf(read)
                         activeVad.acceptWaveform(chunk)
@@ -279,6 +361,9 @@ internal class AssistantAudioEngine {
                             val segment = activeVad.front()
                             activeVad.pop()
                             if (segment.samples.isNotEmpty()) {
+                                if (firstSegmentStart < 0L) {
+                                    firstSegmentStart = segment.start
+                                }
                                 segmentsOut.add(segment.samples.copyOf())
                             }
                         }
@@ -292,6 +377,9 @@ internal class AssistantAudioEngine {
                         val segment = activeVad.front()
                         activeVad.pop()
                         if (segment.samples.isNotEmpty()) {
+                            if (firstSegmentStart < 0L) {
+                                firstSegmentStart = segment.start
+                            }
                             segmentsOut.add(segment.samples.copyOf())
                         }
                     }
@@ -304,18 +392,33 @@ internal class AssistantAudioEngine {
                 }
 
                 val merged = mergeFloatArrays(segmentsOut)
-                val finalSamples = if (merged.size >= MIN_UTTERANCE_SAMPLES) {
-                    merged
-                } else if (cancelCaptureRequested.get() && rawFallback.size() >= MIN_UTTERANCE_SAMPLES * 2) {
-                    pcm16ToFloat(rawFallback.toByteArray())
+                val postCueBytes = rawFallback.toByteArray()
+                val (withPreRoll, addedSamples) = if (merged.isNotEmpty()) {
+                    prependPreRollSamples(
+                        mergedSamples = merged,
+                        segmentStart = firstSegmentStart,
+                        postCuePcm = postCueBytes,
+                    )
+                } else {
+                    merged to 0
+                }
+                val finalSamples = if (withPreRoll.size >= MIN_UTTERANCE_SAMPLES) {
+                    withPreRoll
+                } else if (cancelCaptureRequested.get() && postCueBytes.size >= MIN_UTTERANCE_SAMPLES * 2) {
+                    pcm16ToFloat(postCueBytes)
                 } else {
                     FloatArray(0)
                 }
 
+                val effectiveStart = if (listenStartMs > 0L) listenStartMs else startMs
                 AssistantSpeechCapture(
                     samples = finalSamples,
-                    captureDurationMs = SystemClock.elapsedRealtime() - startMs,
+                    captureDurationMs = SystemClock.elapsedRealtime() - effectiveStart,
                     timedOut = timedOut && finalSamples.isEmpty(),
+                    preRollMs = (addedSamples * 1000) / sampleRate,
+                    postCueMs = (postCueSamples * 1000L) / sampleRate,
+                    maxRms = maxRms,
+                    readErrors = readErrors,
                 )
             }
         }

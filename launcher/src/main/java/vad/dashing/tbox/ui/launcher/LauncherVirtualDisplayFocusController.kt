@@ -71,6 +71,52 @@ internal fun shouldRestoreHostTaskFocusAfterHiddenVdPause(
         !isAvmBlankShowing &&
         !isScreenOffShowing
 
+internal enum class PostVdPauseFocusTarget {
+    NONE,
+    ACTIVE_VD,
+    HOME_TASK,
+    SCREEN_OFF_TASK,
+}
+
+/**
+ * Picks which task/display should reclaim AMS/InputDispatcher focus right after a
+ * `FLAG_NOT_FOCUSABLE` [LauncherVdPauseActivity] becomes active on a secondary virtual display.
+ *
+ * On Android 9, leaving `mFocusedApplicationHandle` on a non-focusable pause activity makes
+ * `InputDispatcher` wait indefinitely for a focused window on key events (e.g. steering wheel
+ * `KEYCODE_MEDIA_NEXT`) and triggers an ANR.
+ */
+internal fun resolvePostVdPauseFocusTarget(
+    hasVisibleVirtualDisplays: Boolean,
+    hasActiveUnpausedVirtualDisplay: Boolean,
+    unfocusInVdModeEnabled: Boolean,
+    isScreenOffShowing: Boolean,
+    isAvmBlankShowing: Boolean,
+    hiddenForExternalApp: Boolean,
+    hasForeignAppOnDefaultDisplay: Boolean,
+    isHomeAliveAndVisible: Boolean,
+    isOverlayOpen: Boolean,
+    isImeVisible: Boolean,
+    isInteractiveSplitPickerVisible: Boolean,
+    isVehicleSettingsActivityOpen: Boolean = false,
+): PostVdPauseFocusTarget {
+    if (isScreenOffShowing) return PostVdPauseFocusTarget.SCREEN_OFF_TASK
+    if (isAvmBlankShowing || isVehicleSettingsActivityOpen) return PostVdPauseFocusTarget.NONE
+    if (hasVisibleVirtualDisplays && hasActiveUnpausedVirtualDisplay) {
+        val preferHostFocus = !unfocusInVdModeEnabled ||
+            isOverlayOpen ||
+            isImeVisible ||
+            isInteractiveSplitPickerVisible
+        return if (preferHostFocus) {
+            if (isHomeAliveAndVisible) PostVdPauseFocusTarget.HOME_TASK else PostVdPauseFocusTarget.NONE
+        } else {
+            PostVdPauseFocusTarget.ACTIVE_VD
+        }
+    }
+    if (hiddenForExternalApp || hasForeignAppOnDefaultDisplay) return PostVdPauseFocusTarget.NONE
+    return if (isHomeAliveAndVisible) PostVdPauseFocusTarget.HOME_TASK else PostVdPauseFocusTarget.NONE
+}
+
 internal object LauncherVirtualDisplayFocusController {
     private const val TAG = "VdFocusCtrl"
 
@@ -296,16 +342,89 @@ internal object LauncherVirtualDisplayFocusController {
             return
         }
 
+        moveTaskToFrontSafely(home, home.taskId, target = "home", source = reason)
+    }
+
+    /**
+     * Immediately hands AMS/InputDispatcher focus away from a newly resumed
+     * `FLAG_NOT_FOCUSABLE` [LauncherVdPauseActivity] on a secondary virtual display without
+     * skipping on stale `hasWindowFocus()` values.
+     */
+    fun releaseFocusAfterVdPause(
+        context: Context,
+        pausedDisplayId: Int,
+        source: String,
+    ) {
+        val appCtx = context.applicationContext
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { releaseFocusAfterVdPause(appCtx, pausedDisplayId, source) }
+            return
+        }
+        val home = LauncherHomeActivityHolder.instance
+        val homeAlive = home != null && !home.isFinishing && !home.isDestroyed
+        val homeAliveAndVisible = homeAlive &&
+            (LauncherHomeActivityHolder.isStarted || LauncherHomeActivityHolder.isResumed)
+        val hasVisibleVd = LauncherVirtualDisplayManager.hasVisibleDisplays()
+        val activeDisplayId = if (hasVisibleVd) {
+            LauncherVirtualDisplayManager.activeUnpausedFocusDisplayId(
+                excludeDisplayId = pausedDisplayId,
+            )
+        } else {
+            null
+        }
+        val foreign = if (homeAlive) findForeignAppTask(home) else null
+        val target = resolvePostVdPauseFocusTarget(
+            hasVisibleVirtualDisplays = hasVisibleVd,
+            hasActiveUnpausedVirtualDisplay = activeDisplayId != null,
+            unfocusInVdModeEnabled = LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(
+                home ?: appCtx,
+            ),
+            isScreenOffShowing = LauncherScreenOffActivity.isShowing(),
+            isAvmBlankShowing = LauncherAvmBlankActivity.isShowing(),
+            hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
+            hasForeignAppOnDefaultDisplay = foreign != null,
+            isHomeAliveAndVisible = homeAliveAndVisible,
+            isOverlayOpen = isAnyLauncherOverlayOpen(),
+            isImeVisible = LauncherNavAccessibilityService.isImeVisible(),
+            isInteractiveSplitPickerVisible = LauncherVirtualDisplayManager.isInteractiveSplitPickerVisible(),
+            isVehicleSettingsActivityOpen = LauncherVehicleSettingsActivity.isOpen(),
+        )
+        when (target) {
+            PostVdPauseFocusTarget.SCREEN_OFF_TASK -> {
+                val taskId = LauncherScreenOffActivity.activeTaskId() ?: return
+                moveTaskToFrontSafely(appCtx, taskId, target = "screen_off", source = source)
+            }
+            PostVdPauseFocusTarget.HOME_TASK -> {
+                val targetHome = home ?: return
+                syncHostWindowFocus(targetHome, reason = source)
+                moveTaskToFrontSafely(targetHome, targetHome.taskId, target = "home", source = source)
+            }
+            PostVdPauseFocusTarget.ACTIVE_VD -> {
+                syncHostWindowFocus(home ?: appCtx, reason = source)
+                LauncherVirtualDisplayManager.reFocusActiveDisplay(reason = source)
+            }
+            PostVdPauseFocusTarget.NONE -> {
+                Log.d(TAG, "releaseFocusAfterVdPause target=NONE pausedDisplayId=$pausedDisplayId source=$source")
+            }
+        }
+    }
+
+    private fun moveTaskToFrontSafely(
+        context: Context,
+        taskId: Int,
+        target: String,
+        source: String,
+    ) {
         runCatching {
-            val am = home.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            am.moveTaskToFront(home.taskId, 0)
-            Log.i(TAG, "restoreHostFocusAfterHiddenVdPause reason=$reason task=${home.taskId}")
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            am.moveTaskToFront(taskId, 0)
+            Log.i(TAG, "moveTaskToFront target=$target reason=$source task=$taskId")
             DclLogRecorder.log(
                 "VD_FOCUS",
-                "restoreHostFocusAfterHiddenVdPause reason=$reason task=${home.taskId}",
+                "moveTaskToFront target=$target reason=$source task=$taskId",
             )
         }.onFailure { err ->
-            Log.w(TAG, "restoreHostFocusAfterHiddenVdPause failed reason=$reason: ${err.message}")
+            Log.w(TAG, "moveTaskToFront failed target=$target reason=$source: ${err.message}")
         }
     }
 

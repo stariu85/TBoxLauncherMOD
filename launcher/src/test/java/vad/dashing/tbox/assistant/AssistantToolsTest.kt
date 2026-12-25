@@ -5,6 +5,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import vad.dashing.tbox.BLUETOOTH_MEDIA_PACKAGE
+import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
+import vad.dashing.tbox.selectPreferredMediaPackageForResume
 import vad.dashing.tbox.ui.launcher.ALL_CLIMATE_DOCK_BUTTONS
 
 class AssistantToolsTest {
@@ -55,9 +58,10 @@ class AssistantToolsTest {
 
     @Test
     fun allowedTools_containsAllGroupedToolsAndStubs() {
-        assertEquals(13, AssistantToolParser.ALLOWED_TOOLS.size)
+        assertEquals(14, AssistantToolParser.ALLOWED_TOOLS.size)
         assertTrue("set_climate" in AssistantToolParser.ALLOWED_TOOLS)
         assertTrue("set_heating" in AssistantToolParser.ALLOWED_TOOLS)
+        assertTrue("get_status" in AssistantToolParser.ALLOWED_TOOLS)
         assertTrue("delegate_to_cloud" in AssistantToolParser.ALLOWED_TOOLS)
         assertTrue("reply_only" in AssistantToolParser.ALLOWED_TOOLS)
     }
@@ -111,6 +115,7 @@ class AssistantToolsTest {
         val names = AssistantConfig.REQUIRED_MODELS.map { it.fileName }
         assertEquals(
             listOf(
+                "assistant_libs_arm64.zip",
                 "silero_vad.onnx",
                 "model.int8.onnx",
                 "tokens.txt",
@@ -249,10 +254,12 @@ class AssistantToolsTest {
     @Test
     fun fastPathRouter_handlesBasicSmallTalkLocally() {
         val howAreYou = AssistantFastPathRouter.route("Как дела?")
-        assertEquals("reply_only", howAreYou?.tool)
-        assertTrue(!howAreYou?.reply.isNullOrBlank())
+        assertEquals("get_status", howAreYou?.tool)
+        assertEquals("summary", howAreYou?.stringArgs?.get("metric"))
 
-        assertEquals("reply_only", AssistantFastPathRouter.route("привет, как дела?")?.tool)
+        val hiHowAreYou = AssistantFastPathRouter.route("привет, как дела?")
+        assertEquals("get_status", hiHowAreYou?.tool)
+        assertEquals("summary", hiHowAreYou?.stringArgs?.get("metric"))
         assertEquals("reply_only", AssistantFastPathRouter.route("Привет!")?.tool)
         assertEquals("reply_only", AssistantFastPathRouter.route("Кто ты?")?.tool)
         assertEquals("reply_only", AssistantFastPathRouter.route("что ты умеешь")?.tool)
@@ -268,7 +275,7 @@ class AssistantToolsTest {
     @Test
     fun systemPrompt_matchesFineTunedSftPromptAndConfigIsTuned() {
         assertEquals(
-            """Команды Jetour Dashing. Отвечай ТОЛЬКО JSON {"tool":"...","args":{...},"reply":"..."}. Инструменты: set_climate,set_heating,set_drive_mode,set_adas,set_body,set_audio,set_display,open_camera,open_app,navigate_to,call_contact,delegate_to_cloud,reply_only.""",
+            """Команды Jetour Dashing. Отвечай ТОЛЬКО JSON {"tool":"...","args":{...},"reply":"..."}. Инструменты: set_climate,set_heating,set_drive_mode,set_adas,set_body,set_audio,set_display,open_camera,open_app,navigate_to,call_contact,get_status,delegate_to_cloud,reply_only.""",
             AssistantLlmEngine.SYSTEM_PROMPT,
         )
         for (toolName in AssistantToolParser.ALLOWED_TOOLS) {
@@ -282,5 +289,368 @@ class AssistantToolsTest {
         assertEquals(96, AssistantConfig.LLM_MAX_OUTPUT_TOKENS)
         assertEquals(15_000, AssistantConfig.LLM_MAX_PREDICT_MS)
         assertEquals(1_000L * 1024L * 1024L, AssistantConfig.MIN_FREE_SPACE_BYTES)
+    }
+
+    @Test
+    fun fastPathRouter_routesCompoundCommandsAndEllipticalClauses() {
+        val twoWindows = AssistantFastPathRouter.routeAll("Закрой водительское окно и открой пассажирское")
+        assertEquals(2, twoWindows?.size)
+        assertEquals("set_body", twoWindows?.get(0)?.tool)
+        assertEquals("window_fl", twoWindows?.get(0)?.stringArgs?.get("target"))
+        assertEquals("close", twoWindows?.get(0)?.stringArgs?.get("state"))
+        assertEquals("set_body", twoWindows?.get(1)?.tool)
+        assertEquals("window_fr", twoWindows?.get(1)?.stringArgs?.get("target"))
+        assertEquals("open", twoWindows?.get(1)?.stringArgs?.get("state"))
+
+        val shadeAndWindow = AssistantFastPathRouter.routeAll("Открой шторку и открой переднее правое стекло.")
+        assertEquals(2, shadeAndWindow?.size)
+        assertEquals("sunshade", shadeAndWindow?.get(0)?.stringArgs?.get("target"))
+        assertEquals("open", shadeAndWindow?.get(0)?.stringArgs?.get("state"))
+        assertEquals("window_fr", shadeAndWindow?.get(1)?.stringArgs?.get("target"))
+        assertEquals("open", shadeAndWindow?.get(1)?.stringArgs?.get("state"))
+
+        val sharedVerbAndNoun = AssistantFastPathRouter.routeAll("Закрой переднее правое и заднее правое окно")
+        assertEquals(2, sharedVerbAndNoun?.size)
+        assertEquals("window_fr", sharedVerbAndNoun?.get(0)?.stringArgs?.get("target"))
+        assertEquals("close", sharedVerbAndNoun?.get(0)?.stringArgs?.get("state"))
+        assertEquals("window_rr", sharedVerbAndNoun?.get(1)?.stringArgs?.get("target"))
+        assertEquals("close", sharedVerbAndNoun?.get(1)?.stringArgs?.get("state"))
+
+        val sharedHeating = AssistantFastPathRouter.routeAll("Включи подогрев водительского и пассажирского сиденья")
+        assertEquals(2, sharedHeating?.size)
+        assertEquals("set_heating", sharedHeating?.get(0)?.tool)
+        assertEquals("fl", sharedHeating?.get(0)?.stringArgs?.get("seat"))
+        assertEquals(2, sharedHeating?.get(0)?.intArgs?.get("heat"))
+        assertEquals("set_heating", sharedHeating?.get(1)?.tool)
+        assertEquals("fr", sharedHeating?.get(1)?.stringArgs?.get("seat"))
+        assertEquals(2, sharedHeating?.get(1)?.intArgs?.get("heat"))
+
+        // Airflow combos must not be split into compound commands.
+        assertTrue(AssistantFastPathRouter.splitAndExpandCompoundClauses("обдув в лицо и ноги").isEmpty())
+        assertEquals(null, AssistantFastPathRouter.routeAll("обдув в лицо и ноги"))
+
+        // Direct music pause/play commands should hit FastPath cleanly.
+        val pauseMusic = AssistantFastPathRouter.route("Выключи музыку.")
+        assertEquals("set_audio", pauseMusic?.tool)
+        assertEquals("pause", pauseMusic?.stringArgs?.get("action"))
+
+        val playMusic = AssistantFastPathRouter.route("Включи музыку")
+        assertEquals("set_audio", playMusic?.tool)
+        assertEquals("play", playMusic?.stringArgs?.get("action"))
+    }
+
+    @Test
+    fun selectPreferredMediaPackageForResume_prefersLastPausedOverBluetooth() {
+        val yandex = "ru.yandex.music"
+        val available = listOf(BLUETOOTH_MEDIA_PACKAGE, yandex)
+
+        // When Yandex Music was paused most recently, resume Yandex instead of Bluetooth.
+        assertEquals(
+            yandex,
+            selectPreferredMediaPackageForResume(
+                availablePackages = available,
+                playingPackages = emptySet(),
+                lastPausedPackage = yandex,
+                lastPlayingPackage = BLUETOOTH_MEDIA_PACKAGE,
+            ),
+        )
+        // Playing player always wins.
+        assertEquals(
+            BLUETOOTH_MEDIA_PACKAGE,
+            selectPreferredMediaPackageForResume(
+                availablePackages = available,
+                playingPackages = setOf(BLUETOOTH_MEDIA_PACKAGE),
+                lastPausedPackage = yandex,
+            ),
+        )
+        // Without history, prefer non-Bluetooth player over Bluetooth.
+        assertEquals(
+            yandex,
+            selectPreferredMediaPackageForResume(
+                availablePackages = available,
+                playingPackages = emptySet(),
+            ),
+        )
+    }
+
+    @Test
+    fun prependPreRollSamples_restoresLeadingAudioWithoutOverflow() {
+        // 5 PCM16 samples: 100, 200, 300, 400, 500
+        val shorts = shortArrayOf(100, 200, 300, 400, 500)
+        val pcm = ByteArray(shorts.size * 2)
+        for (i in shorts.indices) {
+            val s = shorts[i].toInt()
+            pcm[i * 2] = (s and 0xFF).toByte()
+            pcm[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
+        }
+        val segment = floatArrayOf(0.5f, 0.6f)
+
+        val (merged, added) = AssistantAudioEngine.prependPreRollSamples(
+            mergedSamples = segment,
+            segmentStart = 4L,
+            postCuePcm = pcm,
+            extraLeadSamples = 2,
+        )
+        assertEquals(2, added)
+        assertEquals(4, merged.size)
+        assertEquals(300 / 32768.0f, merged[0], 0.0001f)
+        assertEquals(400 / 32768.0f, merged[1], 0.0001f)
+        assertEquals(0.5f, merged[2], 0.0001f)
+
+        // Out-of-range segmentStart must safely skip prepending.
+        val (unchanged, addedZero) = AssistantAudioEngine.prependPreRollSamples(
+            mergedSamples = segment,
+            segmentStart = 100L,
+            postCuePcm = pcm,
+            extraLeadSamples = 2,
+        )
+        assertEquals(0, addedZero)
+        assertEquals(2, unchanged.size)
+    }
+
+    @Test
+    fun resolveWindowPropertySequence_expandsAllWindowsForSequential300MsDispatch() {
+        assertEquals(300L, AssistantTools.SEQUENTIAL_CAN_DELAY_MS)
+        assertEquals(
+            listOf(
+                MbCanKnownVehiclePropertyId.WINDOW_FL_POS,
+                MbCanKnownVehiclePropertyId.WINDOW_FR_POS,
+                MbCanKnownVehiclePropertyId.WINDOW_RL_POS,
+                MbCanKnownVehiclePropertyId.WINDOW_RR_POS,
+            ),
+            AssistantTools.resolveWindowPropertySequence("windows"),
+        )
+        assertEquals(
+            listOf(
+                MbCanKnownVehiclePropertyId.WINDOW_FL_POS,
+                MbCanKnownVehiclePropertyId.WINDOW_FR_POS,
+            ),
+            AssistantTools.resolveWindowPropertySequence("windows_front"),
+        )
+        assertEquals(
+            listOf(
+                MbCanKnownVehiclePropertyId.WINDOW_RL_POS,
+                MbCanKnownVehiclePropertyId.WINDOW_RR_POS,
+            ),
+            AssistantTools.resolveWindowPropertySequence("windows_rear"),
+        )
+        assertEquals(
+            listOf(MbCanKnownVehiclePropertyId.WINDOW_FR_POS),
+            AssistantTools.resolveWindowPropertySequence("window_fr"),
+        )
+    }
+
+    @Test
+    fun expandedCommandResolvers_matchLauncherCatalogAndDomains() {
+        assertEquals(1, AssistantToolSafety.resolveLightControlValue("auto"))
+        assertEquals(2, AssistantToolSafety.resolveLightControlValue("park"))
+        assertEquals(3, AssistantToolSafety.resolveLightControlValue("low"))
+        assertEquals(4, AssistantToolSafety.resolveLightControlValue("off"))
+        assertEquals(null, AssistantToolSafety.resolveLightControlValue("unknown"))
+
+        assertEquals(1, AssistantToolSafety.resolveMirrorFoldValue("fold"))
+        assertEquals(2, AssistantToolSafety.resolveMirrorFoldValue("unfold"))
+
+        assertEquals(1, AssistantToolSafety.resolveLasModeValue("ldw"))
+        assertEquals(2, AssistantToolSafety.resolveLasModeValue("lka"))
+        assertEquals(3, AssistantToolSafety.resolveLasModeValue("off"))
+
+        assertEquals(1, AssistantToolSafety.resolveFcwSensitivityValue("standard"))
+        assertEquals(2, AssistantToolSafety.resolveFcwSensitivityValue("near"))
+        assertEquals(3, AssistantToolSafety.resolveFcwSensitivityValue("far"))
+
+        assertEquals(30, AssistantToolSafety.resolveFollowMeHomeValue("30s"))
+        assertEquals(60, AssistantToolSafety.resolveFollowMeHomeValue("60s"))
+        assertEquals(3, AssistantToolSafety.resolveFollowMeHomeValue("off"))
+
+        assertEquals(1, AssistantToolSafety.resolveTurnFlashCountValue(3))
+        assertEquals(2, AssistantToolSafety.resolveTurnFlashCountValue(5))
+        assertEquals(3, AssistantToolSafety.resolveTurnFlashCountValue(7))
+        assertEquals(null, AssistantToolSafety.resolveTurnFlashCountValue(4))
+
+        assertEquals(1, AssistantToolSafety.resolveHvacCustomModeValue("eco"))
+        assertEquals(2, AssistantToolSafety.resolveHvacCustomModeValue("comfort"))
+        assertEquals(3, AssistantToolSafety.resolveHvacCustomModeValue("strong"))
+
+        assertEquals(1, AssistantToolSafety.resolveEpsModeValue("eco"))
+        assertEquals(2, AssistantToolSafety.resolveEpsModeValue("comfort"))
+        assertEquals(3, AssistantToolSafety.resolveEpsModeValue("sport"))
+
+        assertEquals(1, AssistantToolSafety.resolveEqModeValue("pop"))
+        assertEquals(2, AssistantToolSafety.resolveEqModeValue("rock"))
+        assertEquals(255, AssistantToolSafety.resolveEqModeValue("custom"))
+
+        assertEquals(1, AssistantToolSafety.resolveHeadrestValue("only"))
+        assertEquals(2, AssistantToolSafety.resolveHeadrestValue("assist"))
+        assertEquals(3, AssistantToolSafety.resolveHeadrestValue("off"))
+
+        assertEquals(1, AssistantToolSafety.resolveRadioBandValue("fm"))
+        assertEquals(2, AssistantToolSafety.resolveRadioBandValue("am"))
+    }
+
+    @Test
+    fun fastPathRouter_routesExpandedCommandsWithoutCollidingWithDriveModeOrOpenApp() {
+        val acMax = AssistantFastPathRouter.route("включи ac max")
+        assertEquals("set_climate", acMax?.tool)
+        assertEquals("on", acMax?.stringArgs?.get("ac_max"))
+
+        val frontDefrost = AssistantFastPathRouter.route("включи обдув лобового")
+        assertEquals("set_climate", frontDefrost?.tool)
+        assertEquals("on", frontDefrost?.stringArgs?.get("front_defrost"))
+
+        val climateMode = AssistantFastPathRouter.route("режим климата эко")
+        assertEquals("set_climate", climateMode?.tool)
+        assertEquals("eco", climateMode?.stringArgs?.get("custom_mode"))
+
+        val headlights = AssistantFastPathRouter.route("режим фар ближний")
+        assertEquals("set_body", headlights?.tool)
+        assertEquals("light_control", headlights?.stringArgs?.get("target"))
+        assertEquals("low", headlights?.stringArgs?.get("state"))
+
+        val wiperService = AssistantFastPathRouter.route("включи сервисный режим дворников")
+        assertEquals("set_body", wiperService?.tool)
+        assertEquals("wiper_maintenance", wiperService?.stringArgs?.get("target"))
+        assertEquals("on", wiperService?.stringArgs?.get("state"))
+
+        val eps = AssistantFastPathRouter.route("режим руля спорт")
+        assertEquals("set_drive_mode", eps?.tool)
+        assertEquals("sport", eps?.stringArgs?.get("eps_mode"))
+        assertEquals(null, eps?.stringArgs?.get("mode"))
+
+        val espOff = AssistantFastPathRouter.route("отключи esp")
+        assertEquals("set_adas", espOff?.tool)
+        assertEquals("esc_off", espOff?.stringArgs?.get("target"))
+        assertEquals("on", espOff?.stringArgs?.get("state"))
+
+        val lkaOff = AssistantFastPathRouter.route("выключи удержание в полосе")
+        assertEquals("set_adas", lkaOff?.tool)
+        assertEquals("las_mode", lkaOff?.stringArgs?.get("target"))
+        assertEquals("off", lkaOff?.stringArgs?.get("state"))
+
+        val hudHeight = AssistantFastPathRouter.route("высота hud 7")
+        assertEquals("set_display", hudHeight?.tool)
+        assertEquals(7, hudHeight?.intArgs?.get("hud_height"))
+
+        val icmAuto = AssistantFastPathRouter.route("яркость приборки авто")
+        assertEquals("set_display", icmAuto?.tool)
+        assertEquals("auto", icmAuto?.stringArgs?.get("icm_brightness_mode"))
+
+        val bass = AssistantFastPathRouter.route("бас минус 3")
+        assertEquals("set_audio", bass?.tool)
+        assertEquals(-3, bass?.intArgs?.get("eq_bass"))
+
+        val eqRock = AssistantFastPathRouter.route("эквалайзер рок")
+        assertEquals("set_audio", eqRock?.tool)
+        assertEquals("rock", eqRock?.stringArgs?.get("eq_mode"))
+
+        val like = AssistantFastPathRouter.route("поставь лайк")
+        assertEquals("set_audio", like?.tool)
+        assertEquals("like", like?.stringArgs?.get("action"))
+
+        val radioFm = AssistantFastPathRouter.route("радио fm")
+        assertEquals("set_audio", radioFm?.tool)
+        assertEquals("fm", radioFm?.stringArgs?.get("radio_band"))
+
+        val recOn = AssistantFastPathRouter.route("включи регистратор")
+        assertEquals("open_camera", recOn?.tool)
+        assertEquals("rec_on", recOn?.stringArgs?.get("action"))
+
+        // New vehicle keywords must never be misrouted to open_app.
+        assertEquals(null, AssistantFastPathRouter.route("открой проекцию странную") { true })
+        assertEquals(null, AssistantFastPathRouter.route("открой регистратор непонятный") { true })
+    }
+
+    @Test
+    fun getStatusTool_parserAndFastPathAndFormatter() {
+        assertTrue(AssistantToolParser.ALLOWED_TOOLS.contains("get_status"))
+        assertTrue(AssistantLlmEngine.TOOL_CALL_GBNF.contains("get_status"))
+        assertTrue(AssistantLlmEngine.SYSTEM_PROMPT.contains("get_status"))
+
+        // "как дела?" variants route to full summary report.
+        for (phrase in listOf("как дела?", "как у нас дела?", "как дела у машины?", "что с машиной", "диагностика")) {
+            val match = AssistantFastPathRouter.route(phrase)
+            assertEquals(phrase, "get_status", match?.tool)
+            assertEquals(phrase, "summary", match?.stringArgs?.get("metric"))
+        }
+
+        // Individual sensor queries including question marks.
+        val cases = listOf(
+            "какая температура за бортом?" to "outside_temp",
+            "температура в салоне?" to "inside_temp",
+            "температура двигателя" to "engine_temp",
+            "температура масла в кпп" to "gearbox_temp",
+            "давление в шинах?" to "tire_pressure",
+            "температура шин" to "tire_temp",
+            "сколько топлива осталось?" to "fuel",
+            "какой запас хода?" to "range",
+            "какой расход?" to "consumption",
+            "напряжение аккумулятора?" to "battery",
+            "какой пробег?" to "odometer",
+            "сколько до то?" to "maintenance",
+            "качество воздуха?" to "air_quality",
+            "сводка поездки" to "trip",
+            "есть ли ошибки?" to "alerts",
+        )
+        for ((text, expectedMetric) in cases) {
+            val match = AssistantFastPathRouter.route(text)
+            assertEquals(text, "get_status", match?.tool)
+            assertEquals(text, expectedMetric, match?.stringArgs?.get("metric"))
+        }
+
+        // Action commands must not be captured as status queries.
+        assertEquals("set_climate", AssistantFastPathRouter.route("поставь температуру 22")?.tool)
+        assertEquals(null, AssistantFastPathRouter.route("какая завтра погода"))
+
+        val snapshot = VehicleStatusSnapshot(
+            alerts = listOf("Низкое давление в шинах"),
+            outsideTempC = -3f,
+            insideTempC = 21.5f,
+            engineTempC = 88f,
+            gearboxOilTempC = 74,
+            tireFlBar = 2.3f,
+            tireFrBar = 2.3f,
+            tireRlBar = 2.2f,
+            tireRrBar = 2.1f,
+            tireFlTempC = 12,
+            tireFrTempC = 12,
+            tireRlTempC = 11,
+            tireRrTempC = 10,
+            fuelPercent = 54,
+            fuelLiters = 31.2f,
+            rangeKm = 340,
+            currentConsumption = 7.5f,
+            avgConsumption = 8.4f,
+            voltageV = 14.1f,
+            odometerKm = 24500,
+            maintenanceKm = 5500,
+            outsidePm25 = 38,
+            insidePm25 = 12,
+            tripDistanceKm = 18.4f,
+            tripDurationSec = 1560L,
+            tripAvgSpeedKmh = 42f,
+            tripFuelLiters = 1.6f,
+        )
+        val summary = AssistantVehicleStatusFormatter.format("summary", snapshot)
+        assertTrue(summary.contains("Ошибки (1): Низкое давление в шинах"))
+        assertTrue(summary.contains("улица -3°"))
+        assertTrue(summary.contains("салон 21.5°"))
+        assertTrue(summary.contains("двиг. 88°"))
+        assertTrue(summary.contains("КПП 74°"))
+        assertTrue(summary.contains("Шины: ПЛ 2.3/12°"))
+        assertTrue(summary.contains("54% (31.2 л)"))
+        assertTrue(summary.contains("ход 340 км"))
+        assertTrue(summary.contains("расход 8.4 л/100"))
+        assertTrue(summary.contains("АКБ 14.1 В"))
+        assertTrue(summary.contains("пробег 24500 км"))
+        assertTrue(summary.contains("до ТО 5500 км"))
+        assertTrue(summary.contains("PM2.5: салон 12 / улица 38"))
+        assertTrue(summary.contains("Поездка: 18.4 км · 26 мин · ср. 42 км/ч · 1.6 л"))
+
+        assertEquals("Ошибок и предупреждений нет", AssistantVehicleStatusFormatter.format("alerts", VehicleStatusSnapshot()))
+        assertEquals("За бортом -3°C", AssistantVehicleStatusFormatter.format("outside_temp", snapshot))
+        assertEquals("Запас хода: 340 км", AssistantVehicleStatusFormatter.format("range", snapshot))
+        assertEquals("Температура за бортом: Нет данных", AssistantVehicleStatusFormatter.format("outside_temp", VehicleStatusSnapshot()))
+        assertEquals("battery", AssistantToolSafety.resolveStatusMetric("voltage"))
+        assertEquals("gearbox_temp", AssistantToolSafety.resolveStatusMetric("oil_temp"))
     }
 }

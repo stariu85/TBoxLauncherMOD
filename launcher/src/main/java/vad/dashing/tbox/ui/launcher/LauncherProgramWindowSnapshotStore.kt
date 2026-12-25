@@ -145,6 +145,12 @@ internal fun shouldRenderProgramWindowBackdropAndSnapshot(
     handoffToSnapshot: Boolean = false,
 ): Boolean = handoffToSnapshot || !(liveSessionPresent && hasLiveFirstFrame)
 
+internal fun shouldDeferProgramWindowPause(
+    reason: VdPauseReason,
+    hasAttachedSurface: Boolean,
+): Boolean = hasAttachedSurface &&
+    (reason == VdPauseReason.OVERLAY_COVERED || reason == VdPauseReason.MAIN_VD_VISIBLE)
+
 internal fun computeProgramWindowSnapshotDimensions(
     width: Int,
     height: Int,

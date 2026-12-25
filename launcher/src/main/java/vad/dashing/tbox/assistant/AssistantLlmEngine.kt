@@ -75,7 +75,7 @@ internal class AssistantLlmEngine {
          */
         val TOOL_CALL_GBNF: String = """
             root ::= "{" ws "\"tool\"" ws ":" ws tool-name ws "," ws "\"args\"" ws ":" ws obj ws "," ws "\"reply\"" ws ":" ws string ws "}"
-            tool-name ::= "\"set_climate\"" | "\"set_heating\"" | "\"set_drive_mode\"" | "\"set_adas\"" | "\"set_body\"" | "\"set_audio\"" | "\"set_display\"" | "\"open_camera\"" | "\"open_app\"" | "\"navigate_to\"" | "\"call_contact\"" | "\"delegate_to_cloud\"" | "\"reply_only\""
+            tool-name ::= "\"set_climate\"" | "\"set_heating\"" | "\"set_drive_mode\"" | "\"set_adas\"" | "\"set_body\"" | "\"set_audio\"" | "\"set_display\"" | "\"open_camera\"" | "\"open_app\"" | "\"navigate_to\"" | "\"call_contact\"" | "\"get_status\"" | "\"delegate_to_cloud\"" | "\"reply_only\""
             obj ::= "{" ws (pair (ws "," ws pair)*)? ws "}"
             pair ::= string ws ":" ws value
             value ::= string | number | "true" | "false" | "null"
@@ -87,7 +87,7 @@ internal class AssistantLlmEngine {
 
         // Must match /tools/voice_sft (data/system_prompt.txt) verbatim for the fine-tuned model.
         const val SYSTEM_PROMPT: String =
-            """Команды Jetour Dashing. Отвечай ТОЛЬКО JSON {"tool":"...","args":{...},"reply":"..."}. Инструменты: set_climate,set_heating,set_drive_mode,set_adas,set_body,set_audio,set_display,open_camera,open_app,navigate_to,call_contact,delegate_to_cloud,reply_only."""
+            """Команды Jetour Dashing. Отвечай ТОЛЬКО JSON {"tool":"...","args":{...},"reply":"..."}. Инструменты: set_climate,set_heating,set_drive_mode,set_adas,set_body,set_audio,set_display,open_camera,open_app,navigate_to,call_contact,get_status,delegate_to_cloud,reply_only."""
 
         private val STARTUP_DIAGNOSTIC_MARKERS = listOf(
             "load_backend",
@@ -198,6 +198,7 @@ internal class AssistantLlmEngine {
                     "Не найден файл ${modelFile.name}"
                 }
 
+                AssistantNativeLoader.ensureLlamaLoaded(context).getOrThrow()
                 ensureNativeLoggerConfigured()
                 synchronized(startupDiagnosticsBuffer) {
                     startupDiagnosticsBuffer.clear()

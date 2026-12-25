@@ -273,9 +273,11 @@ internal class FrameCappedVideoPlayer(
                         val renderedFps = renderedFrames * 1_000_000_000f / metricElapsedNs
                         vad.dashing.tbox.DclLogRecorder.log(
                             "LiveWallpaper",
-                            "VIDEO_LIMITER targetFps=$VIDEO_TARGET_FPS decodedFps=%.1f renderedFps=%.1f " +
-                                "decodedFrames=$decodedFrames renderedFrames=$renderedFrames " +
-                                "droppedFrames=${decodedFrames - renderedFrames}".format(decodedFps, renderedFps),
+                            (
+                                "VIDEO_LIMITER targetFps=$VIDEO_TARGET_FPS decodedFps=%.1f renderedFps=%.1f " +
+                                    "decodedFrames=$decodedFrames renderedFrames=$renderedFrames " +
+                                    "droppedFrames=${decodedFrames - renderedFrames}"
+                                ).format(decodedFps, renderedFps),
                         )
                         metricStartNs = nowNs
                         decodedFrames = 0L

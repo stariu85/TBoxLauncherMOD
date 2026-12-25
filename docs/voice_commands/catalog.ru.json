@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ru-RU",
-  "generated": "2026-12-24",
+  "generated": "2026-12-25",
   "description": "Словарь и обучающий датасет голосовых команд TBox Launcher (Jetour Dashing, локальный ассистент).",
   "contract_sources": {
     "prompt_and_grammar": "launcher/src/main/java/vad/dashing/tbox/assistant/AssistantLlmEngine.kt",
@@ -18,7 +18,7 @@
     {
       "id": "climate",
       "title": "Климат",
-      "count": 1766
+      "count": 1912
     },
     {
       "id": "seats",
@@ -28,32 +28,32 @@
     {
       "id": "drive_mode",
       "title": "Режимы движения",
-      "count": 128
+      "count": 158
     },
     {
       "id": "adas",
       "title": "Ассистенты водителя",
-      "count": 419
+      "count": 563
     },
     {
       "id": "body",
       "title": "Кузов, окна, люк и зеркала",
-      "count": 938
+      "count": 1151
     },
     {
       "id": "audio",
       "title": "Медиа и громкость",
-      "count": 1103
+      "count": 1460
     },
     {
       "id": "display",
       "title": "Экран и тема",
-      "count": 298
+      "count": 464
     },
     {
       "id": "camera",
       "title": "Камеры 360",
-      "count": 44
+      "count": 89
     },
     {
       "id": "apps",
@@ -71,9 +71,14 @@
       "count": 128
     },
     {
+      "id": "status",
+      "title": "Датчики, ошибки и сводка авто",
+      "count": 322
+    },
+    {
       "id": "fallback",
       "title": "Вне домена автомобиля",
-      "count": 36
+      "count": 57
     }
   ],
   "styles": {
@@ -192,15 +197,19 @@
     },
     {
       "id": "play_pause_toggle",
-      "text": "В AssistantTools action=play и action=pause оба вызывают SharedMediaControlService.playPause, то есть переключают воспроизведение."
+      "text": "action=play вызывает SharedMediaControlService.resumeActive, action=pause вызывает pauseActive (с трекингом активной медиасессии)."
     },
     {
       "id": "defrost_shared_property",
-      "text": "climate.front_defrost и climate.rear_defrost пишут один HVAC_DEFROSTER_SWITCH; ac использует тот же HVAC_POWER, что power."
+      "text": "climate.front_defrost пишет HVAC_FAN_DIRECTION (40, 4/1), climate.rear_defrost пишет HVAC_DEFROSTER_SWITCH (41), climate.windscreen_heat пишет FRONT_WINDSCREEN_HEAT_SWITCH (316); ac использует тот же HVAC_POWER, что power."
     },
     {
       "id": "open_camera_mode_ignored",
-      "text": "open_camera.mode не влияет на запуск: и avm_360, и toggle открывают com.mengbo.avm."
+      "text": "open_camera: close_all, rec_on/rec_off/rec_sos и avm_hold/avm_release идут через CamdCameraRepository; avm_360 и toggle открывают com.mengbo.avm."
+    },
+    {
+      "id": "las_mode_no_toggle",
+      "text": "adas.lka / adas.las_mode принимают ldw, lka/on и off (но не toggle)."
     },
     {
       "id": "percent_quantization",
@@ -301,8 +310,8 @@
       "args_schema": {
         "front_defrost": "on|off|toggle"
       },
-      "effect": "Включает, выключает или переключает обдув лобового стекла (HVAC_DEFROSTER_SWITCH).",
-      "notes": "В текущем коде front_defrost и rear_defrost пишут один и тот же HVAC_DEFROSTER_SWITCH.",
+      "effect": "Включает или выключает обдув лобового стекла через HVAC_FAN_DIRECTION (DEFROST=4 / FACE=1).",
+      "notes": "На Android 9 HVAC_FAN_DIRECTION=4 включает обдув лобового стекла; на off выставляется 1 (лицо).",
       "count": 43,
       "sample": "включи обдув лобового стекла"
     },
@@ -314,8 +323,7 @@
       "args_schema": {
         "rear_defrost": "on|off|toggle"
       },
-      "effect": "Включает, выключает или переключает обогрев заднего стекла (HVAC_DEFROSTER_SWITCH).",
-      "notes": "В текущем коде front_defrost и rear_defrost пишут один и тот же HVAC_DEFROSTER_SWITCH.",
+      "effect": "Включает, выключает или переключает обогрев заднего стекла и зеркал (HVAC_DEFROSTER_SWITCH).",
       "count": 41,
       "sample": "включи обогрев заднего стекла"
     },
@@ -342,6 +350,78 @@
       "effect": "Включает, выключает или переключает мониторинг качества воздуха PM2.5 (HVAC_PM25_MONITORING).",
       "count": 37,
       "sample": "включи мониторинг pm2.5"
+    },
+    {
+      "id": "climate.ac_max",
+      "category": "climate",
+      "title": "AC MAX",
+      "tool": "set_climate",
+      "args_schema": {
+        "ac_max": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает максимальное охлаждение (HVAC_AC_MAX).",
+      "count": 30,
+      "sample": "переключи ac max"
+    },
+    {
+      "id": "climate.custom_mode",
+      "category": "climate",
+      "title": "Режим климата",
+      "tool": "set_climate",
+      "args_schema": {
+        "custom_mode": "eco|comfort|strong"
+      },
+      "effect": "Задаёт пользовательский режим климата (HVAC_CUSTOM): eco, comfort, strong.",
+      "count": 24,
+      "sample": "включи режим климата эко"
+    },
+    {
+      "id": "climate.auto_ventilation",
+      "category": "climate",
+      "title": "Авто-вентиляция",
+      "tool": "set_climate",
+      "args_schema": {
+        "auto_ventilation": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает автоматическую вентиляцию салона (HVAC_VENTILATION_AUTO_SWITCH).",
+      "count": 25,
+      "sample": "переключи автовентиляцию"
+    },
+    {
+      "id": "climate.aqs",
+      "category": "climate",
+      "title": "Ионизация / очистка воздуха (AQS)",
+      "tool": "set_climate",
+      "args_schema": {
+        "aqs": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает ионизацию / очистку воздуха (HVAC_AQS). anion — допустимый синоним.",
+      "count": 32,
+      "sample": "переключи ионизацию"
+    },
+    {
+      "id": "climate.first_blowing",
+      "category": "climate",
+      "title": "Первое обдувание",
+      "tool": "set_climate",
+      "args_schema": {
+        "first_blowing": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает обдув при первом запуске климата (POWER_FIRST_BREATH).",
+      "count": 22,
+      "sample": "переключи первое обдувание"
+    },
+    {
+      "id": "climate.bt_reduce_fan",
+      "category": "climate",
+      "title": "Снижение обдува при звонке",
+      "tool": "set_climate",
+      "args_schema": {
+        "bt_reduce_fan": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает снижение скорости вентилятора во время звонка по Bluetooth (BT_REDUCED_WIND_SPEED).",
+      "count": 13,
+      "sample": "переключи снижение обдува при звонке"
     },
     {
       "id": "climate.driver_temperature",
@@ -478,6 +558,30 @@
       "sample": "включи эко режим"
     },
     {
+      "id": "drive_mode.eps_mode",
+      "category": "drive_mode",
+      "title": "Режим усилителя руля (EPS)",
+      "tool": "set_drive_mode",
+      "args_schema": {
+        "eps_mode": "eco|comfort|sport"
+      },
+      "effect": "Задаёт режим электроусилителя руля (VEHICLE_PROPERTY_EPS_MODE): eco/light=1, comfort/normal=2, sport/heavy=3.",
+      "count": 21,
+      "sample": "режим руля эко"
+    },
+    {
+      "id": "drive_mode.steering_mode",
+      "category": "drive_mode",
+      "title": "Режим рулевого управления",
+      "tool": "set_drive_mode",
+      "args_schema": {
+        "steering_mode": "eco|comfort|sport"
+      },
+      "effect": "Задаёт режим рулевого управления (VEHICLE_PROPERTY_STEERING_MODE, Android 9).",
+      "count": 9,
+      "sample": "режим рулевого управления эко"
+    },
+    {
       "id": "adas.parking_radar",
       "category": "adas",
       "title": "Парктроники",
@@ -589,11 +693,90 @@
       "tool": "set_adas",
       "args_schema": {
         "target": "lka",
+        "state": "on|off"
+      },
+      "effect": "Включает (LKA=2) или выключает (OFF=3) удержание в полосе (LAS_MODE_SELECTION). Для явного выбора LDW/LKA/OFF см. adas.las_mode.",
+      "notes": "resolveLasModeValue не принимает toggle; допустимы ldw, lka/on и off.",
+      "count": 36,
+      "sample": "включи удержание в полосе"
+    },
+    {
+      "id": "adas.las_mode",
+      "category": "adas",
+      "title": "Режим ассистента полосы (LAS)",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "las_mode",
+        "state": "ldw|lka|off"
+      },
+      "effect": "Выбирает режим ассистента полосы (LAS_MODE_SELECTION): ldw=1, lka=2, off=3.",
+      "count": 28,
+      "sample": "режим полосы ldw"
+    },
+    {
+      "id": "adas.ngp",
+      "category": "adas",
+      "title": "Интеллектуальный круиз NGP (TJA/ICA)",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "ngp",
         "state": "on|off|toggle"
       },
-      "effect": "Включает, выключает или переключает удержание в полосе (LAS_MODE_SELECTION). target=las — допустимый синоним lka.",
-      "count": 45,
-      "sample": "включи удержание в полосе"
+      "effect": "Включает, выключает или переключает NGP / TJA+ICA (TJA_ICA_SWITCH).",
+      "count": 37,
+      "sample": "включи ngp"
+    },
+    {
+      "id": "adas.aeb",
+      "category": "adas",
+      "title": "Автоторможение (AEB)",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "aeb",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает автоматическое экстренное торможение (ACC_AUTOBRAKE_SW).",
+      "count": 33,
+      "sample": "включи aeb"
+    },
+    {
+      "id": "adas.distance_warning",
+      "category": "adas",
+      "title": "Контроль дистанции",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "distance_warning",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает предупреждение о дистанции (SAFE_DISTANCE_WARNING).",
+      "count": 24,
+      "sample": "включи контроль дистанции"
+    },
+    {
+      "id": "adas.fcw_sensitivity",
+      "category": "adas",
+      "title": "Чувствительность FCW",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "fcw_sensitivity",
+        "state": "near|standard|far"
+      },
+      "effect": "Задаёт чувствительность FCW (FCW_OPTION через CarSettingsAdasDomain): standard=1, near=2, far=3.",
+      "count": 19,
+      "sample": "чувствительность fcw близко"
+    },
+    {
+      "id": "adas.ldw_sensitivity",
+      "category": "adas",
+      "title": "Чувствительность LDW",
+      "tool": "set_adas",
+      "args_schema": {
+        "target": "ldw_sensitivity",
+        "state": "low|high"
+      },
+      "effect": "Задаёт чувствительность LDW (LAS_SENSITIVITY_LEVEL): low=0, high=1.",
+      "count": 12,
+      "sample": "чувствительность ldw низкая"
     },
     {
       "id": "adas.hma",
@@ -739,6 +922,149 @@
       "sample": "включи режим мойки"
     },
     {
+      "id": "body.light_control",
+      "category": "body",
+      "title": "Режим фар",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "light_control",
+        "state": "auto|park|low|off"
+      },
+      "effect": "Задаёт режим внешнего света (LIGHT_CONTROL): auto, park, low, off.",
+      "count": 38,
+      "sample": "режим фар авто"
+    },
+    {
+      "id": "body.low_beam_height",
+      "category": "body",
+      "title": "Корректор фар",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "low_beam_height",
+        "level": "1..4"
+      },
+      "effect": "Задаёт высоту ближнего света (HIGHBEAM_ADJUST, 1..4).",
+      "count": 22,
+      "sample": "корректор фар 1"
+    },
+    {
+      "id": "body.follow_me_home",
+      "category": "body",
+      "title": "Сопровождение домой",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "follow_me_home",
+        "state": "off|30|60"
+      },
+      "effect": "Задаёт задержку выключения света после запирания (HEADLIGHTS_HOMELIGHT_DELAY).",
+      "count": 21,
+      "sample": "выключи сопровождение домой"
+    },
+    {
+      "id": "body.turn_flashes",
+      "category": "body",
+      "title": "Мигания поворотника в одно касание",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "turn_flashes",
+        "level": "3|5|7"
+      },
+      "effect": "Задаёт число миганий поворотника (TURN_FLASH_COUNT): 3→1, 5→2, 7→3.",
+      "count": 15,
+      "sample": "поворотник 3 мигания"
+    },
+    {
+      "id": "body.door_autounlock",
+      "category": "body",
+      "title": "Автоотпирание дверей",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "door_autounlock",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает автоотпирание при выключении зажигания (DOOR_IGNOFF_UNLOCK, инвертирован на A9).",
+      "count": 20,
+      "sample": "включи автоотпирание дверей"
+    },
+    {
+      "id": "body.unlock_mode",
+      "category": "body",
+      "title": "Режим разблокировки дверей",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "unlock_mode",
+        "state": "driver|all"
+      },
+      "effect": "Выбирает разблокировку только водительской двери или всех дверей (DRIVER_UNLOCK_MODE).",
+      "count": 6,
+      "sample": "разблокировка только водительской двери"
+    },
+    {
+      "id": "body.lock_feedback",
+      "category": "body",
+      "title": "Обратная связь при запирании",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "lock_feedback",
+        "state": "light|horn|light_horn"
+      },
+      "effect": "Задаёт сигнал при запирании дверей (DEFENCES_PROMPT): свет, звук или свет и звук.",
+      "count": 9,
+      "sample": "подтверждение запирания свет"
+    },
+    {
+      "id": "body.wiper_maintenance",
+      "category": "body",
+      "title": "Сервисный режим дворников",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "wiper_maintenance",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает сервисное положение щёток стеклоочистителя (WIPER_MAINTENANCE_SWITCH).",
+      "count": 24,
+      "sample": "включи сервисный режим дворников"
+    },
+    {
+      "id": "body.wiper_sensitivity",
+      "category": "body",
+      "title": "Чувствительность датчика дождя",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "wiper_sensitivity",
+        "level": "1..4"
+      },
+      "effect": "Задаёт чувствительность дворников (WIPER_SENSITIVITY, 1..4).",
+      "count": 28,
+      "sample": "чувствительность дворников 1"
+    },
+    {
+      "id": "body.rear_wiper",
+      "category": "body",
+      "title": "Задний дворник",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "rear_wiper",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает задний стеклоочиститель (REAR_WIPER).",
+      "count": 16,
+      "sample": "включи задний дворник"
+    },
+    {
+      "id": "body.mirror_autofold",
+      "category": "body",
+      "title": "Автоскладывание зеркал",
+      "tool": "set_body",
+      "args_schema": {
+        "target": "mirror_autofold",
+        "state": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает автоматическое складывание зеркал при запирании (MIRROR_AUTOFOLD).",
+      "count": 14,
+      "sample": "включи автоскладывание зеркал"
+    },
+    {
       "id": "audio.mute",
       "category": "audio",
       "title": "Отключить звук",
@@ -804,6 +1130,150 @@
       "sample": "громче"
     },
     {
+      "id": "audio.like",
+      "category": "audio",
+      "title": "Лайк текущего трека",
+      "tool": "set_audio",
+      "args_schema": {
+        "action": "like"
+      },
+      "effect": "Переключает лайк активного трека через SharedMediaControlService.toggleLikeActive.",
+      "count": 9,
+      "sample": "поставь лайк"
+    },
+    {
+      "id": "audio.headrest",
+      "category": "audio",
+      "title": "Динамик в подголовнике",
+      "tool": "set_audio",
+      "args_schema": {
+        "headrest": "only|assist|off"
+      },
+      "effect": "Задаёт режим динамика подголовника (PlatformAudioRepository.setHeadrestMode).",
+      "count": 18,
+      "sample": "подголовник только"
+    },
+    {
+      "id": "audio.eq_mode",
+      "category": "audio",
+      "title": "Пресет эквалайзера",
+      "tool": "set_audio",
+      "args_schema": {
+        "eq_mode": "pop|rock|jazz|classic|voice|custom"
+      },
+      "effect": "Выбирает пресет эквалайзера (EQ_MODE).",
+      "count": 33,
+      "sample": "эквалайзер поп"
+    },
+    {
+      "id": "audio.eq_bass",
+      "category": "audio",
+      "title": "Басы эквалайзера",
+      "tool": "set_audio",
+      "args_schema": {
+        "eq_bass": "-7..7"
+      },
+      "effect": "Задаёт уровень низких частот эквалайзера (EQ_BAND_BASS, -7..7).",
+      "count": 47,
+      "sample": "басы -7"
+    },
+    {
+      "id": "audio.eq_middle",
+      "category": "audio",
+      "title": "Средние частоты эквалайзера",
+      "tool": "set_audio",
+      "args_schema": {
+        "eq_middle": "-7..7"
+      },
+      "effect": "Задаёт уровень средних частот эквалайзера (EQ_BAND_MIDDLE, -7..7).",
+      "count": 45,
+      "sample": "средние -7"
+    },
+    {
+      "id": "audio.eq_treble",
+      "category": "audio",
+      "title": "Высокие частоты эквалайзера",
+      "tool": "set_audio",
+      "args_schema": {
+        "eq_treble": "-7..7"
+      },
+      "effect": "Задаёт уровень высоких частот эквалайзера (EQ_BAND_TREBLE, -7..7).",
+      "count": 46,
+      "sample": "высокие -7"
+    },
+    {
+      "id": "audio.balance",
+      "category": "audio",
+      "title": "Баланс звука (лево/право)",
+      "tool": "set_audio",
+      "args_schema": {
+        "balance": "-7..7"
+      },
+      "effect": "Задаёт баланс между левым и правым каналом (BALANCE, UI -7..7).",
+      "count": 45,
+      "sample": "баланс -7"
+    },
+    {
+      "id": "audio.fader",
+      "category": "audio",
+      "title": "Фейдер звука (перед/зад)",
+      "tool": "set_audio",
+      "args_schema": {
+        "fader": "-7..7"
+      },
+      "effect": "Задаёт распределение звука между передними и задними динамиками (FADER, UI -7..7).",
+      "count": 45,
+      "sample": "фейдер -7"
+    },
+    {
+      "id": "audio.volume_speed",
+      "category": "audio",
+      "title": "Компенсация громкости по скорости",
+      "tool": "set_audio",
+      "args_schema": {
+        "volume_speed": "1..4"
+      },
+      "effect": "Задаёт уровень компенсации громкости от скорости (VOLUME_SPEED, UI 1..4).",
+      "count": 20,
+      "sample": "громкость по скорости 1"
+    },
+    {
+      "id": "audio.key_tone",
+      "category": "audio",
+      "title": "Громкость клавиш",
+      "tool": "set_audio",
+      "args_schema": {
+        "key_tone": "0..3"
+      },
+      "effect": "Задаёт громкость нажатия клавиш (VOLUME_KEY, 0..3).",
+      "count": 20,
+      "sample": "звук клавиш 0"
+    },
+    {
+      "id": "audio.radar_volume",
+      "category": "audio",
+      "title": "Громкость парктроников",
+      "tool": "set_audio",
+      "args_schema": {
+        "radar_volume": "1..3"
+      },
+      "effect": "Задаёт громкость сигнала парктроников (VOLUME_RADAR, 1..3).",
+      "count": 15,
+      "sample": "громкость парктроника 1"
+    },
+    {
+      "id": "audio.radio_band",
+      "category": "audio",
+      "title": "Диапазон радио",
+      "tool": "set_audio",
+      "args_schema": {
+        "radio_band": "fm|am"
+      },
+      "effect": "Переключает диапазон радио (SET_RADIO_FREQUANCE_MODE): fm=1, am=2.",
+      "count": 14,
+      "sample": "включи fm"
+    },
+    {
       "id": "display.brightness_set",
       "category": "display",
       "title": "Яркость экрана",
@@ -833,11 +1303,107 @@
       "title": "Тема оформления",
       "tool": "set_display",
       "args_schema": {
-        "theme": "light|dark|toggle"
+        "theme": "light|dark|auto|toggle"
       },
-      "effect": "Переключает светлую/тёмную тему лаунчера (LauncherThemeState.setDarkTheme).",
-      "count": 45,
+      "effect": "Переключает светлую, тёмную или автоматическую тему лаунчера.",
+      "count": 52,
       "sample": "включи тёмную тему"
+    },
+    {
+      "id": "display.auto_brightness",
+      "category": "display",
+      "title": "Автояркость экрана",
+      "tool": "set_display",
+      "args_schema": {
+        "auto_brightness": "on|off"
+      },
+      "effect": "Включает или выключает автоматическую яркость ГУ (HeadUnitBrightnessRepository.writeAutoBrightness).",
+      "count": 16,
+      "sample": "включи автояркость"
+    },
+    {
+      "id": "display.hud_power",
+      "category": "display",
+      "title": "Питание HUD (проекции)",
+      "tool": "set_display",
+      "args_schema": {
+        "hud_power": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает проекционный дисплей (HUD_SWITCH).",
+      "count": 22,
+      "sample": "включи hud"
+    },
+    {
+      "id": "display.hud_height",
+      "category": "display",
+      "title": "Высота HUD",
+      "tool": "set_display",
+      "args_schema": {
+        "hud_height": "1..10"
+      },
+      "effect": "Задаёт высоту проекции на лобовое стекло (HUD_HEIGHT, 1..10).",
+      "count": 30,
+      "sample": "высота hud 1"
+    },
+    {
+      "id": "display.hud_brightness",
+      "category": "display",
+      "title": "Яркость HUD",
+      "tool": "set_display",
+      "args_schema": {
+        "hud_brightness": "1..10"
+      },
+      "effect": "Задаёт яркость проекции на лобовое стекло (HUD_BRIGHTNESS, 1..10).",
+      "count": 30,
+      "sample": "яркость hud 1"
+    },
+    {
+      "id": "display.hud_mode",
+      "category": "display",
+      "title": "Режим HUD",
+      "tool": "set_display",
+      "args_schema": {
+        "hud_mode": "standard|snow"
+      },
+      "effect": "Переключает режим проекционного дисплея (HUD_DISPLAY_MODE): standard или snow.",
+      "count": 9,
+      "sample": "режим hud стандарт"
+    },
+    {
+      "id": "display.hud_auto_brightness",
+      "category": "display",
+      "title": "Автояркость HUD",
+      "tool": "set_display",
+      "args_schema": {
+        "hud_auto_brightness": "on|off|toggle"
+      },
+      "effect": "Включает, выключает или переключает автоматическую яркость проекции (HUD_AUTO_BRIGHTNESS).",
+      "count": 14,
+      "sample": "включи автояркость hud"
+    },
+    {
+      "id": "display.icm_brightness",
+      "category": "display",
+      "title": "Яркость приборной панели",
+      "tool": "set_display",
+      "args_schema": {
+        "icm_brightness": "1..10"
+      },
+      "effect": "Задаёт яркость приборной панели (ICM_BRIGHTNESS_MANUAL, 1..10).",
+      "count": 30,
+      "sample": "яркость приборки 1"
+    },
+    {
+      "id": "display.icm_brightness_mode",
+      "category": "display",
+      "title": "Режим яркости приборной панели",
+      "tool": "set_display",
+      "args_schema": {
+        "icm_brightness_mode": "auto|manual"
+      },
+      "effect": "Переключает режим яркости приборной панели (ICM_BRIGHTNESS_MODE): auto или manual.",
+      "count": 8,
+      "sample": "яркость приборки авто"
     },
     {
       "id": "display.screen_off",
@@ -869,9 +1435,45 @@
       "args_schema": {
         "mode": "avm_360|toggle"
       },
-      "effect": "Открывает штатное приложение камер 360 (com.mengbo.avm) в рабочей области лаунчера. mode в текущем коде не влияет на запуск.",
+      "effect": "Открывает штатное приложение камер 360 (com.mengbo.avm) в рабочей области лаунчера.",
       "count": 44,
       "sample": "открой камеры 360"
+    },
+    {
+      "id": "camera.close_all",
+      "category": "camera",
+      "title": "Закрыть окна камер",
+      "tool": "open_camera",
+      "args_schema": {
+        "mode": "close_all"
+      },
+      "effect": "Закрывает все окна камер через CamdCameraRepository.closeAll.",
+      "count": 12,
+      "sample": "закрой камеры"
+    },
+    {
+      "id": "camera.recorder",
+      "category": "camera",
+      "title": "Видеорегистратор",
+      "tool": "open_camera",
+      "args_schema": {
+        "mode": "rec_on|rec_off|rec_sos"
+      },
+      "effect": "Включает/выключает запись регистратора или сохраняет аварийный ролик через CamdCameraRepository.",
+      "count": 21,
+      "sample": "включи регистратор"
+    },
+    {
+      "id": "camera.avm_hold",
+      "category": "camera",
+      "title": "Удержание штатного кругового обзора",
+      "tool": "open_camera",
+      "args_schema": {
+        "mode": "avm_hold|avm_release"
+      },
+      "effect": "Подавляет или возвращает штатный запуск AVM через CamdCameraRepository.setHoldStockAvm.",
+      "count": 12,
+      "sample": "отключи штатный круговой обзор"
     },
     {
       "id": "open_app",
@@ -913,13 +1515,229 @@
       "sample": "позвони маме"
     },
     {
+      "id": "status.summary",
+      "category": "status",
+      "title": "Полная сводка и диагностика («как дела?»)",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "summary"
+      },
+      "effect": "Выводит активные ошибки/предупреждения и сводку всех датчиков (температуры, шины, топливо, АКБ, пробег/ТО, воздух, поездка).",
+      "count": 38,
+      "sample": "как дела"
+    },
+    {
+      "id": "status.alerts",
+      "category": "status",
+      "title": "Ошибки и предупреждения",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "alerts"
+      },
+      "effect": "Читает активные предупреждения и ошибки из LauncherVehicleAlertsRepository.",
+      "count": 20,
+      "sample": "есть ли ошибки?"
+    },
+    {
+      "id": "status.outside_temp",
+      "category": "status",
+      "title": "Температура за бортом",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "outside_temp"
+      },
+      "effect": "Показывает outsideTemperature из CanDataRepository.",
+      "count": 20,
+      "sample": "какая температура за бортом?"
+    },
+    {
+      "id": "status.inside_temp",
+      "category": "status",
+      "title": "Температура в салоне",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "inside_temp"
+      },
+      "effect": "Показывает insideTemperature из CanDataRepository.",
+      "count": 18,
+      "sample": "какая температура в салоне?"
+    },
+    {
+      "id": "status.engine_temp",
+      "category": "status",
+      "title": "Температура двигателя",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "engine_temp"
+      },
+      "effect": "Показывает engineTemperature из CanDataRepository.",
+      "count": 18,
+      "sample": "какая температура двигателя?"
+    },
+    {
+      "id": "status.gearbox_temp",
+      "category": "status",
+      "title": "Температура масла КПП",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "gearbox_temp"
+      },
+      "effect": "Показывает gearBoxOilTemperature из CanDataRepository.",
+      "count": 18,
+      "sample": "какая температура кпп?"
+    },
+    {
+      "id": "status.temperatures",
+      "category": "status",
+      "title": "Все температуры",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "temperatures"
+      },
+      "effect": "Показывает температуры улицы, салона, двигателя и КПП.",
+      "count": 14,
+      "sample": "какие температуры?"
+    },
+    {
+      "id": "status.tire_pressure",
+      "category": "status",
+      "title": "Давление в шинах",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "tire_pressure"
+      },
+      "effect": "Показывает давление всех 4 шин (ПЛ/ПП/ЗЛ/ЗП, бар).",
+      "count": 20,
+      "sample": "какое давление в шинах?"
+    },
+    {
+      "id": "status.tire_temp",
+      "category": "status",
+      "title": "Температура в шинах",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "tire_temp"
+      },
+      "effect": "Показывает температуру всех 4 шин (°C).",
+      "count": 14,
+      "sample": "какая температура шин?"
+    },
+    {
+      "id": "status.tires",
+      "category": "status",
+      "title": "Шины (давление и температура)",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "tires"
+      },
+      "effect": "Показывает давление и температуру всех 4 шин.",
+      "count": 12,
+      "sample": "что по шинам?"
+    },
+    {
+      "id": "status.fuel",
+      "category": "status",
+      "title": "Уровень топлива и запас хода",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "fuel"
+      },
+      "effect": "Показывает процент/литры топлива и запас хода.",
+      "count": 20,
+      "sample": "сколько топлива осталось?"
+    },
+    {
+      "id": "status.range",
+      "category": "status",
+      "title": "Запас хода",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "range"
+      },
+      "effect": "Показывает distanceToFuelEmpty (км).",
+      "count": 16,
+      "sample": "какой запас хода?"
+    },
+    {
+      "id": "status.consumption",
+      "category": "status",
+      "title": "Расход топлива",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "consumption"
+      },
+      "effect": "Показывает средний и мгновенный расход (л/100 км).",
+      "count": 16,
+      "sample": "какой расход топлива?"
+    },
+    {
+      "id": "status.battery",
+      "category": "status",
+      "title": "Напряжение АКБ",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "battery"
+      },
+      "effect": "Показывает voltage (В).",
+      "count": 18,
+      "sample": "какое напряжение аккумулятора?"
+    },
+    {
+      "id": "status.odometer",
+      "category": "status",
+      "title": "Общий пробег",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "odometer"
+      },
+      "effect": "Показывает общий пробег и остаток до ТО.",
+      "count": 14,
+      "sample": "какой пробег?"
+    },
+    {
+      "id": "status.maintenance",
+      "category": "status",
+      "title": "Остаток до ТО",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "maintenance"
+      },
+      "effect": "Показывает distanceToNextMaintenance (км).",
+      "count": 14,
+      "sample": "сколько осталось до то?"
+    },
+    {
+      "id": "status.air_quality",
+      "category": "status",
+      "title": "Качество воздуха (PM2.5)",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "air_quality"
+      },
+      "effect": "Показывает insideAirQuality и outsideAirQuality (PM2.5).",
+      "count": 14,
+      "sample": "какое качество воздуха?"
+    },
+    {
+      "id": "status.trip",
+      "category": "status",
+      "title": "Сводка поездки",
+      "tool": "get_status",
+      "args_schema": {
+        "metric": "trip"
+      },
+      "effect": "Показывает дистанцию, время, среднюю скорость и расход текущей поездки.",
+      "count": 18,
+      "sample": "сводка поездки"
+    },
+    {
       "id": "reply_only",
       "category": "fallback",
       "title": "Короткий ответ без действия",
       "tool": "reply_only",
       "args_schema": {},
       "effect": "Ничего не меняет в автомобиле; возвращает короткую реплику.",
-      "count": 16,
+      "count": 37,
       "sample": "привет"
     },
     {
@@ -937,40 +1755,78 @@
     }
   ],
   "counts": {
-    "total": 6729,
+    "total": 8173,
     "by_intent": {
+      "adas.aeb": 33,
       "adas.avh": 43,
       "adas.bsd": 39,
+      "adas.distance_warning": 24,
       "adas.dow": 39,
       "adas.esc_off": 58,
       "adas.fcw": 37,
+      "adas.fcw_sensitivity": 19,
       "adas.hdc": 41,
       "adas.hma": 41,
+      "adas.las_mode": 28,
       "adas.ldw": 41,
-      "adas.lka": 45,
+      "adas.ldw_sensitivity": 12,
+      "adas.lka": 36,
+      "adas.ngp": 37,
       "adas.parking_radar": 35,
+      "audio.balance": 45,
+      "audio.eq_bass": 47,
+      "audio.eq_middle": 45,
+      "audio.eq_mode": 33,
+      "audio.eq_treble": 46,
+      "audio.fader": 45,
+      "audio.headrest": 18,
+      "audio.key_tone": 20,
+      "audio.like": 9,
       "audio.mute": 27,
       "audio.playback": 79,
+      "audio.radar_volume": 15,
+      "audio.radio_band": 14,
       "audio.unmute": 19,
       "audio.volume_delta": 323,
       "audio.volume_set": 655,
+      "audio.volume_speed": 20,
       "body.car_wash_mode": 30,
       "body.door_autolock": 34,
+      "body.door_autounlock": 20,
+      "body.follow_me_home": 21,
+      "body.light_control": 38,
+      "body.lock_feedback": 9,
+      "body.low_beam_height": 22,
+      "body.mirror_autofold": 14,
       "body.mirrors": 35,
       "body.rear_fog": 37,
+      "body.rear_wiper": 16,
       "body.sunroof": 100,
       "body.sunshade": 91,
       "body.trunk": 33,
+      "body.turn_flashes": 15,
+      "body.unlock_mode": 6,
       "body.windows": 547,
+      "body.wiper_maintenance": 24,
+      "body.wiper_sensitivity": 28,
       "body.wireless_charging": 31,
       "call_contact": 128,
       "camera.avm360": 44,
+      "camera.avm_hold": 12,
+      "camera.close_all": 12,
+      "camera.recorder": 21,
+      "climate.ac_max": 30,
       "climate.air_conditioning": 37,
+      "climate.aqs": 32,
       "climate.auto": 42,
+      "climate.auto_ventilation": 25,
+      "climate.bt_reduce_fan": 13,
       "climate.combined": 21,
+      "climate.custom_mode": 24,
       "climate.driver_temperature": 565,
       "climate.fan_direction": 73,
       "climate.fan_speed": 123,
+      "climate.first_blowing": 22,
       "climate.front_defrost": 43,
       "climate.passenger_temperature": 420,
       "climate.pm25": 37,
@@ -981,33 +1837,62 @@
       "climate.temperature_delta": 178,
       "climate.windscreen_heat": 45,
       "delegate_to_cloud": 20,
+      "display.auto_brightness": 16,
       "display.brightness_delta": 119,
       "display.brightness_set": 107,
       "display.combined": 9,
+      "display.hud_auto_brightness": 14,
+      "display.hud_brightness": 30,
+      "display.hud_height": 30,
+      "display.hud_mode": 9,
+      "display.hud_power": 22,
+      "display.icm_brightness": 30,
+      "display.icm_brightness_mode": 8,
       "display.screen_off": 18,
-      "display.theme": 45,
+      "display.theme": 52,
+      "drive_mode.eps_mode": 21,
       "drive_mode.set": 128,
+      "drive_mode.steering_mode": 9,
       "heating.combined": 13,
       "heating.seat_heat": 858,
       "heating.seat_ventilation": 414,
       "heating.steering_wheel": 37,
       "navigate_to": 133,
       "open_app": 414,
-      "reply_only": 16
+      "reply_only": 37,
+      "status.air_quality": 14,
+      "status.alerts": 20,
+      "status.battery": 18,
+      "status.consumption": 16,
+      "status.engine_temp": 18,
+      "status.fuel": 20,
+      "status.gearbox_temp": 18,
+      "status.inside_temp": 18,
+      "status.maintenance": 14,
+      "status.odometer": 14,
+      "status.outside_temp": 20,
+      "status.range": 16,
+      "status.summary": 38,
+      "status.temperatures": 14,
+      "status.tire_pressure": 20,
+      "status.tire_temp": 14,
+      "status.tires": 12,
+      "status.trip": 18
     },
     "by_category": {
-      "climate": 1766,
+      "climate": 1912,
       "seats": 1322,
-      "drive_mode": 128,
-      "adas": 419,
-      "body": 938,
-      "audio": 1103,
-      "display": 298,
-      "camera": 44,
+      "drive_mode": 158,
+      "adas": 563,
+      "body": 1151,
+      "audio": 1460,
+      "display": 464,
+      "camera": 89,
       "apps": 414,
       "navigation": 133,
       "phone": 128,
-      "fallback": 36
+      "status": 322,
+      "fallback": 57
     }
   }
 }

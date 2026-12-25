@@ -20,3 +20,8 @@
 # Prebuilt native bridges for local voice assistant (sherpa-onnx;
 # net.ladenthin:llama-android ships its own consumer R8/ProGuard rules inside the AAR).
 -keep class com.k2fsa.sherpa.onnx.** { *; }
+
+# Entry point referenced by patched sherpa-onnx static initializers.
+-keep class vad.dashing.tbox.assistant.AssistantNativeLoader {
+    public static void loadSherpaLibrary(java.lang.String);
+}

@@ -24,7 +24,7 @@ from typing import Any, Iterable
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "docs" / "voice_commands"
-DATE = "2026-12-24"
+DATE = "2026-12-25"
 
 CATEGORIES = [
     ("climate", "Климат"),
@@ -38,6 +38,7 @@ CATEGORIES = [
     ("apps", "Приложения"),
     ("navigation", "Навигация по сохранённым адресам"),
     ("phone", "Звонки по сохранённым контактам"),
+    ("status", "Датчики, ошибки и сводка авто"),
     ("fallback", "Вне домена автомобиля"),
 ]
 CATEGORY_TITLES = dict(CATEGORIES)
@@ -103,8 +104,8 @@ INTENT_DEFS: list[dict[str, Any]] = [
         "title": "Обдув лобового стекла",
         "tool": "set_climate",
         "args_schema": {"front_defrost": "on|off|toggle"},
-        "effect": "Включает, выключает или переключает обдув лобового стекла (HVAC_DEFROSTER_SWITCH).",
-        "notes": "В текущем коде front_defrost и rear_defrost пишут один и тот же HVAC_DEFROSTER_SWITCH.",
+        "effect": "Включает или выключает обдув лобового стекла через HVAC_FAN_DIRECTION (DEFROST=4 / FACE=1).",
+        "notes": "На Android 9 HVAC_FAN_DIRECTION=4 включает обдув лобового стекла; на off выставляется 1 (лицо).",
     },
     {
         "id": "climate.rear_defrost",
@@ -112,8 +113,7 @@ INTENT_DEFS: list[dict[str, Any]] = [
         "title": "Обогрев заднего стекла",
         "tool": "set_climate",
         "args_schema": {"rear_defrost": "on|off|toggle"},
-        "effect": "Включает, выключает или переключает обогрев заднего стекла (HVAC_DEFROSTER_SWITCH).",
-        "notes": "В текущем коде front_defrost и rear_defrost пишут один и тот же HVAC_DEFROSTER_SWITCH.",
+        "effect": "Включает, выключает или переключает обогрев заднего стекла и зеркал (HVAC_DEFROSTER_SWITCH).",
     },
     {
         "id": "climate.windscreen_heat",
@@ -130,6 +130,54 @@ INTENT_DEFS: list[dict[str, Any]] = [
         "tool": "set_climate",
         "args_schema": {"pm25": "on|off|toggle"},
         "effect": "Включает, выключает или переключает мониторинг качества воздуха PM2.5 (HVAC_PM25_MONITORING).",
+    },
+    {
+        "id": "climate.ac_max",
+        "category": "climate",
+        "title": "AC MAX",
+        "tool": "set_climate",
+        "args_schema": {"ac_max": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает максимальное охлаждение (HVAC_AC_MAX).",
+    },
+    {
+        "id": "climate.custom_mode",
+        "category": "climate",
+        "title": "Режим климата",
+        "tool": "set_climate",
+        "args_schema": {"custom_mode": "eco|comfort|strong"},
+        "effect": "Задаёт пользовательский режим климата (HVAC_CUSTOM): eco, comfort, strong.",
+    },
+    {
+        "id": "climate.auto_ventilation",
+        "category": "climate",
+        "title": "Авто-вентиляция",
+        "tool": "set_climate",
+        "args_schema": {"auto_ventilation": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает автоматическую вентиляцию салона (HVAC_VENTILATION_AUTO_SWITCH).",
+    },
+    {
+        "id": "climate.aqs",
+        "category": "climate",
+        "title": "Ионизация / очистка воздуха (AQS)",
+        "tool": "set_climate",
+        "args_schema": {"aqs": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает ионизацию / очистку воздуха (HVAC_AQS). anion — допустимый синоним.",
+    },
+    {
+        "id": "climate.first_blowing",
+        "category": "climate",
+        "title": "Первое обдувание",
+        "tool": "set_climate",
+        "args_schema": {"first_blowing": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает обдув при первом запуске климата (POWER_FIRST_BREATH).",
+    },
+    {
+        "id": "climate.bt_reduce_fan",
+        "category": "climate",
+        "title": "Снижение обдува при звонке",
+        "tool": "set_climate",
+        "args_schema": {"bt_reduce_fan": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает снижение скорости вентилятора во время звонка по Bluetooth (BT_REDUCED_WIND_SPEED).",
     },
     {
         "id": "climate.driver_temperature",
@@ -227,6 +275,22 @@ INTENT_DEFS: list[dict[str, Any]] = [
         "args_schema": {"mode": "eco|normal|sport|snow|mud|sand|smart"},
         "effect": "Переключает режим движения (VEHICLE_DRIVEMODE и, для не-МКПП, VEHICLE_DRIVEMODE_6DCT_WET).",
     },
+    {
+        "id": "drive_mode.eps_mode",
+        "category": "drive_mode",
+        "title": "Режим усилителя руля (EPS)",
+        "tool": "set_drive_mode",
+        "args_schema": {"eps_mode": "eco|comfort|sport"},
+        "effect": "Задаёт режим электроусилителя руля (VEHICLE_PROPERTY_EPS_MODE): eco/light=1, comfort/normal=2, sport/heavy=3.",
+    },
+    {
+        "id": "drive_mode.steering_mode",
+        "category": "drive_mode",
+        "title": "Режим рулевого управления",
+        "tool": "set_drive_mode",
+        "args_schema": {"steering_mode": "eco|comfort|sport"},
+        "effect": "Задаёт режим рулевого управления (VEHICLE_PROPERTY_STEERING_MODE, Android 9).",
+    },
     # --- ADAS ---
     {
         "id": "adas.parking_radar",
@@ -298,8 +362,57 @@ INTENT_DEFS: list[dict[str, Any]] = [
         "category": "adas",
         "title": "Удержание в полосе (LKA/LAS)",
         "tool": "set_adas",
-        "args_schema": {"target": "lka", "state": "on|off|toggle"},
-        "effect": "Включает, выключает или переключает удержание в полосе (LAS_MODE_SELECTION). target=las — допустимый синоним lka.",
+        "args_schema": {"target": "lka", "state": "on|off"},
+        "effect": "Включает (LKA=2) или выключает (OFF=3) удержание в полосе (LAS_MODE_SELECTION). Для явного выбора LDW/LKA/OFF см. adas.las_mode.",
+        "notes": "resolveLasModeValue не принимает toggle; допустимы ldw, lka/on и off.",
+    },
+    {
+        "id": "adas.las_mode",
+        "category": "adas",
+        "title": "Режим ассистента полосы (LAS)",
+        "tool": "set_adas",
+        "args_schema": {"target": "las_mode", "state": "ldw|lka|off"},
+        "effect": "Выбирает режим ассистента полосы (LAS_MODE_SELECTION): ldw=1, lka=2, off=3.",
+    },
+    {
+        "id": "adas.ngp",
+        "category": "adas",
+        "title": "Интеллектуальный круиз NGP (TJA/ICA)",
+        "tool": "set_adas",
+        "args_schema": {"target": "ngp", "state": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает NGP / TJA+ICA (TJA_ICA_SWITCH).",
+    },
+    {
+        "id": "adas.aeb",
+        "category": "adas",
+        "title": "Автоторможение (AEB)",
+        "tool": "set_adas",
+        "args_schema": {"target": "aeb", "state": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает автоматическое экстренное торможение (ACC_AUTOBRAKE_SW).",
+    },
+    {
+        "id": "adas.distance_warning",
+        "category": "adas",
+        "title": "Контроль дистанции",
+        "tool": "set_adas",
+        "args_schema": {"target": "distance_warning", "state": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает предупреждение о дистанции (SAFE_DISTANCE_WARNING).",
+    },
+    {
+        "id": "adas.fcw_sensitivity",
+        "category": "adas",
+        "title": "Чувствительность FCW",
+        "tool": "set_adas",
+        "args_schema": {"target": "fcw_sensitivity", "state": "near|standard|far"},
+        "effect": "Задаёт чувствительность FCW (FCW_OPTION через CarSettingsAdasDomain): standard=1, near=2, far=3.",
+    },
+    {
+        "id": "adas.ldw_sensitivity",
+        "category": "adas",
+        "title": "Чувствительность LDW",
+        "tool": "set_adas",
+        "args_schema": {"target": "ldw_sensitivity", "state": "low|high"},
+        "effect": "Задаёт чувствительность LDW (LAS_SENSITIVITY_LEVEL): low=0, high=1.",
     },
     {
         "id": "adas.hma",
@@ -399,6 +512,94 @@ INTENT_DEFS: list[dict[str, Any]] = [
         "safety": ["speed_max_2_kmh"],
         "notes": "При скорости >2 км/ч AssistantTools вернёт Blocked.",
     },
+    {
+        "id": "body.light_control",
+        "category": "body",
+        "title": "Режим фар",
+        "tool": "set_body",
+        "args_schema": {"target": "light_control", "state": "auto|park|low|off"},
+        "effect": "Задаёт режим внешнего света (LIGHT_CONTROL): auto, park, low, off.",
+    },
+    {
+        "id": "body.low_beam_height",
+        "category": "body",
+        "title": "Корректор фар",
+        "tool": "set_body",
+        "args_schema": {"target": "low_beam_height", "level": "1..4"},
+        "effect": "Задаёт высоту ближнего света (HIGHBEAM_ADJUST, 1..4).",
+    },
+    {
+        "id": "body.follow_me_home",
+        "category": "body",
+        "title": "Сопровождение домой",
+        "tool": "set_body",
+        "args_schema": {"target": "follow_me_home", "state": "off|30|60"},
+        "effect": "Задаёт задержку выключения света после запирания (HEADLIGHTS_HOMELIGHT_DELAY).",
+    },
+    {
+        "id": "body.turn_flashes",
+        "category": "body",
+        "title": "Мигания поворотника в одно касание",
+        "tool": "set_body",
+        "args_schema": {"target": "turn_flashes", "level": "3|5|7"},
+        "effect": "Задаёт число миганий поворотника (TURN_FLASH_COUNT): 3→1, 5→2, 7→3.",
+    },
+    {
+        "id": "body.door_autounlock",
+        "category": "body",
+        "title": "Автоотпирание дверей",
+        "tool": "set_body",
+        "args_schema": {"target": "door_autounlock", "state": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает автоотпирание при выключении зажигания (DOOR_IGNOFF_UNLOCK, инвертирован на A9).",
+    },
+    {
+        "id": "body.unlock_mode",
+        "category": "body",
+        "title": "Режим разблокировки дверей",
+        "tool": "set_body",
+        "args_schema": {"target": "unlock_mode", "state": "driver|all"},
+        "effect": "Выбирает разблокировку только водительской двери или всех дверей (DRIVER_UNLOCK_MODE).",
+    },
+    {
+        "id": "body.lock_feedback",
+        "category": "body",
+        "title": "Обратная связь при запирании",
+        "tool": "set_body",
+        "args_schema": {"target": "lock_feedback", "state": "light|horn|light_horn"},
+        "effect": "Задаёт сигнал при запирании дверей (DEFENCES_PROMPT): свет, звук или свет и звук.",
+    },
+    {
+        "id": "body.wiper_maintenance",
+        "category": "body",
+        "title": "Сервисный режим дворников",
+        "tool": "set_body",
+        "args_schema": {"target": "wiper_maintenance", "state": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает сервисное положение щёток стеклоочистителя (WIPER_MAINTENANCE_SWITCH).",
+    },
+    {
+        "id": "body.wiper_sensitivity",
+        "category": "body",
+        "title": "Чувствительность датчика дождя",
+        "tool": "set_body",
+        "args_schema": {"target": "wiper_sensitivity", "level": "1..4"},
+        "effect": "Задаёт чувствительность дворников (WIPER_SENSITIVITY, 1..4).",
+    },
+    {
+        "id": "body.rear_wiper",
+        "category": "body",
+        "title": "Задний дворник",
+        "tool": "set_body",
+        "args_schema": {"target": "rear_wiper", "state": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает задний стеклоочиститель (REAR_WIPER).",
+    },
+    {
+        "id": "body.mirror_autofold",
+        "category": "body",
+        "title": "Автоскладывание зеркал",
+        "tool": "set_body",
+        "args_schema": {"target": "mirror_autofold", "state": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает автоматическое складывание зеркал при запирании (MIRROR_AUTOFOLD).",
+    },
     # --- Аудио ---
     {
         "id": "audio.mute",
@@ -446,6 +647,102 @@ INTENT_DEFS: list[dict[str, Any]] = [
         "effect": "Прибавляет delta к текущей громкости канала; результат ограничивается границами канала.",
         "notes": "Без названного канала используется media. Без явного числа «громче»/«тише» датасет использует +3/−3, как быстрый роутер.",
     },
+    {
+        "id": "audio.like",
+        "category": "audio",
+        "title": "Лайк текущего трека",
+        "tool": "set_audio",
+        "args_schema": {"action": "like"},
+        "effect": "Переключает лайк активного трека через SharedMediaControlService.toggleLikeActive.",
+    },
+    {
+        "id": "audio.headrest",
+        "category": "audio",
+        "title": "Динамик в подголовнике",
+        "tool": "set_audio",
+        "args_schema": {"headrest": "only|assist|off"},
+        "effect": "Задаёт режим динамика подголовника (PlatformAudioRepository.setHeadrestMode).",
+    },
+    {
+        "id": "audio.eq_mode",
+        "category": "audio",
+        "title": "Пресет эквалайзера",
+        "tool": "set_audio",
+        "args_schema": {"eq_mode": "pop|rock|jazz|classic|voice|custom"},
+        "effect": "Выбирает пресет эквалайзера (EQ_MODE).",
+    },
+    {
+        "id": "audio.eq_bass",
+        "category": "audio",
+        "title": "Басы эквалайзера",
+        "tool": "set_audio",
+        "args_schema": {"eq_bass": "-7..7"},
+        "effect": "Задаёт уровень низких частот эквалайзера (EQ_BAND_BASS, -7..7).",
+    },
+    {
+        "id": "audio.eq_middle",
+        "category": "audio",
+        "title": "Средние частоты эквалайзера",
+        "tool": "set_audio",
+        "args_schema": {"eq_middle": "-7..7"},
+        "effect": "Задаёт уровень средних частот эквалайзера (EQ_BAND_MIDDLE, -7..7).",
+    },
+    {
+        "id": "audio.eq_treble",
+        "category": "audio",
+        "title": "Высокие частоты эквалайзера",
+        "tool": "set_audio",
+        "args_schema": {"eq_treble": "-7..7"},
+        "effect": "Задаёт уровень высоких частот эквалайзера (EQ_BAND_TREBLE, -7..7).",
+    },
+    {
+        "id": "audio.balance",
+        "category": "audio",
+        "title": "Баланс звука (лево/право)",
+        "tool": "set_audio",
+        "args_schema": {"balance": "-7..7"},
+        "effect": "Задаёт баланс между левым и правым каналом (BALANCE, UI -7..7).",
+    },
+    {
+        "id": "audio.fader",
+        "category": "audio",
+        "title": "Фейдер звука (перед/зад)",
+        "tool": "set_audio",
+        "args_schema": {"fader": "-7..7"},
+        "effect": "Задаёт распределение звука между передними и задними динамиками (FADER, UI -7..7).",
+    },
+    {
+        "id": "audio.volume_speed",
+        "category": "audio",
+        "title": "Компенсация громкости по скорости",
+        "tool": "set_audio",
+        "args_schema": {"volume_speed": "1..4"},
+        "effect": "Задаёт уровень компенсации громкости от скорости (VOLUME_SPEED, UI 1..4).",
+    },
+    {
+        "id": "audio.key_tone",
+        "category": "audio",
+        "title": "Громкость клавиш",
+        "tool": "set_audio",
+        "args_schema": {"key_tone": "0..3"},
+        "effect": "Задаёт громкость нажатия клавиш (VOLUME_KEY, 0..3).",
+    },
+    {
+        "id": "audio.radar_volume",
+        "category": "audio",
+        "title": "Громкость парктроников",
+        "tool": "set_audio",
+        "args_schema": {"radar_volume": "1..3"},
+        "effect": "Задаёт громкость сигнала парктроников (VOLUME_RADAR, 1..3).",
+    },
+    {
+        "id": "audio.radio_band",
+        "category": "audio",
+        "title": "Диапазон радио",
+        "tool": "set_audio",
+        "args_schema": {"radio_band": "fm|am"},
+        "effect": "Переключает диапазон радио (SET_RADIO_FREQUANCE_MODE): fm=1, am=2.",
+    },
     # --- Дисплей ---
     {
         "id": "display.brightness_set",
@@ -468,8 +765,72 @@ INTENT_DEFS: list[dict[str, Any]] = [
         "category": "display",
         "title": "Тема оформления",
         "tool": "set_display",
-        "args_schema": {"theme": "light|dark|toggle"},
-        "effect": "Переключает светлую/тёмную тему лаунчера (LauncherThemeState.setDarkTheme).",
+        "args_schema": {"theme": "light|dark|auto|toggle"},
+        "effect": "Переключает светлую, тёмную или автоматическую тему лаунчера.",
+    },
+    {
+        "id": "display.auto_brightness",
+        "category": "display",
+        "title": "Автояркость экрана",
+        "tool": "set_display",
+        "args_schema": {"auto_brightness": "on|off"},
+        "effect": "Включает или выключает автоматическую яркость ГУ (HeadUnitBrightnessRepository.writeAutoBrightness).",
+    },
+    {
+        "id": "display.hud_power",
+        "category": "display",
+        "title": "Питание HUD (проекции)",
+        "tool": "set_display",
+        "args_schema": {"hud_power": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает проекционный дисплей (HUD_SWITCH).",
+    },
+    {
+        "id": "display.hud_height",
+        "category": "display",
+        "title": "Высота HUD",
+        "tool": "set_display",
+        "args_schema": {"hud_height": "1..10"},
+        "effect": "Задаёт высоту проекции на лобовое стекло (HUD_HEIGHT, 1..10).",
+    },
+    {
+        "id": "display.hud_brightness",
+        "category": "display",
+        "title": "Яркость HUD",
+        "tool": "set_display",
+        "args_schema": {"hud_brightness": "1..10"},
+        "effect": "Задаёт яркость проекции на лобовое стекло (HUD_BRIGHTNESS, 1..10).",
+    },
+    {
+        "id": "display.hud_mode",
+        "category": "display",
+        "title": "Режим HUD",
+        "tool": "set_display",
+        "args_schema": {"hud_mode": "standard|snow"},
+        "effect": "Переключает режим проекционного дисплея (HUD_DISPLAY_MODE): standard или snow.",
+    },
+    {
+        "id": "display.hud_auto_brightness",
+        "category": "display",
+        "title": "Автояркость HUD",
+        "tool": "set_display",
+        "args_schema": {"hud_auto_brightness": "on|off|toggle"},
+        "effect": "Включает, выключает или переключает автоматическую яркость проекции (HUD_AUTO_BRIGHTNESS).",
+    },
+    {
+        "id": "display.icm_brightness",
+        "category": "display",
+        "title": "Яркость приборной панели",
+        "tool": "set_display",
+        "args_schema": {"icm_brightness": "1..10"},
+        "effect": "Задаёт яркость приборной панели (ICM_BRIGHTNESS_MANUAL, 1..10).",
+    },
+    {
+        "id": "display.icm_brightness_mode",
+        "category": "display",
+        "title": "Режим яркости приборной панели",
+        "tool": "set_display",
+        "args_schema": {"icm_brightness_mode": "auto|manual"},
+        "effect": "Переключает режим яркости приборной панели (ICM_BRIGHTNESS_MODE): auto или manual.",
     },
     {
         "id": "display.screen_off",
@@ -494,7 +855,31 @@ INTENT_DEFS: list[dict[str, Any]] = [
         "title": "Камеры кругового обзора",
         "tool": "open_camera",
         "args_schema": {"mode": "avm_360|toggle"},
-        "effect": "Открывает штатное приложение камер 360 (com.mengbo.avm) в рабочей области лаунчера. mode в текущем коде не влияет на запуск.",
+        "effect": "Открывает штатное приложение камер 360 (com.mengbo.avm) в рабочей области лаунчера.",
+    },
+    {
+        "id": "camera.close_all",
+        "category": "camera",
+        "title": "Закрыть окна камер",
+        "tool": "open_camera",
+        "args_schema": {"mode": "close_all"},
+        "effect": "Закрывает все окна камер через CamdCameraRepository.closeAll.",
+    },
+    {
+        "id": "camera.recorder",
+        "category": "camera",
+        "title": "Видеорегистратор",
+        "tool": "open_camera",
+        "args_schema": {"mode": "rec_on|rec_off|rec_sos"},
+        "effect": "Включает/выключает запись регистратора или сохраняет аварийный ролик через CamdCameraRepository.",
+    },
+    {
+        "id": "camera.avm_hold",
+        "category": "camera",
+        "title": "Удержание штатного кругового обзора",
+        "tool": "open_camera",
+        "args_schema": {"mode": "avm_hold|avm_release"},
+        "effect": "Подавляет или возвращает штатный запуск AVM через CamdCameraRepository.setHoldStockAvm.",
     },
     # --- Приложения ---
     {
@@ -524,6 +909,151 @@ INTENT_DEFS: list[dict[str, Any]] = [
         "args_schema": {"query": "имя сохранённого контакта"},
         "effect": "Ищет контакт среди сохранённых телефонных пресетов и запускает набор номера.",
         "notes": "Телефонная книга и произвольные номера не поддерживаются. Примеры имён в датасете — «Мама», «Папа» и т. п.; замените на реальные пресеты.",
+    },
+    # --- Датчики и состояние авто ---
+    {
+        "id": "status.summary",
+        "category": "status",
+        "title": "Полная сводка и диагностика («как дела?»)",
+        "tool": "get_status",
+        "args_schema": {"metric": "summary"},
+        "effect": "Выводит активные ошибки/предупреждения и сводку всех датчиков (температуры, шины, топливо, АКБ, пробег/ТО, воздух, поездка).",
+    },
+    {
+        "id": "status.alerts",
+        "category": "status",
+        "title": "Ошибки и предупреждения",
+        "tool": "get_status",
+        "args_schema": {"metric": "alerts"},
+        "effect": "Читает активные предупреждения и ошибки из LauncherVehicleAlertsRepository.",
+    },
+    {
+        "id": "status.outside_temp",
+        "category": "status",
+        "title": "Температура за бортом",
+        "tool": "get_status",
+        "args_schema": {"metric": "outside_temp"},
+        "effect": "Показывает outsideTemperature из CanDataRepository.",
+    },
+    {
+        "id": "status.inside_temp",
+        "category": "status",
+        "title": "Температура в салоне",
+        "tool": "get_status",
+        "args_schema": {"metric": "inside_temp"},
+        "effect": "Показывает insideTemperature из CanDataRepository.",
+    },
+    {
+        "id": "status.engine_temp",
+        "category": "status",
+        "title": "Температура двигателя",
+        "tool": "get_status",
+        "args_schema": {"metric": "engine_temp"},
+        "effect": "Показывает engineTemperature из CanDataRepository.",
+    },
+    {
+        "id": "status.gearbox_temp",
+        "category": "status",
+        "title": "Температура масла КПП",
+        "tool": "get_status",
+        "args_schema": {"metric": "gearbox_temp"},
+        "effect": "Показывает gearBoxOilTemperature из CanDataRepository.",
+    },
+    {
+        "id": "status.temperatures",
+        "category": "status",
+        "title": "Все температуры",
+        "tool": "get_status",
+        "args_schema": {"metric": "temperatures"},
+        "effect": "Показывает температуры улицы, салона, двигателя и КПП.",
+    },
+    {
+        "id": "status.tire_pressure",
+        "category": "status",
+        "title": "Давление в шинах",
+        "tool": "get_status",
+        "args_schema": {"metric": "tire_pressure"},
+        "effect": "Показывает давление всех 4 шин (ПЛ/ПП/ЗЛ/ЗП, бар).",
+    },
+    {
+        "id": "status.tire_temp",
+        "category": "status",
+        "title": "Температура в шинах",
+        "tool": "get_status",
+        "args_schema": {"metric": "tire_temp"},
+        "effect": "Показывает температуру всех 4 шин (°C).",
+    },
+    {
+        "id": "status.tires",
+        "category": "status",
+        "title": "Шины (давление и температура)",
+        "tool": "get_status",
+        "args_schema": {"metric": "tires"},
+        "effect": "Показывает давление и температуру всех 4 шин.",
+    },
+    {
+        "id": "status.fuel",
+        "category": "status",
+        "title": "Уровень топлива и запас хода",
+        "tool": "get_status",
+        "args_schema": {"metric": "fuel"},
+        "effect": "Показывает процент/литры топлива и запас хода.",
+    },
+    {
+        "id": "status.range",
+        "category": "status",
+        "title": "Запас хода",
+        "tool": "get_status",
+        "args_schema": {"metric": "range"},
+        "effect": "Показывает distanceToFuelEmpty (км).",
+    },
+    {
+        "id": "status.consumption",
+        "category": "status",
+        "title": "Расход топлива",
+        "tool": "get_status",
+        "args_schema": {"metric": "consumption"},
+        "effect": "Показывает средний и мгновенный расход (л/100 км).",
+    },
+    {
+        "id": "status.battery",
+        "category": "status",
+        "title": "Напряжение АКБ",
+        "tool": "get_status",
+        "args_schema": {"metric": "battery"},
+        "effect": "Показывает voltage (В).",
+    },
+    {
+        "id": "status.odometer",
+        "category": "status",
+        "title": "Общий пробег",
+        "tool": "get_status",
+        "args_schema": {"metric": "odometer"},
+        "effect": "Показывает общий пробег и остаток до ТО.",
+    },
+    {
+        "id": "status.maintenance",
+        "category": "status",
+        "title": "Остаток до ТО",
+        "tool": "get_status",
+        "args_schema": {"metric": "maintenance"},
+        "effect": "Показывает distanceToNextMaintenance (км).",
+    },
+    {
+        "id": "status.air_quality",
+        "category": "status",
+        "title": "Качество воздуха (PM2.5)",
+        "tool": "get_status",
+        "args_schema": {"metric": "air_quality"},
+        "effect": "Показывает insideAirQuality и outsideAirQuality (PM2.5).",
+    },
+    {
+        "id": "status.trip",
+        "category": "status",
+        "title": "Сводка поездки",
+        "tool": "get_status",
+        "args_schema": {"metric": "trip"},
+        "effect": "Показывает дистанцию, время, среднюю скорость и расход текущей поездки.",
     },
     # --- Вне домена ---
     {
@@ -1127,6 +1657,11 @@ def build_climate() -> None:
         ("climate.rear_defrost", "rear_defrost", ["переключи обогрев заднего стекла", "переключи задний обогрев", "переключи задний дефростер"], "Обогрев заднего стекла переключён"),
         ("climate.windscreen_heat", "windscreen_heat", ["переключи обогрев лобового стекла", "переключи обогрев лобового", "переключи электрообогрев лобового стекла"], "Обогрев лобового стекла переключён"),
         ("climate.pm25", "pm25", ["переключи мониторинг pm2.5", "переключи контроль качества воздуха", "переключи датчик pm2.5"], "Мониторинг PM2.5 переключён"),
+        ("climate.ac_max", "ac_max", ["переключи ac max", "переключи максимальное охлаждение"], "AC MAX переключён"),
+        ("climate.auto_ventilation", "auto_ventilation", ["переключи автовентиляцию", "переключи автопроветривание"], "Авто-вентиляция переключена"),
+        ("climate.aqs", "aqs", ["переключи ионизацию", "переключи очистку воздуха", "переключи ионизатор"], "Ионизация переключена"),
+        ("climate.first_blowing", "first_blowing", ["переключи первое обдувание", "переключи первый обдув"], "Первое обдувание переключено"),
+        ("climate.bt_reduce_fan", "bt_reduce_fan", ["переключи снижение обдува при звонке"], "Снижение обдува при звонке переключено"),
     ]
     for toggle_intent, toggle_key, toggle_forms, toggle_reply in climate_toggles:
         add_forms(
@@ -1136,6 +1671,137 @@ def build_climate() -> None:
             toggle_reply,
             wrap=True,
         )
+
+    _toggle_pair(
+        "climate.ac_max",
+        "ac_max",
+        [
+            "включи ac max",
+            "включи ас макс",
+            "включи максимальный кондиционер",
+            "включи максимальное охлаждение",
+            "вруби ac max",
+        ],
+        [
+            "выключи ac max",
+            "выключи ас макс",
+            "отключи максимальный кондиционер",
+            "выключи максимальное охлаждение",
+            "отключи ac max",
+        ],
+        "AC MAX включён",
+        "AC MAX выключен",
+        extra_on=[("очень жарко, вруби охлаждение на максимум", "indirect"), ("максимальное охлаждение", "elliptical")],
+    )
+    _toggle_pair(
+        "climate.auto_ventilation",
+        "auto_ventilation",
+        [
+            "включи авто-вентиляцию",
+            "включи автовентиляцию",
+            "включи автоматическую вентиляцию",
+            "включи автопроветривание",
+            "включи авто проветривание",
+        ],
+        [
+            "выключи авто-вентиляцию",
+            "выключи автовентиляцию",
+            "отключи автоматическую вентиляцию",
+            "выключи автопроветривание",
+        ],
+        "Авто-вентиляция включена",
+        "Авто-вентиляция выключена",
+    )
+    _toggle_pair(
+        "climate.aqs",
+        "aqs",
+        [
+            "включи ионизацию",
+            "включи ионизатор",
+            "включи ионизацию воздуха",
+            "включи очистку воздуха",
+            "очисти воздух в салоне",
+            "включи aqs",
+        ],
+        [
+            "выключи ионизацию",
+            "выключи ионизатор",
+            "отключи ионизацию воздуха",
+            "выключи очистку воздуха",
+            "выключи aqs",
+        ],
+        "Ионизация включена",
+        "Ионизация выключена",
+        extra_on=[("в салоне пахнет выхлопом, очисти воздух", "indirect")],
+    )
+    _toggle_pair(
+        "climate.first_blowing",
+        "first_blowing",
+        [
+            "включи первое обдувание",
+            "включи первый обдув",
+            "включи стартовый обдув",
+            "включи обдув при старте",
+        ],
+        [
+            "выключи первое обдувание",
+            "выключи первый обдув",
+            "отключи стартовый обдув",
+            "выключи обдув при старте",
+        ],
+        "Первое обдувание включено",
+        "Первое обдувание выключено",
+    )
+    _toggle_pair(
+        "climate.bt_reduce_fan",
+        "bt_reduce_fan",
+        [
+            "включи снижение обдува при звонке",
+            "убавляй обдув при звонке",
+            "снижай вентилятор при разговоре",
+            "уменьшай обдув во время звонка",
+        ],
+        [
+            "выключи снижение обдува при звонке",
+            "не снижай обдув при звонке",
+            "отключи снижение вентилятора при разговоре",
+        ],
+        "Снижение обдува при звонке включено",
+        "Снижение обдува при звонке выключено",
+    )
+    climate_custom_modes = {
+        "eco": (
+            [
+                "включи режим климата эко",
+                "режим климата эко",
+                "поставь климат в эко",
+                "переведи климат в экономичный режим",
+                "экономичный режим климата",
+            ],
+            "Режим климата: Эко",
+        ),
+        "comfort": (
+            [
+                "включи режим климата комфорт",
+                "режим климата комфорт",
+                "поставь климат в комфорт",
+                "комфортный режим климата",
+            ],
+            "Режим климата: Комфорт",
+        ),
+        "strong": (
+            [
+                "включи сильный режим климата",
+                "режим климата сильный",
+                "поставь климат в мощный режим",
+                "режим климата турбо",
+                "усиленный режим климата",
+            ],
+            "Режим климата: Сильный",
+        ),
+    }
+    for mode_val, (forms, reply) in climate_custom_modes.items():
+        add_forms("climate.custom_mode", forms, {"custom_mode": mode_val}, reply, wrap=True)
 
     # --- Температура по зонам -------------------------------------------------
     teens = {
@@ -1733,6 +2399,40 @@ def build_drive_modes() -> None:
             "request",
         )
 
+    eps_modes = {
+        "eco": (
+            ["режим руля эко", "сделай руль легче", "поставь лёгкий руль", "лёгкий руль", "режим eps эко"],
+            "Режим руля (EPS): Эко",
+        ),
+        "comfort": (
+            ["режим руля комфорт", "поставь комфортный руль", "обычный руль", "режим eps комфорт"],
+            "Режим руля (EPS): Комфорт",
+        ),
+        "sport": (
+            ["режим руля спорт", "сделай руль тяжелее", "поставь спортивный руль", "тяжёлый руль", "режим eps спорт"],
+            "Режим руля (EPS): Спорт",
+        ),
+    }
+    for eps_val, (forms, reply) in eps_modes.items():
+        add_forms("drive_mode.eps_mode", forms, {"eps_mode": eps_val}, reply, wrap=True)
+
+    steering_modes = {
+        "eco": (
+            ["режим рулевого управления эко", "рулевое управление эко", "рулевое эко"],
+            "Рулевое управление: Эко",
+        ),
+        "comfort": (
+            ["режим рулевого управления комфорт", "рулевое управление комфорт", "рулевое комфорт"],
+            "Рулевое управление: Комфорт",
+        ),
+        "sport": (
+            ["режим рулевого управления спорт", "рулевое управление спорт", "рулевое спорт"],
+            "Рулевое управление: Спорт",
+        ),
+    }
+    for steer_val, (forms, reply) in steering_modes.items():
+        add_forms("drive_mode.steering_mode", forms, {"steering_mode": steer_val}, reply, wrap=True)
+
 
 ADAS_SPECS = [
     {
@@ -1984,13 +2684,79 @@ ADAS_SPECS = [
             "отключи подруливающий ассистент",
             "выключи помощь в полосе",
         ],
-        "toggle": [
-            "переключи удержание в полосе",
-            "переключи lka",
-            "переключи подруливание",
-            "смени состояние удержания в полосе",
-        ],
+        "toggle": [],
         "replies": ("Удержание в полосе включено", "Удержание в полосе выключено", "Удержание в полосе переключено"),
+    },
+    {
+        "intent": "adas.ngp",
+        "label": "NGP (TJA/ICA)",
+        "on": [
+            "включи ngp",
+            "включи tja",
+            "включи ica",
+            "включи ассистента в пробке",
+            "включи интеллектуальный круиз",
+            "включи автопилот в полосе",
+        ],
+        "off": [
+            "выключи ngp",
+            "выключи tja",
+            "выключи ica",
+            "отключи ассистента в пробке",
+            "выключи интеллектуальный круиз",
+            "отключи автопилот в полосе",
+        ],
+        "toggle": [
+            "переключи ngp",
+            "переключи tja",
+            "переключи интеллектуальный круиз",
+        ],
+        "replies": ("NGP включён", "NGP выключен", "NGP переключён"),
+    },
+    {
+        "intent": "adas.aeb",
+        "label": "Автоторможение (AEB)",
+        "on": [
+            "включи aeb",
+            "включи автоторможение",
+            "включи автоматическое торможение",
+            "включи экстренное торможение",
+            "включи автоматическое экстренное торможение",
+        ],
+        "off": [
+            "выключи aeb",
+            "выключи автоторможение",
+            "отключи автоматическое торможение",
+            "выключи экстренное торможение",
+            "отключи экстренное торможение",
+        ],
+        "toggle": [
+            "переключи aeb",
+            "переключи автоторможение",
+            "переключи экстренное торможение",
+        ],
+        "replies": ("Автоторможение включено", "Автоторможение выключено", "Автоторможение переключено"),
+    },
+    {
+        "intent": "adas.distance_warning",
+        "label": "Контроль дистанции",
+        "on": [
+            "включи контроль дистанции",
+            "включи предупреждение о дистанции",
+            "включи безопасную дистанцию",
+            "включи напоминание о дистанции",
+        ],
+        "off": [
+            "выключи контроль дистанции",
+            "выключи предупреждение о дистанции",
+            "отключи безопасную дистанцию",
+            "выключи напоминание о дистанции",
+        ],
+        "toggle": [
+            "переключи контроль дистанции",
+            "переключи предупреждение о дистанции",
+        ],
+        "replies": ("Контроль дистанции включён", "Контроль дистанции выключен", "Контроль дистанции переключён"),
     },
     {
         "intent": "adas.hma",
@@ -2081,6 +2847,70 @@ def build_adas() -> None:
                 off_reply,
                 "request",
             )
+
+    las_modes = {
+        "ldw": (
+            [
+                "режим полосы ldw",
+                "поставь режим полосы только предупреждение",
+                "переведи удержание в полосе в предупреждение",
+                "ассистент полосы предупреждение",
+                "включи режим полосы ldw",
+            ],
+            "Режим полосы: LDW",
+        ),
+        "lka": (
+            [
+                "режим полосы lka",
+                "поставь режим полосы удержание",
+                "переведи ассистента полосы в удержание",
+                "ассистент полосы удержание",
+                "включи режим полосы lka",
+            ],
+            "Удержание в полосе: LKA",
+        ),
+        "off": (
+            [
+                "режим полосы выкл",
+                "выключи режим полосы",
+                "отключи ассистента полосы полностью",
+                "выключи систему полосы",
+            ],
+            "Удержание в полосе выключено",
+        ),
+    }
+    for state_val, (forms, reply) in las_modes.items():
+        add_forms("adas.las_mode", forms, {"target": "las_mode", "state": state_val}, reply, wrap=True)
+
+    fcw_levels = {
+        "near": (
+            ["чувствительность fcw близко", "fcw близко", "поставь fcw на минимум", "низкая чувствительность fcw", "предупреждение о столкновении близко"],
+            "Чувствительность FCW: близко",
+        ),
+        "standard": (
+            ["чувствительность fcw стандарт", "чувствительность fcw средняя", "fcw стандарт", "fcw средне", "предупреждение о столкновении средне"],
+            "Чувствительность FCW: стандарт",
+        ),
+        "far": (
+            ["чувствительность fcw далеко", "fcw далеко", "поставь fcw на максимум", "высокая чувствительность fcw", "предупреждение о столкновении далеко"],
+            "Чувствительность FCW: далеко",
+        ),
+    }
+    for state_val, (forms, reply) in fcw_levels.items():
+        add_forms("adas.fcw_sensitivity", forms, {"target": "fcw_sensitivity", "state": state_val}, reply, wrap=True)
+
+    ldw_levels = {
+        "low": (
+            ["чувствительность ldw низкая", "ldw низкая", "поставь ldw низко", "низкая чувствительность полосы"],
+            "Чувствительность LDW: низкая",
+        ),
+        "high": (
+            ["чувствительность ldw высокая", "ldw высокая", "поставь ldw высоко", "высокая чувствительность полосы"],
+            "Чувствительность LDW: высокая",
+        ),
+    }
+    for state_val, (forms, reply) in ldw_levels.items():
+        add_forms("adas.ldw_sensitivity", forms, {"target": "ldw_sensitivity", "state": state_val}, reply, wrap=True)
 
 
 WINDOW_TARGETS = {
@@ -2540,6 +3370,160 @@ def build_body() -> None:
         wrap=True,
     )
 
+    # --- Фары и свет ---------------------------------------------------------
+    light_modes = {
+        "auto": (
+            ["режим фар авто", "фары авто", "поставь автосвет", "включи автосвет", "автоматический свет фар", "фары в авто"],
+            "Режим фар: авто",
+        ),
+        "park": (
+            ["режим фар габариты", "включи габариты", "включи габаритные огни", "поставь габариты", "габариты"],
+            "Режим фар: габариты",
+        ),
+        "low": (
+            ["режим фар ближний", "включи ближний свет", "включи ближний", "поставь ближний свет", "ближний свет"],
+            "Режим фар: ближний",
+        ),
+        "off": (
+            ["выключи фары", "отключи фары", "выключи свет фар", "режим фар выкл", "выключи ближний свет"],
+            "Фары выключены",
+        ),
+    }
+    for state_val, (forms, reply) in light_modes.items():
+        add_forms("body.light_control", forms, {"target": "light_control", "state": state_val}, reply, wrap=True)
+
+    for level in range(1, 5):
+        add_forms(
+            "body.low_beam_height",
+            [
+                f"корректор фар {level}",
+                f"поставь корректор фар на {level}",
+                f"высота ближнего света {level}",
+                f"высота фар {level}",
+            ],
+            {"target": "low_beam_height", "level": level},
+            f"Корректор фар: {level}",
+            wrap=True,
+        )
+    add("body.low_beam_height", "встречка слепит, опусти фары", {"target": "low_beam_height", "level": 4}, "Корректор фар: 4", "indirect")
+    add("body.low_beam_height", "ничего не видно, подними фары", {"target": "low_beam_height", "level": 1}, "Корректор фар: 1", "indirect")
+
+    fmh_modes = {
+        "off": (
+            ["выключи сопровождение домой", "отключи сопровождение домой", "выключи проводи меня домой", "сопровождение домой выкл"],
+            "Сопровождение домой выключено",
+        ),
+        "30": (
+            ["сопровождение домой 30 секунд", "проводи меня домой 30 секунд", "включи сопровождение домой на 30 секунд", "включи сопровождение домой"],
+            "Сопровождение домой: 30 сек",
+        ),
+        "60": (
+            ["сопровождение домой 60 секунд", "проводи меня домой на минуту", "включи сопровождение домой на 60 секунд", "сопровождение домой минута"],
+            "Сопровождение домой: 60 сек",
+        ),
+    }
+    for state_val, (forms, reply) in fmh_modes.items():
+        add_forms("body.follow_me_home", forms, {"target": "follow_me_home", "state": state_val}, reply, wrap=True)
+
+    for blinks in (3, 5, 7):
+        blink_word = "мигания" if blinks == 3 else "миганий"
+        times_word = "раза" if blinks == 3 else "раз"
+        add_forms(
+            "body.turn_flashes",
+            [
+                f"поворотник {blinks} {blink_word}",
+                f"поставь {blinks} {blink_word} поворотника",
+                f"мигание поворотника {blinks}",
+                f"поворотники на {blinks} {times_word}",
+            ],
+            {"target": "turn_flashes", "level": blinks},
+            f"Поворотник: {blinks} {blink_word}",
+            wrap=True,
+        )
+
+    # --- Двери, замки, дворники, зеркала ------------------------------------
+    for intent_id, target, on_forms, off_forms, toggle_forms, replies in (
+        (
+            "body.door_autounlock",
+            "door_autounlock",
+            ["включи автоотпирание дверей", "включи авторазблокировку дверей", "включи автоотпирание", "отпирай двери при выключении зажигания"],
+            ["выключи автоотпирание дверей", "выключи авторазблокировку дверей", "выключи автоотпирание", "не отпирай двери автоматически"],
+            ["переключи автоотпирание дверей", "переключи автоотпирание"],
+            ("Автоотпирание включено", "Автоотпирание выключено", "Автоотпирание переключено"),
+        ),
+        (
+            "body.wiper_maintenance",
+            "wiper_maintenance",
+            ["включи сервисный режим дворников", "сервисный режим дворников", "подними дворники", "поставь щётки в сервисный режим", "переведи дворники в сервисное положение"],
+            ["выключи сервисный режим дворников", "убери сервисный режим дворников", "опусти дворники", "выйди из сервисного режима дворников"],
+            ["переключи сервисный режим дворников", "переключи сервисный режим щёток"],
+            ("Сервисный режим дворников включён", "Сервисный режим дворников выключен", "Сервисный режим дворников переключён"),
+        ),
+        (
+            "body.rear_wiper",
+            "rear_wiper",
+            ["включи задний дворник", "включи задний стеклоочиститель", "почисти заднее стекло дворником"],
+            ["выключи задний дворник", "выключи задний стеклоочиститель", "отключи задний дворник"],
+            ["переключи задний дворник", "переключи задний стеклоочиститель"],
+            ("Задний дворник включён", "Задний дворник выключен", "Задний дворник переключён"),
+        ),
+        (
+            "body.mirror_autofold",
+            "mirror_autofold",
+            ["включи автоскладывание зеркал", "включи автоматическое складывание зеркал", "складывай зеркала при запирании"],
+            ["выключи автоскладывание зеркал", "отключи автоматическое складывание зеркал", "не складывай зеркала при запирании"],
+            ["переключи автоскладывание зеркал", "переключи автоскладывание"],
+            ("Автоскладывание зеркал включено", "Автоскладывание зеркал выключено", "Автоскладывание зеркал переключено"),
+        ),
+    ):
+        add_forms(intent_id, on_forms, {"target": target, "state": "on"}, replies[0], wrap=True)
+        add_forms(intent_id, off_forms, {"target": target, "state": "off"}, replies[1], wrap=True)
+        add_forms(intent_id, toggle_forms, {"target": target, "state": "toggle"}, replies[2], wrap=True)
+
+    unlock_modes = {
+        "driver": (
+            ["разблокировка только водительской двери", "отпирай только водительскую дверь", "режим разблокировки водитель"],
+            "Разблокировка: только водительская",
+        ),
+        "all": (
+            ["разблокировка всех дверей", "отпирай все двери", "режим разблокировки все двери"],
+            "Разблокировка: все двери",
+        ),
+    }
+    for state_val, (forms, reply) in unlock_modes.items():
+        add_forms("body.unlock_mode", forms, {"target": "unlock_mode", "state": state_val}, reply, wrap=True)
+
+    lock_feedback_modes = {
+        "light": (
+            ["подтверждение запирания свет", "при запирании только свет", "обратная связь замков свет"],
+            "Подтверждение запирания: свет",
+        ),
+        "horn": (
+            ["подтверждение запирания звук", "при запирании только сигнал", "обратная связь замков звук"],
+            "Подтверждение запирания: звук",
+        ),
+        "light_horn": (
+            ["подтверждение запирания свет и звук", "при запирании свет и сигнал", "обратная связь замков свет и звук"],
+            "Подтверждение запирания: свет и звук",
+        ),
+    }
+    for state_val, (forms, reply) in lock_feedback_modes.items():
+        add_forms("body.lock_feedback", forms, {"target": "lock_feedback", "state": state_val}, reply, wrap=True)
+
+    for level in range(1, 5):
+        add_forms(
+            "body.wiper_sensitivity",
+            [
+                f"чувствительность дворников {level}",
+                f"датчик дождя на {level}",
+                f"поставь чувствительность датчика дождя {level}",
+                f"поставь дворники на {level}",
+            ],
+            {"target": "wiper_sensitivity", "level": level},
+            f"Чувствительность дворников: {level}",
+            wrap=True,
+        )
+
 
 def build_audio() -> None:
     add_forms(
@@ -2851,6 +3835,88 @@ def build_audio() -> None:
         add_forms("audio.volume_delta", louder, {"channel": channel, "delta": 3}, "Делаю громче", wrap=True)
         add_forms("audio.volume_delta", quieter, {"channel": channel, "delta": -3}, "Делаю тише", wrap=True)
 
+    # --- Лайк трека, подголовник, эквалайзер, баланс, радио ------------------
+    add_forms(
+        "audio.like",
+        [
+            "поставь лайк",
+            "лайкни трек",
+            "лайкни песню",
+            "добавь в избранное",
+            "сохрани трек",
+            "нравится эта песня",
+            "мне нравится трек",
+        ],
+        {"action": "like"},
+        "Лайк переключён",
+        wrap=True,
+    )
+    headrest_modes = {
+        "only": (
+            ["подголовник только", "динамик подголовника только", "звук только в подголовник", "режим подголовника только"],
+            "Динамик подголовника: только подголовник",
+        ),
+        "assist": (
+            ["включи подголовник", "динамик в подголовнике ассистент", "подголовник ассистент", "включи динамик подголовника"],
+            "Динамик подголовника: ассистент",
+        ),
+        "off": (
+            ["выключи подголовник", "выключи динамик подголовника", "отключи динамик в подголовнике", "подголовник выкл"],
+            "Динамик подголовника: выкл",
+        ),
+    }
+    for val, (forms, reply) in headrest_modes.items():
+        add_forms("audio.headrest", forms, {"headrest": val}, reply, wrap=True)
+
+    eq_modes = {
+        "pop": (["эквалайзер поп", "включи эквалайзер поп", "поставь поп", "звук поп"], "Эквалайзер: Поп"),
+        "rock": (["эквалайзер рок", "включи эквалайзер рок", "поставь рок", "звук рок"], "Эквалайзер: Рок"),
+        "jazz": (["эквалайзер джаз", "включи эквалайзер джаз", "поставь джаз", "звук джаз"], "Эквалайзер: Джаз"),
+        "classic": (["эквалайзер классика", "включи эквалайзер классика", "классический эквалайзер"], "Эквалайзер: Классика"),
+        "voice": (["эквалайзер голос", "режим эквалайзера голос", "поставь эквалайзер для голоса"], "Эквалайзер: Голос"),
+        "custom": (["эквалайзер пользовательский", "эквалайзер свой", "ручной эквалайзер"], "Эквалайзер: Свой"),
+    }
+    for val, (forms, reply) in eq_modes.items():
+        add_forms("audio.eq_mode", forms, {"eq_mode": val}, reply, wrap=True)
+
+    for val in range(-7, 8):
+        val_txt = f"плюс {val}" if val > 0 else (f"минус {abs(val)}" if val < 0 else "ноль")
+        add_forms("audio.eq_bass", [f"басы {val}", f"поставь бас на {val}", f"бас {val_txt}"], {"eq_bass": val}, f"Бас: {val}")
+        add_forms("audio.eq_middle", [f"средние {val}", f"средние частоты {val}", f"средние {val_txt}"], {"eq_middle": val}, f"Средние: {val}")
+        add_forms("audio.eq_treble", [f"высокие {val}", f"высокие частоты {val}", f"высокие {val_txt}"], {"eq_treble": val}, f"Высокие: {val}")
+        add_forms("audio.balance", [f"баланс {val}", f"баланс звука {val}", f"баланс {val_txt}"], {"balance": val}, f"Баланс: {val}")
+        add_forms("audio.fader", [f"фейдер {val}", f"фейдер звука {val}", f"фейдер {val_txt}"], {"fader": val}, f"Фейдер: {val}")
+    add("audio.eq_bass", "прибавь басов", {"eq_bass": 5}, "Бас: 5", "indirect")
+    add("audio.eq_bass", "убавь басы", {"eq_bass": -3}, "Бас: -3", "indirect")
+    add("audio.eq_treble", "добавь высоких", {"eq_treble": 4}, "Высокие: 4", "indirect")
+
+    for level in range(1, 5):
+        add_forms(
+            "audio.volume_speed",
+            [f"громкость по скорости {level}", f"компенсация громкости {level}", f"поставь громкость от скорости на {level}"],
+            {"volume_speed": level},
+            f"Громкость по скорости: {level}",
+            wrap=True,
+        )
+    for level in range(0, 4):
+        add_forms(
+            "audio.key_tone",
+            [f"звук клавиш {level}", f"громкость клавиш {level}", f"поставь звук нажатий на {level}"],
+            {"key_tone": level},
+            f"Звук клавиш: {level}",
+            wrap=True,
+        )
+    for level in range(1, 4):
+        add_forms(
+            "audio.radar_volume",
+            [f"громкость парктроника {level}", f"громкость парктроников {level}", f"поставь сигнал парктроника на {level}"],
+            {"radar_volume": level},
+            f"Громкость парктроника: {level}",
+            wrap=True,
+        )
+    add_forms("audio.radio_band", ["включи fm", "радио fm", "переключи на fm", "диапазон fm"], {"radio_band": "fm"}, "Радио: FM", wrap=True)
+    add_forms("audio.radio_band", ["включи am", "радио am", "переключи на am", "диапазон am"], {"radio_band": "am"}, "Радио: AM", wrap=True)
+
 
 def build_display() -> None:
     for brightness in range(1, 11):
@@ -2986,6 +4052,19 @@ def build_display() -> None:
     add_forms(
         "display.theme",
         [
+            "включи автотему",
+            "автоматическая тема",
+            "тема авто",
+            "поставь автоматическую тему",
+            "режим темы авто",
+        ],
+        {"theme": "auto"},
+        "Автоматическая тема",
+        wrap=True,
+    )
+    add_forms(
+        "display.theme",
+        [
             "переключи тему",
             "поменяй тему",
             "смени тему",
@@ -2997,6 +4076,68 @@ def build_display() -> None:
         "Тема переключена",
         wrap=True,
     )
+
+    add_forms(
+        "display.auto_brightness",
+        ["включи автояркость", "включи автояркость экрана", "включи автоматическую яркость", "автояркость вкл"],
+        {"auto_brightness": "on"},
+        "Автояркость экрана вкл",
+        wrap=True,
+    )
+    add_forms(
+        "display.auto_brightness",
+        ["выключи автояркость", "выключи автояркость экрана", "отключи автоматическую яркость", "автояркость выкл"],
+        {"auto_brightness": "off"},
+        "Автояркость экрана выкл",
+        wrap=True,
+    )
+
+    # --- HUD и приборная панель ----------------------------------------------
+    for intent_id, key, on_forms, off_forms, toggle_forms, replies in (
+        (
+            "display.hud_power",
+            "hud_power",
+            ["включи hud", "включи проекцию", "включи проекционный дисплей", "покажи проекцию на лобовое"],
+            ["выключи hud", "выключи проекцию", "отключи проекционный дисплей", "убери проекцию"],
+            ["переключи hud", "переключи проекцию"],
+            ("HUD включён", "HUD выключен", "HUD переключён"),
+        ),
+        (
+            "display.hud_auto_brightness",
+            "hud_auto_brightness",
+            ["включи автояркость hud", "включи автояркость проекции", "автояркость hud вкл"],
+            ["выключи автояркость hud", "выключи автояркость проекции", "автояркость hud выкл"],
+            ["переключи автояркость hud", "переключи автояркость проекции"],
+            ("Автояркость HUD включена", "Автояркость HUD выключена", "Автояркость HUD переключена"),
+        ),
+    ):
+        add_forms(intent_id, on_forms, {key: "on"}, replies[0], wrap=True)
+        add_forms(intent_id, off_forms, {key: "off"}, replies[1], wrap=True)
+        add_forms(intent_id, toggle_forms, {key: "toggle"}, replies[2], wrap=True)
+
+    for level in range(1, 11):
+        add_forms(
+            "display.hud_height",
+            [f"высота hud {level}", f"высота проекции {level}", f"поставь проекцию по высоте на {level}"],
+            {"hud_height": level},
+            f"Высота HUD: {level}",
+        )
+        add_forms(
+            "display.hud_brightness",
+            [f"яркость hud {level}", f"яркость проекции {level}", f"сделай проекцию на {level}"],
+            {"hud_brightness": level},
+            f"Яркость HUD: {level}",
+        )
+        add_forms(
+            "display.icm_brightness",
+            [f"яркость приборки {level}", f"яркость приборной панели {level}", f"подсветка приборки {level}"],
+            {"icm_brightness": level},
+            f"Яркость приборки: {level}",
+        )
+    add_forms("display.hud_mode", ["режим hud стандарт", "режим проекции стандарт", "обычный режим hud", "стандартный hud"], {"hud_mode": "standard"}, "Режим HUD: стандарт", wrap=True)
+    add_forms("display.hud_mode", ["режим hud снег", "режим проекции снег", "зимний режим hud", "включи режим снег на проекции"], {"hud_mode": "snow"}, "Режим HUD: снег", wrap=True)
+    add_forms("display.icm_brightness_mode", ["яркость приборки авто", "автояркость приборки", "приборка в авторежим яркости"], {"icm_brightness_mode": "auto"}, "Яркость приборки: авто", wrap=True)
+    add_forms("display.icm_brightness_mode", ["ручная яркость приборки", "яркость приборки вручную", "отключи автояркость приборки"], {"icm_brightness_mode": "manual"}, "Яркость приборки: ручная", wrap=True)
 
     add_forms(
         "display.screen_off",
@@ -3079,6 +4220,80 @@ def build_camera() -> None:
         [("можно открыть камеры 360?", "request"), ("покажи, что вокруг машины", "indirect")],
         {"mode": "avm_360"},
         "Открываю камеры 360",
+    )
+    add_forms(
+        "camera.close_all",
+        [
+            "закрой камеры",
+            "закрой все камеры",
+            "закрой окна камер",
+            "убери камеры",
+            "выключи камеры",
+        ],
+        {"mode": "close_all"},
+        "Закрываю окна камер",
+        wrap=True,
+    )
+    add_forms(
+        "camera.recorder",
+        [
+            "включи регистратор",
+            "включи видеорегистратор",
+            "начни запись регистратора",
+            "запусти запись с регистратора",
+        ],
+        {"mode": "rec_on"},
+        "Регистратор включён",
+        wrap=True,
+    )
+    add_forms(
+        "camera.recorder",
+        [
+            "выключи регистратор",
+            "выключи видеорегистратор",
+            "останови запись регистратора",
+            "отключи запись с регистратора",
+        ],
+        {"mode": "rec_off"},
+        "Регистратор выключен",
+        wrap=True,
+    )
+    add_forms(
+        "camera.recorder",
+        [
+            "сохрани аварийную запись",
+            "сохрани видео с регистратора",
+            "заблокируй ролик на регистраторе",
+            "sos запись",
+            "экстренная запись регистратора",
+        ],
+        {"mode": "rec_sos"},
+        "Аварийная запись сохранена",
+        wrap=True,
+    )
+    add_forms(
+        "camera.avm_hold",
+        [
+            "отключи штатный круговой обзор",
+            "удерживай штатную камеру выключенной",
+            "подави штатный avm",
+            "не включай штатный 360",
+        ],
+        {"mode": "avm_hold"},
+        "Штатный круговой обзор отключён",
+        wrap=True,
+    )
+    add_forms(
+        "camera.avm_hold",
+        [
+            "верни штатный круговой обзор",
+            "разреши штатный avm",
+            "освободи штатный 360",
+            "включи штатный круговой обзор обратно",
+        ],
+        {"mode": "avm_release"},
+        "Штатный круговой обзор возвращён",
+        wrap=True,
     )
 
 
@@ -3383,24 +4598,484 @@ def build_phone() -> None:
         )
 
 
+def build_status() -> None:
+    def add_metric(metric: str, phrases: list[tuple[str, str]], reply: str) -> None:
+        intent_id = f"status.{metric}"
+        args = {"metric": metric}
+        for phrase, style in phrases:
+            add(intent_id, phrase, args, reply, style=style)
+
+    add_metric(
+        "summary",
+        [
+            ("как дела", "colloquial"),
+            ("как дела?", "colloquial"),
+            ("привет, как дела?", "colloquial"),
+            ("ну как дела?", "colloquial"),
+            ("а как дела", "colloquial"),
+            ("как у нас дела?", "colloquial"),
+            ("как наши дела", "colloquial"),
+            ("как дела у машины?", "request"),
+            ("как дела с машиной", "request"),
+            ("как дела в машине", "request"),
+            ("как там машина?", "colloquial"),
+            ("как машина?", "colloquial"),
+            ("как себя чувствует машина?", "indirect"),
+            ("как наша ласточка?", "indirect"),
+            ("всё ли в порядке с машиной?", "request"),
+            ("всё хорошо с авто?", "request"),
+            ("расскажи как машина", "indirect"),
+            ("что по машине?", "colloquial"),
+            ("что с машиной?", "colloquial"),
+            ("что показывают датчики?", "request"),
+            ("покажи все датчики", "imperative"),
+            ("выведи данные датчиков", "imperative"),
+            ("данные с датчиков", "elliptical"),
+            ("состояние машины", "elliptical"),
+            ("состояние автомобиля", "elliptical"),
+            ("статус машины", "elliptical"),
+            ("статус автомобиля", "elliptical"),
+            ("сделай диагностику", "imperative"),
+            ("проверь машину", "imperative"),
+            ("проверь все системы", "imperative"),
+            ("проверь датчики", "imperative"),
+            ("общая сводка", "elliptical"),
+            ("полный отчёт по машине", "explicit"),
+            ("сводка по автомобилю", "explicit"),
+            ("доложи обстановку по машине", "indirect"),
+            ("как поживает авто?", "indirect"),
+            ("есть какие-нибудь новости от машины?", "indirect"),
+            ("прочитай состояние авто", "imperative"),
+        ],
+        "Проверяю состояние машины",
+    )
+    add_metric(
+        "alerts",
+        [
+            ("есть ли ошибки?", "request"),
+            ("какие ошибки?", "request"),
+            ("покажи ошибки", "imperative"),
+            ("проверь ошибки", "imperative"),
+            ("есть предупреждения?", "request"),
+            ("какие предупреждения активны?", "request"),
+            ("что за ошибки горят?", "colloquial"),
+            ("горит чек?", "colloquial"),
+            ("почему горит лампа?", "indirect"),
+            ("почему пищит машина?", "indirect"),
+            ("всё ли исправно?", "indirect"),
+            ("есть неисправности?", "request"),
+            ("что не так с машиной?", "indirect"),
+            ("список предупреждений", "elliptical"),
+            ("диагностика ошибок", "elliptical"),
+            ("проверь неисправности", "imperative"),
+            ("ошибки в машине", "elliptical"),
+            ("нет ли поломок?", "indirect"),
+            ("что вылезло на приборке?", "colloquial"),
+            ("расскажи про предупреждения", "request"),
+        ],
+        "Проверяю ошибки и предупреждения",
+    )
+    add_metric(
+        "outside_temp",
+        [
+            ("какая температура за бортом?", "request"),
+            ("температура за бортом", "elliptical"),
+            ("сколько градусов на улице?", "request"),
+            ("какая температура на улице?", "request"),
+            ("что там за окном по градусам?", "indirect"),
+            ("за бортом холодно?", "indirect"),
+            ("за бортом мороз?", "indirect"),
+            ("на улице плюс или минус?", "indirect"),
+            ("скажи температуру снаружи", "imperative"),
+            ("покажи температуру на улице", "imperative"),
+            ("наружная температура", "elliptical"),
+            ("уличная температура", "elliptical"),
+            ("градусы за бортом", "elliptical"),
+            ("сколько за бортом?", "colloquial"),
+            ("подскажи сколько на улице", "polite"),
+            ("какая температура снаружи машины?", "explicit"),
+            ("на улице тепло сейчас?", "indirect"),
+            ("есть ли заморозки по датчику?", "indirect"),
+            ("что показывает уличный датчик?", "request"),
+            ("за окном сколько градусов?", "colloquial"),
+        ],
+        "Смотрю температуру за бортом",
+    )
+    add_metric(
+        "inside_temp",
+        [
+            ("какая температура в салоне?", "request"),
+            ("температура в салоне", "elliptical"),
+            ("сколько градусов в салоне?", "request"),
+            ("сколько градусов в машине?", "request"),
+            ("какая температура внутри?", "request"),
+            ("покажи температуру салона", "imperative"),
+            ("скажи сколько в салоне", "imperative"),
+            ("нагрелся ли салон?", "indirect"),
+            ("остыл ли салон?", "indirect"),
+            ("в салоне тепло?", "indirect"),
+            ("датчик температуры в салоне", "elliptical"),
+            ("внутренняя температура", "elliptical"),
+            ("сколько сейчас внутри машины?", "colloquial"),
+            ("подскажи температуру в салоне", "polite"),
+            ("какая температура внутри авто?", "explicit"),
+            ("уже прогрелся салон?", "indirect"),
+            ("градусы в салоне", "elliptical"),
+            ("что показывает термометр салона?", "request"),
+        ],
+        "Смотрю температуру в салоне",
+    )
+    add_metric(
+        "engine_temp",
+        [
+            ("какая температура двигателя?", "request"),
+            ("температура двигателя", "elliptical"),
+            ("сколько градусов мотор?", "colloquial"),
+            ("температура мотора", "elliptical"),
+            ("прогрелся ли двигатель?", "indirect"),
+            ("не перегревается ли мотор?", "indirect"),
+            ("не кипит ли двигатель?", "indirect"),
+            ("температура антифриза", "elliptical"),
+            ("какая температура охлаждающей жидкости?", "request"),
+            ("покажи температуру двигателя", "imperative"),
+            ("скажи сколько градусов движок", "colloquial"),
+            ("движок прогрелся?", "indirect"),
+            ("можно уже ехать, мотор тёплый?", "indirect"),
+            ("датчик температуры двигателя", "elliptical"),
+            ("температура движка", "colloquial"),
+            ("проверь температуру мотора", "imperative"),
+            ("подскажи температуру двигателя", "polite"),
+            ("какой нагрев двигателя?", "request"),
+        ],
+        "Смотрю температуру двигателя",
+    )
+    add_metric(
+        "gearbox_temp",
+        [
+            ("какая температура кпп?", "request"),
+            ("температура кпп", "elliptical"),
+            ("температура масла в коробке", "elliptical"),
+            ("температура коробки передач", "elliptical"),
+            ("сколько градусов масло кпп?", "request"),
+            ("прогрелась ли коробка?", "indirect"),
+            ("не перегревается ли коробка?", "indirect"),
+            ("покажи температуру масла кпп", "imperative"),
+            ("какая температура трансмиссии?", "request"),
+            ("скажи температуру коробки", "imperative"),
+            ("масло в кпп горячее?", "indirect"),
+            ("датчик температуры коробки", "elliptical"),
+            ("проверь температуру кпп", "imperative"),
+            ("коробка уже тёплая?", "indirect"),
+            ("температура робота", "colloquial"),
+            ("подскажи температуру масла в коробке", "polite"),
+            ("градусы коробки", "elliptical"),
+            ("как там масло в трансмиссии?", "indirect"),
+        ],
+        "Смотрю температуру масла КПП",
+    )
+    add_metric(
+        "temperatures",
+        [
+            ("какие температуры?", "request"),
+            ("покажи все температуры", "imperative"),
+            ("все температуры", "elliptical"),
+            ("сводка по температурам", "explicit"),
+            ("скажи температуры", "imperative"),
+            ("что по температурам?", "colloquial"),
+            ("проверь температуры", "imperative"),
+            ("выведи температуры машины", "imperative"),
+            ("данные термометров", "elliptical"),
+            ("подскажи температуры", "polite"),
+            ("температурные датчики", "elliptical"),
+            ("как дела с температурами?", "indirect"),
+            ("где сколько градусов?", "colloquial"),
+            ("покажи градусы везде", "colloquial"),
+        ],
+        "Смотрю все температуры",
+    )
+    add_metric(
+        "tire_pressure",
+        [
+            ("какое давление в шинах?", "request"),
+            ("давление в шинах", "elliptical"),
+            ("давление в колёсах", "elliptical"),
+            ("покажи давление в шинах", "imperative"),
+            ("проверь давление в колёсах", "imperative"),
+            ("не спустило ли колесо?", "indirect"),
+            ("не спущены ли шины?", "indirect"),
+            ("сколько бар в шинах?", "request"),
+            ("сколько атмосфер в колёсах?", "request"),
+            ("надо ли подкачать колёса?", "indirect"),
+            ("всё ли нормально с давлением?", "indirect"),
+            ("проверь tpms", "imperative"),
+            ("скажи давление шин", "imperative"),
+            ("что по давлению в колёсах?", "colloquial"),
+            ("подскажи давление в шинах", "polite"),
+            ("как накачаны колёса?", "indirect"),
+            ("датчики давления в шинах", "elliptical"),
+            ("какое давление по осям?", "request"),
+            ("колёса нормально накачаны?", "indirect"),
+            ("давление колёс", "elliptical"),
+        ],
+        "Смотрю давление в шинах",
+    )
+    add_metric(
+        "tire_temp",
+        [
+            ("какая температура шин?", "request"),
+            ("температура шин", "elliptical"),
+            ("температура в колёсах", "elliptical"),
+            ("нагрелись ли шины?", "indirect"),
+            ("не перегреваются ли колёса?", "indirect"),
+            ("покажи температуру шин", "imperative"),
+            ("скажи температуру колёс", "imperative"),
+            ("сколько градусов в шинах?", "request"),
+            ("проверь температуру шин", "imperative"),
+            ("подскажи температуру колёс", "polite"),
+            ("нагрев резины", "colloquial"),
+            ("температура резины", "colloquial"),
+            ("градусы в колёсах", "elliptical"),
+            ("что по температуре шин?", "colloquial"),
+        ],
+        "Смотрю температуру шин",
+    )
+    add_metric(
+        "tires",
+        [
+            ("что по шинам?", "colloquial"),
+            ("как там шины?", "indirect"),
+            ("проверь колёса", "imperative"),
+            ("покажи состояние шин", "imperative"),
+            ("сводка по шинам", "explicit"),
+            ("состояние колёс", "elliptical"),
+            ("данные с колёс", "elliptical"),
+            ("как себя чувствуют колёса?", "indirect"),
+            ("проверь шины", "imperative"),
+            ("расскажи про шины", "request"),
+            ("что показывают датчики шин?", "request"),
+            ("всё ок с колёсами?", "indirect"),
+        ],
+        "Смотрю данные шин",
+    )
+    add_metric(
+        "fuel",
+        [
+            ("сколько топлива осталось?", "request"),
+            ("уровень топлива", "elliptical"),
+            ("сколько бензина в баке?", "request"),
+            ("сколько осталось бензина?", "request"),
+            ("покажи топливо", "imperative"),
+            ("что по бензину?", "colloquial"),
+            ("не пора ли на заправку?", "indirect"),
+            ("пора заправляться?", "indirect"),
+            ("много ли топлива?", "indirect"),
+            ("сколько литров в баке?", "request"),
+            ("проверь бак", "imperative"),
+            ("остаток топлива", "elliptical"),
+            ("остаток бензина", "elliptical"),
+            ("сколько процентов бак?", "colloquial"),
+            ("подскажи сколько бензина", "polite"),
+            ("пустой ли бак?", "indirect"),
+            ("бензин скоро кончится?", "indirect"),
+            ("как дела с топливом?", "indirect"),
+            ("что в баке?", "colloquial"),
+            ("данные по топливу", "elliptical"),
+        ],
+        "Смотрю уровень топлива",
+    )
+    add_metric(
+        "range",
+        [
+            ("какой запас хода?", "request"),
+            ("запас хода", "elliptical"),
+            ("сколько километров осталось проехать?", "request"),
+            ("на сколько хватит бензина?", "indirect"),
+            ("на сколько хватит топлива?", "indirect"),
+            ("сколько до заправки?", "request"),
+            ("дотяну ли до заправки?", "indirect"),
+            ("покажи запас хода", "imperative"),
+            ("скажи сколько ещё проеду", "colloquial"),
+            ("сколько км на баке?", "colloquial"),
+            ("подскажи запас хода", "polite"),
+            ("на сколько км топлива?", "colloquial"),
+            ("сколько можно проехать без заправки?", "request"),
+            ("остаток хода", "elliptical"),
+            ("дальность хода", "elliptical"),
+            ("сколько осталось хода?", "colloquial"),
+        ],
+        "Смотрю запас хода",
+    )
+    add_metric(
+        "consumption",
+        [
+            ("какой расход топлива?", "request"),
+            ("какой расход?", "request"),
+            ("расход топлива", "elliptical"),
+            ("средний расход", "elliptical"),
+            ("мгновенный расход", "elliptical"),
+            ("сколько ест машина?", "colloquial"),
+            ("сколько жрёт бензина?", "colloquial"),
+            ("много ли бензина тратит?", "indirect"),
+            ("покажи расход", "imperative"),
+            ("скажи средний расход", "imperative"),
+            ("что по расходу?", "colloquial"),
+            ("экономично ли едем?", "indirect"),
+            ("подскажи расход на сотню", "polite"),
+            ("сколько литров на сто километров?", "request"),
+            ("проверь расход топлива", "imperative"),
+            ("статистика расхода", "elliptical"),
+        ],
+        "Смотрю расход топлива",
+    )
+    add_metric(
+        "battery",
+        [
+            ("какое напряжение аккумулятора?", "request"),
+            ("напряжение акб", "elliptical"),
+            ("напряжение аккумулятора", "elliptical"),
+            ("сколько вольт в аккумуляторе?", "request"),
+            ("сколько вольт акб?", "colloquial"),
+            ("не сел ли аккумулятор?", "indirect"),
+            ("как заряд аккумулятора?", "indirect"),
+            ("покажи напряжение бортовой сети", "imperative"),
+            ("проверь аккумулятор", "imperative"),
+            ("что по акб?", "colloquial"),
+            ("вольтаж сети", "elliptical"),
+            ("вольтаж аккумулятора", "elliptical"),
+            ("живой ли аккумулятор?", "indirect"),
+            ("генератор нормально заряжает?", "indirect"),
+            ("подскажи напряжение акб", "polite"),
+            ("заряд батареи 12 вольт", "explicit"),
+            ("сколько вольт сейчас?", "colloquial"),
+            ("проверь заряд акб", "imperative"),
+        ],
+        "Смотрю напряжение АКБ",
+    )
+    add_metric(
+        "odometer",
+        [
+            ("какой пробег?", "request"),
+            ("общий пробег", "elliptical"),
+            ("пробег машины", "elliptical"),
+            ("покажи пробег", "imperative"),
+            ("сколько проехала машина?", "indirect"),
+            ("сколько на одометре?", "request"),
+            ("одометр", "elliptical"),
+            ("километраж машины", "elliptical"),
+            ("скажи общий пробег", "imperative"),
+            ("подскажи пробег", "polite"),
+            ("сколько километров пробега?", "request"),
+            ("пробег авто", "elliptical"),
+            ("что на одометре?", "colloquial"),
+            ("проверь пробег", "imperative"),
+        ],
+        "Смотрю пробег",
+    )
+    add_metric(
+        "maintenance",
+        [
+            ("сколько осталось до то?", "request"),
+            ("когда следующее то?", "request"),
+            ("до то сколько км?", "colloquial"),
+            ("остаток до то", "elliptical"),
+            ("когда на сервис?", "indirect"),
+            ("пора ли менять масло?", "indirect"),
+            ("пора ли на обслуживание?", "indirect"),
+            ("проверь интервал то", "imperative"),
+            ("покажи пробег до то", "imperative"),
+            ("через сколько техобслуживание?", "request"),
+            ("подскажи сколько до сервиса", "polite"),
+            ("когда ехать к дилеру на то?", "indirect"),
+            ("сколько до замены масла?", "indirect"),
+            ("сервисный интервал", "elliptical"),
+        ],
+        "Смотрю остаток до ТО",
+    )
+    add_metric(
+        "air_quality",
+        [
+            ("какое качество воздуха?", "request"),
+            ("качество воздуха", "elliptical"),
+            ("что показывает pm25?", "request"),
+            ("какой уровень pm 2.5?", "request"),
+            ("грязный ли воздух в салоне?", "indirect"),
+            ("чистый ли воздух?", "indirect"),
+            ("сильная ли загазованность?", "indirect"),
+            ("покажи качество воздуха", "imperative"),
+            ("скажи уровень пыли в салоне", "colloquial"),
+            ("воздух в салоне свежий?", "indirect"),
+            ("датчик pm 2.5", "elliptical"),
+            ("проверь воздух в салоне", "imperative"),
+            ("подскажи качество воздуха", "polite"),
+            ("сколько микрограмм пыли?", "indirect"),
+        ],
+        "Смотрю качество воздуха",
+    )
+    add_metric(
+        "trip",
+        [
+            ("сводка поездки", "elliptical"),
+            ("итоги поездки", "elliptical"),
+            ("статистика поездки", "elliptical"),
+            ("сколько я проехал за поездку?", "request"),
+            ("сколько мы уже едем?", "indirect"),
+            ("какая средняя скорость?", "request"),
+            ("время в пути", "elliptical"),
+            ("покажи статистику текущей поездки", "imperative"),
+            ("сколько бензина ушло за поездку?", "request"),
+            ("как проходит поездка?", "indirect"),
+            ("отчёт по поездке", "explicit"),
+            ("пробег за сегодня", "colloquial"),
+            ("данные текущей поездки", "elliptical"),
+            ("подскажи время поездки", "polite"),
+            ("сколько проехали?", "colloquial"),
+            ("сколько топлива потрачено?", "request"),
+            ("покажи данные поездки", "imperative"),
+            ("как мы едем по скорости?", "indirect"),
+        ],
+        "Смотрю сводку поездки",
+    )
+
+
 def build_fallback() -> None:
     reply_only = [
         ("привет", "Привет! Чем помочь?"),
+        ("хай", "Привет! Чем помочь?"),
+        ("салют", "Привет! Чем помочь?"),
         ("здравствуй", "Здравствуйте! Чем помочь?"),
+        ("здравствуйте", "Здравствуйте! Чем помочь?"),
         ("добрый день", "Добрый день! Чем помочь?"),
         ("доброе утро", "Доброе утро! Чем помочь?"),
         ("добрый вечер", "Добрый вечер! Чем помочь?"),
         ("спасибо", "Пожалуйста, обращайтесь!"),
         ("спасибо большое", "Пожалуйста, обращайтесь!"),
         ("благодарю", "Пожалуйста, обращайтесь!"),
-        ("как дела", "Всё хорошо, готов помочь."),
+        ("отлично", "Рад помочь!"),
+        ("супер", "Рад помочь!"),
+        ("молодец", "Спасибо, рад помочь!"),
+        ("хорошо", "Хорошо, жду команд."),
+        ("понял", "Хорошо."),
+        ("окей", "Хорошо."),
+        ("ладно", "Хорошо."),
+        ("пока", "До встречи! Хорошей дороги."),
+        ("до свидания", "До свидания! Хорошей дороги."),
+        ("хорошей дороги", "Спасибо, и вам приятной поездки!"),
         ("как ты", "У меня всё хорошо."),
-        ("кто ты", "Я голосовой ассистент автомобиля."),
-        ("как тебя зовут", "Я голосовой ассистент автомобиля."),
-        ("что ты умеешь", "Управляю климатом, окнами, медиа, ассистентами."),
-        ("помощь", "Скажите команду, например: «включи климат»."),
-        ("отмена", "Хорошо, готов помочь."),
+        ("как настроение", "Отлично, готов к командам."),
+        ("как поживаешь", "Всё хорошо, спасибо."),
+        ("ты здесь", "Да, слушаю."),
+        ("ты тут", "Да, слушаю."),
+        ("ты работаешь", "Да, готов к командам."),
+        ("ты меня слышишь", "Да, слышу отлично."),
+        ("прием", "Да, слушаю."),
+        ("кто ты", "Я голосовой ассистент Jetour Dashing."),
+        ("как тебя зовут", "Я голосовой ассистент Jetour Dashing."),
+        ("что ты умеешь", "Управляю климатом, сиденьями, окнами, светом, звуком, камерами и приложениями."),
+        ("помощь", "Скажите команду, например: «включи климат» или «открой окно»."),
+        ("отмена", "Хорошо, отменено."),
         ("ничего", "Хорошо, готов помочь."),
+        ("ничего не надо", "Хорошо."),
+        ("не важно", "Хорошо, если что — зовите."),
     ]
     for text, reply in reply_only:
         add("reply_only", text, {}, reply, "smalltalk")
@@ -3482,15 +5157,19 @@ KNOWN_CAVEATS = [
     },
     {
         "id": "play_pause_toggle",
-        "text": "В AssistantTools action=play и action=pause оба вызывают SharedMediaControlService.playPause, то есть переключают воспроизведение.",
+        "text": "action=play вызывает SharedMediaControlService.resumeActive, action=pause вызывает pauseActive (с трекингом активной медиасессии).",
     },
     {
         "id": "defrost_shared_property",
-        "text": "climate.front_defrost и climate.rear_defrost пишут один HVAC_DEFROSTER_SWITCH; ac использует тот же HVAC_POWER, что power.",
+        "text": "climate.front_defrost пишет HVAC_FAN_DIRECTION (40, 4/1), climate.rear_defrost пишет HVAC_DEFROSTER_SWITCH (41), climate.windscreen_heat пишет FRONT_WINDSCREEN_HEAT_SWITCH (316); ac использует тот же HVAC_POWER, что power.",
     },
     {
         "id": "open_camera_mode_ignored",
-        "text": "open_camera.mode не влияет на запуск: и avm_360, и toggle открывают com.mengbo.avm.",
+        "text": "open_camera: close_all, rec_on/rec_off/rec_sos и avm_hold/avm_release идут через CamdCameraRepository; avm_360 и toggle открывают com.mengbo.avm.",
+    },
+    {
+        "id": "las_mode_no_toggle",
+        "text": "adas.lka / adas.las_mode принимают ldw, lka/on и off (но не toggle).",
     },
     {
         "id": "percent_quantization",
@@ -3541,6 +5220,7 @@ def validate_args(tool: str, args: Any) -> list[str]:
         allowed = {
             "power",
             "ac",
+            "ac_max",
             "auto",
             "sync",
             "recirc",
@@ -3548,6 +5228,12 @@ def validate_args(tool: str, args: Any) -> list[str]:
             "rear_defrost",
             "windscreen_heat",
             "pm25",
+            "aqs",
+            "anion",
+            "auto_ventilation",
+            "first_blowing",
+            "bt_reduce_fan",
+            "custom_mode",
             "driver_temp",
             "pass_temp",
             "temp_delta",
@@ -3558,9 +5244,27 @@ def validate_args(tool: str, args: Any) -> list[str]:
             errors.append("set_climate: пустые args")
         if keys - allowed:
             errors.append(f"set_climate: лишние аргументы {keys - allowed}")
-        for key in ("power", "ac", "auto", "sync", "recirc", "front_defrost", "rear_defrost", "windscreen_heat", "pm25"):
+        for key in (
+            "power",
+            "ac",
+            "ac_max",
+            "auto",
+            "sync",
+            "recirc",
+            "front_defrost",
+            "rear_defrost",
+            "windscreen_heat",
+            "pm25",
+            "aqs",
+            "anion",
+            "auto_ventilation",
+            "first_blowing",
+            "bt_reduce_fan",
+        ):
             if key in args and args[key] not in ("on", "off", "toggle"):
                 errors.append(f"set_climate.{key}: {args[key]!r}")
+        if "custom_mode" in args and args["custom_mode"] not in ("eco", "comfort", "strong"):
+            errors.append(f"set_climate.custom_mode: {args['custom_mode']!r}")
         for key in ("driver_temp", "pass_temp"):
             if key in args:
                 value = args[key]
@@ -3601,7 +5305,10 @@ def validate_args(tool: str, args: Any) -> list[str]:
                 errors.append("set_heating: вентиляция задних сидений не поддерживается")
 
     elif tool == "set_drive_mode":
-        if set(args) != {"mode"} or args.get("mode") not in (
+        allowed = {"mode", "eps_mode", "steering_mode"}
+        if not keys or keys - allowed:
+            errors.append(f"set_drive_mode: {args!r}")
+        if "mode" in args and args["mode"] not in (
             "eco",
             "normal",
             "sport",
@@ -3610,24 +5317,46 @@ def validate_args(tool: str, args: Any) -> list[str]:
             "sand",
             "smart",
         ):
-            errors.append(f"set_drive_mode: {args!r}")
+            errors.append(f"set_drive_mode.mode: {args!r}")
+        for key in ("eps_mode", "steering_mode"):
+            if key in args and args[key] not in ("eco", "comfort", "sport"):
+                errors.append(f"set_drive_mode.{key}: {args!r}")
 
     elif tool == "set_adas":
-        targets = {
+        binary_targets = {
             "parking_radar",
             "avh",
             "hdc",
             "esc_off",
             "fcw",
+            "aeb",
+            "distance_warning",
+            "ngp",
             "bsd",
             "dow",
             "ldw",
-            "lka",
             "hma",
         }
+        target = args.get("target")
+        state = args.get("state")
         if set(args) != {"target", "state"}:
             errors.append(f"set_adas: неверный набор аргументов {args!r}")
-        elif args["target"] not in targets or args["state"] not in ("on", "off", "toggle"):
+        elif target in binary_targets:
+            if state not in ("on", "off", "toggle"):
+                errors.append(f"set_adas.{target}: {state!r}")
+        elif target == "lka":
+            if state not in ("on", "off"):
+                errors.append(f"set_adas.lka: {state!r}")
+        elif target == "las_mode":
+            if state not in ("ldw", "lka", "off"):
+                errors.append(f"set_adas.las_mode: {state!r}")
+        elif target == "fcw_sensitivity":
+            if state not in ("near", "standard", "far"):
+                errors.append(f"set_adas.fcw_sensitivity: {state!r}")
+        elif target == "ldw_sensitivity":
+            if state not in ("low", "high"):
+                errors.append(f"set_adas.ldw_sensitivity: {state!r}")
+        else:
             errors.append(f"set_adas: {args!r}")
 
     elif tool == "set_body":
@@ -3642,16 +5371,33 @@ def validate_args(tool: str, args: Any) -> list[str]:
             "sunroof",
             "sunshade",
             "mirrors",
+            "mirror_autofold",
             "trunk",
+            "light_control",
+            "low_beam_height",
+            "follow_me_home",
+            "turn_flashes",
             "rear_fog",
             "wireless_charging",
             "door_autolock",
+            "door_autounlock",
+            "unlock_mode",
+            "lock_feedback",
+            "wiper_maintenance",
+            "wiper_sensitivity",
+            "rear_wiper",
             "car_wash_mode",
         }
         target = args.get("target")
         state = args.get("state")
         if target not in targets:
             errors.append(f"set_body.target: {target!r}")
+        elif target in ("low_beam_height", "wiper_sensitivity"):
+            if keys != {"target", "level"} or not _is_int(args.get("level")) or not (1 <= args["level"] <= 4):
+                errors.append(f"set_body.{target}: {args!r}")
+        elif target == "turn_flashes":
+            if keys != {"target", "level"} or args.get("level") not in (3, 5, 7):
+                errors.append(f"set_body.turn_flashes: {args!r}")
         else:
             allowed_keys = {"target", "state"}
             if target in {"window_fl", "window_fr", "window_rl", "window_rr", "windows", "windows_front", "windows_rear", "sunroof", "sunshade"}:
@@ -3676,15 +5422,61 @@ def validate_args(tool: str, args: Any) -> list[str]:
             elif target == "trunk":
                 if state not in ("open_close", "pause"):
                     errors.append(f"set_body.trunk: state {state!r}")
-            elif target in ("rear_fog", "wireless_charging", "door_autolock", "car_wash_mode"):
+            elif target == "light_control":
+                if state not in ("auto", "park", "low", "off"):
+                    errors.append(f"set_body.light_control: state {state!r}")
+            elif target == "follow_me_home":
+                if state not in ("off", "30", "60"):
+                    errors.append(f"set_body.follow_me_home: state {state!r}")
+            elif target == "unlock_mode":
+                if state not in ("driver", "all"):
+                    errors.append(f"set_body.unlock_mode: state {state!r}")
+            elif target == "lock_feedback":
+                if state not in ("light", "horn", "light_horn"):
+                    errors.append(f"set_body.lock_feedback: state {state!r}")
+            elif target in (
+                "rear_fog",
+                "wireless_charging",
+                "door_autolock",
+                "door_autounlock",
+                "wiper_maintenance",
+                "rear_wiper",
+                "mirror_autofold",
+                "car_wash_mode",
+            ):
                 if state not in ("on", "off", "toggle"):
                     errors.append(f"set_body.{target}: state {state!r}")
 
     elif tool == "set_audio":
         channel_ranges = {"media": (0, 31), "phone": (1, 31), "navi": (0, 10), "voice": (2, 10)}
         if "action" in args:
-            if set(args) != {"action"} or args["action"] not in ("mute", "unmute", "play", "pause", "next", "prev"):
+            if set(args) != {"action"} or args["action"] not in ("mute", "unmute", "play", "pause", "next", "prev", "like"):
                 errors.append(f"set_audio.action: {args!r}")
+        elif "headrest" in args:
+            if set(args) != {"headrest"} or args["headrest"] not in ("only", "assist", "off"):
+                errors.append(f"set_audio.headrest: {args!r}")
+        elif "eq_mode" in args:
+            if set(args) != {"eq_mode"} or args["eq_mode"] not in ("pop", "rock", "jazz", "classic", "voice", "custom"):
+                errors.append(f"set_audio.eq_mode: {args!r}")
+        elif any(k in args for k in ("eq_bass", "eq_middle", "eq_treble", "balance", "fader")):
+            if len(args) != 1:
+                errors.append(f"set_audio eq/balance: {args!r}")
+            else:
+                k, v = next(iter(args.items()))
+                if not _is_int(v) or not (-7 <= v <= 7):
+                    errors.append(f"set_audio.{k}: {v!r}")
+        elif "volume_speed" in args:
+            if set(args) != {"volume_speed"} or not _is_int(args["volume_speed"]) or not (1 <= args["volume_speed"] <= 4):
+                errors.append(f"set_audio.volume_speed: {args!r}")
+        elif "key_tone" in args:
+            if set(args) != {"key_tone"} or not _is_int(args["key_tone"]) or not (0 <= args["key_tone"] <= 3):
+                errors.append(f"set_audio.key_tone: {args!r}")
+        elif "radar_volume" in args:
+            if set(args) != {"radar_volume"} or not _is_int(args["radar_volume"]) or not (1 <= args["radar_volume"] <= 3):
+                errors.append(f"set_audio.radar_volume: {args!r}")
+        elif "radio_band" in args:
+            if set(args) != {"radio_band"} or args["radio_band"] not in ("fm", "am"):
+                errors.append(f"set_audio.radio_band: {args!r}")
         else:
             allowed = {"channel", "volume", "delta"}
             if keys - allowed or "channel" not in args or "volume" not in args and "delta" not in args:
@@ -3701,7 +5493,20 @@ def validate_args(tool: str, args: Any) -> list[str]:
                         errors.append(f"set_audio.delta: {args['delta']!r}")
 
     elif tool == "set_display":
-        allowed = {"brightness", "delta", "theme", "screen_off"}
+        allowed = {
+            "brightness",
+            "delta",
+            "theme",
+            "auto_brightness",
+            "hud_power",
+            "hud_height",
+            "hud_brightness",
+            "hud_mode",
+            "hud_auto_brightness",
+            "icm_brightness",
+            "icm_brightness_mode",
+            "screen_off",
+        }
         if keys - allowed:
             errors.append(f"set_display: лишние аргументы {keys - allowed}")
         if args.get("screen_off") is True:
@@ -3712,24 +5517,67 @@ def validate_args(tool: str, args: Any) -> list[str]:
                 errors.append(f"set_display.screen_off: {args['screen_off']!r}")
             if not keys:
                 errors.append("set_display: пустые args")
-            if "brightness" in args:
-                value = args["brightness"]
-                if not _is_int(value) or not (1 <= value <= 10):
-                    errors.append(f"set_display.brightness: {value!r}")
+            for key in ("brightness", "hud_height", "hud_brightness", "icm_brightness"):
+                if key in args:
+                    value = args[key]
+                    if not _is_int(value) or not (1 <= value <= 10):
+                        errors.append(f"set_display.{key}: {value!r}")
             if "delta" in args:
                 value = args["delta"]
                 if not _is_int(value) or not (-5 <= value <= 5) or value == 0:
                     errors.append(f"set_display.delta: {value!r}")
-            if "theme" in args and args["theme"] not in ("light", "dark", "toggle"):
+            if "theme" in args and args["theme"] not in ("light", "dark", "auto", "toggle"):
                 errors.append(f"set_display.theme: {args['theme']!r}")
+            if "auto_brightness" in args and args["auto_brightness"] not in ("on", "off"):
+                errors.append(f"set_display.auto_brightness: {args['auto_brightness']!r}")
+            for key in ("hud_power", "hud_auto_brightness"):
+                if key in args and args[key] not in ("on", "off", "toggle"):
+                    errors.append(f"set_display.{key}: {args[key]!r}")
+            if "hud_mode" in args and args["hud_mode"] not in ("standard", "snow"):
+                errors.append(f"set_display.hud_mode: {args['hud_mode']!r}")
+            if "icm_brightness_mode" in args and args["icm_brightness_mode"] not in ("auto", "manual"):
+                errors.append(f"set_display.icm_brightness_mode: {args['icm_brightness_mode']!r}")
 
     elif tool == "open_camera":
-        if set(args) != {"mode"} or args["mode"] not in ("avm_360", "toggle"):
+        if set(args) != {"mode"} or args["mode"] not in (
+            "avm_360",
+            "toggle",
+            "close_all",
+            "rec_on",
+            "rec_off",
+            "rec_sos",
+            "avm_hold",
+            "avm_release",
+        ):
             errors.append(f"open_camera: {args!r}")
 
     elif tool in ("open_app", "navigate_to", "call_contact"):
         if set(args) != {"query"} or not isinstance(args.get("query"), str) or not args["query"].strip():
             errors.append(f"{tool}: {args!r}")
+
+    elif tool == "get_status":
+        allowed_metrics = {
+            "summary",
+            "alerts",
+            "outside_temp",
+            "inside_temp",
+            "engine_temp",
+            "gearbox_temp",
+            "temperatures",
+            "tire_pressure",
+            "tire_temp",
+            "tires",
+            "fuel",
+            "range",
+            "consumption",
+            "battery",
+            "odometer",
+            "maintenance",
+            "air_quality",
+            "trip",
+        }
+        if set(args) != {"metric"} or args.get("metric") not in allowed_metrics:
+            errors.append(f"get_status: {args!r}")
 
     elif tool == "delegate_to_cloud":
         if set(args) != {"query"} or not isinstance(args.get("query"), str) or not args["query"].strip():
@@ -3813,8 +5661,34 @@ def validate_dataset() -> list[str]:
         ("drive_mode.set", "mode", {"eco", "normal", "sport", "snow", "mud", "sand", "smart"}),
         ("display.brightness_set", "brightness", set(range(1, 11))),
         ("display.brightness_delta", "delta", set(range(-5, 0)) | set(range(1, 6))),
-        ("display.theme", "theme", {"light", "dark", "toggle"}),
+        ("display.theme", "theme", {"light", "dark", "auto", "toggle"}),
+        ("display.auto_brightness", "auto_brightness", {"on", "off"}),
+        ("display.hud_power", "hud_power", {"on", "off", "toggle"}),
+        ("display.hud_auto_brightness", "hud_auto_brightness", {"on", "off", "toggle"}),
+        ("display.hud_height", "hud_height", set(range(1, 11))),
+        ("display.hud_brightness", "hud_brightness", set(range(1, 11))),
+        ("display.hud_mode", "hud_mode", {"standard", "snow"}),
+        ("display.icm_brightness", "icm_brightness", set(range(1, 11))),
+        ("display.icm_brightness_mode", "icm_brightness_mode", {"auto", "manual"}),
         ("camera.avm360", "mode", {"avm_360", "toggle"}),
+        ("camera.close_all", "mode", {"close_all"}),
+        ("camera.recorder", "mode", {"rec_on", "rec_off", "rec_sos"}),
+        ("camera.avm_hold", "mode", {"avm_hold", "avm_release"}),
+        ("drive_mode.eps_mode", "eps_mode", {"eco", "comfort", "sport"}),
+        ("drive_mode.steering_mode", "steering_mode", {"eco", "comfort", "sport"}),
+        ("climate.custom_mode", "custom_mode", {"eco", "comfort", "strong"}),
+        ("audio.like", "action", {"like"}),
+        ("audio.headrest", "headrest", {"only", "assist", "off"}),
+        ("audio.eq_mode", "eq_mode", {"pop", "rock", "jazz", "classic", "voice", "custom"}),
+        ("audio.eq_bass", "eq_bass", set(range(-7, 8))),
+        ("audio.eq_middle", "eq_middle", set(range(-7, 8))),
+        ("audio.eq_treble", "eq_treble", set(range(-7, 8))),
+        ("audio.balance", "balance", set(range(-7, 8))),
+        ("audio.fader", "fader", set(range(-7, 8))),
+        ("audio.volume_speed", "volume_speed", set(range(1, 5))),
+        ("audio.key_tone", "key_tone", set(range(0, 4))),
+        ("audio.radar_volume", "radar_volume", set(range(1, 4))),
+        ("audio.radio_band", "radio_band", {"fm", "am"}),
     ):
         if values(intent_id, key) != expected:
             errors.append(f"Покрытие {intent_id}.{key}: {values(intent_id, key) ^ expected}")
@@ -3822,6 +5696,7 @@ def validate_dataset() -> list[str]:
     for intent_id, key in (
         ("climate.power", "power"),
         ("climate.air_conditioning", "ac"),
+        ("climate.ac_max", "ac_max"),
         ("climate.auto", "auto"),
         ("climate.sync", "sync"),
         ("climate.recirculation", "recirc"),
@@ -3829,6 +5704,10 @@ def validate_dataset() -> list[str]:
         ("climate.rear_defrost", "rear_defrost"),
         ("climate.windscreen_heat", "windscreen_heat"),
         ("climate.pm25", "pm25"),
+        ("climate.aqs", "aqs"),
+        ("climate.auto_ventilation", "auto_ventilation"),
+        ("climate.first_blowing", "first_blowing"),
+        ("climate.bt_reduce_fan", "bt_reduce_fan"),
     ):
         if values(intent_id, key) != {"on", "off", "toggle"}:
             errors.append(f"Покрытие {intent_id}.{key}")
@@ -3868,10 +5747,12 @@ def validate_dataset() -> list[str]:
         "hdc",
         "esc_off",
         "fcw",
+        "aeb",
+        "distance_warning",
+        "ngp",
         "bsd",
         "dow",
         "ldw",
-        "lka",
         "hma",
     }
     for target in adas_targets:
@@ -3880,6 +5761,14 @@ def validate_dataset() -> list[str]:
             errors.append(f"Покрытие {intent_id}.state")
         if values(intent_id, "target") != {target}:
             errors.append(f"Покрытие {intent_id}.target")
+    for intent_id, expected_states in (
+        ("adas.lka", {"on", "off"}),
+        ("adas.las_mode", {"ldw", "lka", "off"}),
+        ("adas.fcw_sensitivity", {"near", "standard", "far"}),
+        ("adas.ldw_sensitivity", {"low", "high"}),
+    ):
+        if values(intent_id, "state") != expected_states:
+            errors.append(f"Покрытие {intent_id}.state: {values(intent_id, 'state') ^ expected_states}")
 
     # Кузов.
     window_targets = {
@@ -3915,9 +5804,29 @@ def validate_dataset() -> list[str]:
         errors.append("Покрытие body.mirrors.state")
     if values("body.trunk", "state") != {"open_close", "pause"}:
         errors.append("Покрытие body.trunk.state")
-    for intent_id in ("body.rear_fog", "body.wireless_charging", "body.door_autolock", "body.car_wash_mode"):
+    for intent_id in (
+        "body.rear_fog",
+        "body.wireless_charging",
+        "body.door_autolock",
+        "body.door_autounlock",
+        "body.wiper_maintenance",
+        "body.rear_wiper",
+        "body.mirror_autofold",
+        "body.car_wash_mode",
+    ):
         if values(intent_id, "state") != {"on", "off", "toggle"}:
             errors.append(f"Покрытие {intent_id}.state")
+    for intent_id, key, expected in (
+        ("body.light_control", "state", {"auto", "park", "low", "off"}),
+        ("body.low_beam_height", "level", set(range(1, 5))),
+        ("body.follow_me_home", "state", {"off", "30", "60"}),
+        ("body.turn_flashes", "level", {3, 5, 7}),
+        ("body.unlock_mode", "state", {"driver", "all"}),
+        ("body.lock_feedback", "state", {"light", "horn", "light_horn"}),
+        ("body.wiper_sensitivity", "level", set(range(1, 5))),
+    ):
+        if values(intent_id, key) != expected:
+            errors.append(f"Покрытие {intent_id}.{key}: {values(intent_id, key) ^ expected}")
     for intent_id in ("body.sunroof", "body.sunshade"):
         got = {
             row["output"]["args"]["percent"]
@@ -3974,6 +5883,28 @@ def validate_dataset() -> list[str]:
         errors.append("Нет reply_only")
     if not any(row["intent"] == "delegate_to_cloud" for row in ROWS):
         errors.append("Нет delegate_to_cloud")
+    for metric_name in (
+        "summary",
+        "alerts",
+        "outside_temp",
+        "inside_temp",
+        "engine_temp",
+        "gearbox_temp",
+        "temperatures",
+        "tire_pressure",
+        "tire_temp",
+        "tires",
+        "fuel",
+        "range",
+        "consumption",
+        "battery",
+        "odometer",
+        "maintenance",
+        "air_quality",
+        "trip",
+    ):
+        if values(f"status.{metric_name}", "metric") != {metric_name}:
+            errors.append(f"Покрытие status.{metric_name}.metric")
     for intent_id in ("climate.combined", "heating.combined", "display.combined"):
         if not any(row["intent"] == intent_id for row in ROWS):
             errors.append(f"Нет {intent_id}")
@@ -4057,6 +5988,7 @@ def build() -> None:
     build_apps()
     build_navigation()
     build_phone()
+    build_status()
     build_fallback()
 
 

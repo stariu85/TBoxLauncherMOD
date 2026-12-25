@@ -19,6 +19,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import vad.dashing.tbox.assistant.AssistantConfig
+import vad.dashing.tbox.assistant.AssistantOrchestrator
 import vad.dashing.tbox.mbcan.CcsRememberedSetpoint
 import vad.dashing.tbox.mbcan.MbCanCommand
 import vad.dashing.tbox.mbcan.MbCanDiagnostics
@@ -45,6 +48,7 @@ class BackgroundService : Service() {
     @Volatile
     private var canBoundByService: Boolean = false
     private val lastLeftWheelPressElapsedMs = AtomicLong(-1L)
+    private val lastRightWheelBtnElapsedMs = AtomicLong(-1L)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -298,13 +302,27 @@ class BackgroundService : Service() {
     }
 
     private fun onHardKeyEvent(keyCode: Int, keyAction: Int) {
-        if (!isLeftWheelPress(keyCode, keyAction)) return
         val now = SystemClock.elapsedRealtime()
-        if (!acceptLeftWheelPress(lastLeftWheelPressElapsedMs, now)) return
-        scope.launch(Dispatchers.IO) {
-            if (!LauncherAppConfigStore.homeWheelPageSwitchEnabled(applicationContext)) return@launch
-            val nextPage = LauncherAppConfigStore.cycleHomeCurrentPage(applicationContext)
-            Log.i(TAG, "Left wheel press ($keyCode): switched desktop page to ${nextPage + 1}/$HOME_PAGE_COUNT")
+        when {
+            isLeftWheelPress(keyCode, keyAction) -> {
+                if (!acceptHardKeyPress(lastLeftWheelPressElapsedMs, now)) return
+                scope.launch(Dispatchers.IO) {
+                    if (!LauncherAppConfigStore.homeWheelPageSwitchEnabled(applicationContext)) return@launch
+                    val nextPage = LauncherAppConfigStore.cycleHomeCurrentPage(applicationContext)
+                    Log.i(TAG, "Left wheel press ($keyCode): switched desktop page to ${nextPage + 1}/$HOME_PAGE_COUNT")
+                }
+            }
+            isRightWheelBottomPress(keyCode, keyAction) -> {
+                if (!acceptHardKeyPress(lastRightWheelBtnElapsedMs, now)) return
+                scope.launch(Dispatchers.IO) {
+                    if (!AssistantConfig.isWheelButtonEnabled(applicationContext)) return@launch
+                    Log.i(TAG, "Right wheel bottom press ($keyCode): toggling assistant")
+                    DclLogRecorder.log("Assistant", "Wheel button ($keyCode) pressed: toggling assistant")
+                    withContext(Dispatchers.Main.immediate) {
+                        AssistantOrchestrator.toggleListening(applicationContext)
+                    }
+                }
+            }
         }
     }
 
@@ -315,11 +333,24 @@ class BackgroundService : Service() {
         /** A9 mbCAN: left steering wheel joystick press (WHEEL_LEFT_JOY_PRESS). */
         internal const val HARDKEY_WHEEL_LEFT_JOY_PRESS = 33
 
+        /** A9 mbCAN: right steering wheel bottom button (WHEEL_RIGHT_BTN_BOTTOM). */
+        internal const val HARDKEY_WHEEL_RIGHT_BTN_BOTTOM = 582
+
         internal fun isLeftWheelPress(keyCode: Int, keyAction: Int): Boolean =
             keyCode == HARDKEY_WHEEL_LEFT_JOY_PRESS &&
                 keyAction == CcsRememberedSetpoint.HARDKEY_STATUS_PRESSED
 
+        internal fun isRightWheelBottomPress(keyCode: Int, keyAction: Int): Boolean =
+            keyCode == HARDKEY_WHEEL_RIGHT_BTN_BOTTOM &&
+                keyAction == CcsRememberedSetpoint.HARDKEY_STATUS_PRESSED
+
         internal fun acceptLeftWheelPress(
+            lastElapsedMs: AtomicLong,
+            nowElapsedMs: Long,
+            debounceMs: Long = CcsRememberedSetpoint.HARDKEY_DEBOUNCE_MS,
+        ): Boolean = acceptHardKeyPress(lastElapsedMs, nowElapsedMs, debounceMs)
+
+        internal fun acceptHardKeyPress(
             lastElapsedMs: AtomicLong,
             nowElapsedMs: Long,
             debounceMs: Long = CcsRememberedSetpoint.HARDKEY_DEBOUNCE_MS,

@@ -112,4 +112,167 @@ class LauncherVirtualDisplayFocusPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun resolvePostVdPauseFocusTarget_prefersScreenOffAndBlocksAvmAndVehicleSettings() {
+        assertTrue(
+            resolvePostVdPauseFocusTarget(
+                hasVisibleVirtualDisplays = true,
+                hasActiveUnpausedVirtualDisplay = true,
+                unfocusInVdModeEnabled = true,
+                isScreenOffShowing = true,
+                isAvmBlankShowing = false,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndVisible = true,
+                isOverlayOpen = false,
+                isImeVisible = false,
+                isInteractiveSplitPickerVisible = false,
+            ) == PostVdPauseFocusTarget.SCREEN_OFF_TASK,
+        )
+        assertTrue(
+            resolvePostVdPauseFocusTarget(
+                hasVisibleVirtualDisplays = true,
+                hasActiveUnpausedVirtualDisplay = true,
+                unfocusInVdModeEnabled = true,
+                isScreenOffShowing = false,
+                isAvmBlankShowing = true,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndVisible = true,
+                isOverlayOpen = false,
+                isImeVisible = false,
+                isInteractiveSplitPickerVisible = false,
+            ) == PostVdPauseFocusTarget.NONE,
+        )
+        assertTrue(
+            resolvePostVdPauseFocusTarget(
+                hasVisibleVirtualDisplays = false,
+                hasActiveUnpausedVirtualDisplay = false,
+                unfocusInVdModeEnabled = false,
+                isScreenOffShowing = false,
+                isAvmBlankShowing = false,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndVisible = true,
+                isOverlayOpen = false,
+                isImeVisible = false,
+                isInteractiveSplitPickerVisible = false,
+                isVehicleSettingsActivityOpen = true,
+            ) == PostVdPauseFocusTarget.NONE,
+        )
+    }
+
+    @Test
+    fun resolvePostVdPauseFocusTarget_routesToActiveVdOrHomeDependingOnFocusModeAndOverlays() {
+        assertTrue(
+            resolvePostVdPauseFocusTarget(
+                hasVisibleVirtualDisplays = true,
+                hasActiveUnpausedVirtualDisplay = true,
+                unfocusInVdModeEnabled = true,
+                isScreenOffShowing = false,
+                isAvmBlankShowing = false,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndVisible = true,
+                isOverlayOpen = false,
+                isImeVisible = false,
+                isInteractiveSplitPickerVisible = false,
+            ) == PostVdPauseFocusTarget.ACTIVE_VD,
+        )
+        assertTrue(
+            resolvePostVdPauseFocusTarget(
+                hasVisibleVirtualDisplays = true,
+                hasActiveUnpausedVirtualDisplay = true,
+                unfocusInVdModeEnabled = true,
+                isScreenOffShowing = false,
+                isAvmBlankShowing = false,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndVisible = true,
+                isOverlayOpen = true,
+                isImeVisible = false,
+                isInteractiveSplitPickerVisible = false,
+            ) == PostVdPauseFocusTarget.HOME_TASK,
+        )
+        assertTrue(
+            resolvePostVdPauseFocusTarget(
+                hasVisibleVirtualDisplays = true,
+                hasActiveUnpausedVirtualDisplay = true,
+                unfocusInVdModeEnabled = true,
+                isScreenOffShowing = false,
+                isAvmBlankShowing = false,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndVisible = true,
+                isOverlayOpen = false,
+                isImeVisible = true,
+                isInteractiveSplitPickerVisible = false,
+            ) == PostVdPauseFocusTarget.HOME_TASK,
+        )
+        assertTrue(
+            resolvePostVdPauseFocusTarget(
+                hasVisibleVirtualDisplays = true,
+                hasActiveUnpausedVirtualDisplay = true,
+                unfocusInVdModeEnabled = false,
+                isScreenOffShowing = false,
+                isAvmBlankShowing = false,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndVisible = true,
+                isOverlayOpen = false,
+                isImeVisible = false,
+                isInteractiveSplitPickerVisible = false,
+            ) == PostVdPauseFocusTarget.HOME_TASK,
+        )
+    }
+
+    @Test
+    fun resolvePostVdPauseFocusTarget_fallsBackToHomeWhenOnlyPausedVdExistsAndRespectsExternalApps() {
+        assertTrue(
+            resolvePostVdPauseFocusTarget(
+                hasVisibleVirtualDisplays = true,
+                hasActiveUnpausedVirtualDisplay = false,
+                unfocusInVdModeEnabled = true,
+                isScreenOffShowing = false,
+                isAvmBlankShowing = false,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndVisible = true,
+                isOverlayOpen = false,
+                isImeVisible = false,
+                isInteractiveSplitPickerVisible = false,
+            ) == PostVdPauseFocusTarget.HOME_TASK,
+        )
+        assertTrue(
+            resolvePostVdPauseFocusTarget(
+                hasVisibleVirtualDisplays = false,
+                hasActiveUnpausedVirtualDisplay = false,
+                unfocusInVdModeEnabled = false,
+                isScreenOffShowing = false,
+                isAvmBlankShowing = false,
+                hiddenForExternalApp = true,
+                hasForeignAppOnDefaultDisplay = false,
+                isHomeAliveAndVisible = true,
+                isOverlayOpen = false,
+                isImeVisible = false,
+                isInteractiveSplitPickerVisible = false,
+            ) == PostVdPauseFocusTarget.NONE,
+        )
+        assertTrue(
+            resolvePostVdPauseFocusTarget(
+                hasVisibleVirtualDisplays = false,
+                hasActiveUnpausedVirtualDisplay = false,
+                unfocusInVdModeEnabled = false,
+                isScreenOffShowing = false,
+                isAvmBlankShowing = false,
+                hiddenForExternalApp = false,
+                hasForeignAppOnDefaultDisplay = true,
+                isHomeAliveAndVisible = true,
+                isOverlayOpen = false,
+                isImeVisible = false,
+                isInteractiveSplitPickerVisible = false,
+            ) == PostVdPauseFocusTarget.NONE,
+        )
+    }
 }

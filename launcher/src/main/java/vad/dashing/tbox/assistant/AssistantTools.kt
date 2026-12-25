@@ -5,28 +5,50 @@ import android.content.Intent
 import android.media.AudioManager
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 import vad.dashing.tbox.CanDataRepository
+import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.HeadUnitCanMode
+import vad.dashing.tbox.MIRROR_FOLD_SWITCH_VALUE_FOLD
+import vad.dashing.tbox.MIRROR_FOLD_SWITCH_VALUE_UNFOLD
+import vad.dashing.tbox.PlatformAudioDomain
 import vad.dashing.tbox.SharedMediaControlService
+import vad.dashing.tbox.camd.CamdCameraRepository
 import vad.dashing.tbox.mbcan.BodyComfortDomain
+import vad.dashing.tbox.mbcan.CarSettingsAdasDomain
+import vad.dashing.tbox.mbcan.CarSettingsAudioDomain
+import vad.dashing.tbox.mbcan.CarSettingsHudDomain
+import vad.dashing.tbox.mbcan.CarSettingsLocksLightsDomain
+import vad.dashing.tbox.mbcan.FcwSensitivity
+import vad.dashing.tbox.mbcan.FollowMeHomeMode
+import vad.dashing.tbox.mbcan.HeadlightMode
+import vad.dashing.tbox.mbcan.HvacCustomMode
 import vad.dashing.tbox.mbcan.MbCanBinaryState
+import vad.dashing.tbox.mbcan.MbCanCommand
+import vad.dashing.tbox.mbcan.MbCanKnownAudioPropertyId
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 import vad.dashing.tbox.ui.launcher.HeadUnitBrightnessRepository
+import vad.dashing.tbox.ui.launcher.HeadUnitDayNightRepository
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.LauncherDestinationPresetStore
 import vad.dashing.tbox.ui.launcher.LauncherGasPedalSportAutomation
 import vad.dashing.tbox.ui.launcher.LauncherPhonePresetStore
 import vad.dashing.tbox.ui.launcher.LauncherRecirculationAutomation
+import java.util.Locale
+import vad.dashing.tbox.ui.launcher.LauncherAlertId
 import vad.dashing.tbox.ui.launcher.LauncherScreenOffActivity
 import vad.dashing.tbox.ui.launcher.LauncherThemeState
+import vad.dashing.tbox.ui.launcher.LauncherTireRepository
+import vad.dashing.tbox.ui.launcher.LauncherVehicleAlertsRepository
 import vad.dashing.tbox.ui.launcher.PlatformAudioRepository
 import vad.dashing.tbox.ui.launcher.PlatformVolumeChannel
 import vad.dashing.tbox.ui.launcher.isTrunkOpenAllowed
 import vad.dashing.tbox.ui.launcher.launchDestinationShortcut
 import vad.dashing.tbox.ui.launcher.launchLauncherAppEmbedded
+import vad.dashing.tbox.ui.launcher.mergeTireStateWithCanData
 import vad.dashing.tbox.ui.sendSetMbCanProperty
 import vad.dashing.tbox.ui.sendToggleMbCanProperty
 
@@ -56,6 +78,7 @@ internal object AssistantToolParser {
         "open_app",
         "navigate_to",
         "call_contact",
+        "get_status",
         "delegate_to_cloud",
         "reply_only",
     )
@@ -165,6 +188,107 @@ internal object AssistantToolSafety {
             "vent", "tilt", "crack" -> BodyComfortDomain.percentToWrite(20)
             else -> null
         }
+    }
+
+    fun resolveLightControlValue(state: String): Int? = when (state.trim().lowercase()) {
+        "auto" -> HeadlightMode.Auto.rawValue
+        "park", "position", "sidelight" -> HeadlightMode.Park.rawValue
+        "low", "low_beam", "on" -> HeadlightMode.Low.rawValue
+        "off" -> HeadlightMode.Off.rawValue
+        else -> null
+    }
+
+    fun resolveFollowMeHomeValue(state: String): Int? = when (state.trim().lowercase()) {
+        "30", "30s", "sec30", "on" -> FollowMeHomeMode.Sec30.mbCanWriteValue
+        "60", "60s", "sec60" -> FollowMeHomeMode.Sec60.mbCanWriteValue
+        "off", "0" -> FollowMeHomeMode.Off.mbCanWriteValue
+        else -> null
+    }
+
+    fun resolveTurnFlashCountValue(count: Int): Int? = when (count) {
+        3 -> 1
+        5 -> 2
+        7 -> 3
+        else -> null
+    }
+
+    fun resolveLasModeValue(state: String): Int? = when (state.trim().lowercase()) {
+        "ldw" -> MbCanKnownVehiclePropertyId.LAS_MODE_LDW
+        "lka", "on" -> MbCanKnownVehiclePropertyId.LAS_MODE_LKA
+        "off" -> MbCanKnownVehiclePropertyId.LAS_MODE_OFF
+        else -> null
+    }
+
+    fun resolveFcwSensitivityValue(state: String): Int? = when (state.trim().lowercase()) {
+        "far", "high" -> CarSettingsAdasDomain.encodeFcwSensitivityMbCan(FcwSensitivity.Far)
+        "standard", "medium", "normal", "mid" -> CarSettingsAdasDomain.encodeFcwSensitivityMbCan(FcwSensitivity.Standard)
+        "near", "low" -> CarSettingsAdasDomain.encodeFcwSensitivityMbCan(FcwSensitivity.Near)
+        else -> null
+    }
+
+    fun resolveHvacCustomModeValue(state: String): Int? = when (state.trim().lowercase()) {
+        "eco" -> HvacCustomMode.Eco.mbCanValue
+        "comfort", "normal" -> HvacCustomMode.Comfort.mbCanValue
+        "strong", "power", "turbo", "sport" -> HvacCustomMode.Strong.mbCanValue
+        else -> null
+    }
+
+    fun resolveEpsModeValue(state: String): Int? = when (state.trim().lowercase()) {
+        "eco", "light" -> 1
+        "comfort", "normal" -> 2
+        "sport", "spt", "heavy" -> 3
+        else -> null
+    }
+
+    fun resolveEqModeValue(mode: String): Int? = when (mode.trim().lowercase()) {
+        "pop" -> CarSettingsAudioDomain.EQ_MODE_POP
+        "rock" -> CarSettingsAudioDomain.EQ_MODE_ROCK
+        "jazz" -> CarSettingsAudioDomain.EQ_MODE_JAZZ
+        "classic", "classical" -> CarSettingsAudioDomain.EQ_MODE_CLASSIC
+        "voice", "vocal" -> CarSettingsAudioDomain.EQ_MODE_VOICE
+        "custom", "user" -> CarSettingsAudioDomain.EQ_MODE_CUSTOM
+        else -> null
+    }
+
+    fun resolveHeadrestValue(mode: String): Int? = when (mode.trim().lowercase()) {
+        "only" -> PlatformAudioDomain.HEADREST_ONLY
+        "assist", "on" -> PlatformAudioDomain.HEADREST_ASSIST
+        "off" -> PlatformAudioDomain.HEADREST_OFF
+        else -> null
+    }
+
+    fun resolveRadioBandValue(band: String): Int? = when (band.trim().lowercase()) {
+        "fm" -> 1
+        "am" -> 2
+        else -> null
+    }
+
+    fun resolveStatusMetric(raw: String): String = when (raw.trim().lowercase().replace('-', '_').replace(' ', '_')) {
+        "", "summary", "all", "status", "full", "health", "diagnostics", "report", "car", "vehicle", "overview" -> "summary"
+        "alerts", "alert", "errors", "error", "faults", "fault", "warnings", "warning", "dtc", "problems" -> "alerts"
+        "outside_temp", "outside_temperature", "outdoor_temp", "exterior_temp", "street_temp", "ambient_temp" -> "outside_temp"
+        "inside_temp", "inside_temperature", "cabin_temp", "interior_temp", "salon_temp" -> "inside_temp"
+        "engine_temp", "engine_temperature", "coolant", "coolant_temp", "motor_temp" -> "engine_temp"
+        "gearbox_temp", "gearbox_oil_temp", "transmission_temp", "oil_temp", "kpp_temp" -> "gearbox_temp"
+        "temperatures", "temperature", "temps", "temp" -> "temperatures"
+        "tire_pressure", "tires_pressure", "tyre_pressure", "wheel_pressure", "pressure", "tpms" -> "tire_pressure"
+        "tire_temp", "tires_temp", "tire_temperature", "tyre_temp", "wheel_temp" -> "tire_temp"
+        "tires", "tyres", "wheels" -> "tires"
+        "fuel", "fuel_level", "gas", "petrol", "tank" -> "fuel"
+        "range", "cruising_range", "distance_to_empty", "dte" -> "range"
+        "consumption", "fuel_consumption", "avg_consumption", "current_consumption", "mpg" -> "consumption"
+        "battery", "voltage", "battery_voltage", "akb", "volt" -> "battery"
+        "odometer", "mileage", "total_distance" -> "odometer"
+        "maintenance", "service", "to", "next_service" -> "maintenance"
+        "air_quality", "air", "pm25", "pm2_5", "aqi" -> "air_quality"
+        "trip", "trip_summary", "current_trip", "drive_summary" -> "trip"
+        else -> "summary"
+    }
+
+    fun resolveMirrorFoldValue(state: String): Int? = when (state.trim().lowercase()) {
+        "fold", "on" -> MIRROR_FOLD_SWITCH_VALUE_FOLD
+        "unfold", "off" -> MIRROR_FOLD_SWITCH_VALUE_UNFOLD
+        else -> null
     }
 }
 
@@ -282,7 +406,73 @@ internal object AssistantTools {
         return parts.joinToString(",")
     }
 
-    fun execute(context: Context, call: AssistantToolCall): AssistantToolExecutionResult {
+    const val SEQUENTIAL_CAN_DELAY_MS = 300L
+
+    /**
+     * Expands a window target into individual CAN window property IDs so grouped commands
+     * ("все окна", "передние окна", "задние окна") are dispatched sequentially with a delay.
+     */
+    internal fun resolveWindowPropertySequence(target: String): List<Int> = when (target) {
+        "window_fl" -> listOf(MbCanKnownVehiclePropertyId.WINDOW_FL_POS)
+        "window_fr" -> listOf(MbCanKnownVehiclePropertyId.WINDOW_FR_POS)
+        "window_rl" -> listOf(MbCanKnownVehiclePropertyId.WINDOW_RL_POS)
+        "window_rr" -> listOf(MbCanKnownVehiclePropertyId.WINDOW_RR_POS)
+        "windows_front" -> listOf(
+            MbCanKnownVehiclePropertyId.WINDOW_FL_POS,
+            MbCanKnownVehiclePropertyId.WINDOW_FR_POS,
+        )
+        "windows_rear" -> listOf(
+            MbCanKnownVehiclePropertyId.WINDOW_RL_POS,
+            MbCanKnownVehiclePropertyId.WINDOW_RR_POS,
+        )
+        else -> listOf(
+            MbCanKnownVehiclePropertyId.WINDOW_FL_POS,
+            MbCanKnownVehiclePropertyId.WINDOW_FR_POS,
+            MbCanKnownVehiclePropertyId.WINDOW_RL_POS,
+            MbCanKnownVehiclePropertyId.WINDOW_RR_POS,
+        )
+    }
+
+    private class CanCommandPacer(
+        private val context: Context,
+        private val delayMs: Long = SEQUENTIAL_CAN_DELAY_MS,
+    ) {
+        private var sentCount = 0
+
+        suspend fun set(propId: Int, value: Int) {
+            if (sentCount++ > 0) delay(delayMs)
+            sendSetMbCanProperty(context, propId, value)
+        }
+
+        suspend fun toggle(propId: Int) {
+            if (sentCount++ > 0) delay(delayMs)
+            sendToggleMbCanProperty(context, propId)
+        }
+
+        suspend fun applyBinaryArg(args: JSONObject, key: String, propId: Int): Int {
+            if (!args.has(key) || args.isNull(key)) return 0
+            applyBinary(propId, args.optString(key).lowercase())
+            return 1
+        }
+
+        suspend fun applyBinary(propId: Int, state: String) {
+            when (state) {
+                "on" -> set(propId, 2)
+                "off" -> set(propId, 1)
+                else -> toggle(propId)
+            }
+        }
+
+        suspend fun applyInvertedBinary(propId: Int, state: String) {
+            when (state) {
+                "on" -> set(propId, 1)
+                "off" -> set(propId, 2)
+                else -> toggle(propId)
+            }
+        }
+    }
+
+    suspend fun execute(context: Context, call: AssistantToolCall): AssistantToolExecutionResult {
         val appContext = context.applicationContext
         val reply = call.reply
         return when (call.tool) {
@@ -293,13 +483,11 @@ internal object AssistantTools {
             "set_body" -> executeBody(appContext, call.args, reply)
             "set_audio" -> executeAudio(appContext, call.args, reply)
             "set_display" -> executeDisplay(appContext, call.args, reply)
-            "open_camera" -> {
-                launchLauncherAppEmbedded(appContext, "com.mengbo.avm")
-                AssistantToolExecutionResult.Executed(call.tool, reply.ifBlank { "Открываю камеры 360" })
-            }
+            "open_camera" -> executeOpenCamera(appContext, call.args, reply)
             "open_app" -> executeOpenApp(appContext, call.args, reply)
             "navigate_to" -> executeNavigateTo(appContext, call.args, reply)
             "call_contact" -> executeCallContact(appContext, call.args, reply)
+            "get_status" -> executeGetStatus(appContext, call.args)
             "delegate_to_cloud" -> {
                 val query = call.args.optString("query").trim()
                 AssistantToolExecutionResult.CloudDelegation(
@@ -312,31 +500,109 @@ internal object AssistantTools {
         }
     }
 
-    private fun executeClimate(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
+    private suspend fun executeOpenCamera(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
+        val action = args.optString("action").lowercase()
+        val mode = args.optString("mode").lowercase()
+        return when (action.ifBlank { mode }) {
+            "close_all" -> {
+                CamdCameraRepository.closeAll(context)
+                AssistantToolExecutionResult.Executed("open_camera", reply.ifBlank { "Закрываю окна камер" })
+            }
+            "rec_on" -> {
+                CamdCameraRepository.setRecorderEnabled(context, true)
+                AssistantToolExecutionResult.Executed("open_camera", reply.ifBlank { "Регистратор включён" })
+            }
+            "rec_off" -> {
+                CamdCameraRepository.setRecorderEnabled(context, false)
+                AssistantToolExecutionResult.Executed("open_camera", reply.ifBlank { "Регистратор выключен" })
+            }
+            "rec_sos" -> {
+                val res = CamdCameraRepository.triggerRecorderSos(context)
+                if (res.isSuccess) {
+                    AssistantToolExecutionResult.Executed("open_camera", reply.ifBlank { "Аварийная запись сохранена" })
+                } else {
+                    AssistantToolExecutionResult.Failed("open_camera", "Не удалось сохранить аварийную запись")
+                }
+            }
+            "avm_hold" -> {
+                CamdCameraRepository.setHoldStockAvm(context, true)
+                AssistantToolExecutionResult.Executed("open_camera", reply.ifBlank { "Штатный круговой обзор отключён" })
+            }
+            "avm_release" -> {
+                CamdCameraRepository.setHoldStockAvm(context, false)
+                AssistantToolExecutionResult.Executed("open_camera", reply.ifBlank { "Штатный круговой обзор возвращён" })
+            }
+            else -> {
+                launchLauncherAppEmbedded(context, "com.mengbo.avm")
+                AssistantToolExecutionResult.Executed("open_camera", reply.ifBlank { "Открываю камеры 360" })
+            }
+        }
+    }
+
+    private suspend fun executeClimate(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
         val actions = mutableListOf<String>()
-        if (applyBinaryArg(context, args, "power", MbCanKnownVehiclePropertyId.HVAC_POWER) > 0) {
+        val can = CanCommandPacer(context)
+        if (can.applyBinaryArg(args, "power", MbCanKnownVehiclePropertyId.HVAC_POWER) > 0) {
             actions += "Климат ${formatActionState(args.optString("power"))}"
         }
-        if (applyBinaryArg(context, args, "ac", MbCanKnownVehiclePropertyId.HVAC_POWER) > 0) {
+        if (can.applyBinaryArg(args, "ac", MbCanKnownVehiclePropertyId.HVAC_POWER) > 0) {
             actions += "Кондиционер ${formatActionState(args.optString("ac"))}"
         }
-        if (applyBinaryArg(context, args, "auto", MbCanKnownVehiclePropertyId.HVAC_AUTO_STATE) > 0) {
+        if (can.applyBinaryArg(args, "ac_max", MbCanKnownVehiclePropertyId.HVAC_AC_MAX) > 0) {
+            actions += "AC MAX ${formatActionState(args.optString("ac_max"))}"
+        }
+        if (can.applyBinaryArg(args, "auto", MbCanKnownVehiclePropertyId.HVAC_AUTO_STATE) > 0) {
             actions += "Авто-климат ${formatActionState(args.optString("auto"))}"
         }
-        if (applyBinaryArg(context, args, "sync", MbCanKnownVehiclePropertyId.HVAC_SYNC_SWITCH) > 0) {
+        if (can.applyBinaryArg(args, "sync", MbCanKnownVehiclePropertyId.HVAC_SYNC_SWITCH) > 0) {
             actions += "Синхронизация ${formatActionState(args.optString("sync"))}"
         }
-        if (applyBinaryArg(context, args, "front_defrost", MbCanKnownVehiclePropertyId.HVAC_DEFROSTER_SWITCH) > 0) {
-            actions += "Обдув лобового ${formatActionState(args.optString("front_defrost"))}"
+        if (args.has("front_defrost") && !args.isNull("front_defrost")) {
+            val state = args.optString("front_defrost").lowercase()
+            val value = if (state == "off") {
+                MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE
+            } else {
+                MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_DEFROST
+            }
+            can.set(MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION, value)
+            actions += "Обдув лобового ${formatActionState(state)}"
         }
-        if (applyBinaryArg(context, args, "rear_defrost", MbCanKnownVehiclePropertyId.HVAC_DEFROSTER_SWITCH) > 0) {
+        if (can.applyBinaryArg(args, "rear_defrost", MbCanKnownVehiclePropertyId.HVAC_DEFROSTER_SWITCH) > 0) {
             actions += "Обогрев заднего стекла ${formatActionState(args.optString("rear_defrost"))}"
         }
-        if (applyBinaryArg(context, args, "windscreen_heat", MbCanKnownVehiclePropertyId.FRONT_WINDSCREEN_HEAT_SWITCH) > 0) {
+        if (can.applyBinaryArg(args, "windscreen_heat", MbCanKnownVehiclePropertyId.FRONT_WINDSCREEN_HEAT_SWITCH) > 0) {
             actions += "Обогрев лобового ${formatActionState(args.optString("windscreen_heat"))}"
         }
-        if (applyBinaryArg(context, args, "pm25", MbCanKnownVehiclePropertyId.HVAC_PM25_MONITORING) > 0) {
-            actions += "Очистка воздуха ${formatActionState(args.optString("pm25"))}"
+        if (can.applyBinaryArg(args, "pm25", MbCanKnownVehiclePropertyId.HVAC_PM25_MONITORING) > 0) {
+            actions += "Мониторинг PM2.5 ${formatActionState(args.optString("pm25"))}"
+        }
+        if (can.applyBinaryArg(args, "aqs", MbCanKnownVehiclePropertyId.HVAC_AQS) > 0) {
+            actions += "Ионизация / очистка воздуха ${formatActionState(args.optString("aqs"))}"
+        }
+        if (can.applyBinaryArg(args, "anion", MbCanKnownVehiclePropertyId.HVAC_AQS) > 0) {
+            actions += "Ионизация / очистка воздуха ${formatActionState(args.optString("anion"))}"
+        }
+        if (can.applyBinaryArg(args, "auto_ventilation", MbCanKnownVehiclePropertyId.HVAC_VENTILATION_AUTO_SWITCH) > 0) {
+            actions += "Авто-вентиляция ${formatActionState(args.optString("auto_ventilation"))}"
+        }
+        if (can.applyBinaryArg(args, "first_blowing", MbCanKnownVehiclePropertyId.POWER_FIRST_BREATH) > 0) {
+            actions += "Первое обдувание ${formatActionState(args.optString("first_blowing"))}"
+        }
+        if (can.applyBinaryArg(args, "bt_reduce_fan", MbCanKnownVehiclePropertyId.BT_REDUCED_WIND_SPEED) > 0) {
+            actions += "Снижение обдува при звонке ${formatActionState(args.optString("bt_reduce_fan"))}"
+        }
+        if (args.has("custom_mode") && !args.isNull("custom_mode")) {
+            val rawName = args.optString("custom_mode").lowercase()
+            val modeVal = AssistantToolSafety.resolveHvacCustomModeValue(rawName)
+            if (modeVal != null) {
+                can.set(MbCanKnownVehiclePropertyId.HVAC_CUSTOM, modeVal)
+                val label = when (modeVal) {
+                    HvacCustomMode.Eco.mbCanValue -> "Эко"
+                    HvacCustomMode.Comfort.mbCanValue -> "Комфорт"
+                    else -> "Сильный"
+                }
+                actions += "Режим климата: $label"
+            }
         }
 
         if (args.has("recirc") && !args.isNull("recirc")) {
@@ -344,23 +610,21 @@ internal object AssistantTools {
             LauncherRecirculationAutomation.onManualToggleRequested()
             when (state) {
                 "on" -> {
-                    sendSetMbCanProperty(
-                        context,
+                    can.set(
                         MbCanKnownVehiclePropertyId.HVAC_AIR_RECIRCULATION,
                         MbCanKnownVehiclePropertyId.HVAC_AIR_RECIRCULATION_VALUE_ON,
                     )
                     actions += "Рециркуляция вкл"
                 }
                 "off" -> {
-                    sendSetMbCanProperty(
-                        context,
+                    can.set(
                         MbCanKnownVehiclePropertyId.HVAC_AIR_RECIRCULATION,
                         MbCanKnownVehiclePropertyId.HVAC_AIR_RECIRCULATION_VALUE_OFF,
                     )
                     actions += "Рециркуляция выкл"
                 }
                 "toggle" -> {
-                    sendToggleMbCanProperty(context, MbCanKnownVehiclePropertyId.HVAC_AIR_RECIRCULATION)
+                    can.toggle(MbCanKnownVehiclePropertyId.HVAC_AIR_RECIRCULATION)
                     actions += "Рециркуляция переключена"
                 }
             }
@@ -370,8 +634,7 @@ internal object AssistantTools {
             val celsius = args.optDouble("driver_temp", Double.NaN).toFloat()
             if (!celsius.isNaN()) {
                 val clamped = AssistantToolSafety.clampTempCelsius(celsius)
-                sendSetMbCanProperty(
-                    context,
+                can.set(
                     MbCanKnownVehiclePropertyId.HVAC_TEMPERATURE,
                     AssistantToolSafety.tempCelsiusToRaw(clamped),
                 )
@@ -382,8 +645,7 @@ internal object AssistantTools {
             val celsius = args.optDouble("pass_temp", Double.NaN).toFloat()
             if (!celsius.isNaN()) {
                 val clamped = AssistantToolSafety.clampTempCelsius(celsius)
-                sendSetMbCanProperty(
-                    context,
+                can.set(
                     MbCanKnownVehiclePropertyId.HVAC_FR_TEMPERATURE,
                     AssistantToolSafety.tempCelsiusToRaw(clamped),
                 )
@@ -395,8 +657,7 @@ internal object AssistantTools {
             if (delta != 0f) {
                 val curCelsius = CanDataRepository.climateSetTemperature1.value ?: 22.0f
                 val nextCelsius = AssistantToolSafety.clampTempCelsius(curCelsius + delta.coerceIn(-5f, 5f))
-                sendSetMbCanProperty(
-                    context,
+                can.set(
                     MbCanKnownVehiclePropertyId.HVAC_TEMPERATURE,
                     AssistantToolSafety.tempCelsiusToRaw(nextCelsius),
                 )
@@ -406,7 +667,7 @@ internal object AssistantTools {
         if (args.has("fan_speed") && !args.isNull("fan_speed")) {
             val speed = args.optInt("fan_speed", -1)
             if (speed in 1..8) {
-                sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.HVAC_FAN_SPEED, speed)
+                can.set(MbCanKnownVehiclePropertyId.HVAC_FAN_SPEED, speed)
                 actions += "Скорость обдува: $speed"
             }
         }
@@ -421,7 +682,7 @@ internal object AssistantTools {
                 else -> null
             }
             if (dir != null) {
-                sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION, dir)
+                can.set(MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION, dir)
                 val label = when (dirName) {
                     "face" -> "в лицо"
                     "foot", "feet" -> "в ноги"
@@ -444,9 +705,10 @@ internal object AssistantTools {
         }
     }
 
-    private fun executeHeating(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
+    private suspend fun executeHeating(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
         val actions = mutableListOf<String>()
-        if (applyBinaryArg(context, args, "steering_wheel", MbCanKnownVehiclePropertyId.STEERING_WHEEL_HEAT_SWITCH) > 0) {
+        val can = CanCommandPacer(context)
+        if (can.applyBinaryArg(args, "steering_wheel", MbCanKnownVehiclePropertyId.STEERING_WHEEL_HEAT_SWITCH) > 0) {
             actions += "Обогрев руля ${formatActionState(args.optString("steering_wheel"))}"
         }
 
@@ -489,7 +751,7 @@ internal object AssistantTools {
                     propId == MbCanKnownVehiclePropertyId.REAR_RIGHT_SEAT_HEAT_SWITCH
                 // Rear seats support heat only (1..4); skip vent values.
                 if (isRear && rawValue > 4) continue
-                sendSetMbCanProperty(context, propId, rawValue)
+                can.set(propId, rawValue)
                 appliedSeats++
             }
             if (appliedSeats > 0) {
@@ -521,50 +783,120 @@ internal object AssistantTools {
         }
     }
 
-    private fun executeDriveMode(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
+    private suspend fun executeDriveMode(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
+        val actions = mutableListOf<String>()
+        val can = CanCommandPacer(context)
         val mode = args.optString("mode").lowercase()
-        val (std, wet, label) = when (mode) {
-            "normal", "nor", "comfort" -> Triple(0, 2, "Нормальный")
-            "sport", "spt" -> Triple(1, 0, "Спорт")
-            "eco" -> Triple(2, 1, "Эко")
-            "snow" -> Triple(3, 3, "Снег")
-            "mud" -> Triple(4, 4, "Грязь")
-            "sand" -> Triple(5, 5, "Песок")
-            "smart" -> Triple(6, 6, "Смарт")
-            else -> return AssistantToolExecutionResult.Failed("set_drive_mode", "Неизвестный режим: $mode")
+        if (mode.isNotBlank()) {
+            val (std, wet, label) = when (mode) {
+                "normal", "nor", "comfort" -> Triple(0, 2, "Нормальный")
+                "sport", "spt" -> Triple(1, 0, "Спорт")
+                "eco" -> Triple(2, 1, "Эко")
+                "snow" -> Triple(3, 3, "Снег")
+                "mud" -> Triple(4, 4, "Грязь")
+                "sand" -> Triple(5, 5, "Песок")
+                "smart" -> Triple(6, 6, "Смарт")
+                else -> return AssistantToolExecutionResult.Failed("set_drive_mode", "Неизвестный режим: $mode")
+            }
+            LauncherGasPedalSportAutomation.onManualDriveModeSelection()
+            can.set(MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE, std)
+            if (!LauncherAppConfigStore.isManualGearbox(context)) {
+                can.set(MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE_6DCT_WET, wet)
+            }
+            actions += "Режим: $label"
         }
-        LauncherGasPedalSportAutomation.onManualDriveModeSelection()
-        sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE, std)
-        if (!LauncherAppConfigStore.isManualGearbox(context)) {
-            sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE_6DCT_WET, wet)
+        if (args.has("eps_mode") && !args.isNull("eps_mode")) {
+            val epsRaw = AssistantToolSafety.resolveEpsModeValue(args.optString("eps_mode"))
+            if (epsRaw != null) {
+                can.set(MbCanKnownVehiclePropertyId.VEHICLE_PROPERTY_EPS_MODE, epsRaw)
+                val epsLabel = when (epsRaw) {
+                    1 -> "Эко"
+                    2 -> "Комфорт"
+                    else -> "Спорт"
+                }
+                actions += "Режим руля (EPS): $epsLabel"
+            }
         }
-        return AssistantToolExecutionResult.Executed("set_drive_mode", reply.ifBlank { "Режим: $label" })
+        if (args.has("steering_mode") && !args.isNull("steering_mode")) {
+            val steerRaw = AssistantToolSafety.resolveEpsModeValue(args.optString("steering_mode"))
+            if (steerRaw != null) {
+                can.set(MbCanKnownVehiclePropertyId.VEHICLE_PROPERTY_STEERING_MODE, steerRaw)
+                val steerLabel = when (steerRaw) {
+                    1 -> "Эко"
+                    2 -> "Комфорт"
+                    else -> "Спорт"
+                }
+                actions += "Рулевое управление: $steerLabel"
+            }
+        }
+        return if (actions.isNotEmpty()) {
+            AssistantToolExecutionResult.Executed("set_drive_mode", reply.ifBlank { actions.joinToString(", ") })
+        } else {
+            AssistantToolExecutionResult.Failed("set_drive_mode", "Не указан режим движения")
+        }
     }
 
-    private fun executeAdas(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
+    private suspend fun executeAdas(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
         val target = args.optString("target").lowercase()
         val state = args.optString("state", "toggle").lowercase()
+        val can = CanCommandPacer(context)
+        when (target) {
+            "lka", "las", "las_mode" -> {
+                val lasVal = AssistantToolSafety.resolveLasModeValue(state)
+                    ?: return AssistantToolExecutionResult.Failed("set_adas", "Неизвестный режим полосы: $state")
+                can.set(MbCanKnownVehiclePropertyId.LAS_MODE_SELECTION, lasVal)
+                val msg = when (lasVal) {
+                    MbCanKnownVehiclePropertyId.LAS_MODE_LDW -> "Режим полосы: LDW"
+                    MbCanKnownVehiclePropertyId.LAS_MODE_LKA -> "Удержание в полосе: LKA"
+                    else -> "Удержание в полосе выкл"
+                }
+                return AssistantToolExecutionResult.Executed("set_adas", reply.ifBlank { msg })
+            }
+            "fcw_sensitivity" -> {
+                val raw = AssistantToolSafety.resolveFcwSensitivityValue(state)
+                    ?: return AssistantToolExecutionResult.Failed("set_adas", "Неизвестная чувствительность FCW: $state")
+                can.set(MbCanKnownVehiclePropertyId.FCW_OPTION, raw)
+                val label = when (state) {
+                    "far", "high" -> "далеко"
+                    "near", "low" -> "близко"
+                    else -> "стандарт"
+                }
+                return AssistantToolExecutionResult.Executed("set_adas", reply.ifBlank { "Чувствительность FCW: $label" })
+            }
+            "ldw_sensitivity" -> {
+                val raw = when (state) {
+                    "high" -> 1
+                    "low" -> 0
+                    else -> return AssistantToolExecutionResult.Failed("set_adas", "Неизвестная чувствительность LDW: $state")
+                }
+                can.set(MbCanKnownVehiclePropertyId.LAS_SENSITIVITY_LEVEL, raw)
+                val label = if (raw == 1) "высокая" else "низкая"
+                return AssistantToolExecutionResult.Executed("set_adas", reply.ifBlank { "Чувствительность LDW: $label" })
+            }
+        }
         val (propId, label) = when (target) {
             "parking_radar" -> MbCanKnownVehiclePropertyId.PARKING_RADAR_SWITCH to "Парктроник"
             "avh" -> MbCanKnownVehiclePropertyId.AVH_SWITCH to "Auto Hold"
             "hdc" -> MbCanKnownVehiclePropertyId.HDC_SWITCH to "Помощь при спуске"
             "esc_off" -> MbCanKnownVehiclePropertyId.ESC_OFF_SWITCH to "ESC Off"
             "fcw" -> MbCanKnownVehiclePropertyId.FCW_SWITCH to "FCW"
+            "aeb" -> MbCanKnownVehiclePropertyId.ACC_AUTOBRAKE_SW to "Автоторможение (AEB)"
+            "distance_warning" -> MbCanKnownVehiclePropertyId.SAFE_DISTANCE_WARNING to "Контроль дистанции"
+            "ngp", "tja_ica" -> MbCanKnownVehiclePropertyId.TJA_ICA_SWITCH to "NGP (TJA/ICA)"
             "bsd" -> MbCanKnownVehiclePropertyId.BSD_SWITCH to "Контроль слепых зон"
             "dow" -> MbCanKnownVehiclePropertyId.DOW_SWITCH to "DOW"
             "ldw" -> MbCanKnownVehiclePropertyId.LDW_SWITCH to "LDW"
-            "lka", "las" -> MbCanKnownVehiclePropertyId.LAS_MODE_SELECTION to "Удержание в полосе"
             "hma" -> MbCanKnownVehiclePropertyId.HMA_SWITCH to "Автодальний"
             else -> return AssistantToolExecutionResult.Failed("set_adas", "Неизвестная система: $target")
         }
         if (target == "parking_radar") {
             when (state) {
-                "on" -> sendSetMbCanProperty(context, propId, MbCanKnownVehiclePropertyId.PARKING_RADAR_SWITCH_VALUE_ON)
-                "off" -> sendSetMbCanProperty(context, propId, MbCanKnownVehiclePropertyId.PARKING_RADAR_SWITCH_VALUE_OFF)
-                else -> sendToggleMbCanProperty(context, propId)
+                "on" -> can.set(propId, MbCanKnownVehiclePropertyId.PARKING_RADAR_SWITCH_VALUE_ON)
+                "off" -> can.set(propId, MbCanKnownVehiclePropertyId.PARKING_RADAR_SWITCH_VALUE_OFF)
+                else -> can.toggle(propId)
             }
         } else {
-            applyBinaryValue(context, propId, state)
+            can.applyBinary(propId, state)
         }
         return AssistantToolExecutionResult.Executed(
             "set_adas",
@@ -572,48 +904,60 @@ internal object AssistantTools {
         )
     }
 
-    private fun executeBody(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
+    private suspend fun executeBody(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
         val target = args.optString("target").lowercase()
         val state = args.optString("state", "toggle").lowercase()
         val speed = CanDataRepository.carSpeedAccurate.value ?: CanDataRepository.carSpeed.value
         if (!AssistantToolSafety.isBodyTargetAllowedAtSpeed(target, speed)) {
             return AssistantToolExecutionResult.Blocked("set_body", "Недоступно на ходу")
         }
+        val can = CanCommandPacer(context)
         return when (target) {
             "mirrors" -> {
                 val propId = MbCanKnownVehiclePropertyId.MIRROR_FOLD_SWITCH
-                val msg = when (state) {
-                    "fold", "on" -> {
-                        sendSetMbCanProperty(context, propId, 2)
+                val foldVal = AssistantToolSafety.resolveMirrorFoldValue(state)
+                val msg = when (foldVal) {
+                    MIRROR_FOLD_SWITCH_VALUE_FOLD -> {
+                        can.set(propId, MIRROR_FOLD_SWITCH_VALUE_FOLD)
                         "Складываю зеркала"
                     }
-                    "unfold", "off" -> {
-                        sendSetMbCanProperty(context, propId, 1)
+                    MIRROR_FOLD_SWITCH_VALUE_UNFOLD -> {
+                        can.set(propId, MIRROR_FOLD_SWITCH_VALUE_UNFOLD)
                         "Раскладываю зеркала"
                     }
                     else -> {
-                        sendToggleMbCanProperty(context, propId)
+                        can.toggle(propId)
                         "Зеркала переключены"
                     }
                 }
                 AssistantToolExecutionResult.Executed("set_body", reply.ifBlank { msg })
+            }
+            "mirror_autofold" -> {
+                can.applyBinary(MbCanKnownVehiclePropertyId.MIRROR_AUTOFOLD, state)
+                AssistantToolExecutionResult.Executed(
+                    "set_body",
+                    reply.ifBlank { "Автоскладывание зеркал ${formatActionState(state)}" },
+                )
             }
             "trunk" -> {
                 if (!isTrunkOpenAllowed(context)) {
                     return AssistantToolExecutionResult.Blocked("set_body", "Переведите КПП в P для багажника")
                 }
                 val msg = if (state == "pause") {
-                    sendSetMbCanProperty(
-                        context,
+                    can.set(
                         MbCanKnownVehiclePropertyId.VEHICLE_PLG_CONTROL,
                         MbCanKnownVehiclePropertyId.VEHICLE_PLG_CONTROL_PAUSE,
                     )
                     "Багажник остановлен"
                 } else {
-                    sendSetMbCanProperty(
-                        context,
+                    can.set(
                         MbCanKnownVehiclePropertyId.VEHICLE_PLG_CONTROL,
                         MbCanKnownVehiclePropertyId.VEHICLE_PLG_CONTROL_OPEN_CLOSE,
+                    )
+                    // Stock MBVehicleManager.openClosePlgControl pulses 1 then resets to 0.
+                    can.set(
+                        MbCanKnownVehiclePropertyId.VEHICLE_PLG_CONTROL,
+                        MbCanKnownVehiclePropertyId.VEHICLE_PLG_CONTROL_RESET,
                     )
                     when (state) {
                         "open" -> "Открываю багажник"
@@ -623,29 +967,121 @@ internal object AssistantTools {
                 }
                 AssistantToolExecutionResult.Executed("set_body", reply.ifBlank { msg })
             }
+            "light_control", "headlights" -> {
+                val raw = AssistantToolSafety.resolveLightControlValue(state)
+                    ?: return AssistantToolExecutionResult.Failed("set_body", "Неизвестный режим фар: $state")
+                can.set(MbCanKnownVehiclePropertyId.LIGHT_CONTROL, raw)
+                val label = when (raw) {
+                    HeadlightMode.Auto.rawValue -> "авто"
+                    HeadlightMode.Park.rawValue -> "габариты"
+                    HeadlightMode.Low.rawValue -> "ближний"
+                    else -> "выкл"
+                }
+                AssistantToolExecutionResult.Executed("set_body", reply.ifBlank { "Режим фар: $label" })
+            }
+            "low_beam_height" -> {
+                val level = (if (args.has("level") && !args.isNull("level")) args.optInt("level", -1) else state.toIntOrNull() ?: -1)
+                    .takeIf { it in 1..4 }
+                    ?: return AssistantToolExecutionResult.Failed("set_body", "Уровень корректора фар должен быть 1–4")
+                can.set(MbCanKnownVehiclePropertyId.HIGHBEAM_ADJUST, level)
+                AssistantToolExecutionResult.Executed("set_body", reply.ifBlank { "Корректор фар: $level" })
+            }
+            "follow_me_home" -> {
+                val raw = AssistantToolSafety.resolveFollowMeHomeValue(state)
+                    ?: return AssistantToolExecutionResult.Failed("set_body", "Неизвестный режим сопровождения: $state")
+                can.set(MbCanKnownVehiclePropertyId.HEADLIGHTS_HOMELIGHT_DELAY, raw)
+                val label = when (raw) {
+                    FollowMeHomeMode.Sec30.mbCanWriteValue -> "30 сек"
+                    FollowMeHomeMode.Sec60.mbCanWriteValue -> "60 сек"
+                    else -> "выкл"
+                }
+                AssistantToolExecutionResult.Executed("set_body", reply.ifBlank { "Сопровождение домой: $label" })
+            }
+            "turn_flashes" -> {
+                val requested = if (args.has("level") && !args.isNull("level")) args.optInt("level", -1) else state.toIntOrNull() ?: -1
+                val raw = AssistantToolSafety.resolveTurnFlashCountValue(requested)
+                    ?: return AssistantToolExecutionResult.Failed("set_body", "Допустимо 3, 5 или 7 миганий")
+                can.set(MbCanKnownVehiclePropertyId.TURN_FLASH_COUNT, raw)
+                val blinks = CarSettingsLocksLightsDomain.turnFlashCountBlinks(raw) ?: requested
+                AssistantToolExecutionResult.Executed("set_body", reply.ifBlank { "Поворотник: $blinks миганий" })
+            }
             "rear_fog" -> {
-                applyBinaryValue(context, MbCanKnownVehiclePropertyId.REAR_FOG_LIGHT, state)
+                can.applyBinary(MbCanKnownVehiclePropertyId.REAR_FOG_LIGHT, state)
                 AssistantToolExecutionResult.Executed(
                     "set_body",
                     reply.ifBlank { "Задняя ПТФ ${formatActionState(state)}" },
                 )
             }
             "wireless_charging" -> {
-                applyBinaryValue(context, MbCanKnownVehiclePropertyId.CHG_WIRELESS_SWITCH, state)
+                can.applyBinary(MbCanKnownVehiclePropertyId.CHG_WIRELESS_SWITCH, state)
                 AssistantToolExecutionResult.Executed(
                     "set_body",
                     reply.ifBlank { "Беспроводная зарядка ${formatActionState(state)}" },
                 )
             }
             "door_autolock" -> {
-                applyBinaryValue(context, MbCanKnownVehiclePropertyId.DOOR_AUTO_LOCK, state)
+                can.applyBinary(MbCanKnownVehiclePropertyId.DOOR_AUTO_LOCK, state)
                 AssistantToolExecutionResult.Executed(
                     "set_body",
-                    reply.ifBlank { "Автоблокировка ${formatActionState(state)}" },
+                    reply.ifBlank { "Автозапирание ${formatActionState(state)}" },
+                )
+            }
+            "door_autounlock" -> {
+                // DOOR_IGNOFF_UNLOCK is inverted on A9 mbCAN: 1 = on, 2 = off.
+                can.applyInvertedBinary(MbCanKnownVehiclePropertyId.DOOR_IGNOFF_UNLOCK, state)
+                AssistantToolExecutionResult.Executed(
+                    "set_body",
+                    reply.ifBlank { "Автоотпирание ${formatActionState(state)}" },
+                )
+            }
+            "unlock_mode" -> {
+                val raw = when (state) {
+                    "driver", "driver_only" -> 1
+                    "all", "all_doors" -> 2
+                    else -> return AssistantToolExecutionResult.Failed("set_body", "Неизвестный режим разблокировки: $state")
+                }
+                can.set(MbCanKnownVehiclePropertyId.DRIVER_UNLOCK_MODE, raw)
+                val label = if (raw == 1) "только водительская" else "все двери"
+                AssistantToolExecutionResult.Executed("set_body", reply.ifBlank { "Разблокировка: $label" })
+            }
+            "lock_feedback" -> {
+                val raw = when (state) {
+                    "light" -> CarSettingsLocksLightsDomain.REMOTE_LOCK_FEEDBACK_LIGHT
+                    "horn", "sound" -> CarSettingsLocksLightsDomain.REMOTE_LOCK_FEEDBACK_HORN
+                    "light_horn", "both" -> CarSettingsLocksLightsDomain.REMOTE_LOCK_FEEDBACK_LIGHT_HORN
+                    else -> return AssistantToolExecutionResult.Failed("set_body", "Неизвестный режим обратной связи: $state")
+                }
+                can.set(MbCanKnownVehiclePropertyId.DEFENCES_PROMPT, raw)
+                val label = when (raw) {
+                    CarSettingsLocksLightsDomain.REMOTE_LOCK_FEEDBACK_LIGHT -> "свет"
+                    CarSettingsLocksLightsDomain.REMOTE_LOCK_FEEDBACK_HORN -> "звук"
+                    else -> "свет и звук"
+                }
+                AssistantToolExecutionResult.Executed("set_body", reply.ifBlank { "Подтверждение запирания: $label" })
+            }
+            "wiper_maintenance" -> {
+                can.applyBinary(MbCanKnownVehiclePropertyId.WIPER_MAINTENANCE_SWITCH, state)
+                AssistantToolExecutionResult.Executed(
+                    "set_body",
+                    reply.ifBlank { "Сервисный режим дворников ${formatActionState(state)}" },
+                )
+            }
+            "wiper_sensitivity" -> {
+                val level = (if (args.has("level") && !args.isNull("level")) args.optInt("level", -1) else state.toIntOrNull() ?: -1)
+                    .takeIf { it in 1..4 }
+                    ?: return AssistantToolExecutionResult.Failed("set_body", "Чувствительность дворников должна быть 1–4")
+                can.set(MbCanKnownVehiclePropertyId.WIPER_SENSITIVITY, level)
+                AssistantToolExecutionResult.Executed("set_body", reply.ifBlank { "Чувствительность дворников: $level" })
+            }
+            "rear_wiper" -> {
+                can.applyBinary(MbCanKnownVehiclePropertyId.REAR_WIPER, state)
+                AssistantToolExecutionResult.Executed(
+                    "set_body",
+                    reply.ifBlank { "Задний дворник ${formatActionState(state)}" },
                 )
             }
             "car_wash_mode" -> {
-                applyBinaryValue(context, MbCanKnownVehiclePropertyId.VEHICLE_VEHWASH_MODESET, state)
+                can.applyBinary(MbCanKnownVehiclePropertyId.VEHICLE_VEHWASH_MODESET, state)
                 AssistantToolExecutionResult.Executed(
                     "set_body",
                     reply.ifBlank { "Режим мойки ${formatActionState(state)}" },
@@ -660,23 +1096,18 @@ internal object AssistantTools {
                 }
                 val writeValue = AssistantToolSafety.resolveWindowWriteValue(state, percent, isAndroid10)
                     ?: return AssistantToolExecutionResult.Failed("set_body", "Не указано действие для окна")
-                val (props, label) = when (target) {
-                    "window_fl" -> listOf(MbCanKnownVehiclePropertyId.WINDOW_FL_POS) to "Окно водителя"
-                    "window_fr" -> listOf(MbCanKnownVehiclePropertyId.WINDOW_FR_POS) to "Окно пассажира"
-                    "window_rl" -> listOf(MbCanKnownVehiclePropertyId.WINDOW_RL_POS) to "Заднее левое окно"
-                    "window_rr" -> listOf(MbCanKnownVehiclePropertyId.WINDOW_RR_POS) to "Заднее правое окно"
-                    "windows_front" -> listOf(
-                        MbCanKnownVehiclePropertyId.WINDOW_FL_POS,
-                        MbCanKnownVehiclePropertyId.WINDOW_FR_POS,
-                    ) to "Передние окна"
-                    "windows_rear" -> listOf(
-                        MbCanKnownVehiclePropertyId.WINDOW_RL_POS,
-                        MbCanKnownVehiclePropertyId.WINDOW_RR_POS,
-                    ) to "Задние окна"
-                    else -> listOf(MbCanKnownVehiclePropertyId.WINDOW_POS) to "Все окна"
+                val props = resolveWindowPropertySequence(target)
+                val label = when (target) {
+                    "window_fl" -> "Окно водителя"
+                    "window_fr" -> "Окно пассажира"
+                    "window_rl" -> "Заднее левое окно"
+                    "window_rr" -> "Заднее правое окно"
+                    "windows_front" -> "Передние окна"
+                    "windows_rear" -> "Задние окна"
+                    else -> "Все окна"
                 }
                 for (propId in props) {
-                    sendSetMbCanProperty(context, propId, writeValue)
+                    can.set(propId, writeValue)
                 }
                 AssistantToolExecutionResult.Executed(
                     "set_body",
@@ -715,25 +1146,34 @@ internal object AssistantTools {
         }
     }
 
-    private fun executeAudio(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
+    private suspend fun executeAudio(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
         val action = args.optString("action").lowercase()
         if (action.isNotBlank()) {
             val actionReply = when (action) {
                 "play" -> {
-                    SharedMediaControlService.playPause(context, emptySet())
-                    "Воспроизведение"
+                    val pkg = SharedMediaControlService.resumeActive(context)
+                    DclLogRecorder.log("Assistant", "Media play -> ${pkg ?: "none"}")
+                    if (pkg != null) "Воспроизведение" else "Нет активного плеера"
                 }
                 "pause" -> {
-                    SharedMediaControlService.playPause(context, emptySet())
-                    "Пауза"
+                    val pkg = SharedMediaControlService.pauseActive(context)
+                    DclLogRecorder.log("Assistant", "Media pause -> ${pkg ?: "none"}")
+                    if (pkg != null) "Пауза" else "Сейчас ничего не играет"
                 }
                 "next" -> {
-                    SharedMediaControlService.skipToNext(emptySet())
-                    "Следующий трек"
+                    val pkg = SharedMediaControlService.skipToNextActive(context)
+                    DclLogRecorder.log("Assistant", "Media next -> ${pkg ?: "none"}")
+                    if (pkg != null) "Следующий трек" else "Нет активного плеера"
                 }
                 "prev", "previous" -> {
-                    SharedMediaControlService.skipToPrevious(emptySet())
-                    "Предыдущий трек"
+                    val pkg = SharedMediaControlService.skipToPreviousActive(context)
+                    DclLogRecorder.log("Assistant", "Media prev -> ${pkg ?: "none"}")
+                    if (pkg != null) "Предыдущий трек" else "Нет активного плеера"
+                }
+                "like", "toggle_like" -> {
+                    val pkg = SharedMediaControlService.toggleLikeActive(context)
+                    DclLogRecorder.log("Assistant", "Media like -> ${pkg ?: "none"}")
+                    if (pkg != null) "Лайк переключён" else "Нет активного плеера с поддержкой лайка"
                 }
                 "mute" -> {
                     val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -748,6 +1188,80 @@ internal object AssistantTools {
                 else -> "Мультимедиа обновлено"
             }
             return AssistantToolExecutionResult.Executed("set_audio", reply.ifBlank { actionReply })
+        }
+
+        val audioActions = mutableListOf<String>()
+        if (args.has("headrest") && !args.isNull("headrest")) {
+            val modeVal = AssistantToolSafety.resolveHeadrestValue(args.optString("headrest"))
+            if (modeVal != null) {
+                PlatformAudioRepository.setHeadrestMode(modeVal)
+                val label = when (modeVal) {
+                    PlatformAudioDomain.HEADREST_ONLY -> "только подголовник"
+                    PlatformAudioDomain.HEADREST_ASSIST -> "ассистент"
+                    else -> "выкл"
+                }
+                audioActions += "Динамик подголовника: $label"
+            }
+        }
+        if (args.has("eq_mode") && !args.isNull("eq_mode")) {
+            val modeVal = AssistantToolSafety.resolveEqModeValue(args.optString("eq_mode"))
+            if (modeVal != null) {
+                UniversalCanRepository.execute(MbCanCommand.SetAudioProperty(MbCanKnownAudioPropertyId.EQ_MODE, modeVal))
+                val label = when (modeVal) {
+                    CarSettingsAudioDomain.EQ_MODE_POP -> "Поп"
+                    CarSettingsAudioDomain.EQ_MODE_ROCK -> "Рок"
+                    CarSettingsAudioDomain.EQ_MODE_JAZZ -> "Джаз"
+                    CarSettingsAudioDomain.EQ_MODE_CLASSIC -> "Классика"
+                    CarSettingsAudioDomain.EQ_MODE_VOICE -> "Голос"
+                    else -> "Свой"
+                }
+                audioActions += "Эквалайзер: $label"
+            }
+        }
+        suspend fun applyEqBand(key: String, propId: Int, label: String) {
+            if (!args.has(key) || args.isNull(key)) return
+            val value = args.optInt(key, Int.MIN_VALUE)
+            if (value == Int.MIN_VALUE) return
+            val clamped = value.coerceIn(CarSettingsAudioDomain.eqBandUiRange.first, CarSettingsAudioDomain.eqBandUiRange.last)
+            UniversalCanRepository.execute(MbCanCommand.SetAudioProperty(propId, clamped))
+            audioActions += "$label: $clamped"
+        }
+        applyEqBand("eq_bass", MbCanKnownAudioPropertyId.EQ_BAND_BASS, "Бас")
+        applyEqBand("eq_middle", MbCanKnownAudioPropertyId.EQ_BAND_MIDDLE, "Средние")
+        applyEqBand("eq_treble", MbCanKnownAudioPropertyId.EQ_BAND_TREBLE, "Высокие")
+        applyEqBand("balance", MbCanKnownAudioPropertyId.BALANCE, "Баланс")
+        applyEqBand("fader", MbCanKnownAudioPropertyId.FADER, "Фейдер")
+
+        if (args.has("volume_speed") && !args.isNull("volume_speed")) {
+            val raw = args.optInt("volume_speed", -1).takeIf { it in CarSettingsAudioDomain.volumeSpeedUiRange }
+            if (raw != null) {
+                UniversalCanRepository.execute(MbCanCommand.SetAudioProperty(MbCanKnownAudioPropertyId.VOLUME_SPEED, raw))
+                audioActions += "Громкость по скорости: $raw"
+            }
+        }
+        if (args.has("key_tone") && !args.isNull("key_tone")) {
+            val raw = args.optInt("key_tone", -1).takeIf { it in 0..3 }
+            if (raw != null) {
+                UniversalCanRepository.execute(MbCanCommand.SetAudioProperty(MbCanKnownAudioPropertyId.VOLUME_KEY, raw))
+                audioActions += "Звук клавиш: $raw"
+            }
+        }
+        if (args.has("radar_volume") && !args.isNull("radar_volume")) {
+            val raw = args.optInt("radar_volume", -1).takeIf { it in 1..3 }
+            if (raw != null) {
+                UniversalCanRepository.execute(MbCanCommand.SetAudioProperty(MbCanKnownAudioPropertyId.VOLUME_RADAR, raw))
+                audioActions += "Громкость парктроника: $raw"
+            }
+        }
+        if (args.has("radio_band") && !args.isNull("radio_band")) {
+            val bandRaw = AssistantToolSafety.resolveRadioBandValue(args.optString("radio_band"))
+            if (bandRaw != null) {
+                sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.SET_RADIO_FREQUANCE_MODE, bandRaw)
+                audioActions += if (bandRaw == 1) "Радио: FM" else "Радио: AM"
+            }
+        }
+        if (audioActions.isNotEmpty() && !args.has("volume") && !args.has("delta")) {
+            return AssistantToolExecutionResult.Executed("set_audio", reply.ifBlank { audioActions.joinToString(", ") })
         }
 
         val (channel, channelLabel) = when (args.optString("channel", "media").lowercase()) {
@@ -765,18 +1279,24 @@ internal object AssistantTools {
         val target = when {
             args.has("volume") && !args.isNull("volume") -> args.optInt("volume", current)
             args.has("delta") && !args.isNull("delta") -> current + args.optInt("delta", 0)
+            audioActions.isNotEmpty() -> return AssistantToolExecutionResult.Executed(
+                "set_audio",
+                reply.ifBlank { audioActions.joinToString(", ") },
+            )
             else -> return AssistantToolExecutionResult.Failed("set_audio", "Не указана громкость")
         }.coerceIn(channel.minVal, channel.maxVal)
 
         PlatformAudioRepository.setChannelVolume(context, channel, target)
+        audioActions += "Громкость $channelLabel: $target"
         return AssistantToolExecutionResult.Executed(
             "set_audio",
-            reply.ifBlank { "Громкость $channelLabel: $target" },
+            reply.ifBlank { audioActions.joinToString(", ") },
         )
     }
 
-    private fun executeDisplay(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
+    private suspend fun executeDisplay(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
         val actions = mutableListOf<String>()
+        val can = CanCommandPacer(context)
         if (args.optBoolean("screen_off", false)) {
             LauncherScreenOffActivity.show(context)
             return AssistantToolExecutionResult.Executed("set_display", reply.ifBlank { "Выключаю экран" })
@@ -791,12 +1311,21 @@ internal object AssistantTools {
                     LauncherThemeState.setDarkTheme(context, false)
                     actions += "Светлая тема"
                 }
+                "auto" -> {
+                    HeadUnitDayNightRepository.setSystemAuto(context)
+                    actions += "Автоматическая тема"
+                }
                 "toggle" -> {
                     val nextDark = !LauncherThemeState.darkTheme
                     LauncherThemeState.setDarkTheme(context, nextDark)
                     actions += if (nextDark) "Тёмная тема" else "Светлая тема"
                 }
             }
+        }
+        if (args.has("auto_brightness") && !args.isNull("auto_brightness")) {
+            val enabled = args.optString("auto_brightness").lowercase() == "on" || args.optBoolean("auto_brightness", false)
+            HeadUnitBrightnessRepository.writeAutoBrightness(context, enabled)
+            actions += if (enabled) "Автояркость экрана вкл" else "Автояркость экрана выкл"
         }
         val cur = HeadUnitBrightnessRepository.brightnessUiLevel.value ?: 5
         val targetBrightness: Int? = when {
@@ -808,6 +1337,59 @@ internal object AssistantTools {
             val clamped = targetBrightness.coerceIn(1, 10)
             HeadUnitBrightnessRepository.writeBrightnessUiLevel(context, clamped)
             actions += "Яркость: $clamped"
+        }
+        if (can.applyBinaryArg(args, "hud_power", MbCanKnownVehiclePropertyId.HUD_SWITCH) > 0) {
+            actions += "HUD ${formatActionState(args.optString("hud_power"))}"
+        }
+        if (can.applyBinaryArg(args, "hud_auto_brightness", MbCanKnownVehiclePropertyId.HUD_AUTO_BRIGHTNESS) > 0) {
+            actions += "Автояркость HUD ${formatActionState(args.optString("hud_auto_brightness"))}"
+        }
+        if (args.has("hud_height") && !args.isNull("hud_height")) {
+            val level = args.optInt("hud_height", -1)
+                .takeIf { it in CarSettingsHudDomain.HUD_LEVEL_MIN..CarSettingsHudDomain.HUD_LEVEL_MAX }
+            if (level != null) {
+                can.set(MbCanKnownVehiclePropertyId.HUD_HEIGHT, level)
+                actions += "Высота HUD: $level"
+            }
+        }
+        if (args.has("hud_brightness") && !args.isNull("hud_brightness")) {
+            val level = args.optInt("hud_brightness", -1)
+                .takeIf { it in CarSettingsHudDomain.HUD_LEVEL_MIN..CarSettingsHudDomain.HUD_LEVEL_MAX }
+            if (level != null) {
+                can.set(MbCanKnownVehiclePropertyId.HUD_BRIGHTNESS, level)
+                actions += "Яркость HUD: $level"
+            }
+        }
+        if (args.has("hud_mode") && !args.isNull("hud_mode")) {
+            val modeRaw = when (args.optString("hud_mode").lowercase()) {
+                "standard", "normal" -> CarSettingsHudDomain.HUD_MODE_STANDARD
+                "snow", "winter" -> CarSettingsHudDomain.HUD_MODE_SNOW
+                else -> null
+            }
+            if (modeRaw != null) {
+                can.set(MbCanKnownVehiclePropertyId.HUD_DISPLAY_MODE, modeRaw)
+                val label = if (modeRaw == CarSettingsHudDomain.HUD_MODE_SNOW) "снег" else "стандарт"
+                actions += "Режим HUD: $label"
+            }
+        }
+        if (args.has("icm_brightness") && !args.isNull("icm_brightness")) {
+            val level = args.optInt("icm_brightness", -1).takeIf { it in 1..10 }
+            if (level != null) {
+                can.set(MbCanKnownVehiclePropertyId.ICM_BRIGHTNESS_MANUAL, level)
+                actions += "Яркость приборки: $level"
+            }
+        }
+        if (args.has("icm_brightness_mode") && !args.isNull("icm_brightness_mode")) {
+            val raw = when (args.optString("icm_brightness_mode").lowercase()) {
+                "auto" -> 0
+                "manual" -> 1
+                else -> null
+            }
+            if (raw != null) {
+                can.set(MbCanKnownVehiclePropertyId.ICM_BRIGHTNESS_MODE, raw)
+                val label = if (raw == 0) "авто" else "ручная"
+                actions += "Яркость приборки: $label"
+            }
         }
         return if (actions.isNotEmpty()) {
             AssistantToolExecutionResult.Executed(
@@ -869,20 +1451,6 @@ internal object AssistantTools {
         return AssistantToolExecutionResult.Executed("call_contact", reply.ifBlank { "Звоню: ${match.name}" })
     }
 
-    private fun applyBinaryArg(context: Context, args: JSONObject, key: String, propId: Int): Int {
-        if (!args.has(key) || args.isNull(key)) return 0
-        applyBinaryValue(context, propId, args.optString(key).lowercase())
-        return 1
-    }
-
-    private fun applyBinaryValue(context: Context, propId: Int, state: String) {
-        when (state) {
-            "on" -> sendSetMbCanProperty(context, propId, 2)
-            "off" -> sendSetMbCanProperty(context, propId, 1)
-            else -> sendToggleMbCanProperty(context, propId)
-        }
-    }
-
     private fun formatActionState(state: String): String = when (state.lowercase()) {
         "on" -> "вкл"
         "off" -> "выкл"
@@ -906,4 +1474,275 @@ internal object AssistantTools {
         MbCanBinaryState.Off -> "выкл"
         else -> null
     }
+
+    private fun executeGetStatus(context: Context, args: JSONObject): AssistantToolExecutionResult {
+        val rawMetric = args.optString("metric")
+            .ifBlank { args.optString("target") }
+            .ifBlank { args.optString("sensor") }
+            .ifBlank { "summary" }
+        val metric = AssistantToolSafety.resolveStatusMetric(rawMetric)
+        val snapshot = captureVehicleStatusSnapshot(context)
+        val message = AssistantVehicleStatusFormatter.format(metric, snapshot)
+        return AssistantToolExecutionResult.Executed("get_status", message)
+    }
+
+    private fun captureVehicleStatusSnapshot(context: Context): VehicleStatusSnapshot {
+        val alertLabels = LauncherVehicleAlertsRepository.state.value.alerts.map { alert ->
+            runCatching { context.getString(alert.id.assistantLabelRes()) }.getOrDefault(alert.id.name)
+        }
+        val tires = mergeTireStateWithCanData(
+            LauncherTireRepository.state.value,
+            CanDataRepository.wheelsPressure.value,
+            CanDataRepository.wheelsTemperature.value,
+        )
+        val fuelPct = CanDataRepository.fuelLevelPercentageFiltered.value
+            ?: CanDataRepository.fuelLevelPercentage.value
+        val fuelLiters = CanDataRepository.fuelLevelCalibratedLitersActual.value
+            ?: CanDataRepository.fuelLevelCalibratedLiters.value
+        val avgCons = CanDataRepository.tripAverageFuelConsumption.value
+            ?: CanDataRepository.averageFuelConsumption.value
+        return VehicleStatusSnapshot(
+            alerts = alertLabels,
+            outsideTempC = CanDataRepository.outsideTemperature.value,
+            insideTempC = CanDataRepository.insideTemperature.value,
+            engineTempC = CanDataRepository.engineTemperature.value,
+            gearboxOilTempC = CanDataRepository.gearBoxOilTemperature.value,
+            tireFlBar = tires.fl.pressureBar?.takeIf { !tires.fl.calibrating },
+            tireFrBar = tires.fr.pressureBar?.takeIf { !tires.fr.calibrating },
+            tireRlBar = tires.rl.pressureBar?.takeIf { !tires.rl.calibrating },
+            tireRrBar = tires.rr.pressureBar?.takeIf { !tires.rr.calibrating },
+            tireFlTempC = tires.fl.temperatureC,
+            tireFrTempC = tires.fr.temperatureC,
+            tireRlTempC = tires.rl.temperatureC,
+            tireRrTempC = tires.rr.temperatureC,
+            fuelPercent = fuelPct?.toInt(),
+            fuelLiters = fuelLiters,
+            rangeKm = CanDataRepository.distanceToFuelEmpty.value?.toInt(),
+            currentConsumption = CanDataRepository.currentFuelConsumption.value,
+            avgConsumption = avgCons,
+            voltageV = CanDataRepository.voltage.value,
+            odometerKm = CanDataRepository.odometer.value?.toInt(),
+            maintenanceKm = CanDataRepository.distanceToNextMaintenance.value?.toInt(),
+            outsidePm25 = CanDataRepository.outsideAirQuality.value?.toInt(),
+            insidePm25 = CanDataRepository.insideAirQuality.value?.toInt(),
+            tripDistanceKm = CanDataRepository.localTripDistanceKm.value,
+            tripDurationSec = CanDataRepository.localTripDurationSeconds.value,
+            tripAvgSpeedKmh = CanDataRepository.tripAverageSpeedKmh.value,
+            tripFuelLiters = CanDataRepository.tripFuelConsumedLiters.value,
+        )
+    }
+}
+
+internal data class VehicleStatusSnapshot(
+    val alerts: List<String> = emptyList(),
+    val outsideTempC: Float? = null,
+    val insideTempC: Float? = null,
+    val engineTempC: Float? = null,
+    val gearboxOilTempC: Int? = null,
+    val tireFlBar: Float? = null,
+    val tireFrBar: Float? = null,
+    val tireRlBar: Float? = null,
+    val tireRrBar: Float? = null,
+    val tireFlTempC: Int? = null,
+    val tireFrTempC: Int? = null,
+    val tireRlTempC: Int? = null,
+    val tireRrTempC: Int? = null,
+    val fuelPercent: Int? = null,
+    val fuelLiters: Float? = null,
+    val rangeKm: Int? = null,
+    val currentConsumption: Float? = null,
+    val avgConsumption: Float? = null,
+    val voltageV: Float? = null,
+    val odometerKm: Int? = null,
+    val maintenanceKm: Int? = null,
+    val outsidePm25: Int? = null,
+    val insidePm25: Int? = null,
+    val tripDistanceKm: Float? = null,
+    val tripDurationSec: Long? = null,
+    val tripAvgSpeedKmh: Float? = null,
+    val tripFuelLiters: Float? = null,
+)
+
+internal object AssistantVehicleStatusFormatter {
+    private const val NO_DATA = "Нет данных"
+
+    fun format(metric: String, s: VehicleStatusSnapshot): String = when (metric) {
+        "alerts" -> formatAlerts(s)
+        "outside_temp" -> s.outsideTempC?.let { "За бортом ${fmtTemp(it)}C" } ?: "Температура за бортом: $NO_DATA"
+        "inside_temp" -> s.insideTempC?.let { "В салоне ${fmtTemp(it)}C" } ?: "Температура в салоне: $NO_DATA"
+        "engine_temp" -> s.engineTempC?.let { "Температура двигателя: ${fmtTemp(it)}C" } ?: "Температура двигателя: $NO_DATA"
+        "gearbox_temp" -> s.gearboxOilTempC?.let { "Температура масла КПП: $it°C" } ?: "Температура КПП: $NO_DATA"
+        "temperatures" -> formatTemperatures(s)
+        "tire_pressure" -> formatTirePressure(s)
+        "tire_temp" -> formatTireTemp(s)
+        "tires" -> formatTiresCompact(s)
+        "fuel" -> formatFuel(s)
+        "range" -> s.rangeKm?.let { "Запас хода: $it км" } ?: "Запас хода: $NO_DATA"
+        "consumption" -> formatConsumption(s)
+        "battery" -> s.voltageV?.let { "Напряжение АКБ: ${fmt1(it)} В" } ?: "Напряжение АКБ: $NO_DATA"
+        "odometer" -> formatOdometer(s)
+        "maintenance" -> s.maintenanceKm?.let { "До ТО: $it км" } ?: "До ТО: $NO_DATA"
+        "air_quality" -> formatAirQuality(s)
+        "trip" -> formatTrip(s)
+        else -> formatSummary(s)
+    }
+
+    private fun formatSummary(s: VehicleStatusSnapshot): String {
+        val lines = mutableListOf<String>()
+        lines += if (s.alerts.isEmpty()) {
+            "Ошибок нет"
+        } else {
+            "Ошибки (${s.alerts.size}): ${s.alerts.joinToString(", ")}"
+        }
+        lines += formatTemperatures(s)
+        lines += formatTiresCompact(s)
+        val fuelParts = mutableListOf<String>()
+        formatFuelCore(s)?.let { fuelParts += it }
+        s.avgConsumption?.let { fuelParts += "расход ${fmt1(it)} л/100" }
+        lines += if (fuelParts.isNotEmpty()) "Топливо: ${fuelParts.joinToString(" · ")}" else "Топливо: $NO_DATA"
+
+        val serviceParts = mutableListOf<String>()
+        s.voltageV?.let { serviceParts += "АКБ ${fmt1(it)} В" }
+        s.odometerKm?.let { serviceParts += "пробег $it км" }
+        s.maintenanceKm?.let { serviceParts += "до ТО $it км" }
+        if (serviceParts.isNotEmpty()) lines += serviceParts.joinToString(" · ")
+
+        if (s.insidePm25 != null || s.outsidePm25 != null) {
+            lines += "Воздух PM2.5: салон ${s.insidePm25 ?: "—"} / улица ${s.outsidePm25 ?: "—"}"
+        }
+        formatTripCompact(s)?.let { lines += it }
+        return lines.joinToString("\n")
+    }
+
+    private fun formatAlerts(s: VehicleStatusSnapshot): String =
+        if (s.alerts.isEmpty()) {
+            "Ошибок и предупреждений нет"
+        } else {
+            "Активные предупреждения (${s.alerts.size}): ${s.alerts.joinToString(", ")}"
+        }
+
+    private fun formatTemperatures(s: VehicleStatusSnapshot): String {
+        val parts = mutableListOf<String>()
+        s.outsideTempC?.let { parts += "улица ${fmtTemp(it)}" }
+        s.insideTempC?.let { parts += "салон ${fmtTemp(it)}" }
+        s.engineTempC?.let { parts += "двиг. ${fmtTemp(it)}" }
+        s.gearboxOilTempC?.let { parts += "КПП $it°" }
+        return if (parts.isNotEmpty()) "Темп.: ${parts.joinToString(", ")}" else "Температуры: $NO_DATA"
+    }
+
+    private fun formatTirePressure(s: VehicleStatusSnapshot): String {
+        if (listOf(s.tireFlBar, s.tireFrBar, s.tireRlBar, s.tireRrBar).all { it == null }) {
+            return "Давление в шинах: $NO_DATA"
+        }
+        fun p(v: Float?): String = v?.let { fmt1(it) } ?: "—"
+        return "Шины (бар): ПЛ ${p(s.tireFlBar)}, ПП ${p(s.tireFrBar)}, ЗЛ ${p(s.tireRlBar)}, ЗП ${p(s.tireRrBar)}"
+    }
+
+    private fun formatTireTemp(s: VehicleStatusSnapshot): String {
+        if (listOf(s.tireFlTempC, s.tireFrTempC, s.tireRlTempC, s.tireRrTempC).all { it == null }) {
+            return "Температура шин: $NO_DATA"
+        }
+        fun t(v: Int?): String = v?.let { "$it°" } ?: "—"
+        return "Темп. шин: ПЛ ${t(s.tireFlTempC)}, ПП ${t(s.tireFrTempC)}, ЗЛ ${t(s.tireRlTempC)}, ЗП ${t(s.tireRrTempC)}"
+    }
+
+    private fun formatTiresCompact(s: VehicleStatusSnapshot): String {
+        val hasP = listOf(s.tireFlBar, s.tireFrBar, s.tireRlBar, s.tireRrBar).any { it != null }
+        val hasT = listOf(s.tireFlTempC, s.tireFrTempC, s.tireRlTempC, s.tireRrTempC).any { it != null }
+        if (!hasP && !hasT) return "Шины: $NO_DATA"
+        fun w(p: Float?, t: Int?): String = when {
+            p != null && t != null -> "${fmt1(p)}/$t°"
+            p != null -> fmt1(p)
+            t != null -> "$t°"
+            else -> "—"
+        }
+        return "Шины: ПЛ ${w(s.tireFlBar, s.tireFlTempC)}, ПП ${w(s.tireFrBar, s.tireFrTempC)}, ЗЛ ${w(s.tireRlBar, s.tireRlTempC)}, ЗП ${w(s.tireRrBar, s.tireRrTempC)}"
+    }
+
+    private fun formatFuelCore(s: VehicleStatusSnapshot): String? {
+        val parts = mutableListOf<String>()
+        when {
+            s.fuelPercent != null && s.fuelLiters != null -> parts += "${s.fuelPercent}% (${fmt1(s.fuelLiters)} л)"
+            s.fuelPercent != null -> parts += "${s.fuelPercent}%"
+            s.fuelLiters != null -> parts += "${fmt1(s.fuelLiters)} л"
+        }
+        s.rangeKm?.let { parts += "ход $it км" }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+
+    private fun formatFuel(s: VehicleStatusSnapshot): String =
+        formatFuelCore(s)?.let { "Топливо: $it" } ?: "Топливо: $NO_DATA"
+
+    private fun formatConsumption(s: VehicleStatusSnapshot): String {
+        val parts = mutableListOf<String>()
+        s.avgConsumption?.let { parts += "средний ${fmt1(it)}" }
+        s.currentConsumption?.let { parts += "мгновенный ${fmt1(it)}" }
+        return if (parts.isNotEmpty()) {
+            "Расход (л/100 км): ${parts.joinToString(", ")}"
+        } else {
+            "Расход топлива: $NO_DATA"
+        }
+    }
+
+    private fun formatOdometer(s: VehicleStatusSnapshot): String {
+        val parts = mutableListOf<String>()
+        s.odometerKm?.let { parts += "пробег $it км" }
+        s.maintenanceKm?.let { parts += "до ТО $it км" }
+        return if (parts.isNotEmpty()) parts.joinToString(" · ") else "Пробег: $NO_DATA"
+    }
+
+    private fun formatAirQuality(s: VehicleStatusSnapshot): String =
+        if (s.insidePm25 == null && s.outsidePm25 == null) {
+            "Качество воздуха: $NO_DATA"
+        } else {
+            "Воздух PM2.5: салон ${s.insidePm25 ?: "—"}, улица ${s.outsidePm25 ?: "—"}"
+        }
+
+    private fun formatTripCompact(s: VehicleStatusSnapshot): String? {
+        val parts = mutableListOf<String>()
+        s.tripDistanceKm?.let { parts += "${fmt1(it)} км" }
+        s.tripDurationSec?.takeIf { it > 0L }?.let { sec ->
+            val h = sec / 3600L
+            val m = (sec % 3600L) / 60L
+            parts += if (h > 0L) "$h ч $m мин" else "$m мин"
+        }
+        s.tripAvgSpeedKmh?.takeIf { it > 0f }?.let { parts += "ср. ${it.roundToInt()} км/ч" }
+        s.tripFuelLiters?.takeIf { it > 0f }?.let { parts += "${fmt1(it)} л" }
+        return parts.takeIf { it.isNotEmpty() }?.let { "Поездка: ${it.joinToString(" · ")}" }
+    }
+
+    private fun formatTrip(s: VehicleStatusSnapshot): String =
+        formatTripCompact(s) ?: "Поездка: $NO_DATA"
+
+    private fun fmtTemp(value: Float): String =
+        if (value % 1f == 0f) "${value.toInt()}°" else "${fmt1(value)}°"
+
+    private fun fmt1(value: Float): String = String.format(Locale.US, "%.1f", value)
+}
+
+private fun LauncherAlertId.assistantLabelRes(): Int = when (this) {
+    LauncherAlertId.SeatBeltDriver -> vad.dashing.tbox.R.string.launcher_alert_seatbelt_driver
+    LauncherAlertId.SeatBeltPassenger -> vad.dashing.tbox.R.string.launcher_alert_seatbelt_passenger
+    LauncherAlertId.SeatBeltRearLeft -> vad.dashing.tbox.R.string.launcher_alert_seatbelt_rl
+    LauncherAlertId.SeatBeltRearMid -> vad.dashing.tbox.R.string.launcher_alert_seatbelt_rm
+    LauncherAlertId.SeatBeltRearRight -> vad.dashing.tbox.R.string.launcher_alert_seatbelt_rr
+    LauncherAlertId.DoorDriver -> vad.dashing.tbox.R.string.launcher_alert_door_fl
+    LauncherAlertId.DoorPassenger -> vad.dashing.tbox.R.string.launcher_alert_door_fr
+    LauncherAlertId.DoorRearLeft -> vad.dashing.tbox.R.string.launcher_alert_door_rl
+    LauncherAlertId.DoorRearRight -> vad.dashing.tbox.R.string.launcher_alert_door_rr
+    LauncherAlertId.HoodOpen -> vad.dashing.tbox.R.string.launcher_alert_hood
+    LauncherAlertId.TrunkOpen -> vad.dashing.tbox.R.string.launcher_alert_trunk
+    LauncherAlertId.TirePressure -> vad.dashing.tbox.R.string.launcher_alert_tire
+    LauncherAlertId.TireTemperature -> vad.dashing.tbox.R.string.launcher_alert_tire_temperature
+    LauncherAlertId.LowFuel -> vad.dashing.tbox.R.string.launcher_alert_fuel
+    LauncherAlertId.Speeding -> vad.dashing.tbox.R.string.launcher_alert_speeding
+    LauncherAlertId.HighTemperature -> vad.dashing.tbox.R.string.launcher_alert_high_temp
+    LauncherAlertId.PressBrake -> vad.dashing.tbox.R.string.launcher_alert_press_brake
+    LauncherAlertId.SysFault -> vad.dashing.tbox.R.string.launcher_alert_sys_fault
+    LauncherAlertId.BattFault -> vad.dashing.tbox.R.string.launcher_alert_batt_fault
+    LauncherAlertId.ChargeFault -> vad.dashing.tbox.R.string.launcher_alert_charge_fault
+    LauncherAlertId.HvFaultStop -> vad.dashing.tbox.R.string.launcher_alert_hv_fault
+    LauncherAlertId.PowerModeFail -> vad.dashing.tbox.R.string.launcher_alert_power_mode
+    LauncherAlertId.LowBatterySoc -> vad.dashing.tbox.R.string.launcher_alert_low_soc
+    LauncherAlertId.KeyBatteryLow -> vad.dashing.tbox.R.string.launcher_alert_key_battery
 }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 import org.json.JSONObject
 import vad.dashing.tbox.DclLogRecorder
 
@@ -55,6 +56,8 @@ internal data class AssistantUiState(
 internal object AssistantOrchestrator {
     private const val TAG = "AssistantOrchestrator"
     private const val RESULT_AUTO_HIDE_MS = 4_500L
+    private const val MULTILINE_RESULT_AUTO_HIDE_MS = 12_000L
+    private const val COMPOUND_COMMAND_GAP_MS = AssistantTools.SEQUENTIAL_CAN_DELAY_MS
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val audioEngine = AssistantAudioEngine()
@@ -147,13 +150,16 @@ internal object AssistantOrchestrator {
                         cloudFallbackTriggered = false,
                     )
                 }
-                AssistantSoundPlayer.playActivate(appContext)
-                delay(AssistantSoundPlayer.ACTIVATE_PLAYBACK_GUARD_MS)
-
-                val capture = audioEngine.captureUtterance(appContext).getOrThrow()
+                val capture = audioEngine.captureUtterance(
+                    context = appContext,
+                    cueGuardMs = AssistantSoundPlayer.ACTIVATE_PLAYBACK_GUARD_MS,
+                    onRecorderReady = { AssistantSoundPlayer.playActivate(appContext) },
+                ).getOrThrow()
                 DclLogRecorder.log(
                     "Assistant",
-                    "Capture done: duration=${capture.captureDurationMs}ms samples=${capture.samples.size} timedOut=${capture.timedOut}",
+                    "Capture done: duration=${capture.captureDurationMs}ms samples=${capture.samples.size} " +
+                        "timedOut=${capture.timedOut} preRoll=${capture.preRollMs}ms postCue=${capture.postCueMs}ms " +
+                        "maxRms=${String.format(Locale.US, "%.4f", capture.maxRms)} readErr=${capture.readErrors}",
                 )
                 if (capture.samples.isEmpty()) {
                     _state.update {
@@ -242,13 +248,13 @@ internal object AssistantOrchestrator {
                 }
                 DclLogRecorder.log("Assistant", "Text command: \"$trimmed\"")
                 val fastStart = SystemClock.elapsedRealtime()
-                val fastMatch = tryFastPath(appContext, trimmed)
-                if (fastMatch != null) {
+                val fastMatches = tryFastPathAll(appContext, trimmed)
+                if (fastMatches != null) {
                     val elapsed = SystemClock.elapsedRealtime() - fastStart
-                    executeParsedTool(
+                    executeParsedTools(
                         context = appContext,
                         userText = trimmed,
-                        parsed = fastMatch.toToolCall(),
+                        calls = fastMatches.map { it.toToolCall() },
                         rawJson = "",
                         latencyMs = elapsed,
                         isFastPath = true,
@@ -387,18 +393,52 @@ internal object AssistantOrchestrator {
 
     private suspend fun processTextInternal(context: Context, userText: String) {
         val fastStart = SystemClock.elapsedRealtime()
-        val fastMatch = tryFastPath(context, userText)
-        if (fastMatch != null) {
+        val fastMatches = tryFastPathAll(context, userText)
+        if (fastMatches != null) {
             val elapsed = SystemClock.elapsedRealtime() - fastStart
-            executeParsedTool(
+            executeParsedTools(
                 context = context,
                 userText = userText,
-                parsed = fastMatch.toToolCall(),
+                calls = fastMatches.map { it.toToolCall() },
                 rawJson = "",
                 latencyMs = elapsed,
                 isFastPath = true,
             )
             return
+        }
+
+        val compoundClauses = AssistantFastPathRouter.splitAndExpandCompoundClauses(userText)
+        if (compoundClauses.size >= 2) {
+            val resolvedClauses = compoundClauses.map { clause ->
+                clause to tryFastPath(context, clause)
+            }
+            if (resolvedClauses.any { it.second != null }) {
+                _state.update {
+                    it.copy(
+                        stage = AssistantStage.THINKING,
+                        statusText = "Анализирую команды…",
+                    )
+                }
+                val combinedCalls = mutableListOf<Triple<AssistantToolCall, String, Boolean>>()
+                var totalLatencyMs = SystemClock.elapsedRealtime() - fastStart
+                for ((clause, fastMatch) in resolvedClauses) {
+                    if (fastMatch != null) {
+                        combinedCalls += Triple(fastMatch.toToolCall(), "", true)
+                    } else {
+                        val llmResult = llmEngine.infer(clause).getOrThrow()
+                        totalLatencyMs += llmResult.inferenceMs
+                        val parsed = AssistantToolParser.parse(llmResult.rawJson).getOrThrow()
+                        combinedCalls += Triple(parsed, llmResult.rawJson, false)
+                    }
+                }
+                executeCompoundCalls(
+                    context = context,
+                    userText = userText,
+                    calls = combinedCalls,
+                    latencyMs = totalLatencyMs,
+                )
+                return
+            }
         }
 
         _state.update {
@@ -424,12 +464,132 @@ internal object AssistantOrchestrator {
             AssistantTools.matchInstalledApp(context, query) != null
         }
 
+    private fun tryFastPathAll(context: Context, userText: String): List<AssistantFastPathMatch>? =
+        AssistantFastPathRouter.routeAll(userText) { query ->
+            AssistantTools.matchInstalledApp(context, query) != null
+        }
+
     private fun AssistantFastPathMatch.toToolCall(): AssistantToolCall {
         val json = JSONObject()
         for ((k, v) in stringArgs) json.put(k, v)
         for ((k, v) in intArgs) json.put(k, v)
         for ((k, v) in boolArgs) json.put(k, v)
         return AssistantToolCall(tool = tool, args = json, reply = reply)
+    }
+
+    private suspend fun executeParsedTools(
+        context: Context,
+        userText: String,
+        calls: List<AssistantToolCall>,
+        rawJson: String,
+        latencyMs: Long,
+        isFastPath: Boolean,
+    ) {
+        if (calls.size == 1) {
+            executeParsedTool(
+                context = context,
+                userText = userText,
+                parsed = calls.first(),
+                rawJson = rawJson,
+                latencyMs = latencyMs,
+                isFastPath = isFastPath,
+            )
+            return
+        }
+        executeCompoundCalls(
+            context = context,
+            userText = userText,
+            calls = calls.map { Triple(it, rawJson, isFastPath) },
+            latencyMs = latencyMs,
+        )
+    }
+
+    private suspend fun executeCompoundCalls(
+        context: Context,
+        userText: String,
+        calls: List<Triple<AssistantToolCall, String, Boolean>>,
+        latencyMs: Long,
+    ) {
+        val lastCall = calls.lastOrNull()?.first
+        _state.update {
+            it.copy(
+                stage = AssistantStage.EXECUTING,
+                statusText = "Выполняю…",
+                lastToolName = calls.joinToString("+") { (call, _, _) -> call.tool },
+                lastRawJson = calls.joinToString(" | ") { (call, raw, isFast) ->
+                    if (isFast) "[fast-path] ${call.tool} ${call.args}" else raw
+                },
+                lastLlmMs = latencyMs,
+            )
+        }
+
+        val messages = mutableListOf<String>()
+        var executedCount = 0
+        var lastError: String? = null
+        for ((index, entry) in calls.withIndex()) {
+            val (parsed, _, isFastPath) = entry
+            if (index > 0) {
+                delay(COMPOUND_COMMAND_GAP_MS)
+            }
+            val execution = AssistantTools.execute(context, parsed)
+            val sourceTag = if (isFastPath) "FastPath (compound)" else "Tool call (compound)"
+            DclLogRecorder.log(
+                "Assistant",
+                "$sourceTag [${index + 1}/${calls.size}]: tool=${parsed.tool} args=${parsed.args} reply=\"${parsed.reply}\"",
+            )
+            when (execution) {
+                is AssistantToolExecutionResult.Executed -> {
+                    executedCount++
+                    messages += execution.message
+                    DclLogRecorder.log("Assistant", "Executed: ${execution.tool} -> ${execution.message}")
+                }
+                is AssistantToolExecutionResult.Blocked -> {
+                    lastError = execution.reason
+                    messages += execution.reason
+                    DclLogRecorder.log("Assistant", "Blocked: ${execution.tool} -> ${execution.reason}")
+                }
+                is AssistantToolExecutionResult.Failed -> {
+                    lastError = execution.reason
+                    messages += execution.reason
+                    DclLogRecorder.log("Assistant", "Failed: ${execution.tool} -> ${execution.reason}")
+                }
+                is AssistantToolExecutionResult.CloudDelegation -> {
+                    val query = execution.query.ifBlank { userText }
+                    val effectiveSnapshot = AssistantTools.buildVehicleStateSnapshot()
+                    DclLogRecorder.log("Assistant", "CloudDelegation (compound): \"$query\"")
+                    val cloudReply = when (val res = cloudFallback.ask(query, effectiveSnapshot, history.toList())) {
+                        is AssistantCloudResult.Answer -> res.text
+                        is AssistantCloudResult.NotConfigured -> res.reason
+                        is AssistantCloudResult.Error -> "Ошибка облачной модели: ${res.message}"
+                    }
+                    messages += cloudReply
+                }
+            }
+        }
+
+        val summary = messages.joinToString("; ")
+        rememberTurn(userText, summary)
+        if (executedCount > 0 || lastError == null) {
+            _state.update {
+                it.copy(
+                    stage = AssistantStage.RESULT,
+                    statusText = summary,
+                    lastReply = summary,
+                    lastToolName = calls.joinToString("+") { (call, _, _) -> call.tool }.ifBlank { lastCall?.tool.orEmpty() },
+                    errorMessage = null,
+                )
+            }
+        } else {
+            _state.update {
+                it.copy(
+                    stage = AssistantStage.ERROR,
+                    statusText = summary,
+                    lastReply = summary,
+                    errorMessage = lastError,
+                )
+            }
+        }
+        scheduleOverlayHide(if (summary.contains('\n')) MULTILINE_RESULT_AUTO_HIDE_MS else RESULT_AUTO_HIDE_MS)
     }
 
     private suspend fun executeParsedTool(
@@ -514,7 +674,8 @@ internal object AssistantOrchestrator {
                 }
             }
         }
-        scheduleOverlayHide()
+        val hideDelay = if (_state.value.statusText.contains('\n')) MULTILINE_RESULT_AUTO_HIDE_MS else RESULT_AUTO_HIDE_MS
+        scheduleOverlayHide(hideDelay)
     }
 
     private fun rememberTurn(userText: String, reply: String) {

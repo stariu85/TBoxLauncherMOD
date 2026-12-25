@@ -61,6 +61,9 @@ internal fun NewSettingsAssistantSection(
     var autoUnloadEnabled by remember(context) {
         mutableStateOf(AssistantConfig.isAutoUnloadEnabled(context))
     }
+    var wheelButtonEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isWheelButtonEnabled(context))
+    }
     var silencePauseSliderMs by remember(context) {
         mutableFloatStateOf(AssistantConfig.getVadMinSilenceMs(context).toFloat())
     }
@@ -172,6 +175,17 @@ internal fun NewSettingsAssistantSection(
                     )
                 }
             }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.assistant_wheel_button_title),
+                description = stringResource(R.string.assistant_wheel_button_desc),
+                active = wheelButtonEnabled,
+                onClick = {
+                    val next = !wheelButtonEnabled
+                    wheelButtonEnabled = next
+                    AssistantConfig.setWheelButtonEnabled(context, next)
+                    DclLogRecorder.log("Assistant", "Config changed: wheelButtonEnabled=$next")
+                },
+            )
         }
 
         NewSettingsSectionCard {

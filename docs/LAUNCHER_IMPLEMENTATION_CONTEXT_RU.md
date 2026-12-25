@@ -52,9 +52,19 @@
   и диалогах на display 0. После скрытия VD (`hideAll` и отложенного pause)
   `LauncherVirtualDisplayFocusController.restoreHostFocusAfterHiddenVdPause`
   дополнительно возвращает AMS-фокус задачи на `LauncherHomeActivity`, если на
-  display 0 нет сторонних приложений, AVM или `ScreenOff`. Для диагностики в
-  `DCLlogs` добавлено логирование `WINDOW_FOCUS` оверлеев
-  `LauncherNewSettingsOverlayWindow` и `LauncherDarkDialogOverlayWindow`.
+  display 0 нет сторонних приложений, AVM или `ScreenOff`. Кроме того,
+  `LauncherVdPauseActivity.onResume()` немедленно ставит на главный поток
+  `LauncherVirtualDisplayFocusController.releaseFocusAfterVdPause(...)` (с
+  отменой в `onPause()`/`onDestroy()`), чтобы после любого сценария `pauseDisplay`
+  (`HIDDEN`, `OVERLAY_COVERED`, `DESKTOP_PAGE_HIDDEN`, `MAIN_VD_VISIBLE`,
+  `SCREEN_OFF`) глобальный `mFocusedApplicationHandle` в `InputDispatcher` не
+  оставался на `FLAG_NOT_FOCUSABLE` окне паузы и не вызывал ANR
+  `Input dispatching timed out` на аппаратных клавишах (например,
+  `KEYCODE_MEDIA_NEXT`): фокус уходит на `LauncherScreenOffActivity`, на активный
+  незапаузенный VD (`reFocusActiveDisplay`) либо на `LauncherHomeActivity` (если
+  нет AVM, `LauncherVehicleSettingsActivity` и стороннего приложения на
+  display 0). Для диагностики в `DCLlogs` добавлено логирование `WINDOW_FOCUS`
+  оверлеев `LauncherNewSettingsOverlayWindow` и `LauncherDarkDialogOverlayWindow`.
 
 ## Свободное окно виртуального дисплея
 
@@ -502,15 +512,20 @@
   Для сессий, скрывшихся из-за страницы, добавляется pause-reason
   `DESKTOP_PAGE_HIDDEN`, для скрытых основным VD — `MAIN_VD_VISIBLE`, для
   перекрытых настройками/шторкой/оверлеем — `OVERLAY_COVERED`; новые причины
-  добавляются до снятия старых, чтобы накрытие не мигало. Когда живой виджет
-  перекрывается оверлеем, Compose сначала размонтирует `VirtualDisplaySurfaceHost`
-  (синхронно сохраняя свежий скриншот в `LauncherProgramWindowSnapshotStore` и
-  показывая заглушку-скриншот поверх матовой карточки), после чего
-  `detachSurfaceIfMatches()` немедленно запускает `LauncherVdPauseActivity` с
-  `OVERLAY_COVERED` (с fallback-таймером 100 мс на случай, если Home уже в
-  `onStop`), переводя приложение внутри VD в `onStop()`. Когда все причины
-  сняты, сессия снова видима; задачи проверяются через `wm` — живая задача
-  переиспользуется
+  добавляются до снятия старых, чтобы накрытие не мигало. Когда живой виджет перекрывается оверлеем (`OVERLAY_COVERED`) или большой
+  программой на рабочем столе (`MAIN_VD_VISIBLE`), `reconcileProgramWindowVisibility()`
+  синхронно запрашивает свежий скриншот (`LauncherProgramWindowSnapshotStore.captureNow()`)
+  и откладывает запуск `LauncherVdPauseActivity` до отсоединения поверхности в
+  `detachSurfaceIfMatches()` (обобщённый буфер `pendingDeferredPausesBySlot` с
+  fallback-таймером 100 мс на случай, если Home уже в `onStop`/скрыт). При
+  `hideDesktopContentForFloatingVd == true` хост `VirtualDisplaySurfaceHost`
+  размонтируется сразу (`programWindowHiddenByMainVd`), чтобы верхний
+  `SurfaceView` не задерживался поверх открывающейся большой программы; при
+  этом реальный кадр сохраняется в `LauncherProgramWindowSnapshotStore` и
+  показывается поверх матовой карточки при сворачивании большой программы до
+  первого реального кадра возобновлённого приложения (`holdUntilFirstRealFrame`).
+  Когда все причины сняты, сессия снова видима; задачи проверяются через `wm` —
+  живая задача переиспользуется
   (`displayId`, пакет и задача на дисплее живы), а пропавшая закрывается и
   запускается заново в этом же виджете.
   После снятия pause-накрытия Android 9 сам не возвращает фокус задаче окна
@@ -901,6 +916,17 @@
   `LauncherNavAccessibilityService.onAccessibilityEvent` и
   `LauncherVdPauseActivity` (`onCreate`/`onResume`). Проверяется
   `LauncherBinderStormMonitorTest`.
+- В `SharedMediaControlService` (`MediaControlService.kt`) снижена
+  Binder/ashmem-нагрузка при частых коллбэках `onPlaybackStateChanged` (в частности
+  от `ru.yandex.mobile.fmradio`): лёгкие снимки метаданных (`CachedMediaMetadata`:
+  `track`/`artist`/`durationMs`/`isLiked` без удержания `MediaMetadata`/`Bitmap`) и
+  состояния воспроизведения (`CachedPlaybackState`) кэшируются по пакету и не
+  запрашиваются повторно через `controller.metadata`/`controller.playbackState`
+  в `publishPlayerStatesLocked()`; `onMetadataChanged` переиспользует переданный
+  объект `MediaMetadata`; `onPlaybackStateChanged` обновляет кэш из переданного
+  `PlaybackState`, немедленно публикует переходы (`isPlaying`, `supportsLike`,
+  `playbackSpeed`), пропускает идентичные снимки и объединяет остальные обновления
+  (latest-wins, окно `250` мс). Проверяется `LauncherNewSettingsPolicyTest`.
 
 ## Кастомные виджеты и управление сиденьями
 
@@ -1621,29 +1647,56 @@
   `Qwen3-0.6B-Dashing Q8_0` (`net.ladenthin:llama-android:6.0.0`, prebuilt
   `llama.cpp` server-core AAR для `arm64-v8a` с `minSdk = 28`, модульными
   CPU-бэкендами `armv8.0`–`armv9` включая `armv8.2` `dotprod` для
-  SM6150/`arm64-v8a`, без NDK/CMake на хосте; неиспользуемый `libggml-rpc.so`
-  исключён в `launcher/build.gradle.kts`). Пайплайн дообучения находится в
+  SM6150/`arm64-v8a`, без NDK/CMake на хосте; все нативные `.so` библиотеки
+  `llama-android` и `sherpa-onnx`/`libonnxruntime.so` исключены из базового APK
+  в `launcher/build.gradle.kts` и докачиваются отдельным архивом
+  `assistant_libs_arm64.zip` ~22 МиБ, собираемым
+  `tools/build_assistant_libs_bundle.py`). Пайплайн дообучения находится в
   `tools/voice_sft/`.
 - Пакет `vad.dashing.tbox.assistant`:
+  - `AssistantNativeLoader` — распаковка `assistant_libs_arm64.zip` в
+    `filesDir/assistant_libs/arm64-v8a` с проверкой `manifest.json`
+    (`bundleId == BuildConfig.ASSISTANT_LIBS_BUNDLE_ID`), размеров, SHA-256 и
+    защитой от Zip Slip; переводит файлы в read-only (`0444`). Для `llama.cpp`
+    предзагружает зависимости (`libggml-base`, `libggml`, `libllama`,
+    `libmtmd`) через `System.load` и задаёт `net.ladenthin.llama.lib.path`.
+    Для `sherpa-onnx` задача `patchSherpaOnnxJar` в `launcher/build.gradle.kts`
+    через ASM перенаправляет все вызовы `System.loadLibrary("sherpa-onnx-jni")`
+    в `AssistantNativeLoader.loadSherpaLibrary`.
   - `AssistantConfig` — хранение URL папки Облака Mail.ru, автовыгрузки, пути к
     файлам моделей (`filesDir/assistant_models`), параметров LLM (`threads=2`,
     `threadsBatch=4`, `ctx=2048`, `batch=512`, `ubatch=512`,
     `maxOutputTokens=96`, `tMaxPredictMs=15000`, `minFreeSpace=1000 МБ`) и
-    спецификаций 4 файлов: `silero_vad.onnx`, `model.int8.onnx`, `tokens.txt`,
+    спецификаций 5 файлов: `assistant_libs_arm64.zip` (~22 МиБ),
+    `silero_vad.onnx`, `model.int8.onnx`, `tokens.txt`,
     `Qwen3-0.6B-Dashing-Q8_0.gguf` (~610 МБ).
   - `AssistantModelStore` — загрузка недостающих файлов через существующий
     `YandexDiskClient` (поддерживает публичные ссылки Облака Mail.ru), проверка
-    свободного места, прогресс, отмена и удаление.
+    свободного места, прогресс, отмена и удаление (для `NATIVE_LIBS` после
+    установки временный архив удаляется).
   - `AssistantAudioEngine` — запись 16 кГц через `AudioRecord` с `AudioFocus`
     ducking, `Silero VAD` и оффлайн-распознавание `GigaAM-v4` (greedy CTC).
+    Запрос `AudioFocus` и старт `AudioRecord` выполняются ДО проигрывания
+    сигнала активации (`onRecorderReady` → `AssistantSoundPlayer.playActivate`,
+    защитное окно `ACTIVATE_PLAYBACK_GUARD_MS = 420 мс`), к первому
+    VAD-сегменту подклеивается pre-roll до 300 мс (`prependPreRollSamples`) для
+    защиты от обрезки первого слова; в лог `Capture done` добавлены `preRoll`,
+    `postCue`, `maxRms` и `readErr`.
   - `AssistantFastPathRouter` — нулевая задержка для однозначных частых команд
-    (окна/люк/шторка, громкость/медиа, камеры 360, подогревы/вентиляция,
-    базовый климат, багажник/зеркала, дисплей, режим движения, подтверждённый
-    `open_app` и базовый smalltalk `reply_only`: приветствия, «как дела»,
-    «кто ты», «что ты умеешь», «спасибо», «отмена» и т. п., включая фразы со
-    знаком `?`); общие вопросы, многосоставные и свободные фразы уходят в Qwen3. В
-    `AssistantOrchestrator.runTextCommand` роутер проверяется ещё до загрузки
-    моделей.
+    (окна/люк/шторка, громкость/медиа включая «включи/выключи музыку», камеры
+    360, подогревы/вентиляция, базовый климат, багажник/зеркала, дисплей, режим
+    движения, подтверждённый `open_app` и базовый smalltalk `reply_only`:
+    приветствия, «как дела», «кто ты», «что ты умеешь», «спасибо», «отмена» и т.
+    п., включая фразы со знаком `?`). Поддерживаются составные команды через
+    `и`, `а также`, `затем`, `потом` и запятые (`routeAll` /
+    `splitAndExpandCompoundClauses`, до 4 клауз с наследованием глагола и
+    существительного окна/сиденья; комбинированный обдув «лицо и ноги» не
+    делится). В `AssistantOrchestrator` составные фразы, частично совпавшие с
+    FastPath, выполняются последовательно (FastPath + Qwen3 только для
+    нераспознанной части, пауза 300 мс между вызовами — общая константа
+    `AssistantTools.SEQUENTIAL_CAN_DELAY_MS`); общие вопросы и
+    свободные фразы уходят в Qwen3. В `AssistantOrchestrator.runTextCommand`
+    роутер проверяется ещё до загрузки моделей.
   - `AssistantLlmEngine` — обёртка над `net.ladenthin.llama.LlamaModel`
     (`LoadMode.MMAP`, `offline=true`, `fit=false`, `cache_prompt=true` на слоте
     0, `setThreads(2)` / `setThreadsBatch(4)` для SM6150 `6×little + 2×big` и
@@ -1672,6 +1725,45 @@
     вроде `ru.yandex.yandexnavi` для «Яндекс.Навигатор»), компактный снимок
     состояния авто (только для облачного фоллбэка) и проверки безопасности
     (ограничение температуры/скорости для багажника и режима мойки).
+    Медиакоманды `pause`/`play`/`next`/`prev` используют явные
+    `SharedMediaControlService.pauseActive`/`resumeActive`/`skipToNextActive`/`skipToPreviousActive`
+    с привязкой к последнему поставленному на паузу/игравшему плееру (приоритет
+    `selectPreferredMediaPackageForResume`, чтобы «включи музыку» не запускало
+    Bluetooth вместо поставленной на паузу Яндекс Музыки) и логированием целевого
+    пакета. Групповые CAN-команды внутри одного вызова (все 4 окна
+    `WINDOW_FL/FR/RL/RR_POS`, передние/задние окна, несколько сидений,
+    `set_drive_mode`, несколько полей `set_climate`) отправляются последовательно
+    через `CanCommandPacer` с задержкой `300 мс`
+    (`SEQUENTIAL_CAN_DELAY_MS`).
+    Расширенное покрытие команд внутри существующих 13 инструментов (с сохранением
+    `SYSTEM_PROMPT`/`TOOL_CALL_GBNF` для `Qwen3-0.6B-Dashing-Q8_0.gguf`):
+    климат (`ac_max`, `custom_mode`, `auto_ventilation`, `aqs`/`anion`,
+    `first_blowing`, `bt_reduce_fan`), кузов/свет/замки/дворники
+    (`light_control` 135: 1=auto/2=park/3=low/4=off, `low_beam_height`,
+    `follow_me_home`, `turn_flashes`, `door_autounlock` с инверсией 1=on/2=off,
+    `unlock_mode`, `lock_feedback`, `wiper_maintenance`, `wiper_sensitivity`,
+    `rear_wiper`, `mirror_autofold`), HUD/ICM и дисплей (`auto_brightness`,
+    `theme=auto`, `hud_*`, `icm_*`), ADAS (`ngp`, `aeb`, `distance_warning`,
+    `fcw_sensitivity` через `CarSettingsAdasDomain`, `ldw_sensitivity`),
+    руль (`eps_mode`, `steering_mode`), аудио/радио (`action=like` через
+    `SharedMediaControlService.toggleLikeActive`, `headrest`, `eq_mode`/полосы/
+    `balance`/`fader`/`volume_speed`/`key_tone`/`radar_volume` через
+    `UniversalCanRepository.execute(MbCanCommand.SetAudioProperty(...))`,
+    `radio_band`), `camd` (`close_all`, `rec_on`/`rec_off`/`rec_sos`,
+    `avm_hold`/`avm_release`). Исправлены маппинги `front_defrost` (40 вместо 41),
+    `mirrors` (1=fold, 2=unfold), `las_mode` (1=LDW, 2=LKA, 3=OFF) и добавлен
+    сброс импульса багажника `VEHICLE_PLG_CONTROL` (1 → 0 через 300 мс).
+    Добавлен 14-й инструмент `get_status` (обновлены `ALLOWED_TOOLS`,
+    `SYSTEM_PROMPT` и `TOOL_CALL_GBNF`) для чтения датчиков `CanDataRepository`
+    и активных предупреждений `LauncherVehicleAlertsRepository`: `summary`
+    (включая фразы «как дела?», «как у нас дела?», «как дела у машины?»),
+    `alerts`, `outside_temp`, `inside_temp`, `engine_temp`, `gearbox_temp`,
+    `temperatures`, `tire_pressure`, `tire_temp`, `tires`, `fuel`, `range`,
+    `consumption`, `battery`, `odometer`, `maintenance`, `air_quality`, `trip`.
+    `AssistantFastPathRouter.routeStatusQuery` обрабатывает запросы (в том числе
+    со знаком `?`) до LLM; `AssistantStatusOverlayWindow` и
+    `AssistantOrchestrator` поддерживают многострочную сводку (до 12 строк,
+    автоскрытие `12 с`).
   - `AssistantCloudFallback` — интерфейс и заглушка
     `UnconfiguredAssistantCloudFallback` для будущего облачного фоллбэка.
   - `AssistantOrchestrator`, `AssistantStatusOverlayWindow` (увеличенная в 2×
@@ -1681,13 +1773,21 @@
     `AssistantPermissionActivity` (запрос `RECORD_AUDIO` из overlay/дока).
 - UI:
   - Категория **«Ассистент»** (`NEW_SETTINGS_CATEGORY_ASSISTANT_ID = "assistant"`)
-    в `LauncherNewSettingsScreen` / `LauncherNewSettingsAssistantSection`.
+    в `LauncherNewSettingsScreen` / `LauncherNewSettingsAssistantSection`. Под
+    кнопкой активации расположен выключатель «Вызов ассистента кнопкой на руле»
+    (`assistant_wheel_button_enabled` в `AssistantConfig`, по умолчанию `false`):
+    при включении `BackgroundService` обрабатывает нажатие правой нижней кнопки
+    руля A9 mbCAN (`HARDKEY_WHEEL_RIGHT_BTN_BOTTOM = 582`,
+    `WHEEL_RIGHT_BTN_BOTTOM`, `keyStatus = 0`, debounce `120 мс`) и вызывает
+    `AssistantOrchestrator.toggleListening` на главном потоке.
   - Кнопка активации `"assistant"` в `ALL_CLIMATE_DOCK_BUTTONS`
     (`LauncherBottomBar.kt`).
 - Разрешение `android.permission.RECORD_AUDIO` добавлено в `AndroidManifest.xml`
   и запрашивается лениво из настроек ассистента или при нажатии кнопки в доке
   (без принудительного показа в стартовом диалоге прав).
 - В `proguard-rules.pro` сохранены правила `-keep` для
-  `com.k2fsa.sherpa.onnx.**`; для `net.ladenthin:llama-android` используются
-  встроенные consumer-правила R8/ProGuard из самого AAR.
+  `com.k2fsa.sherpa.onnx.**` и
+  `AssistantNativeLoader.loadSherpaLibrary(String)`; для
+  `net.ladenthin:llama-android` используются встроенные consumer-правила
+  R8/ProGuard из самого AAR.
 

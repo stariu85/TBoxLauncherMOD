@@ -64,12 +64,11 @@ internal object AssistantModelStore {
     fun refresh(context: Context) {
         val dir = AssistantConfig.modelsDir(context)
         val statuses = AssistantConfig.REQUIRED_MODELS.map { spec ->
-            val file = File(dir, spec.fileName)
-            val exists = file.isFile && file.length() > 0L
+            val (exists, size) = inspectSpec(context, dir, spec)
             AssistantModelFileStatus(
                 spec = spec,
                 exists = exists,
-                sizeBytes = if (exists) file.length() else 0L,
+                sizeBytes = size,
             )
         }
         val freeBytes = readFreeSpaceBytes(dir)
@@ -89,9 +88,19 @@ internal object AssistantModelStore {
     fun areAllModelsPresent(context: Context): Boolean {
         val dir = AssistantConfig.modelsDir(context)
         return AssistantConfig.REQUIRED_MODELS.all { spec ->
-            val file = File(dir, spec.fileName)
-            file.isFile && file.length() > 0L
+            inspectSpec(context, dir, spec).first
         }
+    }
+
+    private fun inspectSpec(context: Context, dir: File, spec: AssistantModelSpec): Pair<Boolean, Long> {
+        if (spec.kind == AssistantModelKind.NATIVE_LIBS) {
+            val ready = AssistantNativeLoader.areLibrariesReady(context)
+            val size = if (ready) AssistantNativeLoader.installedBundleSizeBytes(context) else 0L
+            return ready to size
+        }
+        val file = File(dir, spec.fileName)
+        val exists = file.isFile && file.length() > 0L
+        return exists to if (exists) file.length() else 0L
     }
 
     fun startDownload(context: Context, publicUrl: String) {
@@ -117,15 +126,20 @@ internal object AssistantModelStore {
             refresh(appContext)
 
             val missingSpecs = AssistantConfig.REQUIRED_MODELS.filter { spec ->
-                val file = File(dir, spec.fileName)
-                !(file.isFile && file.length() > 0L)
+                !inspectSpec(appContext, dir, spec).first
             }
             if (missingSpecs.isEmpty()) {
                 _state.update { it.copy(isDownloading = false, errorMessage = null) }
                 return@launch
             }
 
-            val requiredBytes = missingSpecs.sumOf { it.approxSizeBytes }
+            val requiredBytes = missingSpecs.sumOf { spec ->
+                if (spec.kind == AssistantModelKind.NATIVE_LIBS) {
+                    90L * 1024L * 1024L
+                } else {
+                    spec.approxSizeBytes
+                }
+            }
             val freeBytes = readFreeSpaceBytes(dir)
             if (freeBytes in 1L until (requiredBytes + 100L * 1024L * 1024L)) {
                 _state.update {
@@ -149,7 +163,12 @@ internal object AssistantModelStore {
 
             try {
                 for (spec in missingSpecs) {
-                    val destination = File(dir, spec.fileName)
+                    val isNativeBundle = spec.kind == AssistantModelKind.NATIVE_LIBS
+                    val destination = if (isNativeBundle) {
+                        File(dir, "${spec.fileName}.bundle")
+                    } else {
+                        File(dir, spec.fileName)
+                    }
                     val remoteSize = runCatching {
                         diskClient.fetchPublicResourceSize(trimmedUrl, spec.fileName)
                     }.getOrNull()
@@ -176,35 +195,47 @@ internal object AssistantModelStore {
                     var lastEmitted = 0L
                     Log.i(TAG, "Downloading ${spec.fileName} from $trimmedUrl")
                     DclLogRecorder.log("Assistant", "Download start: ${spec.fileName} from $trimmedUrl")
-                    diskClient.downloadToFile(
-                        publicKey = trimmedUrl,
-                        path = spec.fileName,
-                        destination = destination,
-                    ) { downloaded, total ->
-                        val effectiveTotal = total ?: remoteSize ?: spec.approxSizeBytes
-                        if (downloaded - lastEmitted >= PROGRESS_EMIT_STEP_BYTES || downloaded == effectiveTotal) {
-                            lastEmitted = downloaded
-                            _state.update { prev ->
-                                prev.copy(
-                                    currentFileDownloadedBytes = downloaded,
-                                    currentFileTotalBytes = effectiveTotal,
-                                    files = prev.files.map { st ->
-                                        if (st.spec.kind == spec.kind) {
-                                            st.copy(downloadedBytes = downloaded, totalBytes = effectiveTotal)
-                                        } else {
-                                            st
-                                        }
-                                    },
-                                )
+                    try {
+                        diskClient.downloadToFile(
+                            publicKey = trimmedUrl,
+                            path = spec.fileName,
+                            destination = destination,
+                        ) { downloaded, total ->
+                            val effectiveTotal = total ?: remoteSize ?: spec.approxSizeBytes
+                            if (downloaded - lastEmitted >= PROGRESS_EMIT_STEP_BYTES || downloaded == effectiveTotal) {
+                                lastEmitted = downloaded
+                                _state.update { prev ->
+                                    prev.copy(
+                                        currentFileDownloadedBytes = downloaded,
+                                        currentFileTotalBytes = effectiveTotal,
+                                        files = prev.files.map { st ->
+                                            if (st.spec.kind == spec.kind) {
+                                                st.copy(downloadedBytes = downloaded, totalBytes = effectiveTotal)
+                                            } else {
+                                                st
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    if (!destination.isFile || destination.length() <= 0L) {
-                        throw IOException("Скачанный файл ${spec.fileName} пуст")
+                        if (!destination.isFile || destination.length() <= 0L) {
+                            throw IOException("Скачанный файл ${spec.fileName} пуст")
+                        }
+                        if (isNativeBundle) {
+                            Log.i(TAG, "Installing native bundle ${spec.fileName} (${destination.length()} bytes)")
+                            DclLogRecorder.log("Assistant", "Installing native bundle: ${spec.fileName}")
+                            AssistantNativeLoader.installFromZip(appContext, destination).getOrThrow()
+                        } else {
+                            Log.i(TAG, "Downloaded ${spec.fileName}: ${destination.length()} bytes")
+                            DclLogRecorder.log("Assistant", "Download done: ${spec.fileName} (${destination.length()} bytes)")
+                        }
+                    } finally {
+                        if (isNativeBundle && destination.exists()) {
+                            runCatching { destination.delete() }
+                        }
                     }
-                    Log.i(TAG, "Downloaded ${spec.fileName}: ${destination.length()} bytes")
-                    DclLogRecorder.log("Assistant", "Download done: ${spec.fileName} (${destination.length()} bytes)")
                     refresh(appContext)
                 }
 
@@ -261,6 +292,7 @@ internal object AssistantModelStore {
                 runCatching { file.delete() }
             }
         }
+        AssistantNativeLoader.deleteInstalled(context)
         _state.update { it.copy(errorMessage = null) }
         refresh(context)
     }

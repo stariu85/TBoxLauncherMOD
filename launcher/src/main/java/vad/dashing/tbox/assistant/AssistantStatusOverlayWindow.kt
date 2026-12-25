@@ -171,12 +171,14 @@ private fun AssistantStatusPill(onDismiss: () -> Unit) {
         }
         Spacer(modifier = Modifier.width(28.dp))
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val isMultiline = state.statusText.contains('\n')
             Text(
                 text = state.statusText.ifBlank { "Ассистент" },
                 color = Color.White,
-                fontSize = 36.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
+                fontSize = if (isMultiline) 26.sp else 36.sp,
+                lineHeight = if (isMultiline) 32.sp else 42.sp,
+                fontWeight = if (isMultiline) FontWeight.Medium else FontWeight.SemiBold,
+                maxLines = if (isMultiline) 12 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (state.lastTranscript.isNotBlank() && state.stage != AssistantStage.LISTENING) {

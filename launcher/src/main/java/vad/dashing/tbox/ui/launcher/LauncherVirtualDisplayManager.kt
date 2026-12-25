@@ -870,13 +870,15 @@ internal object LauncherVirtualDisplayManager {
         _programWindowSessions.asStateFlow()
     private val _desktopPageScrolling = MutableStateFlow(false)
     val desktopPageScrolling: StateFlow<Boolean> = _desktopPageScrolling.asStateFlow()
-    private data class PendingOverlayPause(
+    private data class PendingDeferredPause(
         val displayId: Int,
+        val reason: VdPauseReason,
         val generation: Long,
         val source: String,
     )
 
-    private val pendingOverlayPauseBySlot = LinkedHashMap<VirtualDisplaySlot, PendingOverlayPause>()
+    private val pendingDeferredPausesBySlot =
+        LinkedHashMap<VirtualDisplaySlot, MutableMap<VdPauseReason, PendingDeferredPause>>()
     @Volatile
     private var programWindowPageIndex: Int = -1
     @Volatile
@@ -1832,7 +1834,7 @@ internal object LauncherVirtualDisplayManager {
             val current = _programWindowSessions.value[session.windowId]
             if (current == null || current.generation != session.generation) return
             _programWindowSessions.value = _programWindowSessions.value - session.windowId
-            pendingOverlayPauseBySlot.remove(session.slot)
+            pendingDeferredPausesBySlot.remove(session.slot)
             LauncherProgramWindowSnapshotStore.clear(session.windowId)
         }
         Log.w(TAG, "closeProgramWindow window=${session.windowId} pkg=${session.packageName} slot=${session.slot}")
@@ -2323,27 +2325,107 @@ internal object LauncherVirtualDisplayManager {
         )
     }
 
-    private fun flushPendingOverlayPauseForSlot(
+    private fun removePendingDeferredPauseLocked(
+        slot: VirtualDisplaySlot,
+        reason: VdPauseReason,
+    ) {
+        val map = pendingDeferredPausesBySlot[slot] ?: return
+        map.remove(reason)
+        if (map.isEmpty()) {
+            pendingDeferredPausesBySlot.remove(slot)
+        }
+    }
+
+    private fun scheduleOrPauseProgramWindow(
+        appCtx: Context,
+        session: VirtualDisplayProgramWindowSession,
+        displayId: Int,
+        reason: VdPauseReason,
+        generation: Long,
+        source: String,
+    ) {
+        if (displayId <= 0) return
+        val deferUntilSurfaceDetach = synchronized(lock) {
+            val holder = slots.getValue(session.slot)
+            if (shouldDeferProgramWindowPause(reason, holder.currentSurface != null)) {
+                val byReason = pendingDeferredPausesBySlot.getOrPut(session.slot) { LinkedHashMap() }
+                byReason[reason] = PendingDeferredPause(
+                    displayId = displayId,
+                    reason = reason,
+                    generation = generation,
+                    source = source,
+                )
+                true
+            } else {
+                removePendingDeferredPauseLocked(session.slot, reason)
+                false
+            }
+        }
+        if (deferUntilSurfaceDetach) {
+            // Wait for Compose to unmount VirtualDisplaySurfaceHost so its GL/TextureView
+            // captures a fresh live snapshot before LauncherVdPauseActivity covers the VD.
+            // detachSurfaceIfMatches() flushes immediately once snapshot capture finishes;
+            // this fallback guarantees onStop() even if Home is already stopped or hidden.
+            mainHandler.postDelayed(
+                {
+                    flushPendingDeferredPausesForSlot(
+                        slot = session.slot,
+                        expectedGeneration = generation,
+                        onlyReason = reason,
+                    )
+                },
+                PROGRAM_WINDOW_OVERLAY_PAUSE_FALLBACK_MS,
+            )
+        } else {
+            LauncherVdPauseController.pauseDisplay(
+                context = appCtx,
+                displayId = displayId,
+                reason = reason,
+                source = source,
+            )
+        }
+    }
+
+    private fun flushPendingDeferredPausesForSlot(
         slot: VirtualDisplaySlot,
         expectedGeneration: Long? = null,
+        onlyReason: VdPauseReason? = null,
     ) {
-        val pending = synchronized(lock) {
-            val current = pendingOverlayPauseBySlot[slot] ?: return
-            if (expectedGeneration != null && current.generation != expectedGeneration) return
-            pendingOverlayPauseBySlot.remove(slot)
-            val stillOverlayCovered = _programWindowSessions.value.values.any {
-                it.slot == slot && it.coveredByOverlay
+        val toPause = synchronized(lock) {
+            val map = pendingDeferredPausesBySlot[slot] ?: return
+            val sessions = _programWindowSessions.value.values
+            val ready = mutableListOf<PendingDeferredPause>()
+            val iter = map.entries.iterator()
+            while (iter.hasNext()) {
+                val (reason, pending) = iter.next()
+                if (onlyReason != null && reason != onlyReason) continue
+                if (expectedGeneration != null && pending.generation != expectedGeneration) continue
+                iter.remove()
+                val stillCovered = sessions.any {
+                    it.slot == slot && when (reason) {
+                        VdPauseReason.OVERLAY_COVERED -> it.coveredByOverlay
+                        VdPauseReason.MAIN_VD_VISIBLE -> it.coveredByMainApp
+                        else -> false
+                    }
+                }
+                if (stillCovered) {
+                    ready += pending
+                }
             }
-            if (!stillOverlayCovered) return
-            current
+            if (map.isEmpty()) {
+                pendingDeferredPausesBySlot.remove(slot)
+            }
+            ready
         }
         val appCtx = appContext ?: return
-        LauncherVdPauseController.pauseDisplay(
-            context = appCtx,
-            displayId = pending.displayId,
-            reason = VdPauseReason.OVERLAY_COVERED,
-            source = pending.source,
-        )
+        toPause.forEach { pending ->
+            LauncherVdPauseController.pauseDisplay(
+                context = appCtx,
+                displayId = pending.displayId,
+                reason = pending.reason,
+                source = pending.source,
+            )
+        }
     }
 
     /**
@@ -2431,50 +2513,31 @@ internal object LauncherVirtualDisplayManager {
             }
         }
         newlyCovered.forEach { session ->
+            LauncherProgramWindowSnapshotStore.captureNow(session.windowId)
             val displayId = displayIdFor(session)
             if (displayId > 0) {
-                LauncherVdPauseController.pauseDisplay(
-                    context = appCtx,
+                scheduleOrPauseProgramWindow(
+                    appCtx = appCtx,
+                    session = session,
                     displayId = displayId,
                     reason = VdPauseReason.MAIN_VD_VISIBLE,
+                    generation = generation,
                     source = source,
                 )
             }
         }
         newlyOverlayCovered.forEach { session ->
+            LauncherProgramWindowSnapshotStore.captureNow(session.windowId)
             val displayId = displayIdFor(session)
             if (displayId > 0) {
-                val deferUntilSurfaceDetach = synchronized(lock) {
-                    val holder = slots.getValue(session.slot)
-                    if (holder.currentSurface != null) {
-                        pendingOverlayPauseBySlot[session.slot] = PendingOverlayPause(
-                            displayId = displayId,
-                            generation = generation,
-                            source = source,
-                        )
-                        true
-                    } else {
-                        pendingOverlayPauseBySlot.remove(session.slot)
-                        false
-                    }
-                }
-                if (deferUntilSurfaceDetach) {
-                    // Wait for Compose to unmount VirtualDisplaySurfaceHost so its GL/TextureView
-                    // captures a fresh live snapshot before LauncherVdPauseActivity covers the VD.
-                    // detachSurfaceIfMatches() flushes immediately once snapshot capture finishes;
-                    // this fallback guarantees onStop() even if Home is already stopped.
-                    mainHandler.postDelayed(
-                        { flushPendingOverlayPauseForSlot(session.slot, expectedGeneration = generation) },
-                        PROGRAM_WINDOW_OVERLAY_PAUSE_FALLBACK_MS,
-                    )
-                } else {
-                    LauncherVdPauseController.pauseDisplay(
-                        context = appCtx,
-                        displayId = displayId,
-                        reason = VdPauseReason.OVERLAY_COVERED,
-                        source = source,
-                    )
-                }
+                scheduleOrPauseProgramWindow(
+                    appCtx = appCtx,
+                    session = session,
+                    displayId = displayId,
+                    reason = VdPauseReason.OVERLAY_COVERED,
+                    generation = generation,
+                    source = source,
+                )
             }
         }
         newlyPageResumed.forEach { session ->
@@ -2488,6 +2551,9 @@ internal object LauncherVirtualDisplayManager {
             }
         }
         newlyUncovered.forEach { session ->
+            synchronized(lock) {
+                removePendingDeferredPauseLocked(session.slot, VdPauseReason.MAIN_VD_VISIBLE)
+            }
             val displayId = displayIdFor(session)
             if (displayId > 0) {
                 LauncherVdPauseController.resumeDisplay(
@@ -2499,7 +2565,7 @@ internal object LauncherVirtualDisplayManager {
         }
         newlyOverlayUncovered.forEach { session ->
             synchronized(lock) {
-                pendingOverlayPauseBySlot.remove(session.slot)
+                removePendingDeferredPauseLocked(session.slot, VdPauseReason.OVERLAY_COVERED)
             }
             val displayId = displayIdFor(session)
             if (displayId > 0) {
@@ -2999,15 +3065,27 @@ internal object LauncherVirtualDisplayManager {
         }
     }
 
+    private fun resolveActiveFocusSlot(state: VirtualDisplayUiState): VirtualDisplaySlot = when {
+        state.mode == VirtualDisplayLayoutMode.FREE_WINDOW ->
+            lastTouchedSlot.takeIf { it in state.visibleVirtualDisplaySlots() } ?: state.primarySlot
+        lastTouchedSlot == state.secondarySlot && state.isSecondaryVisible -> state.secondarySlot
+        else -> state.primarySlot
+    }
+
+    internal fun activeUnpausedFocusDisplayId(excludeDisplayId: Int = -1): Int? {
+        val state = _uiState.value
+        if (!state.hasAnyVisible || state.splitPickerVisible) return null
+        val targetSlot = resolveActiveFocusSlot(state)
+        val displayId = synchronized(lock) { slots.getValue(targetSlot).displayId }
+        if (displayId <= 0 || displayId == excludeDisplayId) return null
+        if (LauncherVdPauseController.shouldStayPaused(displayId)) return null
+        return displayId
+    }
+
     fun reFocusActiveDisplay(reason: String = "manual", retryOnNextTouch: Boolean = false) {
         val state = _uiState.value
         if (!state.hasAnyVisible || state.splitPickerVisible) return
-        val targetSlot = when {
-            state.mode == VirtualDisplayLayoutMode.FREE_WINDOW ->
-                lastTouchedSlot.takeIf { it in state.visibleVirtualDisplaySlots() } ?: state.primarySlot
-            lastTouchedSlot == state.secondarySlot && state.isSecondaryVisible -> state.secondarySlot
-            else -> state.primarySlot
-        }
+        val targetSlot = resolveActiveFocusSlot(state)
         val displayId = synchronized(lock) { slots.getValue(targetSlot).displayId }
         if (displayId <= 0) {
             DclLogRecorder.log(
@@ -4967,7 +5045,7 @@ internal object LauncherVirtualDisplayManager {
             }
             val releasedDisplayId = holder.displayId
             val removedPackages = holder.packages.keys.toList()
-            pendingOverlayPauseBySlot.remove(slot)
+            pendingDeferredPausesBySlot.remove(slot)
             holder.pendingLaunch = null
             holder.activeLaunchJob?.cancel()
             holder.activeLaunchJob = null
@@ -5529,7 +5607,7 @@ internal object LauncherVirtualDisplayManager {
         if (!detachNow) {
             return false
         }
-        flushPendingOverlayPauseForSlot(slot)
+        flushPendingDeferredPausesForSlot(slot)
         val latch = if (waitForSyncDetach) CountDownLatch(1) else null
         vdExecutor.execute {
             try {

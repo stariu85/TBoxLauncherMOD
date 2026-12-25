@@ -1050,4 +1050,34 @@ class LauncherNewSettingsPolicyTest {
         assertEquals(322.dp, resolveNewSettingsSeatWidth(maxWidth = 900.dp, maxHeight = 900.dp))
         assertTrue(resolveNewSettingsSeatWidth(maxWidth = 1600.dp, maxHeight = 400.dp) < 480.dp)
     }
+
+    @Test
+    fun playbackStatePublishPolicyCoalescesProgressAndFlushesTransitions() {
+        val initial = vad.dashing.tbox.CachedPlaybackState(
+            positionMs = 1_000L,
+            playbackSpeed = 1f,
+            positionUpdateTimeMs = 10_000L,
+            isPlaying = true,
+            supportsLike = false,
+        )
+        assertTrue(vad.dashing.tbox.shouldPublishPlaybackStateImmediately(null, initial))
+        assertFalse(vad.dashing.tbox.shouldSkipRedundantPlaybackStatePublish(null, initial))
+
+        val identical = initial.copy()
+        assertFalse(vad.dashing.tbox.shouldPublishPlaybackStateImmediately(initial, identical))
+        assertTrue(vad.dashing.tbox.shouldSkipRedundantPlaybackStatePublish(initial, identical))
+
+        val progressTick = initial.copy(positionMs = 1_200L, positionUpdateTimeMs = 10_200L)
+        assertFalse(vad.dashing.tbox.shouldPublishPlaybackStateImmediately(initial, progressTick))
+        assertFalse(vad.dashing.tbox.shouldSkipRedundantPlaybackStatePublish(initial, progressTick))
+
+        val paused = initial.copy(isPlaying = false)
+        assertTrue(vad.dashing.tbox.shouldPublishPlaybackStateImmediately(initial, paused))
+
+        val likeChanged = initial.copy(supportsLike = true)
+        assertTrue(vad.dashing.tbox.shouldPublishPlaybackStateImmediately(initial, likeChanged))
+
+        val speedChanged = initial.copy(playbackSpeed = 1.5f)
+        assertTrue(vad.dashing.tbox.shouldPublishPlaybackStateImmediately(initial, speedChanged))
+    }
 }

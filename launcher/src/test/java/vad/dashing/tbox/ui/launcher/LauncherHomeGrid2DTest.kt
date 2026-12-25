@@ -475,6 +475,25 @@ class LauncherHomeGrid2DTest {
     }
 
     @Test
+    fun rightWheelBottomPressFilterAndDebounce() {
+        assertTrue(BackgroundService.isRightWheelBottomPress(keyCode = 582, keyAction = 0))
+        // Release event is ignored
+        assertFalse(BackgroundService.isRightWheelBottomPress(keyCode = 582, keyAction = 1))
+        // Other steering wheel keys are ignored
+        assertFalse(BackgroundService.isRightWheelBottomPress(keyCode = 33, keyAction = 0))
+        assertFalse(BackgroundService.isRightWheelBottomPress(keyCode = 29, keyAction = 0))
+        assertFalse(BackgroundService.isRightWheelBottomPress(keyCode = 30, keyAction = 0))
+        assertFalse(BackgroundService.isRightWheelBottomPress(keyCode = 28, keyAction = 0))
+        assertFalse(BackgroundService.isRightWheelBottomPress(keyCode = 587, keyAction = 0))
+
+        val lastElapsed = AtomicLong(-1L)
+        assertTrue(BackgroundService.acceptHardKeyPress(lastElapsed, nowElapsedMs = 1_000L, debounceMs = 120L))
+        assertFalse(BackgroundService.acceptHardKeyPress(lastElapsed, nowElapsedMs = 1_050L, debounceMs = 120L))
+        assertFalse(BackgroundService.acceptHardKeyPress(lastElapsed, nowElapsedMs = 1_119L, debounceMs = 120L))
+        assertTrue(BackgroundService.acceptHardKeyPress(lastElapsed, nowElapsedMs = 1_120L, debounceMs = 120L))
+    }
+
+    @Test
     fun desktopGridNeverAddsOverflowRowsBeyondConfiguredGridRows() {
         val geom = computeDesktopGridGeometry(
             availWidthPx = 1000f,

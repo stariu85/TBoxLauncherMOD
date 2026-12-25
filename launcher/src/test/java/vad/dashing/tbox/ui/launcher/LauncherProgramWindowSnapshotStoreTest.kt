@@ -158,4 +158,14 @@ class LauncherProgramWindowSnapshotStoreTest {
         LauncherProgramWindowSnapshotStore.unregisterCapturer(id, second)
         assertFalse(LauncherProgramWindowSnapshotStore.captureNow(id))
     }
+
+    @Test
+    fun shouldDeferProgramWindowPause_defersOverlayAndMainVdOnlyWhenSurfaceAttached() {
+        assertTrue(shouldDeferProgramWindowPause(VdPauseReason.OVERLAY_COVERED, hasAttachedSurface = true))
+        assertTrue(shouldDeferProgramWindowPause(VdPauseReason.MAIN_VD_VISIBLE, hasAttachedSurface = true))
+        assertFalse(shouldDeferProgramWindowPause(VdPauseReason.OVERLAY_COVERED, hasAttachedSurface = false))
+        assertFalse(shouldDeferProgramWindowPause(VdPauseReason.MAIN_VD_VISIBLE, hasAttachedSurface = false))
+        assertFalse(shouldDeferProgramWindowPause(VdPauseReason.DESKTOP_PAGE_HIDDEN, hasAttachedSurface = true))
+        assertFalse(shouldDeferProgramWindowPause(VdPauseReason.HIDDEN, hasAttachedSurface = true))
+    }
 }

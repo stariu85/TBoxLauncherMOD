@@ -2899,13 +2899,15 @@
     <string name="assistant_activate_button">Activate assistant</string>
     <string name="assistant_stop_button">Stop</string>
     <string name="assistant_preload_button">Preload models</string>
+    <string name="assistant_wheel_button_title">Activate assistant with steering wheel button</string>
+    <string name="assistant_wheel_button_desc">Assigns the bottom-right steering wheel button (WHEEL_RIGHT_BTN_BOTTOM, code 582) to start and stop the assistant.</string>
     <string name="assistant_mic_permission_title">Microphone access (RECORD_AUDIO)</string>
     <string name="assistant_mic_permission_granted">Granted</string>
     <string name="assistant_mic_permission_missing">Not granted</string>
     <string name="assistant_permission_mic_granted_toast">Microphone permission granted</string>
     <string name="assistant_permission_mic_denied_toast">Microphone permission denied</string>
     <string name="assistant_models_title">Model files (Mail.ru Cloud)</string>
-    <string name="assistant_models_desc">Enter a public Mail.ru Cloud folder link containing silero_vad.onnx, model.int8.onnx, tokens.txt, and Qwen3-0.6B-Dashing-Q8_0.gguf.</string>
+    <string name="assistant_models_desc">Enter a public Mail.ru Cloud folder link containing assistant_libs_arm64.zip, silero_vad.onnx, model.int8.onnx, tokens.txt, and Qwen3-0.6B-Dashing-Q8_0.gguf.</string>
     <string name="assistant_models_url_label">Mail.ru Cloud folder URL</string>
     <string name="assistant_models_url_placeholder">https://cloud.mail.ru/public/...</string>
     <string name="assistant_models_download_button">Download required files</string>

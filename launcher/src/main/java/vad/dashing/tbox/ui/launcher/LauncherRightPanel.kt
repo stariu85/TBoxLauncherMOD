@@ -1498,6 +1498,7 @@ fun LauncherRightPanel(
                                             pageIndex = pageIndex,
                                             programWindowOverlayAllowed = pageIndex == currentHomePage &&
                                                 !hideDesktopContentForFloatingVd,
+                                            programWindowHiddenByMainVd = hideDesktopContentForFloatingVd,
                                             programWindowPastViewportLeft =
                                                 gridPadStartPx + baseXPx +
                                                     (pageIndex - currentHomePage -
@@ -3101,6 +3102,7 @@ private fun LauncherDesktopGridItemView(
     item: LauncherHomeItem,
     pageIndex: Int,
     programWindowOverlayAllowed: Boolean,
+    programWindowHiddenByMainVd: Boolean = false,
     programWindowPastViewportLeft: Boolean,
     programWindowPastViewportVertical: Boolean = false,
     col: Int,
@@ -3593,7 +3595,9 @@ private fun LauncherDesktopGridItemView(
                     programWindowOverlayAllowed &&
                     !desktopPageScrolling &&
                     !surfaceCrossedAdasZone
-                val forceImmediateUnmount = session == null || surfaceCrossedAdasZone
+                val forceImmediateUnmount = session == null ||
+                    surfaceCrossedAdasZone ||
+                    programWindowHiddenByMainVd
                 var wasSurfaceHostMounted by remember(item.windowId, session?.generation) {
                     mutableStateOf(false)
                 }

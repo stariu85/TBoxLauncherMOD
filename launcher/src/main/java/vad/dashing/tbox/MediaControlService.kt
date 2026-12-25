@@ -59,12 +59,77 @@ internal fun shouldStopRadioOnSessionStates(
     }
 }
 
+/**
+ * Picks the best media session package to resume or control next/previous track.
+ * Keeps affinity to the player that was paused or played most recently instead of
+ * falling back to Bluetooth (which `orderedMediaPlayerPackages` sorts first).
+ */
+internal fun selectPreferredMediaPackageForResume(
+    availablePackages: List<String>,
+    playingPackages: Set<String>,
+    preferredPackage: String? = null,
+    lastPausedPackage: String? = null,
+    lastPlayingPackage: String? = null,
+): String? {
+    if (availablePackages.isEmpty()) return null
+    val availableSet = availablePackages.toSet()
+    availablePackages.firstOrNull { it in playingPackages }?.let { return it }
+    val normalizedPreferred = preferredPackage?.let(::canonicalMediaPlayerPackage)
+    if (normalizedPreferred != null && normalizedPreferred in availableSet) {
+        return normalizedPreferred
+    }
+    val normalizedLastPaused = lastPausedPackage?.let(::canonicalMediaPlayerPackage)
+    if (normalizedLastPaused != null && normalizedLastPaused in availableSet) {
+        return normalizedLastPaused
+    }
+    val normalizedLastPlaying = lastPlayingPackage?.let(::canonicalMediaPlayerPackage)
+    if (normalizedLastPlaying != null && normalizedLastPlaying in availableSet) {
+        return normalizedLastPlaying
+    }
+    return availablePackages.firstOrNull { it != BLUETOOTH_MEDIA_PACKAGE } ?: availablePackages.first()
+}
+
 /** After [launchPlayerApp] from a cold start, re-send play if session still not playing (matches widget auto-play verify). */
 private const val LAUNCH_PLAYER_VERIFY_DELAY_MS = 4000L
 /** After manual play button launch: if session exists but still paused, send one more play command. */
 private const val LAUNCH_PLAYER_MANUAL_LATE_PLAY_RETRY_DELAY_MS = 7000L
 /** Poll cadence for early play/session detection after external player launch. */
 private const val PLAYER_LAUNCH_STATE_POLL_MS = 500L
+/** Coalescing window for non-transition playback state callbacks (e.g. bursts from Yandex Radio). */
+private const val PLAYBACK_STATE_PUBLISH_COALESCE_MS = 250L
+
+internal data class CachedMediaMetadata(
+    val track: String = "",
+    val artist: String = "",
+    val durationMs: Long = 0L,
+    val isLiked: Boolean? = null,
+)
+
+internal data class CachedPlaybackState(
+    val positionMs: Long = 0L,
+    val playbackSpeed: Float = 1f,
+    val positionUpdateTimeMs: Long = 0L,
+    val isPlaying: Boolean = false,
+    val supportsLike: Boolean = false,
+)
+
+internal fun shouldPublishPlaybackStateImmediately(
+    previous: CachedPlaybackState?,
+    current: CachedPlaybackState,
+): Boolean {
+    if (previous == null) return true
+    return previous.isPlaying != current.isPlaying ||
+        previous.supportsLike != current.supportsLike ||
+        previous.playbackSpeed != current.playbackSpeed
+}
+
+internal fun shouldSkipRedundantPlaybackStatePublish(
+    previous: CachedPlaybackState?,
+    current: CachedPlaybackState,
+): Boolean {
+    if (previous == null) return false
+    return previous == current
+}
 
 enum class SupportedMediaPlayer(
     val packageName: String,
@@ -210,12 +275,24 @@ object SharedMediaControlService {
 
     private val controllers = mutableMapOf<String, MediaController>()
     private val controllerCallbacks = mutableMapOf<String, MediaController.Callback>()
+    private val metadataByPackage = mutableMapOf<String, CachedMediaMetadata>()
+    private val playbackStateByPackage = mutableMapOf<String, CachedPlaybackState>()
     private val albumArtByPackage = mutableMapOf<String, Bitmap?>()
     private val albumArtKeyByPackage = mutableMapOf<String, String?>()
+    private var pendingPublishScheduled: Boolean = false
+    private val coalescedPublishRunnable = Runnable {
+        synchronized(this@SharedMediaControlService) {
+            if (!pendingPublishScheduled) return@synchronized
+            pendingPublishScheduled = false
+            publishPlayerStatesLocked()
+        }
+    }
 
     private val coldStartRetryJobs = mutableMapOf<String, Job>()
     private val lateSessionRetryJobs = mutableMapOf<String, Job>()
     private var previousActivePlayingByPackage: Map<String, Boolean> = emptyMap()
+    private var lastPlayingPackage: String? = null
+    private var lastPausedPackage: String? = null
     private var hasInitialSessionSnapshot: Boolean = false
 
     private val _playerStates = MutableStateFlow<Map<String, MediaPlayerState>>(emptyMap())
@@ -228,7 +305,7 @@ object SharedMediaControlService {
             updateNotificationAccessLocked()
             if (!notificationAccessGranted) return
             startMonitoringLocked()
-            syncControllersLocked()
+            syncControllersLocked(refreshExistingSnapshots = true)
             publishPlayerStatesLocked()
         }
     }
@@ -394,8 +471,10 @@ object SharedMediaControlService {
             if (controller != null) {
                 val isPlaying = controller.playbackState.isPlayingState()
                 if (isPlaying) {
+                    canonicalMediaPlayerPackage(controller.packageName)?.let { lastPausedPackage = it }
                     controller.transportControls.pause()
                 } else {
+                    canonicalMediaPlayerPackage(controller.packageName)?.let { lastPlayingPackage = it }
                     controller.transportControls.play()
                     startedOtherPlayback = !isStockRadioControllerPackage(controller.packageName)
                 }
@@ -513,6 +592,136 @@ object SharedMediaControlService {
                 ?.transportControls
                 ?.skipToNext()
         }
+    }
+
+    /**
+     * Explicitly pauses currently playing media without toggling a paused session into play.
+     * Remembers the paused package so a subsequent [resumeActive] targets the same player.
+     */
+    fun pauseActive(context: Context): String? {
+        return synchronized(this) {
+            initializeLocked(context)
+            val activeControllers = queryActiveControllersLocked()
+            syncControllersLocked(activeControllers = activeControllers)
+            val candidates = collectAssistantMediaCandidatesLocked(activeControllers)
+            val playingEntry = candidates.entries.firstOrNull { (_, controller) ->
+                controller.playbackState.isPlayingState()
+            } ?: return@synchronized null
+            val (pkg, controller) = playingEntry
+            lastPausedPackage = pkg
+            lastPlayingPackage = pkg
+            controller.transportControls.pause()
+            pkg
+        }
+    }
+
+    /**
+     * Explicitly resumes playback, preferring the currently playing player, then the player
+     * most recently paused/played, instead of defaulting to Bluetooth audio.
+     */
+    fun resumeActive(context: Context, preferredPackage: String = ""): String? {
+        var startedOtherPlayback = false
+        val targetPackage = synchronized(this) {
+            initializeLocked(context)
+            val activeControllers = queryActiveControllersLocked()
+            syncControllersLocked(activeControllers = activeControllers)
+            val candidates = collectAssistantMediaCandidatesLocked(activeControllers)
+            val playingPackages = candidates
+                .filterValues { it.playbackState.isPlayingState() }
+                .keys
+            val chosenPackage = selectPreferredMediaPackageForResume(
+                availablePackages = candidates.keys.toList(),
+                playingPackages = playingPackages,
+                preferredPackage = preferredPackage,
+                lastPausedPackage = lastPausedPackage,
+                lastPlayingPackage = lastPlayingPackage,
+            ) ?: return@synchronized null
+            val controller = candidates[chosenPackage] ?: return@synchronized null
+            if (!controller.playbackState.isPlayingState()) {
+                controller.transportControls.play()
+                startedOtherPlayback = !isStockRadioControllerPackage(chosenPackage)
+            }
+            lastPlayingPackage = chosenPackage
+            chosenPackage
+        }
+        if (startedOtherPlayback) {
+            stopMbCanRadioIfPlaying(context)
+        }
+        return targetPackage
+    }
+
+    fun skipToNextActive(context: Context): String? {
+        return synchronized(this) {
+            val (pkg, controller) = resolveAssistantMediaControllerLocked(context) ?: return@synchronized null
+            controller.transportControls.skipToNext()
+            pkg
+        }
+    }
+
+    fun skipToPreviousActive(context: Context): String? {
+        return synchronized(this) {
+            val (pkg, controller) = resolveAssistantMediaControllerLocked(context) ?: return@synchronized null
+            controller.transportControls.skipToPrevious()
+            pkg
+        }
+    }
+
+    fun toggleLikeActive(context: Context): String? {
+        return synchronized(this) {
+            val (pkg, controller) = resolveAssistantMediaControllerLocked(context) ?: return@synchronized null
+            val playbackState = controller.playbackState
+            val canRate = ((playbackState?.actions ?: 0L) and PlaybackState.ACTION_SET_RATING) != 0L
+            if (canRate) {
+                val metadata = controller.metadata
+                val current = metadata.extractUserRating()
+                val likedNow = current?.isRated == true &&
+                    current.ratingStyle == Rating.RATING_HEART &&
+                    current.hasHeart()
+                controller.transportControls.setRating(Rating.newHeartRating(!likedNow))
+                return@synchronized pkg
+            }
+            val customAction = playbackState.likeCustomAction() ?: return@synchronized null
+            controller.transportControls.sendCustomAction(customAction.action, customAction.extras)
+            pkg
+        }
+    }
+
+    private fun resolveAssistantMediaControllerLocked(context: Context): Pair<String, MediaController>? {
+        initializeLocked(context)
+        val activeControllers = queryActiveControllersLocked()
+        syncControllersLocked(activeControllers = activeControllers)
+        val candidates = collectAssistantMediaCandidatesLocked(activeControllers)
+        val playingPackages = candidates
+            .filterValues { it.playbackState.isPlayingState() }
+            .keys
+        val chosenPackage = selectPreferredMediaPackageForResume(
+            availablePackages = candidates.keys.toList(),
+            playingPackages = playingPackages,
+            lastPausedPackage = lastPausedPackage,
+            lastPlayingPackage = lastPlayingPackage,
+        ) ?: return null
+        val controller = candidates[chosenPackage] ?: return null
+        return chosenPackage to controller
+    }
+
+    private fun collectAssistantMediaCandidatesLocked(
+        activeControllers: List<MediaController>,
+    ): LinkedHashMap<String, MediaController> {
+        val grouped = LinkedHashMap<String, MutableList<MediaController>>()
+        // Include tracked widget controllers first, then any other active media sessions
+        // (e.g. Yandex Music even if it wasn't configured in a launcher music widget).
+        for (pkg in orderedMediaPlayerPackages(requestedPackages)) {
+            controllers[pkg]?.let { grouped.getOrPut(pkg) { mutableListOf() }.add(it) }
+        }
+        for (controller in activeControllers) {
+            val canonical = canonicalMediaPlayerPackage(controller.packageName) ?: continue
+            grouped.getOrPut(canonical) { mutableListOf() }.add(controller)
+        }
+        val result = LinkedHashMap<String, MediaController>()
+        grouped.forEach { (pkg, list) ->
+            result[pkg] = selectPreferredController(list)
+        }
+        return result
     }
 
     internal fun scheduleColdStartPlayRetryIfNeeded(appContext: Context, targetPackage: String) {
@@ -641,9 +850,12 @@ object SharedMediaControlService {
             }
         }
 
+        cancelCoalescedPublishLocked()
         controllers.keys.toList().forEach { packageName ->
             unregisterControllerLocked(packageName)
         }
+        metadataByPackage.clear()
+        playbackStateByPackage.clear()
         albumArtByPackage.clear()
         albumArtKeyByPackage.clear()
         previousActivePlayingByPackage = emptyMap()
@@ -654,6 +866,7 @@ object SharedMediaControlService {
     private fun syncControllersLocked(
         activeControllers: List<MediaController> = queryActiveControllersLocked(),
         notifyOnStart: Boolean = false,
+        refreshExistingSnapshots: Boolean = false,
     ): Boolean {
         val currentPlayingByPackage = LinkedHashMap<String, Boolean>()
         activeControllers.forEach { controller ->
@@ -661,6 +874,14 @@ object SharedMediaControlService {
             val playing = controller.playbackState.isPlayingState()
             if (playing || currentPlayingByPackage[canonical] != true) {
                 currentPlayingByPackage[canonical] = playing
+            }
+        }
+        currentPlayingByPackage.forEach { (pkg, isPlayingNow) ->
+            val wasPlaying = previousActivePlayingByPackage[pkg] == true
+            if (isPlayingNow) {
+                lastPlayingPackage = pkg
+            } else if (wasPlaying) {
+                lastPausedPackage = pkg
             }
         }
         val shouldStopRadio = shouldStopRadioOnSessionStates(
@@ -697,6 +918,11 @@ object SharedMediaControlService {
             if (existing?.sessionToken != controller.sessionToken) {
                 unregisterControllerLocked(packageName)
                 registerControllerLocked(packageName, controller)
+            } else if (refreshExistingSnapshots ||
+                packageName !in metadataByPackage ||
+                packageName !in playbackStateByPackage
+            ) {
+                cacheControllerSnapshotLocked(packageName, controller, forceAlbumArt = refreshExistingSnapshots)
             }
         }
         return shouldStopRadio
@@ -729,6 +955,7 @@ object SharedMediaControlService {
                 LauncherBinderStormMonitor.record("media_meta:$packageName")
                 synchronized(this@SharedMediaControlService) {
                     if (controllers[packageName]?.sessionToken != controller.sessionToken) return
+                    metadataByPackage[packageName] = metadata.toCachedMetadata()
                     refreshAlbumArtLocked(packageName, metadata, force = true)
                     publishPlayerStatesLocked()
                 }
@@ -741,16 +968,29 @@ object SharedMediaControlService {
                     if (controllers[packageName]?.sessionToken != controller.sessionToken) {
                         return@synchronized false
                     }
-                    val nowPlaying = state.isPlayingState()
+                    val prevCachedState = playbackStateByPackage[packageName]
+                    val nextCachedState = state.toCachedPlaybackState()
+                    playbackStateByPackage[packageName] = nextCachedState
+                    val nowPlaying = nextCachedState.isPlaying
                     val wasPlaying = previousActivePlayingByPackage[packageName] == true
                     val updated = previousActivePlayingByPackage.toMutableMap()
                     updated[packageName] = nowPlaying
                     previousActivePlayingByPackage = updated
+                    if (nowPlaying) {
+                        lastPlayingPackage = packageName
+                    } else if (wasPlaying) {
+                        lastPausedPackage = packageName
+                    }
                     val stopRadio = hasInitialSessionSnapshot &&
                         !isStockRadioControllerPackage(packageName) &&
                         nowPlaying &&
                         !wasPlaying
-                    publishPlayerStatesLocked()
+                    when {
+                        shouldPublishPlaybackStateImmediately(prevCachedState, nextCachedState) ->
+                            publishPlayerStatesLocked()
+                        !shouldSkipRedundantPlaybackStatePublish(prevCachedState, nextCachedState) ->
+                            scheduleCoalescedPublishLocked()
+                    }
                     ctxForRadioStop = appContext
                     stopRadio
                 }
@@ -771,7 +1011,18 @@ object SharedMediaControlService {
         controller.registerCallback(callback, callbackHandler)
         controllers[packageName] = controller
         controllerCallbacks[packageName] = callback
-        refreshAlbumArtLocked(packageName, controller.metadata, force = true)
+        cacheControllerSnapshotLocked(packageName, controller, forceAlbumArt = true)
+    }
+
+    private fun cacheControllerSnapshotLocked(
+        packageName: String,
+        controller: MediaController,
+        forceAlbumArt: Boolean,
+    ) {
+        val metadata = controller.metadata
+        metadataByPackage[packageName] = metadata.toCachedMetadata()
+        playbackStateByPackage[packageName] = controller.playbackState.toCachedPlaybackState()
+        refreshAlbumArtLocked(packageName, metadata, force = forceAlbumArt)
     }
 
     private fun refreshAlbumArtLocked(packageName: String, metadata: MediaMetadata?, force: Boolean = false) {
@@ -785,6 +1036,8 @@ object SharedMediaControlService {
 
     private fun unregisterControllerLocked(packageName: String) {
         val controller = controllers.remove(packageName) ?: return
+        metadataByPackage.remove(packageName)
+        playbackStateByPackage.remove(packageName)
         albumArtByPackage.remove(packageName)
         albumArtKeyByPackage.remove(packageName)
         controllerCallbacks.remove(packageName)?.let { callback ->
@@ -838,38 +1091,56 @@ object SharedMediaControlService {
         return orderedMediaPlayerPackages(selectedPackages).firstOrNull()
     }
 
+    private fun cancelCoalescedPublishLocked() {
+        if (pendingPublishScheduled) {
+            pendingPublishScheduled = false
+            callbackHandler.removeCallbacks(coalescedPublishRunnable)
+        }
+    }
+
+    private fun scheduleCoalescedPublishLocked() {
+        if (pendingPublishScheduled) return
+        pendingPublishScheduled = true
+        callbackHandler.postDelayed(coalescedPublishRunnable, PLAYBACK_STATE_PUBLISH_COALESCE_MS)
+    }
+
     private fun publishPlayerStatesLocked() {
+        cancelCoalescedPublishLocked()
         if (requestedPackages.isEmpty()) {
             _playerStates.value = emptyMap()
+            metadataByPackage.clear()
+            playbackStateByPackage.clear()
             albumArtByPackage.clear()
+            albumArtKeyByPackage.clear()
             return
         }
 
         val orderedPackages = orderedMediaPlayerPackages(requestedPackages)
         val updatedStates = mutableMapOf<String, MediaPlayerState>()
         val activePackages = orderedPackages.toSet()
+        metadataByPackage.keys.retainAll(activePackages)
+        playbackStateByPackage.keys.retainAll(activePackages)
         albumArtByPackage.keys.retainAll(activePackages)
         albumArtKeyByPackage.keys.retainAll(activePackages)
+        val fallbackUpdateTimeMs = SystemClock.elapsedRealtime()
         orderedPackages.forEach { packageName ->
             val player = SupportedMediaPlayer.fromPackage(packageName)
-            val controller = controllers[packageName]
-            val metadata = controller?.metadata
-            val playbackState = controller?.playbackState
-            val track = metadata.extractTrackTitle()
-            val artist = metadata.extractArtistName()
-            refreshAlbumArtLocked(packageName, metadata, force = false)
+            val hasSession = controllers[packageName] != null
+            val cachedMetadata = if (hasSession) metadataByPackage[packageName] else null
+            val cachedPlayback = if (hasSession) playbackStateByPackage[packageName] else null
             updatedStates[packageName] = MediaPlayerState(
                 player = player,
-                artist = artist,
-                track = track,
-                durationMs = metadata.extractDurationMs(),
-                positionMs = playbackState.extractPositionMs(),
-                playbackSpeed = playbackState.extractPlaybackSpeed(),
-                positionUpdateTimeMs = playbackState.extractPositionUpdateTimeMs(),
-                isPlaying = playbackState.isPlayingState(),
-                hasSession = controller != null,
-                isLiked = metadata.extractLikedState(),
-                supportsLike = playbackState.supportsLike(),
+                artist = cachedMetadata?.artist.orEmpty(),
+                track = cachedMetadata?.track.orEmpty(),
+                durationMs = cachedMetadata?.durationMs ?: 0L,
+                positionMs = cachedPlayback?.positionMs ?: 0L,
+                playbackSpeed = cachedPlayback?.playbackSpeed ?: 1f,
+                positionUpdateTimeMs = cachedPlayback?.positionUpdateTimeMs
+                    ?.takeIf { it > 0L } ?: fallbackUpdateTimeMs,
+                isPlaying = cachedPlayback?.isPlaying == true,
+                hasSession = hasSession,
+                isLiked = cachedMetadata?.isLiked,
+                supportsLike = cachedPlayback?.supportsLike == true,
             )
         }
 
@@ -999,11 +1270,20 @@ private fun PlaybackState?.extractPlaybackSpeed(): Float {
     return this?.playbackSpeed?.takeIf { it > 0f } ?: 1f
 }
 
-private fun PlaybackState?.extractPositionUpdateTimeMs(): Long {
-    val updateTime = this?.lastPositionUpdateTime ?: 0L
-    if (updateTime > 0L) return updateTime
-    return SystemClock.elapsedRealtime()
-}
+private fun MediaMetadata?.toCachedMetadata(): CachedMediaMetadata = CachedMediaMetadata(
+    track = extractTrackTitle(),
+    artist = extractArtistName(),
+    durationMs = extractDurationMs(),
+    isLiked = extractLikedState(),
+)
+
+private fun PlaybackState?.toCachedPlaybackState(): CachedPlaybackState = CachedPlaybackState(
+    positionMs = extractPositionMs(),
+    playbackSpeed = extractPlaybackSpeed(),
+    positionUpdateTimeMs = this?.lastPositionUpdateTime?.takeIf { it > 0L } ?: 0L,
+    isPlaying = isPlayingState(),
+    supportsLike = supportsLike(),
+)
 
 private fun hasNotificationListenerAccess(
     context: Context,

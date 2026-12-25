@@ -377,6 +377,18 @@ internal object LauncherVdPauseController {
 class LauncherVdPauseActivity : Activity() {
 
     private var boundDisplayId: Int = Display.DEFAULT_DISPLAY
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val releaseFocusRunnable = Runnable {
+        if (isFinishing || isDestroyed) return@Runnable
+        val displayId = boundDisplayId
+        if (displayId <= Display.DEFAULT_DISPLAY) return@Runnable
+        if (!LauncherVdPauseController.shouldStayPaused(displayId)) return@Runnable
+        LauncherVirtualDisplayFocusController.releaseFocusAfterVdPause(
+            context = applicationContext,
+            pausedDisplayId = displayId,
+            source = "vd_pause_on_resume:$displayId",
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -474,15 +486,23 @@ class LauncherVdPauseActivity : Activity() {
             if (actualDisplayId <= Display.DEFAULT_DISPLAY) {
                 recoverHomeIfMissing()
             }
+            return
         }
+        // Release AMS/InputDispatcher focus right after onResume so this FLAG_NOT_FOCUSABLE
+        // pause window cannot remain mFocusedApplicationHandle on Android 9 and trigger an
+        // input-dispatch ANR on hardware key events (e.g. steering wheel KEYCODE_MEDIA_NEXT).
+        mainHandler.removeCallbacks(releaseFocusRunnable)
+        mainHandler.post(releaseFocusRunnable)
     }
 
     override fun onPause() {
+        mainHandler.removeCallbacks(releaseFocusRunnable)
         super.onPause()
         overridePendingTransition(0, 0)
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(releaseFocusRunnable)
         if (boundDisplayId > Display.DEFAULT_DISPLAY) {
             LauncherVdPauseController.unregisterInstance(boundDisplayId, this)
         }
