@@ -1,6 +1,7 @@
 package vad.dashing.tbox.assistant
 
 import android.content.Context
+import android.system.Os
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
@@ -33,8 +34,52 @@ internal object AssistantNativeLoader {
     private const val LIBS_ROOT_DIR = "assistant_libs"
     private const val ABI_DIR_NAME = "arm64-v8a"
     private const val LLAMA_LIB_PATH_PROPERTY = "net.ladenthin.llama.lib.path"
+    private const val GGML_BACKEND_PATH_ENV = "GGML_BACKEND_PATH"
+    private const val CPU_INFO_PATH = "/proc/cpuinfo"
+    const val FALLBACK_CPU_BACKEND_LIB = "libggml-cpu-android_armv8.0_1.so"
     private const val MAX_MANIFEST_BYTES = 256 * 1024
     private const val MAX_ENTRY_BYTES = 100L * 1024L * 1024L
+
+    internal data class CpuBackendCandidate(
+        val fileName: String,
+        val requiredFeatures: Set<String>,
+    )
+
+    // Ordered by ggml_backend_score descending; requirements match AT_HWCAP/AT_HWCAP2 checks in
+    // net.ladenthin:llama-android:6.0.0 modular CPU backend libraries.
+    internal val CPU_BACKEND_CANDIDATES: List<CpuBackendCandidate> = listOf(
+        CpuBackendCandidate(
+            "libggml-cpu-android_armv9.2_2.so",
+            setOf("fphp", "asimdhp", "asimddp", "sve", "sve2", "i8mm", "sme"),
+        ),
+        CpuBackendCandidate(
+            "libggml-cpu-android_armv9.2_1.so",
+            setOf("fphp", "asimdhp", "asimddp", "sve", "i8mm", "sme"),
+        ),
+        CpuBackendCandidate(
+            "libggml-cpu-android_armv9.0_1.so",
+            setOf("fphp", "asimdhp", "asimddp", "sve2", "i8mm"),
+        ),
+        CpuBackendCandidate(
+            "libggml-cpu-android_armv8.6_1.so",
+            setOf("fphp", "asimdhp", "asimddp", "i8mm"),
+        ),
+        CpuBackendCandidate(
+            "libggml-cpu-android_armv8.2_2.so",
+            setOf("fphp", "asimdhp", "asimddp"),
+        ),
+        CpuBackendCandidate(
+            "libggml-cpu-android_armv8.2_1.so",
+            setOf("asimddp"),
+        ),
+        CpuBackendCandidate(
+            FALLBACK_CPU_BACKEND_LIB,
+            emptySet(),
+        ),
+    )
+
+    private val RELEVANT_CPU_FEATURES: Set<String> =
+        CPU_BACKEND_CANDIDATES.flatMapTo(linkedSetOf()) { it.requiredFeatures }
 
     val LLAMA_PRELOAD_ORDER: List<String> = listOf(
         "libggml-base.so",
@@ -160,10 +205,70 @@ internal object AssistantNativeLoader {
                 System.load(file.absolutePath)
             }
             System.setProperty(LLAMA_LIB_PATH_PROPERTY, dir.absolutePath)
+            // libjllama.so JNI_OnLoad searches CPU backend modules by bare soname (APK nativeLibraryDir),
+            // which fails when libs live in filesDir. llama_backend_init() then calls ggml_backend_load_all(),
+            // which loads the single file pointed to by GGML_BACKEND_PATH.
+            val cpuInfo = runCatching { File(CPU_INFO_PATH).readText(Charsets.UTF_8) }.getOrDefault("")
+            val commonFeatures = parseCommonCpuFeatures(cpuInfo)
+            val cpuBackend = selectCpuBackendFile(dir, commonFeatures)
+            if (cpuBackend != null) {
+                Os.setenv(GGML_BACKEND_PATH_ENV, cpuBackend.absolutePath, true)
+                val matched = commonFeatures.intersect(RELEVANT_CPU_FEATURES).sorted()
+                Log.i(
+                    TAG,
+                    "llama.cpp deps preloaded; $LLAMA_LIB_PATH_PROPERTY=${dir.absolutePath}; " +
+                        "$GGML_BACKEND_PATH_ENV=${cpuBackend.name}; features=$matched",
+                )
+                DclLogRecorder.log(
+                    "Assistant",
+                    "Preloaded llama.cpp libs from ${dir.absolutePath}; " +
+                        "$GGML_BACKEND_PATH_ENV=${cpuBackend.name} (features=$matched)",
+                )
+            } else {
+                Log.w(TAG, "No compatible libggml-cpu-android_*.so found in ${dir.absolutePath}")
+                DclLogRecorder.log(
+                    "Assistant",
+                    "WARN: no compatible libggml-cpu-android_*.so found in ${dir.absolutePath}",
+                )
+            }
             llamaLoaded = true
-            Log.i(TAG, "llama.cpp deps preloaded; $LLAMA_LIB_PATH_PROPERTY=${dir.absolutePath}")
-            DclLogRecorder.log("Assistant", "Preloaded llama.cpp libs from ${dir.absolutePath}")
         }
+    }
+
+    /**
+     * Parses `/proc/cpuinfo` and returns the intersection of `Features` flags across all CPU cores
+     * so big.LITTLE cores never receive an unsupported instruction set.
+     */
+    internal fun parseCommonCpuFeatures(cpuInfoText: String): Set<String> {
+        var common: MutableSet<String>? = null
+        for (rawLine in cpuInfoText.lineSequence()) {
+            val colonIndex = rawLine.indexOf(':')
+            if (colonIndex <= 0) continue
+            val key = rawLine.substring(0, colonIndex).trim()
+            if (!key.equals("Features", ignoreCase = true)) continue
+            val tokens = rawLine.substring(colonIndex + 1)
+                .trim()
+                .split(Regex("\\s+"))
+                .filter { it.isNotEmpty() }
+                .mapTo(linkedSetOf()) { it.lowercase(Locale.US) }
+            if (common == null) {
+                common = tokens
+            } else {
+                common.retainAll(tokens)
+            }
+        }
+        return common ?: emptySet()
+    }
+
+    internal fun selectCpuBackendFile(dir: File, commonCpuFeatures: Set<String>): File? {
+        for (candidate in CPU_BACKEND_CANDIDATES) {
+            if (!commonCpuFeatures.containsAll(candidate.requiredFeatures)) continue
+            val file = File(dir, candidate.fileName)
+            if (file.isFile && file.length() > 0L) {
+                return file
+            }
+        }
+        return null
     }
 
     fun installFromZip(context: Context, zipFile: File): Result<Unit> = runCatching {

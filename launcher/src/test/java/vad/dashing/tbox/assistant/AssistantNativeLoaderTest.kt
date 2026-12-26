@@ -108,6 +108,88 @@ class AssistantNativeLoaderTest {
         AssistantNativeLoader.installFromZipToDir(zip, File(tempFolder.root, "out/arm64-v8a"), bundleId)
     }
 
+    @Test
+    fun parseCommonCpuFeatures_intersectsAcrossCores() {
+        val cpuInfo = """
+            processor	: 0
+            Features	: fp asimd evtstrm fphp asimdhp asimddp i8mm
+
+            processor	: 7
+            Features	: fp asimd evtstrm FPHP ASIMDHP asimddp
+        """.trimIndent()
+
+        val common = AssistantNativeLoader.parseCommonCpuFeatures(cpuInfo)
+
+        assertEquals(setOf("fp", "asimd", "evtstrm", "fphp", "asimdhp", "asimddp"), common)
+    }
+
+    @Test
+    fun parseCommonCpuFeatures_handlesMissingOrEmptyFeatures() {
+        assertTrue(AssistantNativeLoader.parseCommonCpuFeatures("").isEmpty())
+        assertTrue(AssistantNativeLoader.parseCommonCpuFeatures("processor : 0\nFeatures : \n").isEmpty())
+    }
+
+    @Test
+    fun selectCpuBackendFile_picksHighestSupportedPresentModule() {
+        val dir = tempFolder.newFolder("cpu_backends")
+        val allNames = listOf(
+            "libggml-cpu-android_armv8.0_1.so",
+            "libggml-cpu-android_armv8.2_1.so",
+            "libggml-cpu-android_armv8.2_2.so",
+            "libggml-cpu-android_armv8.6_1.so",
+            "libggml-cpu-android_armv9.0_1.so",
+            "libggml-cpu-android_armv9.2_1.so",
+            "libggml-cpu-android_armv9.2_2.so",
+        )
+        allNames.forEach { File(dir, it).writeText("stub") }
+
+        assertEquals(
+            "libggml-cpu-android_armv8.0_1.so",
+            AssistantNativeLoader.selectCpuBackendFile(dir, emptySet())?.name,
+        )
+        assertEquals(
+            "libggml-cpu-android_armv8.2_1.so",
+            AssistantNativeLoader.selectCpuBackendFile(dir, setOf("asimddp"))?.name,
+        )
+        assertEquals(
+            "libggml-cpu-android_armv8.2_2.so",
+            AssistantNativeLoader.selectCpuBackendFile(dir, setOf("fphp", "asimdhp", "asimddp"))?.name,
+        )
+        assertEquals(
+            "libggml-cpu-android_armv8.6_1.so",
+            AssistantNativeLoader.selectCpuBackendFile(dir, setOf("fphp", "asimdhp", "asimddp", "i8mm"))?.name,
+        )
+        assertEquals(
+            "libggml-cpu-android_armv9.2_2.so",
+            AssistantNativeLoader.selectCpuBackendFile(
+                dir,
+                setOf("fphp", "asimdhp", "asimddp", "sve", "sve2", "i8mm", "sme"),
+            )?.name,
+        )
+    }
+
+    @Test
+    fun selectCpuBackendFile_fallsBackWhenPreferredFileMissing() {
+        val dir = tempFolder.newFolder("cpu_backends_partial")
+        File(dir, "libggml-cpu-android_armv8.0_1.so").writeText("stub")
+
+        assertEquals(
+            "libggml-cpu-android_armv8.0_1.so",
+            AssistantNativeLoader.selectCpuBackendFile(dir, setOf("fphp", "asimdhp", "asimddp"))?.name,
+        )
+    }
+
+    @Test
+    fun selectCpuBackendFile_returnsNullWhenNoCompatibleModuleExists() {
+        val dir = tempFolder.newFolder("cpu_backends_only_v9")
+        File(dir, "libggml-cpu-android_armv9.2_2.so").writeText("stub")
+
+        assertEquals(
+            null,
+            AssistantNativeLoader.selectCpuBackendFile(dir, setOf("fphp", "asimdhp", "asimddp")),
+        )
+    }
+
     private fun createBundleZip(bundleId: String, files: Map<String, ByteArray>): File {
         val zip = tempFolder.newFile("bundle.zip")
         ZipOutputStream(FileOutputStream(zip)).use { zos ->

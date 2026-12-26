@@ -1697,7 +1697,12 @@
     (`bundleId == BuildConfig.ASSISTANT_LIBS_BUNDLE_ID`), размеров, SHA-256 и
     защитой от Zip Slip; переводит файлы в read-only (`0444`). Для `llama.cpp`
     предзагружает зависимости (`libggml-base`, `libggml`, `libllama`,
-    `libmtmd`) через `System.load` и задаёт `net.ladenthin.llama.lib.path`.
+    `libmtmd`) через `System.load`, задаёт `net.ladenthin.llama.lib.path` и
+    выбирает совместимый CPU-бэкенд `libggml-cpu-android_*.so` по пересечению
+    `Features` из `/proc/cpuinfo` (fallback — `armv8.0_1.so`), передавая полный
+    путь через `Os.setenv("GGML_BACKEND_PATH", ...)` для
+    `ggml_backend_load_all()` (поскольку `libjllama.so` в `JNI_OnLoad` ищет
+    бэкенды только по bare soname в `nativeLibraryDir` APK).
     Для `sherpa-onnx` задача `patchSherpaOnnxJar` в `launcher/build.gradle.kts`
     через ASM перенаправляет все вызовы `System.loadLibrary("sherpa-onnx-jni")`
     в `AssistantNativeLoader.loadSherpaLibrary`.
