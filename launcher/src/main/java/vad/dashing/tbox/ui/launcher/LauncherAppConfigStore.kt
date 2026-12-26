@@ -22,6 +22,36 @@ private const val KEY_DOCK = "dock_packages"
 private const val KEY_CAR_PAINT = "car_paint_id"
 private const val KEY_DEFAULT_MEDIA = "default_media_package"
 private const val KEY_SELECTED_MEDIA_PACKAGES = "selected_media_packages"
+private const val KEY_MEDIA_WIDGET_DEFAULT_PACKAGE = "media_widget_default_package"
+private const val KEY_MEDIA_WIDGET_SELECTED_PACKAGES = "media_widget_selected_packages"
+
+enum class MediaPlayerConfigScope {
+    ADAS,
+    DESKTOP_WIDGET,
+}
+
+internal fun resolveScopedDefaultMediaPackage(
+    scopedStoredDefault: String?,
+    legacyDefault: String?,
+    fallbackDefault: String = LauncherAppConfigStore.DEFAULT_MEDIA_PACKAGE,
+): String? =
+    scopedStoredDefault?.takeIf { it.isNotBlank() }
+        ?: legacyDefault?.takeIf { it.isNotBlank() }
+        ?: fallbackDefault.takeIf { it.isNotBlank() }
+
+internal fun resolveScopedSelectedMediaPackages(
+    scopedStored: Set<String>?,
+    legacyStored: Set<String>?,
+    resolvedDefault: String?,
+    fallbackDefault: String = LauncherAppConfigStore.DEFAULT_MEDIA_PACKAGE,
+): Set<String> {
+    val cleanedScoped = scopedStored?.filter { it.isNotBlank() }?.toSet()
+    if (!cleanedScoped.isNullOrEmpty()) return cleanedScoped
+    val cleanedLegacy = legacyStored?.filter { it.isNotBlank() }?.toSet()
+    if (!cleanedLegacy.isNullOrEmpty()) return cleanedLegacy
+    val defaultPkg = resolvedDefault?.takeIf { it.isNotBlank() } ?: fallbackDefault
+    return setOf(defaultPkg)
+}
 private const val KEY_MEDIA_CARD_ALPHA = "media_card_alpha"
 private const val KEY_MEDIA_CARD_HEIGHT_SCALE = "media_card_height_scale"
 private const val KEY_MEDIA_MINI_PLAYER_VISIBLE = "media_mini_player_visible"
@@ -120,6 +150,8 @@ private const val KEY_AUTOMATION_STARTUP_HEAT_ENABLED =
     "automation_startup_heat_enabled"
 private const val KEY_AUTOMATION_STARTUP_HEAT_WINDSCREEN_ENABLED =
     "automation_startup_heat_windscreen_enabled"
+private const val KEY_AUTOMATION_STARTUP_HEAT_WINDSCREEN_DEFROST_ENABLED =
+    "automation_startup_heat_windscreen_defrost_enabled"
 private const val KEY_AUTOMATION_STARTUP_HEAT_REAR_MIRRORS_ENABLED =
     "automation_startup_heat_rear_mirrors_enabled"
 private const val KEY_AUTOMATION_STARTUP_HEAT_STEERING_WHEEL_ENABLED =
@@ -994,6 +1026,12 @@ internal object LauncherAppConfigStore {
     internal val selectedMediaPackagesRevisionFlow: StateFlow<Int> = selectedMediaPackagesRevision
     private val defaultMediaPackageRevision = registeredRevisionFlow()
     internal val defaultMediaPackageRevisionFlow: StateFlow<Int> = defaultMediaPackageRevision
+    private val mediaWidgetSelectedMediaPackagesRevision = registeredRevisionFlow()
+    internal val mediaWidgetSelectedMediaPackagesRevisionFlow: StateFlow<Int> =
+        mediaWidgetSelectedMediaPackagesRevision
+    private val mediaWidgetDefaultMediaPackageRevision = registeredRevisionFlow()
+    internal val mediaWidgetDefaultMediaPackageRevisionFlow: StateFlow<Int> =
+        mediaWidgetDefaultMediaPackageRevision
     private val experimentalPlayerLaunchModeRevision = registeredRevisionFlow()
     internal val experimentalPlayerLaunchModeRevisionFlow: StateFlow<Int> = experimentalPlayerLaunchModeRevision
     private val experimentalHideAppsOnHomeRevision = registeredRevisionFlow()
@@ -1741,11 +1779,34 @@ internal object LauncherAppConfigStore {
 
     internal const val DEFAULT_MEDIA_PACKAGE = "ru.yandex.music"
 
+    private fun snapshotDesktopWidgetMediaPrefsIfMissing(
+        sp: SharedPreferences,
+        editor: SharedPreferences.Editor,
+    ) {
+        val legacyDefault = sp.getString(KEY_DEFAULT_MEDIA, DEFAULT_MEDIA_PACKAGE)
+            ?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_MEDIA_PACKAGE
+        if (sp.getString(KEY_MEDIA_WIDGET_DEFAULT_PACKAGE, null).isNullOrBlank()) {
+            editor.putString(KEY_MEDIA_WIDGET_DEFAULT_PACKAGE, legacyDefault)
+        }
+        if (sp.getStringSet(KEY_MEDIA_WIDGET_SELECTED_PACKAGES, null).isNullOrEmpty()) {
+            val legacySelected = sp.getStringSet(KEY_SELECTED_MEDIA_PACKAGES, null)
+                ?.filter { it.isNotBlank() }
+                ?.toSet()
+                ?.takeIf { it.isNotEmpty() }
+                ?: setOf(legacyDefault)
+            editor.putStringSet(KEY_MEDIA_WIDGET_SELECTED_PACKAGES, HashSet(legacySelected))
+        }
+    }
+
     fun defaultMediaPackage(context: Context): String? =
         prefs(context).getString(KEY_DEFAULT_MEDIA, DEFAULT_MEDIA_PACKAGE)?.takeIf { it.isNotBlank() }
 
     fun setDefaultMediaPackage(context: Context, packageName: String) {
-        prefs(context).edit().putString(KEY_DEFAULT_MEDIA, packageName).apply()
+        val sp = prefs(context)
+        val editor = sp.edit()
+        snapshotDesktopWidgetMediaPrefsIfMissing(sp, editor)
+        editor.putString(KEY_DEFAULT_MEDIA, packageName).apply()
         defaultMediaPackageRevision.value++
     }
 
@@ -1759,14 +1820,131 @@ internal object LauncherAppConfigStore {
     }
 
     fun setSelectedMediaPackages(context: Context, packages: Set<String>) {
-        val nonNullPackages = packages.filter { it.isNotBlank() }.toSet()
-        val toSave = if (nonNullPackages.isNotEmpty()) nonNullPackages else setOf(defaultMediaPackage(context) ?: DEFAULT_MEDIA_PACKAGE)
-        prefs(context).edit().putStringSet(KEY_SELECTED_MEDIA_PACKAGES, HashSet(toSave)).apply()
+        val sp = prefs(context)
         val currentDefault = defaultMediaPackage(context)
-        if (currentDefault == null || currentDefault !in toSave) {
-            toSave.firstOrNull()?.let { setDefaultMediaPackage(context, it) }
+        val nonNullPackages = packages.filter { it.isNotBlank() }.toSet()
+        val toSave = if (nonNullPackages.isNotEmpty()) {
+            nonNullPackages
+        } else {
+            setOf(currentDefault ?: DEFAULT_MEDIA_PACKAGE)
+        }
+        val editor = sp.edit()
+        snapshotDesktopWidgetMediaPrefsIfMissing(sp, editor)
+        editor.putStringSet(KEY_SELECTED_MEDIA_PACKAGES, HashSet(toSave))
+        val defaultChanged = currentDefault == null || currentDefault !in toSave
+        if (defaultChanged) {
+            toSave.firstOrNull()?.let { editor.putString(KEY_DEFAULT_MEDIA, it) }
+        }
+        editor.apply()
+        if (defaultChanged) {
+            defaultMediaPackageRevision.value++
         }
         selectedMediaPackagesRevision.value++
+    }
+
+    fun mediaWidgetDefaultMediaPackage(context: Context): String? {
+        val sp = prefs(context)
+        return resolveScopedDefaultMediaPackage(
+            scopedStoredDefault = sp.getString(KEY_MEDIA_WIDGET_DEFAULT_PACKAGE, null),
+            legacyDefault = sp.getString(KEY_DEFAULT_MEDIA, DEFAULT_MEDIA_PACKAGE),
+        )
+    }
+
+    fun setMediaWidgetDefaultMediaPackage(context: Context, packageName: String) {
+        val sp = prefs(context)
+        val editor = sp.edit()
+        if (sp.getStringSet(KEY_MEDIA_WIDGET_SELECTED_PACKAGES, null).isNullOrEmpty()) {
+            val legacySelected = selectedMediaPackages(context)
+            editor.putStringSet(KEY_MEDIA_WIDGET_SELECTED_PACKAGES, HashSet(legacySelected))
+        }
+        editor.putString(KEY_MEDIA_WIDGET_DEFAULT_PACKAGE, packageName).apply()
+        mediaWidgetDefaultMediaPackageRevision.value++
+    }
+
+    fun mediaWidgetSelectedMediaPackages(context: Context): Set<String> {
+        val sp = prefs(context)
+        val resolvedDefault = mediaWidgetDefaultMediaPackage(context)
+        return resolveScopedSelectedMediaPackages(
+            scopedStored = sp.getStringSet(KEY_MEDIA_WIDGET_SELECTED_PACKAGES, null),
+            legacyStored = sp.getStringSet(KEY_SELECTED_MEDIA_PACKAGES, null),
+            resolvedDefault = resolvedDefault,
+        )
+    }
+
+    fun setMediaWidgetSelectedMediaPackages(context: Context, packages: Set<String>) {
+        val sp = prefs(context)
+        val currentDefault = mediaWidgetDefaultMediaPackage(context)
+        val nonNullPackages = packages.filter { it.isNotBlank() }.toSet()
+        val toSave = if (nonNullPackages.isNotEmpty()) {
+            nonNullPackages
+        } else {
+            setOf(currentDefault ?: DEFAULT_MEDIA_PACKAGE)
+        }
+        val editor = sp.edit()
+        editor.putStringSet(KEY_MEDIA_WIDGET_SELECTED_PACKAGES, HashSet(toSave))
+        val nextDefault = if (currentDefault != null && currentDefault in toSave) {
+            currentDefault
+        } else {
+            toSave.firstOrNull()
+        }
+        val defaultNeedsPersist = nextDefault != null && (
+            nextDefault != currentDefault ||
+                sp.getString(KEY_MEDIA_WIDGET_DEFAULT_PACKAGE, null).isNullOrBlank()
+            )
+        if (defaultNeedsPersist) {
+            editor.putString(KEY_MEDIA_WIDGET_DEFAULT_PACKAGE, nextDefault)
+        }
+        editor.apply()
+        if (defaultNeedsPersist) {
+            mediaWidgetDefaultMediaPackageRevision.value++
+        }
+        mediaWidgetSelectedMediaPackagesRevision.value++
+    }
+
+    fun defaultMediaPackageRevisionFlow(scope: MediaPlayerConfigScope): StateFlow<Int> =
+        when (scope) {
+            MediaPlayerConfigScope.ADAS -> defaultMediaPackageRevisionFlow
+            MediaPlayerConfigScope.DESKTOP_WIDGET -> mediaWidgetDefaultMediaPackageRevisionFlow
+        }
+
+    fun selectedMediaPackagesRevisionFlow(scope: MediaPlayerConfigScope): StateFlow<Int> =
+        when (scope) {
+            MediaPlayerConfigScope.ADAS -> selectedMediaPackagesRevisionFlow
+            MediaPlayerConfigScope.DESKTOP_WIDGET -> mediaWidgetSelectedMediaPackagesRevisionFlow
+        }
+
+    fun defaultMediaPackage(context: Context, scope: MediaPlayerConfigScope): String? =
+        when (scope) {
+            MediaPlayerConfigScope.ADAS -> defaultMediaPackage(context)
+            MediaPlayerConfigScope.DESKTOP_WIDGET -> mediaWidgetDefaultMediaPackage(context)
+        }
+
+    fun setDefaultMediaPackage(
+        context: Context,
+        scope: MediaPlayerConfigScope,
+        packageName: String,
+    ) {
+        when (scope) {
+            MediaPlayerConfigScope.ADAS -> setDefaultMediaPackage(context, packageName)
+            MediaPlayerConfigScope.DESKTOP_WIDGET -> setMediaWidgetDefaultMediaPackage(context, packageName)
+        }
+    }
+
+    fun selectedMediaPackages(context: Context, scope: MediaPlayerConfigScope): Set<String> =
+        when (scope) {
+            MediaPlayerConfigScope.ADAS -> selectedMediaPackages(context)
+            MediaPlayerConfigScope.DESKTOP_WIDGET -> mediaWidgetSelectedMediaPackages(context)
+        }
+
+    fun setSelectedMediaPackages(
+        context: Context,
+        scope: MediaPlayerConfigScope,
+        packages: Set<String>,
+    ) {
+        when (scope) {
+            MediaPlayerConfigScope.ADAS -> setSelectedMediaPackages(context, packages)
+            MediaPlayerConfigScope.DESKTOP_WIDGET -> setMediaWidgetSelectedMediaPackages(context, packages)
+        }
     }
 
     fun mediaCardAlpha(context: Context): Float =
@@ -2655,6 +2833,16 @@ internal object LauncherAppConfigStore {
     fun setAutomationStartupHeatWindscreenEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit()
             .putBoolean(KEY_AUTOMATION_STARTUP_HEAT_WINDSCREEN_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationStartupHeatWindscreenDefrostEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_STARTUP_HEAT_WINDSCREEN_DEFROST_ENABLED, false)
+
+    fun setAutomationStartupHeatWindscreenDefrostEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_STARTUP_HEAT_WINDSCREEN_DEFROST_ENABLED, enabled)
             .apply()
         automationsRevision.update { it + 1 }
     }

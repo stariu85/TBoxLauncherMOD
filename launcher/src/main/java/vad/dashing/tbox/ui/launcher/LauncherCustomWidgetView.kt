@@ -203,6 +203,7 @@ private fun DesktopMediaPlayerWidgetHost(
     LauncherMediaMiniPlayer(
         modifier = modifier,
         sourceId = mediaSourceId,
+        configScope = MediaPlayerConfigScope.DESKTOP_WIDGET,
         animate = shouldAnimate,
         animateRotatingName = shouldAnimate,
         adaptiveLayout = true,

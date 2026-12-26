@@ -249,6 +249,8 @@
     <string name="launcher_motion_preview_on">Превью руля: вкл</string>
     <string name="launcher_motion_preview_off">Превью руля: выкл</string>
     <string name="launcher_media_bind_player">Привязать плеер</string>
+    <string name="launcher_media_bind_player_adas">Привязать плеер (ADAS)</string>
+    <string name="launcher_media_bind_player_widget">Привязать плеер (виджет)</string>
     <string name="launcher_media_card_opacity_title">Непрозрачность плеера</string>
     <string name="launcher_media_card_opacity_desc">Чем ниже, тем сильнее просвечивает дорога</string>
     <string name="launcher_media_card_height_scale_title">Высота плеера (активного)</string>
@@ -1957,6 +1959,8 @@
     <string name="new_settings_automation_startup_heat_desc">Однократно включает выбранные обогревы после запуска лаунчера (если двигатель уже работает) или через 5 с после старта двигателя (обороты &gt; 100), как только поступят температуры (несколько обогревов — с паузой 1 с)</string>
     <string name="new_settings_automation_startup_heat_windscreen_title">Переднее стекло (электрический)</string>
     <string name="new_settings_automation_startup_heat_windscreen_desc">Включать электрообогрев лобового стекла при старте</string>
+    <string name="new_settings_automation_startup_heat_windscreen_defrost_title">Обдув лобового стекла</string>
+    <string name="new_settings_automation_startup_heat_windscreen_defrost_desc">Включать обдув лобового стекла при старте (по порогу температуры стёкол и зеркал)</string>
     <string name="new_settings_automation_startup_heat_rear_mirrors_title">Зеркала и заднее стекло</string>
     <string name="new_settings_automation_startup_heat_rear_mirrors_desc">Включать обогрев заднего стекла и боковых зеркал при старте</string>
     <string name="new_settings_automation_startup_heat_steering_title">Обогрев руля</string>

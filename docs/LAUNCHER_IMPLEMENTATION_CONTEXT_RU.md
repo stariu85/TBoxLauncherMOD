@@ -812,7 +812,14 @@
   панели плеера доступна опция «Переключать волну при старте»
   (`media_radio_switch_station_on_start`, по умолчанию выключена), которая после
   переключения источника на радио отправляет `SEEK_UP` для настройки активной
-  волны вместо шипения на неинициализированном тюнере.
+  волны вместо шипения на неинициализированном тюнере. Дополнительно
+  `BackgroundService.onHardKeyEvent` отслеживает кнопки правого джойстика руля
+  A9 mbCAN (`WHEEL_RIGHT_JOY_LEFT = 163` → `SEEK_DOWN`,
+  `WHEEL_RIGHT_JOY_RIGHT = 165` → `SEEK_UP`, `keyAction = 0`): перед отправкой
+  команды выполняется live-чтение `MbCanKnownAudioPropertyId.SOURCE`, и
+  переключение срабатывает только когда активен аудиоисточник
+  `eAUDIO_SOURCE_RADIO` (это позволяет переключать станции с руля сразу после
+  автозапуска радио до открытия `com.wt.multimedia.local`).
 
 ## Сторонние AppWidget-виджеты
 
@@ -927,6 +934,21 @@
   `PlaybackState`, немедленно публикует переходы (`isPlaying`, `supportsLike`,
   `playbackSpeed`), пропускает идентичные снимки и объединяет остальные обновления
   (latest-wins, окно `250` мс). Проверяется `LauncherNewSettingsPolicyTest`.
+- Автоостановка штатного радио (`eAUDIO_SOURCE_RADIO`) в `SharedMediaControlService`
+  теперь отслеживает все активные non-stock-radio `MediaSession`, даже если пакет не
+  входит в `requestedPackages` или ни один виджет мини-плеера не смонтирован:
+  `activeSessionsListener` остаётся активным при выданном доступе к уведомлениям,
+  а для пакетов вне `requestedPackages` регистрируется лёгкий
+  `radioMonitorControllers`-коллбэк только на `onPlaybackStateChanged` и
+  `onSessionDestroyed` (без метаданных, обложек и публикаций в UI). «Тихие» вызовы
+  `syncControllersLocked(..., notifyOnStart = false)` после первого снимка используют
+  `advancePreviousPlayingSnapshot` и больше не «проглатывают» новые переходы
+  `false -> true`; `refreshActiveSessions` уведомляет об обнаруженных запусках
+  сразу после первого снимка; добавлено диагностическое логирование переходов в
+  `DclLogRecorder` с тегом `MEDIA_RADIO`. `AudioManager.AudioPlaybackCallback`
+  намеренно не подключён: на API 28 нет публичного `clientPackageName`, поэтому он
+  рисковал бы глушить FM-радио по навигационным подсказкам и системным звукам.
+  Проверяется `LauncherNewSettingsPolicyTest`.
 
 ## Кастомные виджеты и управление сиденьями
 
@@ -994,9 +1016,22 @@
   растягивает обложку альбома на весь виджет с названием/исполнителем сверху и
   кнопками управления снизу, а при вертикальной (`aspectRatio < 0.88`) размещает
   обложку сверху во всю ширину с отступами `8.dp`, название/исполнителя под
-  обложкой и кнопки управления внизу. Переключение активного плеера свайпом
-  синхронизируется между экземплярами через
-  `LauncherAppConfigStore.defaultMediaPackageRevisionFlow`. На рабочем столе
+  обложкой и кнопки управления внизу. Источники аудио для зоны ADAS и
+  встроенного виджета рабочего стола хранятся независимо через
+  `MediaPlayerConfigScope.ADAS` (`default_media_package`,
+  `selected_media_packages`) и `MediaPlayerConfigScope.DESKTOP_WIDGET`
+  (`media_widget_default_package`, `media_widget_selected_packages`, с
+  автоматическим снапшотом текущих значений ADAS при первой записи, чтобы
+  изменение одного виджета не сбрасывало второй). Переключение активного плеера
+  свайпом и меню выбора плеера (отдельные заголовки
+  `launcher_media_bind_player_adas` и `launcher_media_bind_player_widget`)
+  синхронизируются только между экземплярами своей области через
+  `LauncherAppConfigStore.defaultMediaPackageRevisionFlow(scope)` и
+  `selectedMediaPackagesRevisionFlow(scope)`. Автозапуск при старте
+  (`resolveStartupAutoplayPlan`) учитывает плеер именно активного источника
+  (при обоих включённых приоритет у ADAS; флаг переключения радиоволны от
+  виджета применяется, если автозапуск направлен на тот же источник радио).
+  На рабочем столе
   (`CustomWidgetRenderSurface.DESKTOP`) подложка виджета использует общую
   матовую поверхность `floatingDesktopCardSurface` с `useExternalCardSurface = true`
   и управляется настройками прозрачности панелей
@@ -1543,7 +1578,8 @@
   каждое сиденье. Проверяется `LauncherSeatHeatStepDownAutomationTest`.
 - Шестая автоматизация — «Включение обогревов при старте»
   (`automation_startup_heat_enabled`, по умолчанию `false`). Внутри отдельные
-  переключатели для переднего стекла (электрообогрев), зеркал и заднего стекла,
+  переключатели для переднего стекла (электрообогрев), обдува лобового стекла
+  (`automation_startup_heat_windscreen_defrost_enabled`), зеркал и заднего стекла,
   обогрева руля (`automation_startup_heat_steering_wheel_enabled`), а также
   четырёх сидений (водительское, пассажирское, заднее левое, заднее правое).
   Ползунки температур показываются только когда включён хотя бы один элемент
@@ -1572,7 +1608,9 @@
   (если включён `automation_startup_heat_seat_use_inside_temp`) внутренняя
   температура ниже порога, для стёкол/зеркал — только наружная; каждая группа
   оценивается однократно за запуск. Команды: `FRONT_WINDSCREEN_HEAT_SWITCH = 2`,
-  `HVAC_DEFROSTER_SWITCH = 2`, `STEERING_WHEEL_HEAT_SWITCH = 2`, сиденья — raw
+  `HVAC_FAN_DIRECTION = 4` (`HVAC_FAN_DIRECTION_DEFROST`, сигнал
+  `MbCanSignal.HvacDefrosterFront`), `HVAC_DEFROSTER_SWITCH = 2`,
+  `STEERING_WHEEL_HEAT_SWITCH = 2`, сиденья — raw
   `4` (`Heat(3)`), если элемент ещё не включён в нужное состояние. Если
   включается несколько элементов, команды отправляются последовательно с паузой
   `1 с` (`STARTUP_HEAT_ENABLE_STAGGER_MS`, отсчитывается только от реально

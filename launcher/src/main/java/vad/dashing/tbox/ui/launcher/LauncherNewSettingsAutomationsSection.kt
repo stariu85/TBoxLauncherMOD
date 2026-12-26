@@ -93,6 +93,9 @@ internal fun NewSettingsAutomationsSection(
     val startupHeatWindscreenEnabled = remember(context, revision) {
         LauncherAppConfigStore.automationStartupHeatWindscreenEnabled(context)
     }
+    val startupHeatWindscreenDefrostEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationStartupHeatWindscreenDefrostEnabled(context)
+    }
     val startupHeatRearMirrorsEnabled = remember(context, revision) {
         LauncherAppConfigStore.automationStartupHeatRearMirrorsEnabled(context)
     }
@@ -132,7 +135,9 @@ internal fun NewSettingsAutomationsSection(
     var startupHeatGlassOutsideSlider by remember(context, revision) {
         mutableFloatStateOf(startupHeatGlassOutsideSaved.toFloat())
     }
-    val anyStartupGlassEnabled = startupHeatWindscreenEnabled || startupHeatRearMirrorsEnabled
+    val anyStartupGlassEnabled = startupHeatWindscreenEnabled ||
+        startupHeatWindscreenDefrostEnabled ||
+        startupHeatRearMirrorsEnabled
     val anyStartupSeatGroupEnabled = startupHeatSteeringWheelEnabled ||
         startupHeatSeatFlEnabled ||
         startupHeatSeatFrEnabled ||
@@ -516,6 +521,21 @@ internal fun NewSettingsAutomationsSection(
                         LauncherAppConfigStore.setAutomationStartupHeatWindscreenEnabled(
                             context,
                             !startupHeatWindscreenEnabled,
+                        )
+                    },
+                )
+                NewSettingsToggleRow(
+                    label = stringResource(
+                        R.string.new_settings_automation_startup_heat_windscreen_defrost_title,
+                    ),
+                    description = stringResource(
+                        R.string.new_settings_automation_startup_heat_windscreen_defrost_desc,
+                    ),
+                    active = startupHeatWindscreenDefrostEnabled,
+                    onClick = {
+                        LauncherAppConfigStore.setAutomationStartupHeatWindscreenDefrostEnabled(
+                            context,
+                            !startupHeatWindscreenDefrostEnabled,
                         )
                     },
                 )

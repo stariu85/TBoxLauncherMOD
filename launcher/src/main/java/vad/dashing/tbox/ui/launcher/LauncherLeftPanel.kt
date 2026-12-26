@@ -1161,6 +1161,7 @@ fun LauncherLeftPanel(
                             LauncherMediaMiniPlayer(
                                 modifier = Modifier.fillMaxWidth(),
                                 sourceId = "launcher_mini_player_main",
+                                configScope = MediaPlayerConfigScope.ADAS,
                                 animate = panelAnimSnapshot.shouldAnimate,
                                 animateRotatingName = panelAnimSnapshot.shouldAnimateLeftPanel,
                             )

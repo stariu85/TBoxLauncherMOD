@@ -992,6 +992,7 @@ private fun RenderQuickPanelCard(
             "media_player" -> LauncherMediaMiniPlayer(
                 modifier = Modifier.fillMaxWidth(),
                 sourceId = "launcher_mini_player_quick",
+                configScope = MediaPlayerConfigScope.ADAS,
                 animate = false,
             )
             "drive_mode" -> LauncherDriveModeBar(canViewModel = canViewModel, initialPage = 0, reportSubPanel = false, onModeSelected = {}, modifier = Modifier.fillMaxWidth())

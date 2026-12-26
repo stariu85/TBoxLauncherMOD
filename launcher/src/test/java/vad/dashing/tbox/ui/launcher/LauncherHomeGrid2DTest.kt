@@ -494,6 +494,49 @@ class LauncherHomeGrid2DTest {
     }
 
     @Test
+    fun rightWheelRadioSeekFilterRequiresRadioAudioSourceAndAndroid9() {
+        assertEquals(false, BackgroundService.resolveRadioWheelSeekDirection(keyCode = 163, keyAction = 0))
+        assertEquals(true, BackgroundService.resolveRadioWheelSeekDirection(keyCode = 165, keyAction = 0))
+        // Release events are ignored
+        assertEquals(null, BackgroundService.resolveRadioWheelSeekDirection(keyCode = 163, keyAction = 1))
+        assertEquals(null, BackgroundService.resolveRadioWheelSeekDirection(keyCode = 165, keyAction = 1))
+        // Unrelated steering wheel keys are ignored
+        assertEquals(null, BackgroundService.resolveRadioWheelSeekDirection(keyCode = 33, keyAction = 0))
+        assertEquals(null, BackgroundService.resolveRadioWheelSeekDirection(keyCode = 582, keyAction = 0))
+
+        assertTrue(
+            BackgroundService.shouldInterceptRadioWheelSeek(
+                headUnitCanMode = vad.dashing.tbox.HeadUnitCanMode.Android9MbCan,
+                audioSource = com.mengbo.mbCan.defines.MBAudioSource.eAUDIO_SOURCE_RADIO.value,
+            ),
+        )
+        assertFalse(
+            BackgroundService.shouldInterceptRadioWheelSeek(
+                headUnitCanMode = vad.dashing.tbox.HeadUnitCanMode.Android9MbCan,
+                audioSource = com.mengbo.mbCan.defines.MBAudioSource.eAUDIO_SOURCE_MEDIA.value,
+            ),
+        )
+        assertFalse(
+            BackgroundService.shouldInterceptRadioWheelSeek(
+                headUnitCanMode = vad.dashing.tbox.HeadUnitCanMode.Android9MbCan,
+                audioSource = com.mengbo.mbCan.defines.MBAudioSource.eAUDIO_SOURCE_NULL.value,
+            ),
+        )
+        assertFalse(
+            BackgroundService.shouldInterceptRadioWheelSeek(
+                headUnitCanMode = vad.dashing.tbox.HeadUnitCanMode.Android9MbCan,
+                audioSource = null,
+            ),
+        )
+        assertFalse(
+            BackgroundService.shouldInterceptRadioWheelSeek(
+                headUnitCanMode = vad.dashing.tbox.HeadUnitCanMode.Android10Vhal,
+                audioSource = com.mengbo.mbCan.defines.MBAudioSource.eAUDIO_SOURCE_RADIO.value,
+            ),
+        )
+    }
+
+    @Test
     fun desktopGridNeverAddsOverflowRowsBeyondConfiguredGridRows() {
         val geom = computeDesktopGridGeometry(
             availWidthPx = 1000f,

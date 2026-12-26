@@ -503,7 +503,8 @@ class LauncherHomeActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        if (isHolderOwner()) {
+        val ownsHolder = isHolderOwner()
+        if (ownsHolder) {
             LauncherHomeActivityHolder.isResumed = false
             LauncherHomeActivityHolder.isWindowFocused = false
         }
@@ -511,6 +512,10 @@ class LauncherHomeActivity : ComponentActivity() {
         if (DclLogRecorder.isLoggingActive()) {
             val topTasks = getTopTasksInfo(this)
             DclLogRecorder.log("UI_LIFECYCLE", "LauncherHomeActivity onPause isFinishing=$isFinishing topTasks=$topTasks")
+        }
+        if (ownsHolder && !safeModeActive && !isFinishing) {
+            vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayFocusController
+                .reclaimFocusFromVdPauseIfNeeded(this, reason = "home_on_pause")
         }
         super.onPause()
     }
@@ -578,6 +583,9 @@ class LauncherHomeActivity : ComponentActivity() {
                 vad.dashing.tbox.ui.launcher.LauncherCar3DModelTrigger.notifyWindowReturned()
                 vad.dashing.tbox.camd.CamdCameraRepository.refreshStatus(this, fetchPresets = true, forceLog = false)
             }
+        } else if (!hasFocus && firstDrawComplete) {
+            vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayFocusController
+                .reclaimFocusFromVdPauseIfNeeded(this, reason = "home_window_focus_lost")
         }
         wasWindowFocused = hasFocus
         if (DclLogRecorder.isLoggingActive()) {

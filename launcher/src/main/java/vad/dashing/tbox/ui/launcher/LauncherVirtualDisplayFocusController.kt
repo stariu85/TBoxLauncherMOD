@@ -1,10 +1,13 @@
 package vad.dashing.tbox.ui.launcher
 
 import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.Display
 import android.view.View
 import android.view.WindowManager
 import vad.dashing.tbox.DclLogRecorder
@@ -117,11 +120,35 @@ internal fun resolvePostVdPauseFocusTarget(
     return if (isHomeAliveAndVisible) PostVdPauseFocusTarget.HOME_TASK else PostVdPauseFocusTarget.NONE
 }
 
+internal fun isVdPauseActivityComponent(className: String?): Boolean {
+    if (className.isNullOrBlank()) return false
+    val pauseClass = LauncherVdPauseActivity::class.java
+    return className == pauseClass.name || className.endsWith(".${pauseClass.simpleName}")
+}
+
+internal fun shouldReclaimHomeFocusOnPauseOrFocusLoss(
+    topTaskActivityClassName: String?,
+    hasVisibleVirtualDisplays: Boolean,
+    hiddenForExternalApp: Boolean,
+    isAvmBlankShowing: Boolean,
+    isScreenOffShowing: Boolean,
+    isVehicleSettingsActivityOpen: Boolean = false,
+): Boolean =
+    isVdPauseActivityComponent(topTaskActivityClassName) &&
+        !hasVisibleVirtualDisplays &&
+        !hiddenForExternalApp &&
+        !isAvmBlankShowing &&
+        !isScreenOffShowing &&
+        !isVehicleSettingsActivityOpen
+
 internal object LauncherVirtualDisplayFocusController {
     private const val TAG = "VdFocusCtrl"
+    private const val VD_PAUSE_RECLAIM_RETRY_FIRST_MS = 250L
+    private const val VD_PAUSE_RECLAIM_RETRY_SECOND_MS = 900L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val inHomeOverlaySources = mutableSetOf<String>()
+    private var pendingReclaimRunnables: MutableList<Runnable> = mutableListOf()
 
     @Volatile
     private var lastLoggedSummary: String? = null
@@ -346,7 +373,7 @@ internal object LauncherVirtualDisplayFocusController {
     }
 
     /**
-     * Immediately hands AMS/InputDispatcher focus away from a newly resumed
+     * Immediately hands AMS/InputDispatcher focus away from a newly created/resumed
      * `FLAG_NOT_FOCUSABLE` [LauncherVdPauseActivity] on a secondary virtual display without
      * skipping on stale `hasWindowFocus()` values.
      */
@@ -354,10 +381,20 @@ internal object LauncherVirtualDisplayFocusController {
         context: Context,
         pausedDisplayId: Int,
         source: String,
+        onlyIfStillNeeded: Boolean = false,
+        allowStartActivityFallback: Boolean = false,
     ) {
         val appCtx = context.applicationContext
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post { releaseFocusAfterVdPause(appCtx, pausedDisplayId, source) }
+            mainHandler.post {
+                releaseFocusAfterVdPause(
+                    context = appCtx,
+                    pausedDisplayId = pausedDisplayId,
+                    source = source,
+                    onlyIfStillNeeded = onlyIfStillNeeded,
+                    allowStartActivityFallback = allowStartActivityFallback,
+                )
+            }
             return
         }
         val home = LauncherHomeActivityHolder.instance
@@ -373,41 +410,172 @@ internal object LauncherVirtualDisplayFocusController {
             null
         }
         val foreign = if (homeAlive) findForeignAppTask(home) else null
+        val isScreenOffShowing = LauncherScreenOffActivity.isShowing()
+        val isAvmBlankShowing = LauncherAvmBlankActivity.isShowing()
+        val isVehicleSettingsOpen = LauncherVehicleSettingsActivity.isOpen()
         val target = resolvePostVdPauseFocusTarget(
             hasVisibleVirtualDisplays = hasVisibleVd,
             hasActiveUnpausedVirtualDisplay = activeDisplayId != null,
             unfocusInVdModeEnabled = LauncherAppConfigStore.experimentalVirtualDisplayUnfocusIme(
                 home ?: appCtx,
             ),
-            isScreenOffShowing = LauncherScreenOffActivity.isShowing(),
-            isAvmBlankShowing = LauncherAvmBlankActivity.isShowing(),
+            isScreenOffShowing = isScreenOffShowing,
+            isAvmBlankShowing = isAvmBlankShowing,
             hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
             hasForeignAppOnDefaultDisplay = foreign != null,
             isHomeAliveAndVisible = homeAliveAndVisible,
             isOverlayOpen = isAnyLauncherOverlayOpen(),
             isImeVisible = LauncherNavAccessibilityService.isImeVisible(),
             isInteractiveSplitPickerVisible = LauncherVirtualDisplayManager.isInteractiveSplitPickerVisible(),
-            isVehicleSettingsActivityOpen = LauncherVehicleSettingsActivity.isOpen(),
+            isVehicleSettingsActivityOpen = isVehicleSettingsOpen,
         )
+        val vdPauseIsTop = isVdPauseActivityTopTask(appCtx)
         when (target) {
             PostVdPauseFocusTarget.SCREEN_OFF_TASK -> {
-                val taskId = LauncherScreenOffActivity.activeTaskId() ?: return
+                if (onlyIfStillNeeded && !vdPauseIsTop) return
+                val taskId = LauncherScreenOffActivity.activeTaskId()
+                if (taskId == null) {
+                    DclLogRecorder.log(
+                        "VD_FOCUS",
+                        "releaseFocusAfterVdPause target=SCREEN_OFF_TASK skipped taskId=null pausedDisplayId=$pausedDisplayId source=$source",
+                    )
+                    return
+                }
                 moveTaskToFrontSafely(appCtx, taskId, target = "screen_off", source = source)
             }
             PostVdPauseFocusTarget.HOME_TASK -> {
-                val targetHome = home ?: return
+                val targetHome = home
+                if (targetHome == null) {
+                    DclLogRecorder.log(
+                        "VD_FOCUS",
+                        "releaseFocusAfterVdPause target=HOME_TASK skipped home=null pausedDisplayId=$pausedDisplayId source=$source",
+                    )
+                    return
+                }
+                val hostFocused = targetHome.hasWindowFocus() ||
+                    LauncherNewSettingsOverlayWindow.hasWindowFocus() ||
+                    LauncherDarkDialogOverlayWindow.hasWindowFocus()
+                if (onlyIfStillNeeded && !vdPauseIsTop && hostFocused) {
+                    return
+                }
                 syncHostWindowFocus(targetHome, reason = source)
                 moveTaskToFrontSafely(targetHome, targetHome.taskId, target = "home", source = source)
+                if (allowStartActivityFallback && vdPauseIsTop) {
+                    bringHomeToFrontWithoutHomeCategory(targetHome, source = source)
+                }
             }
             PostVdPauseFocusTarget.ACTIVE_VD -> {
+                if (onlyIfStillNeeded && !vdPauseIsTop) return
                 syncHostWindowFocus(home ?: appCtx, reason = source)
                 LauncherVirtualDisplayManager.reFocusActiveDisplay(reason = source)
             }
             PostVdPauseFocusTarget.NONE -> {
-                Log.d(TAG, "releaseFocusAfterVdPause target=NONE pausedDisplayId=$pausedDisplayId source=$source")
+                if (!onlyIfStillNeeded) {
+                    val msg = "releaseFocusAfterVdPause target=NONE pausedDisplayId=$pausedDisplayId " +
+                        "source=$source vdPauseTop=$vdPauseIsTop hasVisibleVd=$hasVisibleVd " +
+                        "activeVd=$activeDisplayId homeVisible=$homeAliveAndVisible " +
+                        "hiddenExt=${LauncherWindowState.hiddenForExternalApp} " +
+                        "foreign=${foreign?.packageName} avm=$isAvmBlankShowing " +
+                        "screenOff=$isScreenOffShowing vehSettings=$isVehicleSettingsOpen"
+                    Log.d(TAG, msg)
+                    DclLogRecorder.log("VD_FOCUS", msg)
+                }
             }
         }
     }
+
+    /**
+     * Safety net called from [LauncherHomeActivity.onWindowFocusChanged] and [LauncherHomeActivity.onPause]:
+     * if a delayed [LauncherVdPauseActivity] (e.g. deferred by Android 9 `stopAppSwitches()`) takes
+     * the top task while no virtual display is visible, immediately reclaim focus for HOME and
+     * verify with short follow-up retries.
+     */
+    fun reclaimFocusFromVdPauseIfNeeded(
+        home: LauncherHomeActivity,
+        reason: String,
+    ) {
+        if (home.isFinishing || home.isDestroyed) return
+        if (!LauncherVdPauseController.hasAnyPausedDisplays()) return
+        val topClass = getTopTaskActivityClassName(home)
+        val shouldReclaim = shouldReclaimHomeFocusOnPauseOrFocusLoss(
+            topTaskActivityClassName = topClass,
+            hasVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays(),
+            hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
+            isAvmBlankShowing = LauncherAvmBlankActivity.isShowing(),
+            isScreenOffShowing = LauncherScreenOffActivity.isShowing(),
+            isVehicleSettingsActivityOpen = LauncherVehicleSettingsActivity.isOpen(),
+        )
+        if (!shouldReclaim) return
+
+        val appCtx = home.applicationContext
+        val pausedDisplayId = LauncherVdPauseController.pausedDisplayIds().firstOrNull()
+            ?: Display.DEFAULT_DISPLAY
+        DclLogRecorder.log(
+            "VD_FOCUS",
+            "reclaimFocusFromVdPause reason=$reason top=$topClass pausedDisplayId=$pausedDisplayId",
+        )
+        scheduleReclaimRetries(
+            appCtx = appCtx,
+            pausedDisplayId = pausedDisplayId,
+            sourcePrefix = reason,
+        )
+    }
+
+    private fun scheduleReclaimRetries(
+        appCtx: Context,
+        pausedDisplayId: Int,
+        sourcePrefix: String,
+    ) {
+        for (runnable in pendingReclaimRunnables) {
+            mainHandler.removeCallbacks(runnable)
+        }
+        pendingReclaimRunnables.clear()
+
+        val immediate = Runnable {
+            releaseFocusAfterVdPause(
+                context = appCtx,
+                pausedDisplayId = pausedDisplayId,
+                source = sourcePrefix,
+                onlyIfStillNeeded = false,
+                allowStartActivityFallback = false,
+            )
+        }
+        val firstRetry = Runnable {
+            releaseFocusAfterVdPause(
+                context = appCtx,
+                pausedDisplayId = pausedDisplayId,
+                source = "${sourcePrefix}_retry1",
+                onlyIfStillNeeded = true,
+                allowStartActivityFallback = false,
+            )
+        }
+        val secondRetry = Runnable {
+            releaseFocusAfterVdPause(
+                context = appCtx,
+                pausedDisplayId = pausedDisplayId,
+                source = "${sourcePrefix}_retry2",
+                onlyIfStillNeeded = true,
+                allowStartActivityFallback = true,
+            )
+        }
+        pendingReclaimRunnables.add(immediate)
+        pendingReclaimRunnables.add(firstRetry)
+        pendingReclaimRunnables.add(secondRetry)
+        mainHandler.post(immediate)
+        mainHandler.postDelayed(firstRetry, VD_PAUSE_RECLAIM_RETRY_FIRST_MS)
+        mainHandler.postDelayed(secondRetry, VD_PAUSE_RECLAIM_RETRY_SECOND_MS)
+    }
+
+    private fun isVdPauseActivityTopTask(context: Context): Boolean =
+        isVdPauseActivityComponent(getTopTaskActivityClassName(context))
+
+    private fun getTopTaskActivityClassName(context: Context): String? =
+        runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                ?: return@runCatching null
+            @Suppress("DEPRECATION")
+            am.getRunningTasks(1)?.firstOrNull()?.topActivity?.className
+        }.getOrNull()
 
     private fun moveTaskToFrontSafely(
         context: Context,
@@ -425,6 +593,41 @@ internal object LauncherVirtualDisplayFocusController {
             )
         }.onFailure { err ->
             Log.w(TAG, "moveTaskToFront failed target=$target reason=$source: ${err.message}")
+            DclLogRecorder.log(
+                "VD_FOCUS",
+                "moveTaskToFront FAILED target=$target reason=$source task=$taskId err=${err.javaClass.simpleName}:${err.message}",
+            )
+        }
+    }
+
+    private fun bringHomeToFrontWithoutHomeCategory(
+        home: LauncherHomeActivity,
+        source: String,
+    ) {
+        runCatching {
+            val appCtx = home.applicationContext
+            val intent = Intent(appCtx, LauncherHomeActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                )
+            }
+            val opts = ActivityOptions.makeBasic()
+                .setLaunchDisplayId(Display.DEFAULT_DISPLAY)
+                .toBundle()
+            appCtx.startActivity(intent, opts)
+            Log.i(TAG, "bringHomeToFrontWithoutHomeCategory reason=$source task=${home.taskId}")
+            DclLogRecorder.log(
+                "VD_FOCUS",
+                "bringHomeToFrontWithoutHomeCategory reason=$source task=${home.taskId}",
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "bringHomeToFrontWithoutHomeCategory failed reason=$source: ${err.message}")
+            DclLogRecorder.log(
+                "VD_FOCUS",
+                "bringHomeToFrontWithoutHomeCategory FAILED reason=$source err=${err.javaClass.simpleName}:${err.message}",
+            )
         }
     }
 

@@ -30,6 +30,7 @@ internal const val SEAT_HEAT_RAW_LEVEL_3 = 4
 
 internal enum class StartupHeatTarget {
     FRONT_WINDSCREEN,
+    FRONT_WINDSCREEN_DEFROST,
     REAR_WINDOW_AND_MIRRORS,
     STEERING_WHEEL,
     SEAT_FRONT_LEFT,
@@ -41,6 +42,7 @@ internal enum class StartupHeatTarget {
 internal data class StartupHeatConfig(
     val windscreenEnabled: Boolean,
     val rearMirrorsEnabled: Boolean,
+    val windscreenDefrostEnabled: Boolean = false,
     val steeringWheelEnabled: Boolean = false,
     val seatFlEnabled: Boolean,
     val seatFrEnabled: Boolean,
@@ -52,7 +54,7 @@ internal data class StartupHeatConfig(
     val seatUseInsideTemp: Boolean = true,
 ) {
     val anyGlassEnabled: Boolean
-        get() = windscreenEnabled || rearMirrorsEnabled
+        get() = windscreenEnabled || windscreenDefrostEnabled || rearMirrorsEnabled
 
     val anySeatGroupEnabled: Boolean
         get() = steeringWheelEnabled ||
@@ -187,6 +189,9 @@ internal class StartupHeatStateMachine {
                 glassEvaluated = true
                 if (validOutside < clamped.glassOutsideThresholdC) {
                     if (clamped.windscreenEnabled) targets.add(StartupHeatTarget.FRONT_WINDSCREEN)
+                    if (clamped.windscreenDefrostEnabled) {
+                        targets.add(StartupHeatTarget.FRONT_WINDSCREEN_DEFROST)
+                    }
                     if (clamped.rearMirrorsEnabled) {
                         targets.add(StartupHeatTarget.REAR_WINDOW_AND_MIRRORS)
                     }
@@ -298,6 +303,8 @@ internal object LauncherStartupHeatAutomation {
     private fun readConfig(context: Context): StartupHeatConfig = StartupHeatConfig(
         windscreenEnabled = LauncherAppConfigStore.automationStartupHeatWindscreenEnabled(context),
         rearMirrorsEnabled = LauncherAppConfigStore.automationStartupHeatRearMirrorsEnabled(context),
+        windscreenDefrostEnabled =
+            LauncherAppConfigStore.automationStartupHeatWindscreenDefrostEnabled(context),
         steeringWheelEnabled =
             LauncherAppConfigStore.automationStartupHeatSteeringWheelEnabled(context),
         seatFlEnabled = LauncherAppConfigStore.automationStartupHeatSeatFlEnabled(context),
@@ -315,6 +322,7 @@ internal object LauncherStartupHeatAutomation {
         if (!cfg.anyElementEnabled) return emptySet()
         val signals = mutableSetOf(MbCanSignal.EngineRpm)
         if (cfg.windscreenEnabled) signals.add(MbCanSignal.FrontWindscreenHeat)
+        if (cfg.windscreenDefrostEnabled) signals.add(MbCanSignal.HvacDefrosterFront)
         if (cfg.rearMirrorsEnabled) signals.add(MbCanSignal.HvacDefroster)
         if (cfg.steeringWheelEnabled) signals.add(MbCanSignal.SteeringWheelHeat)
         if (cfg.seatFlEnabled) signals.add(MbCanSignal.FrontLeftSeatMode)
@@ -546,6 +554,11 @@ internal object LauncherStartupHeatAutomation {
                 MbCanKnownVehiclePropertyId.FRONT_WINDSCREEN_HEAT_SWITCH,
                 STARTUP_HEAT_BINARY_ON_VALUE,
                 UniversalCanRepository.frontWindscreenHeatState.value is MbCanBinaryState.On,
+            )
+            StartupHeatTarget.FRONT_WINDSCREEN_DEFROST -> Triple(
+                MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION,
+                MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_DEFROST,
+                UniversalCanRepository.hvacDefrosterFrontState.value is MbCanBinaryState.On,
             )
             StartupHeatTarget.REAR_WINDOW_AND_MIRRORS -> Triple(
                 MbCanKnownVehiclePropertyId.HVAC_DEFROSTER_SWITCH,

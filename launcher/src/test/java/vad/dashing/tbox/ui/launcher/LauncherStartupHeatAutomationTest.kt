@@ -10,6 +10,7 @@ class LauncherStartupHeatAutomationTest {
     private val allEnabledConfig = StartupHeatConfig(
         windscreenEnabled = true,
         rearMirrorsEnabled = true,
+        windscreenDefrostEnabled = true,
         steeringWheelEnabled = true,
         seatFlEnabled = true,
         seatFrEnabled = true,
@@ -49,6 +50,7 @@ class LauncherStartupHeatAutomationTest {
         assertEquals(
             setOf(
                 StartupHeatTarget.FRONT_WINDSCREEN,
+                StartupHeatTarget.FRONT_WINDSCREEN_DEFROST,
                 StartupHeatTarget.REAR_WINDOW_AND_MIRRORS,
                 StartupHeatTarget.STEERING_WHEEL,
                 StartupHeatTarget.SEAT_FRONT_LEFT,
@@ -110,6 +112,7 @@ class LauncherStartupHeatAutomationTest {
         assertEquals(
             setOf(
                 StartupHeatTarget.FRONT_WINDSCREEN,
+                StartupHeatTarget.FRONT_WINDSCREEN_DEFROST,
                 StartupHeatTarget.REAR_WINDOW_AND_MIRRORS,
             ),
             glassOnly.targetsToEnable.toSet(),
@@ -205,7 +208,7 @@ class LauncherStartupHeatAutomationTest {
             config = allEnabledConfig,
         )
         assertTrue(tempsArrived.completed)
-        assertEquals(7, tempsArrived.targetsToEnable.size)
+        assertEquals(8, tempsArrived.targetsToEnable.size)
     }
 
     @Test
@@ -236,6 +239,7 @@ class LauncherStartupHeatAutomationTest {
         assertEquals(
             setOf(
                 StartupHeatTarget.FRONT_WINDSCREEN,
+                StartupHeatTarget.FRONT_WINDSCREEN_DEFROST,
                 StartupHeatTarget.REAR_WINDOW_AND_MIRRORS,
             ),
             warmCabin.targetsToEnable.toSet(),
@@ -245,6 +249,7 @@ class LauncherStartupHeatAutomationTest {
         machine.reset()
         val subsetConfig = allEnabledConfig.copy(
             rearMirrorsEnabled = false,
+            windscreenDefrostEnabled = false,
             steeringWheelEnabled = false,
             seatFrEnabled = false,
             seatRlEnabled = false,
@@ -338,6 +343,7 @@ class LauncherStartupHeatAutomationTest {
         val machine = StartupHeatStateMachine()
         val outsideOnlySeatsConfig = allEnabledConfig.copy(
             windscreenEnabled = false,
+            windscreenDefrostEnabled = false,
             rearMirrorsEnabled = false,
             seatUseInsideTemp = false,
         )
@@ -385,6 +391,47 @@ class LauncherStartupHeatAutomationTest {
         )
         assertTrue(outsideBoundary.completed)
         assertTrue(outsideBoundary.targetsToEnable.isEmpty())
+    }
+
+    @Test
+    fun windscreenDefrostUsesGlassOutsideTemperatureThresholdOnly() {
+        val machine = StartupHeatStateMachine()
+        val defrostOnlyConfig = StartupHeatConfig(
+            windscreenEnabled = false,
+            rearMirrorsEnabled = false,
+            windscreenDefrostEnabled = true,
+            steeringWheelEnabled = false,
+            seatFlEnabled = false,
+            seatFrEnabled = false,
+            seatRlEnabled = false,
+            seatRrEnabled = false,
+            seatOutsideThresholdC = 10,
+            seatInsideThresholdC = 15,
+            glassOutsideThresholdC = 3,
+        )
+
+        // At glass threshold (3 °C) it stays off (strict <), even without cabin temperature.
+        val atThreshold = machine.evaluate(
+            firstDrawComplete = true,
+            rpm = 900f,
+            outsideTempC = 3f,
+            insideTempC = null,
+            config = defrostOnlyConfig,
+        )
+        assertTrue(atThreshold.completed)
+        assertTrue(atThreshold.targetsToEnable.isEmpty())
+
+        // Below glass threshold it enables immediately without waiting for cabin temperature.
+        machine.reset()
+        val coldOutside = machine.evaluate(
+            firstDrawComplete = true,
+            rpm = 900f,
+            outsideTempC = 2f,
+            insideTempC = null,
+            config = defrostOnlyConfig,
+        )
+        assertTrue(coldOutside.completed)
+        assertEquals(listOf(StartupHeatTarget.FRONT_WINDSCREEN_DEFROST), coldOutside.targetsToEnable)
     }
 
     @Test

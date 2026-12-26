@@ -102,11 +102,74 @@ internal fun resolveSelectedWidgetPlayerPackage(
     }
 }
 
-internal fun resolveSelectedWidgetPlayerPackage(context: Context): String? {
+internal fun resolveSelectedPlayerPackageForScope(
+    context: Context,
+    scope: MediaPlayerConfigScope,
+): String? {
     return resolveSelectedWidgetPlayerPackage(
-        defaultMediaPackage = LauncherAppConfigStore.defaultMediaPackage(context),
-        selectedMediaPackages = LauncherAppConfigStore.selectedMediaPackages(context),
+        defaultMediaPackage = LauncherAppConfigStore.defaultMediaPackage(context, scope),
+        selectedMediaPackages = LauncherAppConfigStore.selectedMediaPackages(context, scope),
     )
+}
+
+internal data class StartupAutoplayPlan(
+    val scope: MediaPlayerConfigScope,
+    val targetPackage: String,
+    val switchRadioStationOnStart: Boolean,
+)
+
+internal fun resolveStartupAutoplayPlan(
+    headUnitCanMode: HeadUnitCanMode,
+    adasAutoplayActive: Boolean,
+    adasDefaultPackage: String?,
+    adasSelectedPackages: Set<String>,
+    adasSwitchStationOnStart: Boolean,
+    widgetAutoplayActive: Boolean,
+    widgetDefaultPackage: String?,
+    widgetSelectedPackages: Set<String>,
+    widgetSwitchStationOnStart: Boolean,
+): StartupAutoplayPlan? {
+    if (!adasAutoplayActive && !widgetAutoplayActive) return null
+    val adasTarget = if (adasAutoplayActive) {
+        resolveSelectedWidgetPlayerPackage(adasDefaultPackage, adasSelectedPackages)
+    } else {
+        null
+    }
+    val widgetTarget = if (widgetAutoplayActive) {
+        resolveSelectedWidgetPlayerPackage(widgetDefaultPackage, widgetSelectedPackages)
+    } else {
+        null
+    }
+    return when {
+        adasAutoplayActive && !adasTarget.isNullOrBlank() -> {
+            val widgetTargetsSamePlayer = widgetAutoplayActive && widgetTarget == adasTarget
+            StartupAutoplayPlan(
+                scope = MediaPlayerConfigScope.ADAS,
+                targetPackage = adasTarget,
+                switchRadioStationOnStart = shouldSwitchRadioStationOnStartup(
+                    headUnitCanMode = headUnitCanMode,
+                    adasAutoplayActive = true,
+                    adasSwitchStationOnStart = adasSwitchStationOnStart,
+                    widgetAutoplayActive = widgetTargetsSamePlayer,
+                    widgetSwitchStationOnStart = widgetSwitchStationOnStart,
+                ),
+            )
+        }
+        widgetAutoplayActive && !widgetTarget.isNullOrBlank() -> {
+            StartupAutoplayPlan(
+                scope = MediaPlayerConfigScope.DESKTOP_WIDGET,
+                targetPackage = widgetTarget,
+                switchRadioStationOnStart = shouldSwitchRadioStationOnStartup(
+                    headUnitCanMode = headUnitCanMode,
+                    adasAutoplayActive = false,
+                    adasSwitchStationOnStart = false,
+                    widgetAutoplayActive = true,
+                    widgetSwitchStationOnStart = widgetSwitchStationOnStart,
+                ),
+            )
+        }
+        else -> null
+    }
 }
 
 internal const val RADIO_SEEK_CMD_VALUE = 1
@@ -451,42 +514,69 @@ internal fun scheduleStartupMediaAutoplay(
             return@launch
         }
 
-        val targetPackage = resolveSelectedWidgetPlayerPackage(appContext)
-        if (targetPackage.isNullOrBlank()) {
+        val adasAutoplayActive = LauncherAppConfigStore.mediaMiniPlayerVisible(appContext) &&
+            LauncherAppConfigStore.mediaAutoPlayOnStart(appContext)
+        val widgetAutoplayActive = LauncherAppConfigStore.mediaWidgetAutoPlayOnStart(appContext)
+        val autoplayPlan = resolveStartupAutoplayPlan(
+            headUnitCanMode = LauncherAppConfigStore.headUnitCanMode(appContext),
+            adasAutoplayActive = adasAutoplayActive,
+            adasDefaultPackage = LauncherAppConfigStore.defaultMediaPackage(
+                appContext,
+                MediaPlayerConfigScope.ADAS,
+            ),
+            adasSelectedPackages = LauncherAppConfigStore.selectedMediaPackages(
+                appContext,
+                MediaPlayerConfigScope.ADAS,
+            ),
+            adasSwitchStationOnStart =
+                LauncherAppConfigStore.mediaRadioSwitchStationOnStart(appContext),
+            widgetAutoplayActive = widgetAutoplayActive,
+            widgetDefaultPackage = LauncherAppConfigStore.defaultMediaPackage(
+                appContext,
+                MediaPlayerConfigScope.DESKTOP_WIDGET,
+            ),
+            widgetSelectedPackages = LauncherAppConfigStore.selectedMediaPackages(
+                appContext,
+                MediaPlayerConfigScope.DESKTOP_WIDGET,
+            ),
+            widgetSwitchStationOnStart =
+                LauncherAppConfigStore.mediaWidgetRadioSwitchStationOnStart(appContext),
+        )
+        if (autoplayPlan == null) {
             Log.w(TAG, "Startup autoplay skipped: no selected widget player")
             return@launch
         }
 
-        Log.i(TAG, "Startup autoplay target=$targetPackage")
-        DclLogRecorder.log("MEDIA_AUTOPLAY", "Executing startup autoplay target=$targetPackage")
+        val targetPackage = autoplayPlan.targetPackage
+        val targetScope = autoplayPlan.scope
+        Log.i(TAG, "Startup autoplay scope=$targetScope target=$targetPackage")
+        DclLogRecorder.log(
+            "MEDIA_AUTOPLAY",
+            "Executing startup autoplay scope=$targetScope target=$targetPackage",
+        )
 
         when (targetPackage) {
             STOCK_RADIO_MEDIA_PACKAGE -> {
-                val adasAutoplayActive = LauncherAppConfigStore.mediaMiniPlayerVisible(appContext) &&
-                    LauncherAppConfigStore.mediaAutoPlayOnStart(appContext)
-                val widgetAutoplayActive = LauncherAppConfigStore.mediaWidgetAutoPlayOnStart(appContext)
-                val switchStationOnStartup = shouldSwitchRadioStationOnStartup(
-                    headUnitCanMode = LauncherAppConfigStore.headUnitCanMode(appContext),
-                    adasAutoplayActive = adasAutoplayActive,
-                    adasSwitchStationOnStart =
-                        LauncherAppConfigStore.mediaRadioSwitchStationOnStart(appContext),
-                    widgetAutoplayActive = widgetAutoplayActive,
-                    widgetSwitchStationOnStart =
-                        LauncherAppConfigStore.mediaWidgetRadioSwitchStationOnStart(appContext),
-                )
                 switchMbCanAudioSourceToRadioSuspending(
                     maxAttempts = RADIO_MBCAN_RETRY_ATTEMPTS,
                     context = appContext,
-                    switchStationOverride = switchStationOnStartup,
+                    switchStationOverride = autoplayPlan.switchRadioStationOnStart,
                 )
             }
 
             BLUETOOTH_MEDIA_PACKAGE -> {
-                runBluetoothStartupAutoplay(appContext, btWaitStartElapsedMs)
+                runBluetoothStartupAutoplay(
+                    appContext = appContext,
+                    launcherStartElapsedMs = btWaitStartElapsedMs,
+                    targetScope = targetScope,
+                )
             }
 
             else -> {
-                val monitorPackages = (LauncherAppConfigStore.selectedMediaPackages(appContext) + targetPackage).toSet()
+                val monitorPackages = (
+                    LauncherAppConfigStore.selectedMediaPackages(appContext, targetScope) +
+                        targetPackage
+                    ).toSet()
                 SharedMediaControlService.updateSourceSelection(
                     appContext,
                     STARTUP_AUTOPLAY_SOURCE_ID,
@@ -510,8 +600,12 @@ internal fun scheduleStartupMediaAutoplay(
 private suspend fun CoroutineScope.runBluetoothStartupAutoplay(
     appContext: Context,
     launcherStartElapsedMs: Long,
+    targetScope: MediaPlayerConfigScope,
 ) {
-    val monitorPackages = (LauncherAppConfigStore.selectedMediaPackages(appContext) + BLUETOOTH_MEDIA_PACKAGE).toSet()
+    val monitorPackages = (
+        LauncherAppConfigStore.selectedMediaPackages(appContext, targetScope) +
+            BLUETOOTH_MEDIA_PACKAGE
+        ).toSet()
     SharedMediaControlService.updateSourceSelection(
         appContext,
         STARTUP_AUTOPLAY_SOURCE_ID,
@@ -522,7 +616,7 @@ private suspend fun CoroutineScope.runBluetoothStartupAutoplay(
         var connected = isBluetoothPhoneConnected(appContext)
         while (!connected && isActive) {
             if (!isCurrentlyEligible(appContext) ||
-                resolveSelectedWidgetPlayerPackage(appContext) != BLUETOOTH_MEDIA_PACKAGE
+                resolveSelectedPlayerPackageForScope(appContext, targetScope) != BLUETOOTH_MEDIA_PACKAGE
             ) {
                 Log.i(TAG, "Bluetooth autoplay wait aborted: settings changed")
                 return
@@ -538,15 +632,17 @@ private suspend fun CoroutineScope.runBluetoothStartupAutoplay(
         }
         if (!connected || !isActive) return
         if (!isCurrentlyEligible(appContext) ||
-            resolveSelectedWidgetPlayerPackage(appContext) != BLUETOOTH_MEDIA_PACKAGE
+            resolveSelectedPlayerPackageForScope(appContext, targetScope) != BLUETOOTH_MEDIA_PACKAGE
         ) {
             return
         }
 
         Log.i(TAG, "Bluetooth phone connected -> starting Bluetooth playback")
         DclLogRecorder.log("MEDIA_AUTOPLAY", "Bluetooth phone connected -> starting playback")
-        val updatedMonitorPackages =
-            (LauncherAppConfigStore.selectedMediaPackages(appContext) + BLUETOOTH_MEDIA_PACKAGE).toSet()
+        val updatedMonitorPackages = (
+            LauncherAppConfigStore.selectedMediaPackages(appContext, targetScope) +
+                BLUETOOTH_MEDIA_PACKAGE
+            ).toSet()
         SharedMediaControlService.play(
             context = appContext,
             selectedPackages = updatedMonitorPackages,

@@ -46,17 +46,52 @@ internal fun isStockRadioControllerPackage(packageName: String?): Boolean {
         normalized == STOCK_RADIO_PACKAGE_AUTOPAI
 }
 
+internal fun findPackagesStartingPlayback(
+    previousPlayingByPackage: Map<String, Boolean>,
+    currentPlayingByPackage: Map<String, Boolean>,
+    notifyOnStart: Boolean,
+): List<String> {
+    if (!notifyOnStart) return emptyList()
+    return currentPlayingByPackage.entries
+        .filter { (pkg, isPlayingNow) ->
+            isPlayingNow &&
+                !isStockRadioControllerPackage(pkg) &&
+                previousPlayingByPackage[pkg] != true
+        }
+        .map { it.key }
+}
+
 internal fun shouldStopRadioOnSessionStates(
     previousPlayingByPackage: Map<String, Boolean>,
     currentPlayingByPackage: Map<String, Boolean>,
     notifyOnStart: Boolean,
-): Boolean {
-    if (!notifyOnStart) return false
-    return currentPlayingByPackage.any { (pkg, isPlayingNow) ->
-        isPlayingNow &&
+): Boolean = findPackagesStartingPlayback(
+    previousPlayingByPackage = previousPlayingByPackage,
+    currentPlayingByPackage = currentPlayingByPackage,
+    notifyOnStart = notifyOnStart,
+).isNotEmpty()
+
+internal fun advancePreviousPlayingSnapshot(
+    previousPlayingByPackage: Map<String, Boolean>,
+    currentPlayingByPackage: Map<String, Boolean>,
+    hasInitialSnapshot: Boolean,
+    notifyOnStart: Boolean,
+): Map<String, Boolean> {
+    if (!hasInitialSnapshot || notifyOnStart) {
+        return currentPlayingByPackage
+    }
+    val merged = LinkedHashMap<String, Boolean>()
+    currentPlayingByPackage.forEach { (pkg, isPlayingNow) ->
+        if (isPlayingNow &&
             !isStockRadioControllerPackage(pkg) &&
             previousPlayingByPackage[pkg] != true
+        ) {
+            merged[pkg] = false
+        } else {
+            merged[pkg] = isPlayingNow
+        }
     }
+    return merged
 }
 
 /**
@@ -275,6 +310,8 @@ object SharedMediaControlService {
 
     private val controllers = mutableMapOf<String, MediaController>()
     private val controllerCallbacks = mutableMapOf<String, MediaController.Callback>()
+    private val radioMonitorControllers = mutableMapOf<String, MediaController>()
+    private val radioMonitorCallbacks = mutableMapOf<String, MediaController.Callback>()
     private val metadataByPackage = mutableMapOf<String, CachedMediaMetadata>()
     private val playbackStateByPackage = mutableMapOf<String, CachedPlaybackState>()
     private val albumArtByPackage = mutableMapOf<String, Bitmap?>()
@@ -299,14 +336,20 @@ object SharedMediaControlService {
     val playerStates: StateFlow<Map<String, MediaPlayerState>> = _playerStates.asStateFlow()
 
     fun refreshActiveSessions(context: Context) {
+        var shouldStopRadio = false
         synchronized(this) {
             initializeLocked(context)
-            if (requestedPackages.isEmpty()) return
             updateNotificationAccessLocked()
             if (!notificationAccessGranted) return
             startMonitoringLocked()
-            syncControllersLocked(refreshExistingSnapshots = true)
+            shouldStopRadio = syncControllersLocked(
+                notifyOnStart = hasInitialSessionSnapshot,
+                refreshExistingSnapshots = requestedPackages.isNotEmpty(),
+            )
             publishPlayerStatesLocked()
+        }
+        if (shouldStopRadio) {
+            stopMbCanRadioIfPlaying(context)
         }
     }
 
@@ -321,12 +364,14 @@ object SharedMediaControlService {
             activeControllers ->
         var ctxForRadioStop: Context? = null
         val shouldStopRadio = synchronized(this) {
-            if (requestedPackages.isEmpty()) return@OnActiveSessionsChangedListener
+            if (!notificationAccessGranted) return@OnActiveSessionsChangedListener
             val stopRadio = syncControllersLocked(
                 activeControllers = activeControllers.orEmpty(),
                 notifyOnStart = true,
             )
-            publishPlayerStatesLocked()
+            if (requestedPackages.isNotEmpty()) {
+                publishPlayerStatesLocked()
+            }
             ctxForRadioStop = appContext
             stopRadio
         }
@@ -812,10 +857,6 @@ object SharedMediaControlService {
             .toSet()
         updateNotificationAccessLocked()
 
-        if (requestedPackages.isEmpty()) {
-            stopMonitoringLocked()
-            return
-        }
         if (!notificationAccessGranted) {
             stopMonitoringLocked()
             return
@@ -854,6 +895,9 @@ object SharedMediaControlService {
         controllers.keys.toList().forEach { packageName ->
             unregisterControllerLocked(packageName)
         }
+        radioMonitorControllers.keys.toList().forEach { packageName ->
+            unregisterRadioMonitorLocked(packageName)
+        }
         metadataByPackage.clear()
         playbackStateByPackage.clear()
         albumArtByPackage.clear()
@@ -884,12 +928,25 @@ object SharedMediaControlService {
                 lastPausedPackage = pkg
             }
         }
-        val shouldStopRadio = shouldStopRadioOnSessionStates(
+        val effectiveNotifyOnStart = notifyOnStart && hasInitialSessionSnapshot
+        val startingPackages = findPackagesStartingPlayback(
             previousPlayingByPackage = previousActivePlayingByPackage,
             currentPlayingByPackage = currentPlayingByPackage,
-            notifyOnStart = notifyOnStart && hasInitialSessionSnapshot,
+            notifyOnStart = effectiveNotifyOnStart,
         )
-        previousActivePlayingByPackage = currentPlayingByPackage
+        val shouldStopRadio = startingPackages.isNotEmpty()
+        if (shouldStopRadio) {
+            DclLogRecorder.log(
+                "MEDIA_RADIO",
+                "[sync] starting=$startingPackages initial=$hasInitialSessionSnapshot requested=${requestedPackages.size}",
+            )
+        }
+        previousActivePlayingByPackage = advancePreviousPlayingSnapshot(
+            previousPlayingByPackage = previousActivePlayingByPackage,
+            currentPlayingByPackage = currentPlayingByPackage,
+            hasInitialSnapshot = hasInitialSessionSnapshot,
+            notifyOnStart = notifyOnStart,
+        )
         hasInitialSessionSnapshot = true
 
         val activeByPackage = activeControllers
@@ -923,6 +980,33 @@ object SharedMediaControlService {
                 packageName !in playbackStateByPackage
             ) {
                 cacheControllerSnapshotLocked(packageName, controller, forceAlbumArt = refreshExistingSnapshots)
+            }
+        }
+
+        val radioMonitorByPackage = activeControllers
+            .mapNotNull { controller ->
+                val canonical = canonicalMediaPlayerPackage(controller.packageName)
+                    ?: return@mapNotNull null
+                if (canonical in requestedPackages || isStockRadioControllerPackage(canonical)) {
+                    null
+                } else {
+                    canonical to controller
+                }
+            }
+            .groupBy(keySelector = { it.first }, valueTransform = { it.second })
+            .mapValues { (_, candidates) ->
+                selectPreferredController(candidates)
+            }
+
+        val radioMonitorsToRemove = radioMonitorControllers.keys
+            .filter { packageName -> radioMonitorByPackage[packageName] == null }
+        radioMonitorsToRemove.forEach { unregisterRadioMonitorLocked(it) }
+
+        radioMonitorByPackage.forEach { (packageName, controller) ->
+            val existing = radioMonitorControllers[packageName]
+            if (existing?.sessionToken != controller.sessionToken) {
+                unregisterRadioMonitorLocked(packageName)
+                registerRadioMonitorLocked(packageName, controller)
             }
         }
         return shouldStopRadio
@@ -972,19 +1056,13 @@ object SharedMediaControlService {
                     val nextCachedState = state.toCachedPlaybackState()
                     playbackStateByPackage[packageName] = nextCachedState
                     val nowPlaying = nextCachedState.isPlaying
-                    val wasPlaying = previousActivePlayingByPackage[packageName] == true
-                    val updated = previousActivePlayingByPackage.toMutableMap()
-                    updated[packageName] = nowPlaying
-                    previousActivePlayingByPackage = updated
-                    if (nowPlaying) {
-                        lastPlayingPackage = packageName
-                    } else if (wasPlaying) {
-                        lastPausedPackage = packageName
-                    }
-                    val stopRadio = hasInitialSessionSnapshot &&
-                        !isStockRadioControllerPackage(packageName) &&
-                        nowPlaying &&
-                        !wasPlaying
+                    val stopRadio = evaluateRadioStopOnPlaybackStateLocked(
+                        packageName = packageName,
+                        nowPlaying = nowPlaying,
+                        rawPackageName = controller.packageName,
+                        rawState = state?.state,
+                        source = "callback",
+                    )
                     when {
                         shouldPublishPlaybackStateImmediately(prevCachedState, nextCachedState) ->
                             publishPlayerStatesLocked()
@@ -1012,6 +1090,83 @@ object SharedMediaControlService {
         controllers[packageName] = controller
         controllerCallbacks[packageName] = callback
         cacheControllerSnapshotLocked(packageName, controller, forceAlbumArt = true)
+    }
+
+    private fun registerRadioMonitorLocked(packageName: String, controller: MediaController) {
+        val callback = object : MediaController.Callback() {
+            override fun onPlaybackStateChanged(state: PlaybackState?) {
+                var ctxForRadioStop: Context? = null
+                val shouldStopRadio = synchronized(this@SharedMediaControlService) {
+                    if (radioMonitorControllers[packageName]?.sessionToken != controller.sessionToken) {
+                        return@synchronized false
+                    }
+                    val stopRadio = evaluateRadioStopOnPlaybackStateLocked(
+                        packageName = packageName,
+                        nowPlaying = state.isPlayingState(),
+                        rawPackageName = controller.packageName,
+                        rawState = state?.state,
+                        source = "radio_monitor",
+                    )
+                    ctxForRadioStop = appContext
+                    stopRadio
+                }
+                if (shouldStopRadio) {
+                    stopMbCanRadioIfPlaying(ctxForRadioStop)
+                }
+            }
+
+            override fun onSessionDestroyed() {
+                synchronized(this@SharedMediaControlService) {
+                    if (radioMonitorControllers[packageName]?.sessionToken != controller.sessionToken) return
+                    unregisterRadioMonitorLocked(packageName)
+                }
+            }
+        }
+        controller.registerCallback(callback, callbackHandler)
+        radioMonitorControllers[packageName] = controller
+        radioMonitorCallbacks[packageName] = callback
+    }
+
+    private fun evaluateRadioStopOnPlaybackStateLocked(
+        packageName: String,
+        nowPlaying: Boolean,
+        rawPackageName: String,
+        rawState: Int?,
+        source: String,
+    ): Boolean {
+        val wasPlaying = previousActivePlayingByPackage[packageName] == true
+        val updated = previousActivePlayingByPackage.toMutableMap()
+        updated[packageName] = nowPlaying
+        previousActivePlayingByPackage = updated
+        if (nowPlaying) {
+            lastPlayingPackage = packageName
+        } else if (wasPlaying) {
+            lastPausedPackage = packageName
+        }
+        val stopRadio = hasInitialSessionSnapshot &&
+            !isStockRadioControllerPackage(packageName) &&
+            nowPlaying &&
+            !wasPlaying
+        if (stopRadio || (!hasInitialSessionSnapshot && nowPlaying && !isStockRadioControllerPackage(packageName))) {
+            DclLogRecorder.log(
+                "MEDIA_RADIO",
+                "[$source] pkg=$packageName raw=$rawPackageName state=$rawState " +
+                    "wasPlaying=$wasPlaying nowPlaying=$nowPlaying " +
+                    "initial=$hasInitialSessionSnapshot -> stopRadio=$stopRadio",
+            )
+        }
+        return stopRadio
+    }
+
+    private fun unregisterRadioMonitorLocked(packageName: String) {
+        val controller = radioMonitorControllers.remove(packageName) ?: return
+        radioMonitorCallbacks.remove(packageName)?.let { callback ->
+            try {
+                controller.unregisterCallback(callback)
+            } catch (_: Exception) {
+                // Ignore stale callback failures.
+            }
+        }
     }
 
     private fun cacheControllerSnapshotLocked(

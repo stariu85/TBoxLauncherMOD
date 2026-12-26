@@ -216,6 +216,7 @@ internal fun resolveMediaPlayerWidgetLayoutMode(
 fun LauncherMediaMiniPlayer(
     modifier: Modifier = Modifier,
     sourceId: String = LAUNCHER_MEDIA_SOURCE_ID,
+    configScope: MediaPlayerConfigScope = MediaPlayerConfigScope.ADAS,
     animate: Boolean = true,
     animateRotatingName: Boolean = animate,
     adaptiveLayout: Boolean = false,
@@ -302,10 +303,10 @@ fun LauncherMediaMiniPlayer(
     val headUnitCanMode = remember(context, headUnitCanModeRev) {
         LauncherAppConfigStore.headUnitCanMode(context)
     }
-    val defaultMediaRevision by LauncherAppConfigStore.defaultMediaPackageRevisionFlow
+    val defaultMediaRevision by LauncherAppConfigStore.defaultMediaPackageRevisionFlow(configScope)
         .collectAsStateWithLifecycle()
-    val defaultPackage = remember(context, defaultRevision, defaultMediaRevision) {
-        LauncherAppConfigStore.defaultMediaPackage(context)
+    val defaultPackage = remember(context, defaultRevision, defaultMediaRevision, configScope) {
+        LauncherAppConfigStore.defaultMediaPackage(context, configScope)
     }
     val discoveredPackages by androidx.compose.runtime.produceState<List<String>>(
         initialValue = emptyList(),
@@ -414,10 +415,10 @@ fun LauncherMediaMiniPlayer(
         }
     }
 
-    val selectedPackagesRevision by LauncherAppConfigStore.selectedMediaPackagesRevisionFlow
+    val selectedPackagesRevision by LauncherAppConfigStore.selectedMediaPackagesRevisionFlow(configScope)
         .collectAsStateWithLifecycle()
-    val selectedPackages = remember(context, selectedPackagesRevision, defaultRevision, defaultMediaRevision) {
-        LauncherAppConfigStore.selectedMediaPackages(context)
+    val selectedPackages = remember(context, selectedPackagesRevision, defaultRevision, defaultMediaRevision, configScope) {
+        LauncherAppConfigStore.selectedMediaPackages(context, configScope)
     }
 
     val activeSelectedPackages = remember(mediaPackageLabels, selectedPackages, defaultPackage) {
@@ -493,14 +494,14 @@ fun LauncherMediaMiniPlayer(
                 (currentIndex - 1 + activeSelectedPackages.size) % activeSelectedPackages.size
             }
             val nextPkg = activeSelectedPackages[targetIndex]
-            LauncherAppConfigStore.setDefaultMediaPackage(context, nextPkg)
+            LauncherAppConfigStore.setDefaultMediaPackage(context, configScope, nextPkg)
             defaultRevision++
             view.playSoundEffect(SoundEffectConstants.CLICK)
         }
     }
 
     val swipeModifier = if (interactionEnabled) {
-        Modifier.pointerInput(activeSelectedPackages, activePkg) {
+        Modifier.pointerInput(activeSelectedPackages, activePkg, configScope) {
             var totalDragAmount = 0f
             detectHorizontalDragGestures(
                 onDragStart = { totalDragAmount = 0f },
@@ -600,7 +601,12 @@ fun LauncherMediaMiniPlayer(
     val secondaryTextColor = if (isDark) LauncherColors.LeftTextSecondary else Color(0xFF4B5563)
     val warningTextColor = if (isDark) LauncherColors.AccentCyan else Color(0xFF0284C7)
 
-    val pickerTitle = stringResource(R.string.launcher_media_bind_player)
+    val pickerTitle = stringResource(
+        when (configScope) {
+            MediaPlayerConfigScope.ADAS -> R.string.launcher_media_bind_player_adas
+            MediaPlayerConfigScope.DESKTOP_WIDGET -> R.string.launcher_media_bind_player_widget
+        },
+    )
     val pickerHoldKey = remember(sourceId) { "media_picker_$sourceId" }
     var ownsPickerWindow by remember(sourceId) { mutableStateOf(false) }
     DisposableEffect(pickerHoldKey) {
@@ -625,7 +631,7 @@ fun LauncherMediaMiniPlayer(
                 apps = mediaPickerApps,
                 initialSelectedPackages = selectedPackages,
                 onConfirm = { newSelected ->
-                    LauncherAppConfigStore.setSelectedMediaPackages(context, newSelected)
+                    LauncherAppConfigStore.setSelectedMediaPackages(context, configScope, newSelected)
                     defaultRevision++
                     pickerVisible = false
                 },
@@ -652,7 +658,7 @@ fun LauncherMediaMiniPlayer(
             initialSelectedPackages = selectedPackages,
             onDismiss = { pickerVisible = false },
             onConfirm = { newSelected ->
-                LauncherAppConfigStore.setSelectedMediaPackages(context, newSelected)
+                LauncherAppConfigStore.setSelectedMediaPackages(context, configScope, newSelected)
                 defaultRevision++
                 pickerVisible = false
             },

@@ -898,6 +898,135 @@ class LauncherNewSettingsPolicyTest {
     }
 
     @Test
+    fun scopedMediaPlayerSelectionAndStartupAutoplayPlanStayIndependent() {
+        assertEquals(
+            "ru.yandex.music",
+            resolveScopedDefaultMediaPackage(
+                scopedStoredDefault = "ru.yandex.music",
+                legacyDefault = STOCK_RADIO_MEDIA_PACKAGE,
+            ),
+        )
+        assertEquals(
+            STOCK_RADIO_MEDIA_PACKAGE,
+            resolveScopedDefaultMediaPackage(
+                scopedStoredDefault = " ",
+                legacyDefault = STOCK_RADIO_MEDIA_PACKAGE,
+            ),
+        )
+        assertEquals(
+            LauncherAppConfigStore.DEFAULT_MEDIA_PACKAGE,
+            resolveScopedDefaultMediaPackage(
+                scopedStoredDefault = null,
+                legacyDefault = "",
+            ),
+        )
+
+        assertEquals(
+            setOf("com.maxmpz.audioplayer"),
+            resolveScopedSelectedMediaPackages(
+                scopedStored = setOf("com.maxmpz.audioplayer", ""),
+                legacyStored = setOf(STOCK_RADIO_MEDIA_PACKAGE),
+                resolvedDefault = "com.maxmpz.audioplayer",
+            ),
+        )
+        assertEquals(
+            setOf(STOCK_RADIO_MEDIA_PACKAGE),
+            resolveScopedSelectedMediaPackages(
+                scopedStored = emptySet(),
+                legacyStored = setOf(STOCK_RADIO_MEDIA_PACKAGE),
+                resolvedDefault = BLUETOOTH_MEDIA_PACKAGE,
+            ),
+        )
+        assertEquals(
+            setOf(BLUETOOTH_MEDIA_PACKAGE),
+            resolveScopedSelectedMediaPackages(
+                scopedStored = null,
+                legacyStored = null,
+                resolvedDefault = BLUETOOTH_MEDIA_PACKAGE,
+            ),
+        )
+
+        // Only desktop widget autoplay active -> targets desktop widget player and its radio flag.
+        val widgetOnly = resolveStartupAutoplayPlan(
+            headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+            adasAutoplayActive = false,
+            adasDefaultPackage = "ru.yandex.music",
+            adasSelectedPackages = setOf("ru.yandex.music"),
+            adasSwitchStationOnStart = false,
+            widgetAutoplayActive = true,
+            widgetDefaultPackage = STOCK_RADIO_MEDIA_PACKAGE,
+            widgetSelectedPackages = setOf(STOCK_RADIO_MEDIA_PACKAGE),
+            widgetSwitchStationOnStart = true,
+        )
+        assertEquals(
+            StartupAutoplayPlan(
+                scope = MediaPlayerConfigScope.DESKTOP_WIDGET,
+                targetPackage = STOCK_RADIO_MEDIA_PACKAGE,
+                switchRadioStationOnStart = true,
+            ),
+            widgetOnly,
+        )
+
+        // Both active with different players -> ADAS wins and widget's radio flag does not apply.
+        val bothDifferent = resolveStartupAutoplayPlan(
+            headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+            adasAutoplayActive = true,
+            adasDefaultPackage = STOCK_RADIO_MEDIA_PACKAGE,
+            adasSelectedPackages = setOf(STOCK_RADIO_MEDIA_PACKAGE),
+            adasSwitchStationOnStart = false,
+            widgetAutoplayActive = true,
+            widgetDefaultPackage = BLUETOOTH_MEDIA_PACKAGE,
+            widgetSelectedPackages = setOf(BLUETOOTH_MEDIA_PACKAGE),
+            widgetSwitchStationOnStart = true,
+        )
+        assertEquals(
+            StartupAutoplayPlan(
+                scope = MediaPlayerConfigScope.ADAS,
+                targetPackage = STOCK_RADIO_MEDIA_PACKAGE,
+                switchRadioStationOnStart = false,
+            ),
+            bothDifferent,
+        )
+
+        // Both active with the same radio player -> either radio switch flag applies.
+        val bothSameRadio = resolveStartupAutoplayPlan(
+            headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+            adasAutoplayActive = true,
+            adasDefaultPackage = STOCK_RADIO_MEDIA_PACKAGE,
+            adasSelectedPackages = setOf(STOCK_RADIO_MEDIA_PACKAGE),
+            adasSwitchStationOnStart = false,
+            widgetAutoplayActive = true,
+            widgetDefaultPackage = STOCK_RADIO_MEDIA_PACKAGE,
+            widgetSelectedPackages = setOf(STOCK_RADIO_MEDIA_PACKAGE),
+            widgetSwitchStationOnStart = true,
+        )
+        assertEquals(
+            StartupAutoplayPlan(
+                scope = MediaPlayerConfigScope.ADAS,
+                targetPackage = STOCK_RADIO_MEDIA_PACKAGE,
+                switchRadioStationOnStart = true,
+            ),
+            bothSameRadio,
+        )
+
+        // Neither active -> null plan.
+        assertEquals(
+            null,
+            resolveStartupAutoplayPlan(
+                headUnitCanMode = HeadUnitCanMode.Android9MbCan,
+                adasAutoplayActive = false,
+                adasDefaultPackage = STOCK_RADIO_MEDIA_PACKAGE,
+                adasSelectedPackages = setOf(STOCK_RADIO_MEDIA_PACKAGE),
+                adasSwitchStationOnStart = true,
+                widgetAutoplayActive = false,
+                widgetDefaultPackage = BLUETOOTH_MEDIA_PACKAGE,
+                widgetSelectedPackages = setOf(BLUETOOTH_MEDIA_PACKAGE),
+                widgetSwitchStationOnStart = true,
+            ),
+        )
+    }
+
+    @Test
     fun mediaAutoplayAfterEngineStartPolicyAndGateWorkAsExpected() {
         assertFalse(
             shouldAutoplayAfterEngineStartOnStartup(
@@ -1031,6 +1160,72 @@ class LauncherNewSettingsPolicyTest {
             vad.dashing.tbox.shouldStopRadioOnSessionStates(
                 previousPlayingByPackage = emptyMap(),
                 currentPlayingByPackage = mapOf("com.wt.multimedia.local" to true),
+                notifyOnStart = true,
+            ),
+        )
+        assertEquals(
+            listOf("ru.yandex.mobile.fmradio"),
+            vad.dashing.tbox.findPackagesStartingPlayback(
+                previousPlayingByPackage = mapOf("ru.yandex.mobile.fmradio" to false),
+                currentPlayingByPackage = mapOf(
+                    "ru.yandex.mobile.fmradio" to true,
+                    "com.wt.multimedia.local" to true,
+                ),
+                notifyOnStart = true,
+            ),
+        )
+
+        // Initial snapshot records baseline as-is.
+        assertEquals(
+            mapOf("ru.yandex.mobile.fmradio" to true),
+            vad.dashing.tbox.advancePreviousPlayingSnapshot(
+                previousPlayingByPackage = emptyMap(),
+                currentPlayingByPackage = mapOf("ru.yandex.mobile.fmradio" to true),
+                hasInitialSnapshot = false,
+                notifyOnStart = false,
+            ),
+        )
+        // Silent sync after initial snapshot must not swallow a new play transition.
+        val afterSilentSync = vad.dashing.tbox.advancePreviousPlayingSnapshot(
+            previousPlayingByPackage = mapOf(
+                "ru.yandex.mobile.fmradio" to false,
+                "ru.yandex.music" to true,
+            ),
+            currentPlayingByPackage = mapOf(
+                "ru.yandex.mobile.fmradio" to true,
+                "ru.yandex.music" to true,
+                "com.wt.multimedia.local" to true,
+            ),
+            hasInitialSnapshot = true,
+            notifyOnStart = false,
+        )
+        assertEquals(false, afterSilentSync["ru.yandex.mobile.fmradio"])
+        assertEquals(true, afterSilentSync["ru.yandex.music"])
+        assertEquals(true, afterSilentSync["com.wt.multimedia.local"])
+        assertTrue(
+            vad.dashing.tbox.shouldStopRadioOnSessionStates(
+                previousPlayingByPackage = afterSilentSync,
+                currentPlayingByPackage = mapOf("ru.yandex.mobile.fmradio" to true),
+                notifyOnStart = true,
+            ),
+        )
+        // Silent sync still records stops (true -> false) so later restarts are detected.
+        assertEquals(
+            mapOf("ru.yandex.mobile.fmradio" to false),
+            vad.dashing.tbox.advancePreviousPlayingSnapshot(
+                previousPlayingByPackage = mapOf("ru.yandex.mobile.fmradio" to true),
+                currentPlayingByPackage = mapOf("ru.yandex.mobile.fmradio" to false),
+                hasInitialSnapshot = true,
+                notifyOnStart = false,
+            ),
+        )
+        // Notifying sync commits the playing transition.
+        assertEquals(
+            mapOf("ru.yandex.mobile.fmradio" to true),
+            vad.dashing.tbox.advancePreviousPlayingSnapshot(
+                previousPlayingByPackage = afterSilentSync,
+                currentPlayingByPackage = mapOf("ru.yandex.mobile.fmradio" to true),
+                hasInitialSnapshot = true,
                 notifyOnStart = true,
             ),
         )

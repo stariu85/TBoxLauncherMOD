@@ -1499,6 +1499,8 @@
     <string name="launcher_icon_menu_remove">Delete</string>
     <string name="launcher_icon_menu_title">Icon</string>
     <string name="launcher_media_bind_player">Bind Player</string>
+    <string name="launcher_media_bind_player_adas">Bind Player (ADAS)</string>
+    <string name="launcher_media_bind_player_widget">Bind Player (Widget)</string>
     <string name="launcher_media_no_track">Not Playing</string>
     <string name="launcher_metric_cabin">Cabin</string>
     <string name="launcher_metric_range">Range</string>
@@ -1954,6 +1956,8 @@
     <string name="new_settings_automation_startup_heat_desc">Enables selected heaters once after launcher startup (if the engine is already running) or 5 s after engine start (RPM &gt; 100), once temperature readings arrive (1 s pause between multiple heaters)</string>
     <string name="new_settings_automation_startup_heat_windscreen_title">Front windscreen (electric)</string>
     <string name="new_settings_automation_startup_heat_windscreen_desc">Enable electric front windscreen heater on startup</string>
+    <string name="new_settings_automation_startup_heat_windscreen_defrost_title">Front windscreen defroster</string>
+    <string name="new_settings_automation_startup_heat_windscreen_defrost_desc">Enable front windscreen blow/defrost on startup (uses glass and mirror temperature threshold)</string>
     <string name="new_settings_automation_startup_heat_rear_mirrors_title">Mirrors and rear window</string>
     <string name="new_settings_automation_startup_heat_rear_mirrors_desc">Enable rear window and side mirror heater on startup</string>
     <string name="new_settings_automation_startup_heat_steering_title">Steering wheel heater</string>

@@ -20,21 +20,27 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.mengbo.mbCan.defines.MBAudioSource
 import vad.dashing.tbox.assistant.AssistantConfig
 import vad.dashing.tbox.assistant.AssistantOrchestrator
 import vad.dashing.tbox.mbcan.CcsRememberedSetpoint
+import vad.dashing.tbox.mbcan.MbCanAvailability
 import vad.dashing.tbox.mbcan.MbCanCommand
 import vad.dashing.tbox.mbcan.MbCanDiagnostics
 import vad.dashing.tbox.mbcan.MbCanEngineFacade
+import vad.dashing.tbox.mbcan.MbCanKnownAudioPropertyId
+import vad.dashing.tbox.mbcan.MbCanRepository
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
 import vad.dashing.tbox.ui.launcher.HOME_PAGE_COUNT
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
+import vad.dashing.tbox.ui.launcher.LauncherCpuAffinity
 import vad.dashing.tbox.ui.launcher.LauncherEmbeddedBoundsState
 import vad.dashing.tbox.ui.launcher.LauncherOemDelegate
 import vad.dashing.tbox.ui.launcher.LauncherOemFullscreenPolicy
 import vad.dashing.tbox.ui.launcher.YandexNavRepository
 import vad.dashing.tbox.ui.launcher.isFreeformEnabled
+import vad.dashing.tbox.ui.launcher.seekMbCanRadioStation
 import vad.dashing.tbox.ui.launcher.tryLaunchIntentInBounds
 
 /**
@@ -49,6 +55,7 @@ class BackgroundService : Service() {
     private var canBoundByService: Boolean = false
     private val lastLeftWheelPressElapsedMs = AtomicLong(-1L)
     private val lastRightWheelBtnElapsedMs = AtomicLong(-1L)
+    private val lastRightWheelJoySeekElapsedMs = AtomicLong(-1L)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -303,6 +310,7 @@ class BackgroundService : Service() {
 
     private fun onHardKeyEvent(keyCode: Int, keyAction: Int) {
         val now = SystemClock.elapsedRealtime()
+        val radioSeekForward = resolveRadioWheelSeekDirection(keyCode, keyAction)
         when {
             isLeftWheelPress(keyCode, keyAction) -> {
                 if (!acceptHardKeyPress(lastLeftWheelPressElapsedMs, now)) return
@@ -323,6 +331,25 @@ class BackgroundService : Service() {
                     }
                 }
             }
+            radioSeekForward != null -> {
+                if (!acceptHardKeyPress(lastRightWheelJoySeekElapsedMs, now)) return
+                scope.launch(LauncherCpuAffinity.canBusDispatcher) {
+                    val canMode = LauncherAppConfigStore.headUnitCanMode(applicationContext)
+                    if (canMode != HeadUnitCanMode.Android9MbCan) return@launch
+                    if (MbCanEngineFacade.availability !is MbCanAvailability.Available) return@launch
+                    val liveSource = MbCanEngineFacade.canGetAudioParam(MbCanKnownAudioPropertyId.SOURCE)
+                    if (liveSource != null) {
+                        MbCanRepository.notifyAudioSourceChanged(liveSource)
+                    }
+                    if (!shouldInterceptRadioWheelSeek(canMode, liveSource)) return@launch
+                    Log.i(TAG, "Right wheel joy ($keyCode): radio active -> seek forward=$radioSeekForward")
+                    DclLogRecorder.log(
+                        "MEDIA_RADIO",
+                        "Wheel key ($keyCode) pressed: radio seek forward=$radioSeekForward",
+                    )
+                    seekMbCanRadioStation(forward = radioSeekForward)
+                }
+            }
         }
     }
 
@@ -336,6 +363,12 @@ class BackgroundService : Service() {
         /** A9 mbCAN: right steering wheel bottom button (WHEEL_RIGHT_BTN_BOTTOM). */
         internal const val HARDKEY_WHEEL_RIGHT_BTN_BOTTOM = 582
 
+        /** A9 mbCAN: right steering wheel joystick left (WHEEL_RIGHT_JOY_LEFT). */
+        internal const val HARDKEY_WHEEL_RIGHT_JOY_LEFT = 163
+
+        /** A9 mbCAN: right steering wheel joystick right (WHEEL_RIGHT_JOY_RIGHT). */
+        internal const val HARDKEY_WHEEL_RIGHT_JOY_RIGHT = 165
+
         internal fun isLeftWheelPress(keyCode: Int, keyAction: Int): Boolean =
             keyCode == HARDKEY_WHEEL_LEFT_JOY_PRESS &&
                 keyAction == CcsRememberedSetpoint.HARDKEY_STATUS_PRESSED
@@ -343,6 +376,26 @@ class BackgroundService : Service() {
         internal fun isRightWheelBottomPress(keyCode: Int, keyAction: Int): Boolean =
             keyCode == HARDKEY_WHEEL_RIGHT_BTN_BOTTOM &&
                 keyAction == CcsRememberedSetpoint.HARDKEY_STATUS_PRESSED
+
+        /**
+         * Returns `true` for next station (`SEEK_UP`), `false` for previous station (`SEEK_DOWN`),
+         * or `null` when the event is not a press of the right steering wheel left/right joystick.
+         */
+        internal fun resolveRadioWheelSeekDirection(keyCode: Int, keyAction: Int): Boolean? {
+            if (keyAction != CcsRememberedSetpoint.HARDKEY_STATUS_PRESSED) return null
+            return when (keyCode) {
+                HARDKEY_WHEEL_RIGHT_JOY_LEFT -> false
+                HARDKEY_WHEEL_RIGHT_JOY_RIGHT -> true
+                else -> null
+            }
+        }
+
+        internal fun shouldInterceptRadioWheelSeek(
+            headUnitCanMode: HeadUnitCanMode,
+            audioSource: Int?,
+        ): Boolean =
+            headUnitCanMode == HeadUnitCanMode.Android9MbCan &&
+                audioSource == MBAudioSource.eAUDIO_SOURCE_RADIO.value
 
         internal fun acceptLeftWheelPress(
             lastElapsedMs: AtomicLong,

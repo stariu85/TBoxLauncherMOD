@@ -140,6 +140,10 @@ internal object LauncherVdPauseController {
         tracker.pausedDisplayIds(reason)
     }
 
+    fun hasAnyPausedDisplays(): Boolean = synchronized(lock) {
+        tracker.pausedDisplayIds().isNotEmpty()
+    }
+
     /**
      * Marks [displayId] as paused for [reason] and launches [LauncherVdPauseActivity] on that
      * display if it is not already covered.
@@ -378,16 +382,68 @@ class LauncherVdPauseActivity : Activity() {
 
     private var boundDisplayId: Int = Display.DEFAULT_DISPLAY
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val releaseFocusRunnable = Runnable {
-        if (isFinishing || isDestroyed) return@Runnable
+    private var lastReleaseTrigger: String = "resume"
+
+    private val releaseFocusImmediateRunnable = Runnable {
+        dispatchReleaseFocus(
+            suffix = lastReleaseTrigger,
+            onlyIfStillNeeded = false,
+            allowStartActivityFallback = false,
+        )
+    }
+    private val releaseFocusRetry1Runnable = Runnable {
+        dispatchReleaseFocus(
+            suffix = "${lastReleaseTrigger}_retry1",
+            onlyIfStillNeeded = true,
+            allowStartActivityFallback = false,
+        )
+    }
+    private val releaseFocusRetry2Runnable = Runnable {
+        dispatchReleaseFocus(
+            suffix = "${lastReleaseTrigger}_retry2",
+            onlyIfStillNeeded = true,
+            allowStartActivityFallback = true,
+        )
+    }
+
+    private fun dispatchReleaseFocus(
+        suffix: String,
+        onlyIfStillNeeded: Boolean,
+        allowStartActivityFallback: Boolean,
+    ) {
+        if (isFinishing || isDestroyed) return
         val displayId = boundDisplayId
-        if (displayId <= Display.DEFAULT_DISPLAY) return@Runnable
-        if (!LauncherVdPauseController.shouldStayPaused(displayId)) return@Runnable
+        if (displayId <= Display.DEFAULT_DISPLAY) return
+        if (!LauncherVdPauseController.shouldStayPaused(displayId)) {
+            if (!onlyIfStillNeeded) {
+                DclLogRecorder.log(
+                    "VD_PAUSE",
+                    "releaseFocus skipped (!shouldStayPaused) displayId=$displayId trigger=$suffix",
+                )
+            }
+            return
+        }
         LauncherVirtualDisplayFocusController.releaseFocusAfterVdPause(
             context = applicationContext,
             pausedDisplayId = displayId,
-            source = "vd_pause_on_resume:$displayId",
+            source = "vd_pause_$suffix:$displayId",
+            onlyIfStillNeeded = onlyIfStillNeeded,
+            allowStartActivityFallback = allowStartActivityFallback,
         )
+    }
+
+    private fun scheduleReleaseFocus(trigger: String) {
+        lastReleaseTrigger = trigger
+        cancelPendingReleaseFocus()
+        mainHandler.post(releaseFocusImmediateRunnable)
+        mainHandler.postDelayed(releaseFocusRetry1Runnable, RELEASE_FOCUS_RETRY_FIRST_MS)
+        mainHandler.postDelayed(releaseFocusRetry2Runnable, RELEASE_FOCUS_RETRY_SECOND_MS)
+    }
+
+    private fun cancelPendingReleaseFocus() {
+        mainHandler.removeCallbacks(releaseFocusImmediateRunnable)
+        mainHandler.removeCallbacks(releaseFocusRetry1Runnable)
+        mainHandler.removeCallbacks(releaseFocusRetry2Runnable)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -458,6 +514,11 @@ class LauncherVdPauseActivity : Activity() {
             ),
         )
         Log.i(TAG, "LauncherVdPauseActivity active on displayId=$actualDisplayId")
+        DclLogRecorder.log(
+            "VD_PAUSE",
+            "activity onCreate displayId=$actualDisplayId req=$requestedDisplayId",
+        )
+        scheduleReleaseFocus(trigger = "on_create")
     }
 
     override fun onResume() {
@@ -488,21 +549,22 @@ class LauncherVdPauseActivity : Activity() {
             }
             return
         }
+        DclLogRecorder.log("VD_PAUSE", "activity onResume displayId=$actualDisplayId")
         // Release AMS/InputDispatcher focus right after onResume so this FLAG_NOT_FOCUSABLE
         // pause window cannot remain mFocusedApplicationHandle on Android 9 and trigger an
         // input-dispatch ANR on hardware key events (e.g. steering wheel KEYCODE_MEDIA_NEXT).
-        mainHandler.removeCallbacks(releaseFocusRunnable)
-        mainHandler.post(releaseFocusRunnable)
+        // Do NOT cancel these callbacks in onPause(): on a STATE_OFF virtual display Android 9
+        // may pause the pause activity immediately after onResume while keeping it top/focused.
+        scheduleReleaseFocus(trigger = "on_resume")
     }
 
     override fun onPause() {
-        mainHandler.removeCallbacks(releaseFocusRunnable)
         super.onPause()
         overridePendingTransition(0, 0)
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(releaseFocusRunnable)
+        cancelPendingReleaseFocus()
         if (boundDisplayId > Display.DEFAULT_DISPLAY) {
             LauncherVdPauseController.unregisterInstance(boundDisplayId, this)
         }
@@ -552,6 +614,8 @@ class LauncherVdPauseActivity : Activity() {
 
     companion object {
         private const val TAG = "LauncherVdPauseAct"
+        private const val RELEASE_FOCUS_RETRY_FIRST_MS = 250L
+        private const val RELEASE_FOCUS_RETRY_SECOND_MS = 900L
     }
 }
 
