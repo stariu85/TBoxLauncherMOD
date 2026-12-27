@@ -1812,17 +1812,31 @@
   - `AssistantOrchestrator`, `AssistantStatusOverlayWindow` (увеличенная в 2×
     плашка статуса в верхней части экрана по центру, на `16dp` ниже нижней
     границы статус-бара через `LauncherEmbeddedBoundsState.topHeaderBottomPx` с
-    fallback на `LauncherAppConfigStore.topBarHeightDp`) и
+    fallback на `LauncherAppConfigStore.topBarHeightDp`; матовый frosted-glass
+    фон через `drawFloatingFrostedGlassBackground` с учётом
+    `LauncherThemeState.darkTheme`, `LauncherColors.LeftPanelBg` и системной
+    прозрачности панелей `LauncherAppConfigStore.floatingUiPanelTransparency`,
+    анимированная обводка `SweepGradient` в системных цветах
+    бирюзовый/синий/зелёный на `LauncherSynced30FpsClock`) и
     `AssistantPermissionActivity` (запрос `RECORD_AUDIO` из overlay/дока).
 - UI:
   - Категория **«Ассистент»** (`NEW_SETTINGS_CATEGORY_ASSISTANT_ID = "assistant"`)
     в `LauncherNewSettingsScreen` / `LauncherNewSettingsAssistantSection`. Под
-    кнопкой активации расположен выключатель «Вызов ассистента кнопкой на руле»
+    кнопкой активации расположены выключатели «Автоматически загружать ассистент
+    в оперативную память при старте системы»
+    (`assistant_auto_load_on_startup_enabled` в `AssistantConfig`, по умолчанию
+    `false`; при включении `LauncherHomeActivity` после готовности рабочего
+    стола вызывает `AssistantOrchestrator.scheduleStartupAutoLoadIfEnabled`,
+    загружает модели в ОЗУ с задержкой `2 с` и показывает в бабле
+    «Голосовой ассистент готов к работе») и «Вызов ассистента кнопкой на руле»
     (`assistant_wheel_button_enabled` в `AssistantConfig`, по умолчанию `false`):
     при включении `BackgroundService` обрабатывает нажатие правой нижней кнопки
     руля A9 mbCAN (`HARDKEY_WHEEL_RIGHT_BTN_BOTTOM = 582`,
     `WHEEL_RIGHT_BTN_BOTTOM`, `keyStatus = 0`, debounce `120 мс`) и вызывает
     `AssistantOrchestrator.toggleListening` на главном потоке.
+  - Из бабла `AssistantStatusOverlayWindow` и карточки статуса в настройках
+    убрана нижняя строка с технической информацией (`tool`, `STT ms`, `LLM ms`;
+    в логах `DclLogRecorder` она сохраняется).
   - Кнопка активации `"assistant"` в `ALL_CLIMATE_DOCK_BUTTONS`
     (`LauncherBottomBar.kt`).
 - Разрешение `android.permission.RECORD_AUDIO` добавлено в `AndroidManifest.xml`

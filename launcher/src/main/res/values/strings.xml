@@ -2906,6 +2906,9 @@
     <string name="assistant_activate_button">Активировать ассистент</string>
     <string name="assistant_stop_button">Остановить</string>
     <string name="assistant_preload_button">Прогреть модели</string>
+    <string name="assistant_auto_load_on_startup_title">Автоматически загружать ассистент в оперативную память при старте системы</string>
+    <string name="assistant_auto_load_on_startup_desc">После полной загрузки системы загружает веса моделей в ОЗУ и показывает уведомление о готовности.</string>
+    <string name="assistant_ready_message">Голосовой ассистент готов к работе</string>
     <string name="assistant_wheel_button_title">Вызов ассистента кнопкой на руле</string>
     <string name="assistant_wheel_button_desc">Назначает правую нижнюю кнопку руля (WHEEL_RIGHT_BTN_BOTTOM, код 582) на запуск и остановку ассистента.</string>
     <string name="assistant_mic_permission_title">Доступ к микрофону (RECORD_AUDIO)</string>

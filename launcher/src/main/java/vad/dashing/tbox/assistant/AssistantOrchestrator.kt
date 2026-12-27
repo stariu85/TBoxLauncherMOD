@@ -6,20 +6,25 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.Locale
 import org.json.JSONObject
 import vad.dashing.tbox.DclLogRecorder
+import vad.dashing.tbox.LauncherSafeMode
+import vad.dashing.tbox.R
 
 internal enum class AssistantStage {
     IDLE,
@@ -57,12 +62,14 @@ internal object AssistantOrchestrator {
     private const val TAG = "AssistantOrchestrator"
     private const val RESULT_AUTO_HIDE_MS = 4_500L
     private const val MULTILINE_RESULT_AUTO_HIDE_MS = 12_000L
+    private const val STARTUP_AUTO_LOAD_DELAY_MS = 2_000L
     private const val COMPOUND_COMMAND_GAP_MS = AssistantTools.SEQUENTIAL_CAN_DELAY_MS
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val audioEngine = AssistantAudioEngine()
     private val llmEngine = AssistantLlmEngine()
     private val history = mutableListOf<AssistantTurn>()
+    private val startupAutoLoadAttempted = AtomicBoolean(false)
 
     /**
      * Future cloud LLM provider hook. Currently unconfigured stub (local-only mode).
@@ -292,13 +299,70 @@ internal object AssistantOrchestrator {
         }
     }
 
+    fun scheduleStartupAutoLoadIfEnabled(context: Context) {
+        val appContext = context.applicationContext
+        if (LauncherSafeMode.isActive) return
+        if (!AssistantConfig.isAutoLoadOnStartupEnabled(appContext)) return
+        if (!startupAutoLoadAttempted.compareAndSet(false, true)) return
+        if (!AssistantModelStore.areAllModelsPresent(appContext)) {
+            DclLogRecorder.log("Assistant", "Startup auto-load skipped: models missing")
+            return
+        }
+        if (audioEngine.isLoaded && llmEngine.isLoaded) return
+        if (activeJob?.isActive == true) return
+
+        DclLogRecorder.log("Assistant", "Startup auto-load scheduled (+${STARTUP_AUTO_LOAD_DELAY_MS}ms)")
+        activeJob = scope.launch {
+            delay(STARTUP_AUTO_LOAD_DELAY_MS)
+            if (!AssistantConfig.isAutoLoadOnStartupEnabled(appContext)) return@launch
+            if (audioEngine.isLoaded && llmEngine.isLoaded) return@launch
+            if (!AssistantModelStore.areAllModelsPresent(appContext)) return@launch
+
+            DclLogRecorder.log("Assistant", "Startup auto-load started")
+            val loaded = ensureModelsLoaded(appContext)
+            if (loaded) {
+                currentCoroutineContext().ensureActive()
+                val readyMessage = appContext.getString(R.string.assistant_ready_message)
+                DclLogRecorder.log("Assistant", "Startup auto-load completed")
+                _state.update {
+                    it.copy(
+                        stage = AssistantStage.RESULT,
+                        statusText = readyMessage,
+                        lastTranscript = "",
+                        lastReply = "",
+                        lastToolName = "",
+                        lastRawJson = "",
+                        lastSttMs = 0L,
+                        lastLlmMs = 0L,
+                        modelsLoaded = true,
+                        errorMessage = null,
+                    )
+                }
+                showOverlay(appContext)
+                scheduleOverlayHide(RESULT_AUTO_HIDE_MS)
+            }
+        }
+    }
+
     fun preloadModels(context: Context) {
         val appContext = context.applicationContext
         if (!AssistantModelStore.areAllModelsPresent(appContext)) return
         if (audioEngine.isLoaded && llmEngine.isLoaded) return
         activeJob?.cancel()
         activeJob = scope.launch {
-            runCatching { ensureModelsLoaded(appContext) }
+            val loaded = runCatching { ensureModelsLoaded(appContext) }.getOrDefault(false)
+            if (loaded) {
+                currentCoroutineContext().ensureActive()
+                val readyMessage = appContext.getString(R.string.assistant_ready_message)
+                _state.update {
+                    it.copy(
+                        stage = AssistantStage.IDLE,
+                        statusText = readyMessage,
+                        modelsLoaded = true,
+                        errorMessage = null,
+                    )
+                }
+            }
         }
     }
 

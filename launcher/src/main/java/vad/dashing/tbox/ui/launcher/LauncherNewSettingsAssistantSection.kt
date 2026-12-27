@@ -61,6 +61,9 @@ internal fun NewSettingsAssistantSection(
     var autoUnloadEnabled by remember(context) {
         mutableStateOf(AssistantConfig.isAutoUnloadEnabled(context))
     }
+    var autoLoadOnStartupEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isAutoLoadOnStartupEnabled(context))
+    }
     var wheelButtonEnabled by remember(context) {
         mutableStateOf(AssistantConfig.isWheelButtonEnabled(context))
     }
@@ -127,20 +130,6 @@ internal fun NewSettingsAssistantSection(
                     color = NewSettingsDesign.TextPrimaryColor,
                 )
             }
-            if (assistantState.lastSttMs > 0L || assistantState.lastLlmMs > 0L || assistantState.lastToolName.isNotBlank()) {
-                val meta = buildString {
-                    if (assistantState.lastToolName.isNotBlank()) append("tool=${assistantState.lastToolName}")
-                    if (assistantState.lastSttMs > 0L) {
-                        if (isNotEmpty()) append(" · ")
-                        append("STT ${assistantState.lastSttMs}мс")
-                    }
-                    if (assistantState.lastLlmMs > 0L) {
-                        if (isNotEmpty()) append(" · ")
-                        append("LLM ${assistantState.lastLlmMs}мс")
-                    }
-                }
-                NewSettingsHelperText(text = meta)
-            }
             if (!assistantState.errorMessage.isNullOrBlank()) {
                 NewSettingsHelperText(
                     text = assistantState.errorMessage.orEmpty(),
@@ -175,6 +164,17 @@ internal fun NewSettingsAssistantSection(
                     )
                 }
             }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.assistant_auto_load_on_startup_title),
+                description = stringResource(R.string.assistant_auto_load_on_startup_desc),
+                active = autoLoadOnStartupEnabled,
+                onClick = {
+                    val next = !autoLoadOnStartupEnabled
+                    autoLoadOnStartupEnabled = next
+                    AssistantConfig.setAutoLoadOnStartupEnabled(context, next)
+                    DclLogRecorder.log("Assistant", "Config changed: autoLoadOnStartupEnabled=$next")
+                },
+            )
             NewSettingsToggleRow(
                 label = stringResource(R.string.assistant_wheel_button_title),
                 description = stringResource(R.string.assistant_wheel_button_desc),

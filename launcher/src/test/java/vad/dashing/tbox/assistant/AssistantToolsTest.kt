@@ -153,6 +153,91 @@ class AssistantToolsTest {
     }
 
     @Test
+    fun assistantBubbleStyle_matchesThemeColorsAndPanelTransparency() {
+        val darkColors = resolveAssistantBorderColors(isDarkTheme = true)
+        val lightColors = resolveAssistantBorderColors(isDarkTheme = false)
+        assertEquals(3, darkColors.size)
+        assertEquals(3, lightColors.size)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF0BE4FF), darkColors[0])
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF3B82F6), darkColors[1])
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF10B981), darkColors[2])
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF06B6D4), lightColors[0])
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF2563EB), lightColors[1])
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF059669), lightColors[2])
+        assertEquals(0.90f, resolveAssistantBubbleSurfaceAlpha(10), 0.001f)
+        assertEquals(0.50f, resolveAssistantBubbleSurfaceAlpha(50), 0.001f)
+        assertEquals(0.10f, resolveAssistantBubbleSurfaceAlpha(90), 0.001f)
+    }
+
+    @Test
+    fun buildAssistantGlowLayers_fadesSmoothlyToZeroAtOuterEdge() {
+        val peak = 0.80f
+        val layers = buildAssistantGlowLayers(steps = 18, peakAlpha = peak, falloffPower = 2.2f)
+        assertTrue(layers.size >= 15)
+        assertTrue(layers.first().widthFraction <= 1f)
+        assertTrue(layers.last().widthFraction > 0f)
+        assertTrue(layers.first().alphaInt <= 4)
+
+        var cumulative = 0f
+        for (i in layers.indices) {
+            if (i > 0) {
+                assertTrue(layers[i].widthFraction < layers[i - 1].widthFraction)
+            }
+            val a = layers[i].alphaInt / 255f
+            assertTrue(a > 0f && a <= 1f)
+            val nextCumulative = cumulative + (1f - cumulative) * a
+            assertTrue(nextCumulative > cumulative)
+            cumulative = nextCumulative
+        }
+        assertTrue(cumulative in 0.70f..peak)
+        assertTrue(buildAssistantGlowLayers(steps = 0, peakAlpha = peak).isEmpty())
+        assertTrue(buildAssistantGlowLayers(steps = 18, peakAlpha = 0f).isEmpty())
+
+        val alphas = IntArray(18)
+        fillAssistantGlowLayerAlphas(alphas, peakAlpha = peak, falloffPower = 2.2f)
+        var filledCumulative = 0f
+        for (aInt in alphas) {
+            val a = aInt / 255f
+            filledCumulative += (1f - filledCumulative) * a
+        }
+        assertEquals(cumulative, filledCumulative, 0.001f)
+
+        fillAssistantGlowLayerAlphas(alphas, peakAlpha = 0.40f, falloffPower = 2.2f)
+        var midCumulative = 0f
+        for (aInt in alphas) {
+            val a = aInt / 255f
+            midCumulative += (1f - midCumulative) * a
+        }
+        assertTrue(midCumulative in 0.35f..0.40f)
+
+        fillAssistantGlowLayerAlphas(alphas, peakAlpha = 0f, falloffPower = 2.2f)
+        assertTrue(alphas.all { it == 0 })
+    }
+
+    @Test
+    fun resolveAssistantBubbleMotion_interpolatesAndClampsSlideScaleFade() {
+        val hidden = resolveAssistantBubbleMotion(progress = 0f, startScale = 0.92f, slideOffsetDp = 20f)
+        assertEquals(0f, hidden.alpha, 0.001f)
+        assertEquals(0.92f, hidden.scale, 0.001f)
+        assertEquals(-20f, hidden.translationYDp, 0.001f)
+
+        val half = resolveAssistantBubbleMotion(progress = 0.5f, startScale = 0.92f, slideOffsetDp = 20f)
+        assertEquals(0.5f, half.alpha, 0.001f)
+        assertEquals(0.96f, half.scale, 0.001f)
+        assertEquals(-10f, half.translationYDp, 0.001f)
+
+        val shown = resolveAssistantBubbleMotion(progress = 1f, startScale = 0.92f, slideOffsetDp = 20f)
+        assertEquals(1f, shown.alpha, 0.001f)
+        assertEquals(1f, shown.scale, 0.001f)
+        assertEquals(0f, shown.translationYDp, 0.001f)
+
+        val clampedLow = resolveAssistantBubbleMotion(progress = -0.5f, startScale = 0.92f, slideOffsetDp = 20f)
+        val clampedHigh = resolveAssistantBubbleMotion(progress = 1.5f, startScale = 0.92f, slideOffsetDp = 20f)
+        assertEquals(hidden, clampedLow)
+        assertEquals(shown, clampedHigh)
+    }
+
+    @Test
     fun appMatcher_handlesPunctuationYoAliasesAndTokens() {
         val installed = listOf(
             "ru.yandex.yandexnavi" to "Яндекс.Навигатор",

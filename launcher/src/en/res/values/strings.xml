@@ -2903,6 +2903,9 @@
     <string name="assistant_activate_button">Activate assistant</string>
     <string name="assistant_stop_button">Stop</string>
     <string name="assistant_preload_button">Preload models</string>
+    <string name="assistant_auto_load_on_startup_title">Automatically load assistant into RAM on system startup</string>
+    <string name="assistant_auto_load_on_startup_desc">Loads model weights into RAM after the system finishes booting and shows a ready message.</string>
+    <string name="assistant_ready_message">Voice assistant is ready</string>
     <string name="assistant_wheel_button_title">Activate assistant with steering wheel button</string>
     <string name="assistant_wheel_button_desc">Assigns the bottom-right steering wheel button (WHEEL_RIGHT_BTN_BOTTOM, code 582) to start and stop the assistant.</string>
     <string name="assistant_mic_permission_title">Microphone access (RECORD_AUDIO)</string>

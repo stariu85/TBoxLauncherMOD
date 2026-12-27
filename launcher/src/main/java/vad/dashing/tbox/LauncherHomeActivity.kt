@@ -390,6 +390,7 @@ class LauncherHomeActivity : ComponentActivity() {
                 launcherStartElapsedMs = launcherStartElapsedMs,
             )
             LauncherVirtualDisplayManager.onLauncherStartupStage3(appCtx)
+            vad.dashing.tbox.assistant.AssistantOrchestrator.scheduleStartupAutoLoadIfEnabled(appCtx)
         }
     }
 

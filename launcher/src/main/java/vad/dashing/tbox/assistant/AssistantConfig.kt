@@ -23,6 +23,7 @@ internal object AssistantConfig {
     private const val PREFS_NAME = "tbox_assistant_prefs"
     private const val KEY_MODELS_MAILRU_URL = "assistant_models_mailru_url"
     private const val KEY_AUTO_UNLOAD_ENABLED = "assistant_auto_unload_enabled"
+    private const val KEY_AUTO_LOAD_ON_STARTUP_ENABLED = "assistant_auto_load_on_startup_enabled"
     private const val KEY_WHEEL_BUTTON_ENABLED = "assistant_wheel_button_enabled"
     private const val KEY_VAD_MIN_SILENCE_MS = "assistant_vad_min_silence_ms"
     private const val KEY_VAD_THRESHOLD_PERCENT = "assistant_vad_threshold_percent"
@@ -119,6 +120,13 @@ internal object AssistantConfig {
 
     fun setAutoUnloadEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO_UNLOAD_ENABLED, enabled).apply()
+    }
+
+    fun isAutoLoadOnStartupEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_LOAD_ON_STARTUP_ENABLED, false)
+
+    fun setAutoLoadOnStartupEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_LOAD_ON_STARTUP_ENABLED, enabled).apply()
     }
 
     fun isWheelButtonEnabled(context: Context): Boolean =
