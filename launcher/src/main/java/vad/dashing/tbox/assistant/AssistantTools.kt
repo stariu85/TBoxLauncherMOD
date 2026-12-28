@@ -30,13 +30,17 @@ import vad.dashing.tbox.mbcan.MbCanKnownAudioPropertyId
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
+import vad.dashing.tbox.ui.launcher.AccCruiseState
 import vad.dashing.tbox.ui.launcher.HeadUnitBrightnessRepository
 import vad.dashing.tbox.ui.launcher.HeadUnitDayNightRepository
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
+import vad.dashing.tbox.ui.launcher.LauncherCruisePresetController
 import vad.dashing.tbox.ui.launcher.LauncherDestinationPresetStore
 import vad.dashing.tbox.ui.launcher.LauncherGasPedalSportAutomation
 import vad.dashing.tbox.ui.launcher.LauncherPhonePresetStore
 import vad.dashing.tbox.ui.launcher.LauncherRecirculationAutomation
+import vad.dashing.tbox.ui.launcher.computeSmartCruiseTargetSpeed
+import vad.dashing.tbox.ui.launcher.isNgpAvailableForCruise
 import java.util.Locale
 import vad.dashing.tbox.ui.launcher.LauncherAlertId
 import vad.dashing.tbox.ui.launcher.LauncherScreenOffActivity
@@ -841,6 +845,70 @@ internal object AssistantTools {
         val state = args.optString("state", "toggle").lowercase()
         val can = CanCommandPacer(context)
         when (target) {
+            "cruise", "acc" -> {
+                val cruiseState = LauncherCruisePresetController.currentAccCruiseState()
+                if (state == "off") {
+                    return if (cruiseState == AccCruiseState.Off) {
+                        AssistantToolExecutionResult.Executed("set_adas", "Круиз-контроль уже выключен")
+                    } else {
+                        LauncherCruisePresetController.launchFullOff(context)
+                        AssistantToolExecutionResult.Executed("set_adas", "Круиз-контроль выключен")
+                    }
+                }
+                if (cruiseState == AccCruiseState.Fault) {
+                    return AssistantToolExecutionResult.Failed("set_adas", "Круиз-контроль в ошибке")
+                }
+                val isConventional = LauncherAppConfigStore.isConventionalCruise(context)
+                val tjaState = UniversalCanRepository.tjaIcaState.value
+                val ngpAvailable = isNgpAvailableForCruise(isConventional, tjaState)
+                LauncherCruisePresetController.launchEngageCruiseOrNgp(context, preferNgp = ngpAvailable)
+                val msg = when {
+                    cruiseState == AccCruiseState.Active || cruiseState == AccCruiseState.Override -> {
+                        when {
+                            ngpAvailable && tjaState !is MbCanBinaryState.On -> "Включаю NGP (круиз уже активен)"
+                            ngpAvailable -> "Круиз-контроль (NGP) уже включён"
+                            isConventional -> "Круиз-контроль уже включён"
+                            else -> "ACC уже включён"
+                        }
+                    }
+                    ngpAvailable -> "Включаю круиз-контроль (NGP)"
+                    isConventional -> "Включаю круиз-контроль"
+                    else -> "Включаю адаптивный круиз (ACC)"
+                }
+                return AssistantToolExecutionResult.Executed("set_adas", msg)
+            }
+            "smart_cruise", "smart_acc" -> {
+                val cruiseState = LauncherCruisePresetController.currentAccCruiseState()
+                if (state == "off") {
+                    return if (cruiseState == AccCruiseState.Off) {
+                        LauncherCruisePresetController.setSmartSpeedLimitActive(false)
+                        AssistantToolExecutionResult.Executed("set_adas", "Умный круиз уже выключен")
+                    } else {
+                        LauncherCruisePresetController.launchFullOff(context)
+                        AssistantToolExecutionResult.Executed("set_adas", "Умный круиз выключен")
+                    }
+                }
+                if (cruiseState == AccCruiseState.Fault) {
+                    return AssistantToolExecutionResult.Failed("set_adas", "Круиз-контроль в ошибке")
+                }
+                val isConventional = LauncherAppConfigStore.isConventionalCruise(context)
+                val ngpAvailable = isNgpAvailableForCruise(isConventional, UniversalCanRepository.tjaIcaState.value)
+                val limit = LauncherCruisePresetController.currentEffectiveSpeedLimit(context)
+                val offset = LauncherAppConfigStore.adasAccSpeedOffset(context)
+                LauncherCruisePresetController.launchSmartCruiseWithSpeedLimit(context)
+                val modeLabel = when {
+                    ngpAvailable -> "NGP"
+                    isConventional -> "круиз-контроль"
+                    else -> "ACC"
+                }
+                val msg = if (limit != null) {
+                    val targetSpeed = computeSmartCruiseTargetSpeed(limit, offset)
+                    "Включаю $modeLabel, через 2 с скорость $targetSpeed км/ч"
+                } else {
+                    "Включаю $modeLabel (ограничение скорости не обнаружено)"
+                }
+                return AssistantToolExecutionResult.Executed("set_adas", msg)
+            }
             "lka", "las", "las_mode" -> {
                 val lasVal = AssistantToolSafety.resolveLasModeValue(state)
                     ?: return AssistantToolExecutionResult.Failed("set_adas", "Неизвестный режим полосы: $state")

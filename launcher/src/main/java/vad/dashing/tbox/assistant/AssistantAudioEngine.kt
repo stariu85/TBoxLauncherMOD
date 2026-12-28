@@ -2,12 +2,13 @@ package vad.dashing.tbox.assistant
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioFormat
-import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.os.SystemClock
 import android.util.Log
 import com.k2fsa.sherpa.onnx.FeatureConfig
@@ -20,10 +21,13 @@ import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import vad.dashing.tbox.DclLogRecorder
@@ -34,20 +38,108 @@ internal data class AssistantSpeechCapture(
     val timedOut: Boolean,
     val preRollMs: Int = 0,
     val postCueMs: Long = 0L,
+    val minRms: Float = 0f,
+    val avgRms: Float = 0f,
     val maxRms: Float = 0f,
+    val zeroChunks: Int = 0,
+    val totalChunks: Int = 0,
+    val speechDetected: Boolean = false,
     val readErrors: Int = 0,
+    val audioSource: String = "",
+    val recordingState: Int = 0,
+    val vadThreshold: Float = 0f,
+    val nsEnabled: Boolean = false,
+    val aecEnabled: Boolean = false,
+    val agcEnabled: Boolean = false,
 )
+
+/**
+ * 2nd-order Butterworth high-pass filter (Direct Form II Transposed) used only on the VAD feed
+ * to attenuate low-frequency road/engine rumble while keeping raw audio intact for STT.
+ */
+internal class VadHighPassFilter(
+    sampleRate: Int,
+    cutoffHz: Double,
+) {
+    private val b0: Double
+    private val b1: Double
+    private val b2: Double
+    private val a1: Double
+    private val a2: Double
+    private var z1: Double = 0.0
+    private var z2: Double = 0.0
+
+    init {
+        val omega = 2.0 * Math.PI * cutoffHz / sampleRate.toDouble()
+        val cosOmega = cos(omega)
+        val sinOmega = sin(omega)
+        val q = 1.0 / sqrt(2.0)
+        val alpha = sinOmega / (2.0 * q)
+        val a0 = 1.0 + alpha
+        b0 = ((1.0 + cosOmega) / 2.0) / a0
+        b1 = (-(1.0 + cosOmega)) / a0
+        b2 = ((1.0 + cosOmega) / 2.0) / a0
+        a1 = (-2.0 * cosOmega) / a0
+        a2 = (1.0 - alpha) / a0
+    }
+
+    fun process(sample: Float): Float {
+        val x = sample.toDouble()
+        val y = b0 * x + z1
+        z1 = b1 * x - a1 * y + z2
+        z2 = b2 * x - a2 * y
+        return y.toFloat().coerceIn(-1.0f, 1.0f)
+    }
+
+    fun reset() {
+        z1 = 0.0
+        z2 = 0.0
+    }
+}
+
+private data class OpenedAudioRecord(
+    val recorder: AudioRecord,
+    val sourceLabel: String,
+    val recordingState: Int,
+    val attempt: Int,
+)
+
+private data class AttachedAudioEffects(
+    val ns: NoiseSuppressor?,
+    val aec: AcousticEchoCanceler?,
+    val agc: AutomaticGainControl?,
+    val nsEnabled: Boolean,
+    val aecEnabled: Boolean,
+    val agcEnabled: Boolean,
+) {
+    fun release() {
+        runCatching { ns?.release() }
+        runCatching { aec?.release() }
+        runCatching { agc?.release() }
+    }
+}
 
 internal class AssistantAudioEngine {
     companion object {
         private const val TAG = "AssistantAudioEngine"
         private const val MAX_LISTEN_DURATION_MS = 12_000L
         private const val NO_SPEECH_TIMEOUT_MS = 7_000L
-        private const val VAD_MIN_SPEECH_S = 0.25f
+        private const val VAD_MIN_SPEECH_S = 0.15f
         private const val VAD_MAX_SPEECH_S = 12.0f
+        internal const val VAD_HPF_CUTOFF_HZ = 300.0
         private const val MIN_UTTERANCE_SAMPLES = AssistantConfig.SAMPLE_RATE / 4 // 0.25s
         private const val EXTRA_PRE_ROLL_MS = 300
         private const val EXTRA_PRE_ROLL_SAMPLES = AssistantConfig.SAMPLE_RATE * EXTRA_PRE_ROLL_MS / 1000
+        private const val RAW_FALLBACK_MAX_SECONDS = 13
+        private const val OPEN_RECORDER_MAX_ATTEMPTS = 3
+        private const val OPEN_RECORDER_RETRY_DELAY_MS = 80L
+
+        private val AUDIO_SOURCE_CANDIDATES: List<Pair<Int, String>> = listOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOGNITION",
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION to "VOICE_COMMUNICATION",
+            MediaRecorder.AudioSource.MIC to "MIC",
+            MediaRecorder.AudioSource.DEFAULT to "DEFAULT",
+        )
 
         /**
          * Prepends up to [extraLeadSamples] from [postCuePcm] immediately preceding [segmentStart]
@@ -83,6 +175,35 @@ internal class AssistantAudioEngine {
             }
             mergedSamples.copyInto(result, destinationOffset = leadCount)
             return result to leadCount
+        }
+
+        /**
+         * Replaces a VAD-filtered segment with the matching slice from unfiltered [postCuePcm]
+         * so the recognizer keeps the full low-frequency voice spectrum.
+         */
+        internal fun extractRawSegmentOrFallback(
+            vadSegmentSamples: FloatArray,
+            segmentStart: Long,
+            postCuePcm: ByteArray,
+        ): FloatArray {
+            if (vadSegmentSamples.isEmpty() || segmentStart < 0L) {
+                return vadSegmentSamples
+            }
+            val totalSamples = postCuePcm.size / 2
+            val endSample = segmentStart + vadSegmentSamples.size.toLong()
+            if (endSample > totalSamples.toLong()) {
+                return vadSegmentSamples
+            }
+            val start = segmentStart.toInt()
+            val result = FloatArray(vadSegmentSamples.size)
+            for (i in vadSegmentSamples.indices) {
+                val byteIdx = (start + i) * 2
+                val lo = postCuePcm[byteIdx].toInt() and 0xFF
+                val hi = postCuePcm[byteIdx + 1].toInt()
+                val sample = (hi shl 8) or lo
+                result[i] = sample.toShort() / 32768.0f
+            }
+            return result
         }
     }
 
@@ -228,7 +349,7 @@ internal class AssistantAudioEngine {
     ): Result<AssistantSpeechCapture> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val activeVad = synchronized(lock) {
+                val (activeVad, activeVadThreshold) = synchronized(lock) {
                     val targetSilenceMs = AssistantConfig.getVadMinSilenceMs(context)
                     val targetThresholdPercent = AssistantConfig.getVadThresholdPercent(context)
                     if (vad != null &&
@@ -237,7 +358,8 @@ internal class AssistantAudioEngine {
                     ) {
                         replaceVadLocked(context, targetSilenceMs, targetThresholdPercent)
                     }
-                    vad ?: error("VAD не загружен")
+                    val currentVad = vad ?: error("VAD не загружен")
+                    currentVad to (targetThresholdPercent / 100f)
                 }
                 cancelCaptureRequested.set(false)
                 activeVad.reset()
@@ -253,50 +375,48 @@ internal class AssistantAudioEngine {
                 val readChunkBytes = windowSize * 2 // 512 samples * 2 bytes
                 val bufferBytes = maxOf(minBufBytes * 2, readChunkBytes * 8)
 
-                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                val focusRequest = AudioFocusRequest.Builder(
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
-                )
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build(),
-                    )
-                    .build()
-                audioManager?.requestAudioFocus(focusRequest)
+                // Duck media, navigation (e.g. Yandex Navigator), and alert streams directly
+                // instead of requesting AudioFocus (which pauses players on head units).
+                AssistantAudioDucker.duck(context)
 
-                val recorder = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    bufferBytes,
-                )
-                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                    recorder.release()
-                    audioManager?.abandonAudioFocusRequest(focusRequest)
-                    error("Не удалось инициализировать AudioRecord (проверьте разрешение RECORD_AUDIO)")
+                val opened = try {
+                    openAudioRecordWithFallback(sampleRate, bufferBytes)
+                } catch (e: Throwable) {
+                    AssistantAudioDucker.restore(context)
+                    throw e
+                }
+                val recorder = opened.recorder
+                val effects = attachAudioEffects(recorder.audioSessionId)
+                if (opened.sourceLabel != AUDIO_SOURCE_CANDIDATES.first().second || opened.attempt > 1) {
+                    DclLogRecorder.log(
+                        "Assistant",
+                        "AudioRecord fallback opened: source=${opened.sourceLabel} recState=${opened.recordingState} " +
+                            "attempt=${opened.attempt} ns=${effects.nsEnabled} aec=${effects.aecEnabled} agc=${effects.agcEnabled}",
+                    )
                 }
 
                 val shortBuf = ShortArray(windowSize)
-                val floatBuf = FloatArray(windowSize)
-                val segmentsOut = ArrayList<FloatArray>()
+                val vadFloatBuf = FloatArray(windowSize)
+                val vadHpf = VadHighPassFilter(sampleRate = sampleRate, cutoffHz = VAD_HPF_CUTOFF_HZ)
+                val segmentsOut = ArrayList<Pair<Long, FloatArray>>()
                 val rawFallback = ByteArrayOutputStream()
                 var firstSegmentStart = -1L
                 var speechDetected = false
                 var timedOut = false
                 var readErrors = 0
+                var minRms = Float.MAX_VALUE
+                var sumRms = 0.0
                 var maxRms = 0f
+                var zeroChunks = 0
+                var totalChunks = 0
                 val startMs = SystemClock.elapsedRealtime()
                 var cueEndMs = 0L
                 var listenStartMs = 0L
                 var postCueSamples = 0L
 
                 try {
-                    recorder.startRecording()
                     // Trigger the activation chime only after the capture stream is already live
-                    // so AudioFocus/AudioRecord startup never clips the user's first word.
+                    // so ducking/AudioRecord startup never clips the user's first word.
                     if (cueGuardMs > 0L) {
                         cueEndMs = SystemClock.elapsedRealtime() + cueGuardMs
                     }
@@ -317,6 +437,7 @@ internal class AssistantAudioEngine {
                         }
                         if (listenStartMs == 0L) {
                             listenStartMs = nowMs
+                            vadHpf.reset()
                         }
                         val elapsedMs = nowMs - listenStartMs
                         if (elapsedMs >= MAX_LISTEN_DURATION_MS) {
@@ -334,22 +455,30 @@ internal class AssistantAudioEngine {
                             continue
                         }
                         postCueSamples += read
+                        totalChunks++
                         var sumSq = 0.0
                         for (i in 0 until read) {
-                            val sample = shortBuf[i] / 32768.0f
-                            floatBuf[i] = sample
-                            sumSq += sample * sample
+                            val rawSample = shortBuf[i] / 32768.0f
+                            sumSq += rawSample * rawSample
+                            vadFloatBuf[i] = vadHpf.process(rawSample)
                         }
                         val chunkRms = sqrt((sumSq / read).toFloat())
+                        if (chunkRms == 0f) {
+                            zeroChunks++
+                        }
+                        if (chunkRms < minRms) {
+                            minRms = chunkRms
+                        }
                         if (chunkRms > maxRms) {
                             maxRms = chunkRms
                         }
-                        val chunk = if (read == windowSize) floatBuf else floatBuf.copyOf(read)
-                        activeVad.acceptWaveform(chunk)
+                        sumRms += chunkRms
+                        val vadChunk = if (read == windowSize) vadFloatBuf else vadFloatBuf.copyOf(read)
+                        activeVad.acceptWaveform(vadChunk)
                         if (activeVad.isSpeechDetected()) {
                             speechDetected = true
                         }
-                        if (rawFallback.size() < sampleRate * 2 * 12) {
+                        if (rawFallback.size() < sampleRate * 2 * RAW_FALLBACK_MAX_SECONDS) {
                             for (i in 0 until read) {
                                 val s = shortBuf[i].toInt()
                                 rawFallback.write(s and 0xFF)
@@ -364,7 +493,7 @@ internal class AssistantAudioEngine {
                                 if (firstSegmentStart < 0L) {
                                     firstSegmentStart = segment.start
                                 }
-                                segmentsOut.add(segment.samples.copyOf())
+                                segmentsOut.add(segment.start to segment.samples.copyOf())
                             }
                         }
                         if (segmentsOut.isNotEmpty() && !activeVad.isSpeechDetected()) {
@@ -380,19 +509,27 @@ internal class AssistantAudioEngine {
                             if (firstSegmentStart < 0L) {
                                 firstSegmentStart = segment.start
                             }
-                            segmentsOut.add(segment.samples.copyOf())
+                            segmentsOut.add(segment.start to segment.samples.copyOf())
                         }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } finally {
+                    effects.release()
                     runCatching { recorder.stop() }
                     runCatching { recorder.release() }
-                    runCatching { audioManager?.abandonAudioFocusRequest(focusRequest) }
+                    AssistantAudioDucker.restore(context)
                 }
 
-                val merged = mergeFloatArrays(segmentsOut)
                 val postCueBytes = rawFallback.toByteArray()
+                val rawSegments = segmentsOut.map { (segStart, vadSamples) ->
+                    extractRawSegmentOrFallback(
+                        vadSegmentSamples = vadSamples,
+                        segmentStart = segStart,
+                        postCuePcm = postCueBytes,
+                    )
+                }
+                val merged = mergeFloatArrays(rawSegments)
                 val (withPreRoll, addedSamples) = if (merged.isNotEmpty()) {
                     prependPreRollSamples(
                         mergedSamples = merged,
@@ -411,17 +548,146 @@ internal class AssistantAudioEngine {
                 }
 
                 val effectiveStart = if (listenStartMs > 0L) listenStartMs else startMs
+                val effectiveMinRms = if (totalChunks > 0) minRms else 0f
+                val effectiveAvgRms = if (totalChunks > 0) (sumRms / totalChunks).toFloat() else 0f
                 AssistantSpeechCapture(
                     samples = finalSamples,
                     captureDurationMs = SystemClock.elapsedRealtime() - effectiveStart,
                     timedOut = timedOut && finalSamples.isEmpty(),
                     preRollMs = (addedSamples * 1000) / sampleRate,
                     postCueMs = (postCueSamples * 1000L) / sampleRate,
+                    minRms = effectiveMinRms,
+                    avgRms = effectiveAvgRms,
                     maxRms = maxRms,
+                    zeroChunks = zeroChunks,
+                    totalChunks = totalChunks,
+                    speechDetected = speechDetected,
                     readErrors = readErrors,
+                    audioSource = opened.sourceLabel,
+                    recordingState = opened.recordingState,
+                    vadThreshold = activeVadThreshold,
+                    nsEnabled = effects.nsEnabled,
+                    aecEnabled = effects.aecEnabled,
+                    agcEnabled = effects.agcEnabled,
                 )
             }
         }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun openAudioRecordWithFallback(
+        sampleRate: Int,
+        bufferBytes: Int,
+    ): OpenedAudioRecord {
+        val failures = ArrayList<String>()
+        for (attempt in 1..OPEN_RECORDER_MAX_ATTEMPTS) {
+            for ((source, label) in AUDIO_SOURCE_CANDIDATES) {
+                currentCoroutineContext().ensureActive()
+                val recorder = try {
+                    AudioRecord(
+                        source,
+                        sampleRate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        bufferBytes,
+                    )
+                } catch (e: Throwable) {
+                    val reason = "$label:ctor(${e.message ?: e.javaClass.simpleName})"
+                    Log.w(TAG, "AudioRecord attempt=$attempt failed: $reason")
+                    failures.add(reason)
+                    continue
+                }
+                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                    val state = recorder.state
+                    runCatching { recorder.release() }
+                    val reason = "$label:state=$state"
+                    Log.w(TAG, "AudioRecord attempt=$attempt not initialized: $reason")
+                    failures.add(reason)
+                    continue
+                }
+                val startFailed = runCatching { recorder.startRecording() }.exceptionOrNull()
+                if (startFailed != null) {
+                    runCatching { recorder.release() }
+                    val reason = "$label:start(${startFailed.message ?: startFailed.javaClass.simpleName})"
+                    Log.w(TAG, "AudioRecord attempt=$attempt startRecording failed: $reason")
+                    failures.add(reason)
+                    continue
+                }
+                val recState = recorder.recordingState
+                if (recState != AudioRecord.RECORDSTATE_RECORDING) {
+                    runCatching { recorder.stop() }
+                    runCatching { recorder.release() }
+                    val reason = "$label:recState=$recState"
+                    Log.w(TAG, "AudioRecord attempt=$attempt not recording: $reason")
+                    failures.add(reason)
+                    continue
+                }
+                return OpenedAudioRecord(
+                    recorder = recorder,
+                    sourceLabel = label,
+                    recordingState = recState,
+                    attempt = attempt,
+                )
+            }
+            if (attempt < OPEN_RECORDER_MAX_ATTEMPTS) {
+                delay(OPEN_RECORDER_RETRY_DELAY_MS)
+            }
+        }
+        val summary = failures.takeLast(8).joinToString(", ")
+        error("Не удалось инициализировать AudioRecord (проверьте разрешение RECORD_AUDIO и доступность микрофона): $summary")
+    }
+
+    private fun attachAudioEffects(audioSessionId: Int): AttachedAudioEffects {
+        var ns: NoiseSuppressor? = null
+        var nsEnabled = false
+        runCatching {
+            if (NoiseSuppressor.isAvailable()) {
+                val created = NoiseSuppressor.create(audioSessionId)
+                ns = created
+                if (created != null) {
+                    nsEnabled = created.setEnabled(true) == AudioEffect.SUCCESS
+                }
+            }
+        }.onFailure { e ->
+            Log.w(TAG, "NoiseSuppressor init failed: ${e.message ?: e.javaClass.simpleName}")
+        }
+
+        var aec: AcousticEchoCanceler? = null
+        var aecEnabled = false
+        runCatching {
+            if (AcousticEchoCanceler.isAvailable()) {
+                val created = AcousticEchoCanceler.create(audioSessionId)
+                aec = created
+                if (created != null) {
+                    aecEnabled = created.setEnabled(true) == AudioEffect.SUCCESS
+                }
+            }
+        }.onFailure { e ->
+            Log.w(TAG, "AcousticEchoCanceler init failed: ${e.message ?: e.javaClass.simpleName}")
+        }
+
+        var agc: AutomaticGainControl? = null
+        var agcEnabled = false
+        runCatching {
+            if (AutomaticGainControl.isAvailable()) {
+                val created = AutomaticGainControl.create(audioSessionId)
+                agc = created
+                if (created != null) {
+                    agcEnabled = created.setEnabled(true) == AudioEffect.SUCCESS
+                }
+            }
+        }.onFailure { e ->
+            Log.w(TAG, "AutomaticGainControl init failed: ${e.message ?: e.javaClass.simpleName}")
+        }
+
+        return AttachedAudioEffects(
+            ns = ns,
+            aec = aec,
+            agc = agc,
+            nsEnabled = nsEnabled,
+            aecEnabled = aecEnabled,
+            agcEnabled = agcEnabled,
+        )
+    }
 
     suspend fun transcribe(samples: FloatArray): Result<String> = withContext(Dispatchers.IO) {
         runCatching {

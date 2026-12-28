@@ -39,6 +39,11 @@ internal data class AssistantLlmResult(
     val promptReusedTurns: Int,
 )
 
+internal data class AssistantLlmTextResult(
+    val text: String,
+    val inferenceMs: Long,
+)
+
 /**
  * Qwen3 non-thinking ChatML template.
  * Keeps the system prompt identical across turns so llama.cpp KV-cache reuse hits consistently,
@@ -346,6 +351,91 @@ internal class AssistantLlmEngine {
                     rawJson = raw,
                     inferenceMs = elapsed,
                     promptReusedTurns = reused,
+                )
+            }
+        }
+    }
+
+    /**
+     * Stateless free-form text generation without [TOOL_CALL_GBNF] grammar.
+     * Used by the external DCL Launcher API so third-party voice assistants can query Qwen offline.
+     */
+    suspend fun inferText(
+        userText: String,
+        systemPrompt: String?,
+        maxTokens: Int,
+        timeoutMs: Int,
+        temperature: Float,
+        topP: Float,
+        topK: Int,
+        repeatPenalty: Float,
+    ): Result<AssistantLlmTextResult> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            currentCoroutineContext().ensureActive()
+            val activeModel = model ?: return@withLock Result.failure(IllegalStateException("LLM-модель не загружена"))
+            replayStartupDiagnosticsIfNeeded()
+
+            val turnMessages = buildList {
+                if (!systemPrompt.isNullOrBlank()) {
+                    add(AssistantChatMessage(AssistantChatMessage.Role.SYSTEM, systemPrompt))
+                }
+                add(AssistantChatMessage(AssistantChatMessage.Role.USER, userText))
+            }
+            val prompt = Qwen3NoThinkChatTemplate.format(turnMessages)
+            val inferenceParams = InferenceParameters(prompt)
+                .withCachePrompt(false)
+                .withSlotId(SLOT_ID)
+                .withNPredict(maxTokens)
+                .withTMaxPredictMs(timeoutMs)
+                .withTemperature(temperature)
+                .withTopP(topP)
+                .withTopK(topK)
+                .withRepeatPenalty(repeatPenalty)
+                .withStopStrings(*Qwen3NoThinkChatTemplate.stops.toTypedArray())
+
+            val cancelHandle = ActiveInferenceCancel()
+            activeCancel = cancelHandle
+            val cancelRegistration = currentCoroutineContext().job.invokeOnCompletion { cause ->
+                if (cause is CancellationException) {
+                    cancelHandle.cancel()
+                }
+            }
+            val startMs = SystemClock.elapsedRealtime()
+            val rawResult = try {
+                currentCoroutineContext().ensureActive()
+                val raw = activeModel.complete(inferenceParams, cancelHandle.token).trim()
+                if (cancelHandle.cancelled.get()) {
+                    throw CancellationException("LLM inference canceled")
+                }
+                val cleaned = vad.dashing.tbox.api.stripLeadingThinkBlock(raw)
+                if (cleaned.isBlank()) {
+                    Result.failure(IllegalStateException("LLM вернула пустой ответ"))
+                } else {
+                    Result.success(cleaned)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                if (cancelHandle.cancelled.get()) {
+                    throw CancellationException("LLM inference canceled")
+                }
+                Result.failure(error)
+            } finally {
+                cancelRegistration.dispose()
+                if (activeCancel === cancelHandle) {
+                    activeCancel = null
+                }
+                // Free-form prompt shares SLOT_ID=0, so mark the fine-tuned system prefix stale.
+                systemPrefixWarmed = false
+            }
+
+            rawResult.map { text ->
+                val elapsed = SystemClock.elapsedRealtime() - startMs
+                Log.i(TAG, "External LLM text reply in ${elapsed}ms (${text.length} chars)")
+                DclLogRecorder.log("Assistant", "External LLM text (${elapsed}ms, len=${text.length})")
+                AssistantLlmTextResult(
+                    text = text,
+                    inferenceMs = elapsed,
                 )
             }
         }

@@ -67,6 +67,16 @@ internal fun decideConventionalSingleTapStandby(
     CcsStandbyEngageAction.SetMinusCaptureCurrent
 }
 
+internal fun isNgpAvailableForCruise(
+    isConventionalCruise: Boolean,
+    tjaIcaState: MbCanBinaryState,
+): Boolean = !isConventionalCruise && tjaIcaState !is MbCanBinaryState.Unavailable
+
+internal fun computeSmartCruiseTargetSpeed(
+    speedLimitKmh: Int,
+    speedOffsetKmh: Int,
+): Int = (speedLimitKmh + speedOffsetKmh).coerceIn(30, 160)
+
 /**
  * Steering wheel MFS preset controller for Cruise / ACC speed stepping.
  */
@@ -77,6 +87,7 @@ internal object LauncherCruisePresetController {
     private const val MAX_CONVENTIONAL_TOTAL_PULSES = 160
     private const val ACC_VERIFY_MAX_ROUNDS = 3
     private const val SMART_ACC_DEACTIVATE_DELAY_MS = 3000L
+    internal const val SMART_CRUISE_SPEED_LIMIT_DELAY_MS = 2_000L
     private const val CCS_ENGAGE_TIMEOUT_MS = 4000L
     private const val CCS_STATE_POLL_MS = 50L
     private const val CCS_POST_ENABLE_DELAY_MS = 200L
@@ -88,6 +99,7 @@ internal object LauncherCruisePresetController {
     private val mutex = Mutex()
     private var adjustJob: Job? = null
     private var smartAccExitJob: Job? = null
+    private var smartCruiseSpeedLimitJob: Job? = null
 
     private val _adjustingTargetSpeed = MutableStateFlow<Int?>(null)
     val adjustingTargetSpeed: StateFlow<Int?> = _adjustingTargetSpeed.asStateFlow()
@@ -104,6 +116,10 @@ internal object LauncherCruisePresetController {
     fun setSmartSpeedLimitActive(active: Boolean) {
         smartAccExitJob?.cancel()
         smartAccExitJob = null
+        if (!active) {
+            smartCruiseSpeedLimitJob?.cancel()
+            smartCruiseSpeedLimitJob = null
+        }
         _isSmartAccDeactivating.value = false
         val changed = _isSmartSpeedLimitActive.value != active
         _isSmartSpeedLimitActive.value = active
@@ -811,6 +827,162 @@ internal object LauncherCruisePresetController {
                 else -> {
                     // Cruise is already active
                 }
+            }
+        }
+    }
+
+    /**
+     * Idempotently engages cruise control (without toggling it off if already Active/Override).
+     * When [preferNgp] is true and NGP is available, also enables TJA/ICA if it is not already On.
+     */
+    fun launchEngageCruiseOrNgp(
+        context: Context,
+        preferNgp: Boolean,
+        keepSmartSpeedLimit: Boolean = false,
+    ) {
+        if (!keepSmartSpeedLimit) {
+            setSmartSpeedLimitActive(false)
+        }
+        val appCtx = context.applicationContext
+        val conventional = isConventionalCruise()
+        val useNgp = preferNgp && isNgpAvailableForCruise(conventional, UniversalCanRepository.tjaIcaState.value)
+
+        if (LauncherDevVehicleState.simulateEnabled) {
+            LauncherDevVehicleState.adasCruiseActive = true
+            val speed = getRememberedSetpoint(appCtx) ?: 90
+            CanDataRepository.updateCruiseSetSpeed(speed.toUInt())
+            if (useNgp) {
+                LauncherDevVehicleState.adasLanesActive = true
+                LauncherDevVehicleState.adasLkaActive = true
+            }
+            return
+        }
+
+        launchExclusive {
+            val state = currentAccCruiseState()
+            DiagFileLog.i(
+                TAG,
+                "launchEngageCruiseOrNgp state=$state preferNgp=$preferNgp useNgp=$useNgp conventional=$conventional",
+            )
+            if (state == AccCruiseState.Fault) {
+                DiagFileLog.w(TAG, "Cruise engage ignored: Fault state")
+                return@launchExclusive
+            }
+
+            if (useNgp && UniversalCanRepository.tjaIcaState.value !is MbCanBinaryState.On) {
+                UniversalCanRepository.execute(
+                    MbCanCommand.SetProperty(MbCanKnownVehiclePropertyId.TJA_ICA, 2),
+                    recordInProfile = false,
+                )
+            }
+
+            when (state) {
+                AccCruiseState.Off -> {
+                    if (conventional) {
+                        CcsRememberedSetpoint.clear("ccs_voice_off")
+                        CcsRememberedSetpoint.markOurPulse(CCS_PULSE_WINDOW_EXTENSION_MS)
+                        if (!pulse(MbCanKnownVehiclePropertyId.MFS_CRUISE_CONTROL)) {
+                            logDiag("CCS voice engage aborted: enable write failed")
+                            return@launchExclusive
+                        }
+                        val enteredReady = waitPredicate(CCS_ENGAGE_TIMEOUT_MS) {
+                            val s = currentAccCruiseState()
+                            s == AccCruiseState.Standby || s == AccCruiseState.Active || s == AccCruiseState.Override
+                        }
+                        if (!enteredReady) {
+                            DiagFileLog.w(TAG, "CCS voice enable timeout waiting for Standby/Active")
+                            return@launchExclusive
+                        }
+                        val readyState = currentAccCruiseState()
+                        if (readyState == AccCruiseState.Active || readyState == AccCruiseState.Override) {
+                            CcsRememberedSetpoint.captureFromVehicleSpeed("ccs_voice_off_immediate")
+                            val speed = (CcsRememberedSetpoint.kmh.value ?: vehicleSpeedKmh()).coerceAtLeast(30)
+                            updateRememberedSetpoint(appCtx, speed)
+                            conventionalCruiseStandby = false
+                        } else if (readyState == AccCruiseState.Standby) {
+                            delay(CCS_POST_ENABLE_DELAY_MS)
+                            val becameActive = engageConventionalFromStandby(
+                                action = CcsStandbyEngageAction.SetMinusCaptureCurrent,
+                                captureReason = "ccs_voice_off_set_minus",
+                            )
+                            if (becameActive) {
+                                val speed = (CcsRememberedSetpoint.kmh.value ?: vehicleSpeedKmh()).coerceAtLeast(30)
+                                updateRememberedSetpoint(appCtx, speed)
+                            }
+                        }
+                    } else {
+                        pulse(MbCanKnownVehiclePropertyId.MFS_CRUISE_CONTROL)
+                        delay(500L)
+                        pulse(MbCanKnownVehiclePropertyId.MFS_SET_MINUS)
+                        val speed = vehicleSpeedKmh().coerceAtLeast(30)
+                        updateRememberedSetpoint(appCtx, speed)
+                    }
+                }
+                AccCruiseState.Standby -> {
+                    if (conventional) {
+                        val remembered = CcsRememberedSetpoint.kmh.value?.takeIf { it > 0 }
+                        val action = decideConventionalSingleTapStandby(remembered)
+                        val becameActive = engageConventionalFromStandby(
+                            action = action,
+                            captureReason = if (action == CcsStandbyEngageAction.SetMinusCaptureCurrent) {
+                                "ccs_voice_standby_set_minus"
+                            } else {
+                                "ccs_voice_standby_res_plus"
+                            },
+                        )
+                        if (becameActive) {
+                            val speed = (CcsRememberedSetpoint.kmh.value ?: vehicleSpeedKmh()).coerceAtLeast(30)
+                            updateRememberedSetpoint(appCtx, speed)
+                        }
+                    } else {
+                        if (useNgp) {
+                            delay(500L)
+                        }
+                        pulse(MbCanKnownVehiclePropertyId.MFS_SET_MINUS)
+                        val speed = vehicleSpeedKmh().coerceAtLeast(30)
+                        updateRememberedSetpoint(appCtx, speed)
+                    }
+                }
+                AccCruiseState.Active, AccCruiseState.Override -> {
+                    // Already active — do not toggle off.
+                }
+            }
+        }
+    }
+
+    /**
+     * Enables NGP (when available, falling back to ACC/conventional cruise) and after [delayMs]
+     * applies the current effective speed limit plus configured offset.
+     */
+    fun launchSmartCruiseWithSpeedLimit(
+        context: Context,
+        delayMs: Long = SMART_CRUISE_SPEED_LIMIT_DELAY_MS,
+    ) {
+        val appCtx = context.applicationContext
+        smartCruiseSpeedLimitJob?.cancel()
+        smartCruiseSpeedLimitJob = null
+        setSmartSpeedLimitActive(true)
+        launchEngageCruiseOrNgp(appCtx, preferNgp = true, keepSmartSpeedLimit = true)
+        smartCruiseSpeedLimitJob = scope.launch {
+            delay(delayMs.coerceAtLeast(0L))
+            if (!_isSmartSpeedLimitActive.value) return@launch
+            val state = currentAccCruiseState()
+            if (state == AccCruiseState.Fault) {
+                DiagFileLog.w(TAG, "Smart cruise speed limit skipped: Fault state")
+                return@launch
+            }
+            val limit = currentEffectiveSpeedLimit(appCtx)
+            val offset = LauncherAppConfigStore.adasAccSpeedOffset(appCtx)
+            if (limit != null) {
+                val rawTarget = limit + offset
+                val clampedTarget = computeSmartCruiseTargetSpeed(limit, offset)
+                DiagFileLog.i(
+                    TAG,
+                    "Smart cruise applying speed limit after ${delayMs}ms: limit=$limit offset=$offset target=$clampedTarget",
+                )
+                applySpeedLimitPreset(appCtx, rawTarget)
+            } else {
+                DiagFileLog.i(TAG, "Smart cruise speed limit skipped after ${delayMs}ms: limit unknown")
             }
         }
     }

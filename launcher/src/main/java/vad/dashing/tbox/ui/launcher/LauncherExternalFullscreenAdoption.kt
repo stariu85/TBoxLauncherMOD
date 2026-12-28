@@ -22,7 +22,7 @@ import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.LauncherSafeMode
 
 private const val DEFAULT_DISPLAY_ID = 0
-internal const val HIDDEN_VD_PAUSE_ABSENT_GRACE_MS = 600L
+internal const val HIDDEN_VD_PAUSE_ABSENT_GRACE_MS = 3_000L
 internal const val MANUAL_CLOSE_ADOPTION_SUPPRESSION_MS = 5_000L
 
 internal fun isPackageAdoptionSuppressed(

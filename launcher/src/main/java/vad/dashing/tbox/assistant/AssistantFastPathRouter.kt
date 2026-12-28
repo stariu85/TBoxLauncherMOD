@@ -17,6 +17,7 @@ internal object AssistantFastPathRouter {
     private val MULTI_CLAUSE_MARKERS = listOf(" и ", " потом ", " затем ", " а также ", " или ", " но ", " если ", " когда ", " чтобы ", " потому ")
     private val COMPOUND_SPLIT_REGEX = Regex("\\s+(?:и|а\\s+также|затем|потом)\\s+|,\\s*")
     private val NUMBER_REGEX = Regex("\\b(\\d{1,3})\\b")
+    private val ACC_ABBREV_REGEX = Regex("(?:^|\\s)(?:acc|асс)(?:\\s|$)")
     private val OPEN_APP_PREFIX_REGEX = Regex("^(?:открой|открыть|запусти|запустить|включи|включить)\\s+(.+)$")
 
     private val LEADING_ACTION_VERBS = setOf(
@@ -53,6 +54,7 @@ internal object AssistantFastPathRouter {
         "парктроник", "автохолд", "эквалайзер", "подголовник", "автоярк", "иониз",
         "рециркул", "синхрон", "разблокир", "автозапир", "автоотпир", "автосклад",
         "esp", "ngp", "tja", "bsd", "dow", "ldw", "lka", "hma", "fcw", "aeb", "hdc", "avh",
+        "круиз", "cruise",
         "бас", "баланс", "фейдер", "сопровожден", "поворотник", "корректор", "габарит",
         "датчик", "ошибк", "пробег", "аккумулятор", "акб", "напряжен", "бензин", "топлив",
         "шин", "давлен", "расход", "запас", "поездк",
@@ -941,9 +943,26 @@ internal object AssistantFastPathRouter {
             }
             return AssistantFastPathMatch("set_adas", stringArgs = mapOf("target" to "esc_off", "state" to escOffState), reply = if (escOffState == "on") "ESP отключена" else "ESP включена")
         }
+        val hasCruiseWord = text.contains("круиз") || text.contains("cruise")
+        if (hasCruiseWord && (text.contains("умн") || text.contains("смарт") || text.contains("smart"))) {
+            val finalState = state ?: return null
+            return AssistantFastPathMatch(
+                "set_adas",
+                stringArgs = mapOf("target" to "smart_cruise", "state" to finalState),
+                reply = if (finalState == "off") "Умный круиз выключен" else "Включаю умный круиз",
+            )
+        }
         if (Regex("\\bngp\\b|\\btja\\b|\\bica\\b").containsMatchIn(text) || text.contains("интеллектуальный круиз")) {
             val finalState = state ?: return null
             return AssistantFastPathMatch("set_adas", stringArgs = mapOf("target" to "ngp", "state" to finalState), reply = if (finalState == "off") "NGP выключен" else "NGP включён")
+        }
+        if (hasCruiseWord || ACC_ABBREV_REGEX.containsMatchIn(text)) {
+            val finalState = state ?: return null
+            return AssistantFastPathMatch(
+                "set_adas",
+                stringArgs = mapOf("target" to "cruise", "state" to finalState),
+                reply = if (finalState == "off") "Круиз-контроль выключен" else "Включаю круиз-контроль",
+            )
         }
         if (text.contains("слепы") && text.contains("зон") || Regex("\\bbsd\\b").containsMatchIn(text)) {
             val finalState = state ?: return null

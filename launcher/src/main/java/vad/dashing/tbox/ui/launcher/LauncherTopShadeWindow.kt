@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vad.dashing.tbox.LauncherHomeActivity
@@ -53,6 +56,8 @@ internal object LauncherTopShadeWindow {
     private const val TAG = "LauncherTopShadeWin"
 
     private val overlayWindow = ManagedComposeOverlayWindow(TAG)
+    private val _isShowingFlow = MutableStateFlow(false)
+    val isShowingFlow: StateFlow<Boolean> = _isShowingFlow.asStateFlow()
 
     fun isShowing(): Boolean = overlayWindow.isShowing
 
@@ -113,6 +118,9 @@ internal object LauncherTopShadeWindow {
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         }
 
+        // Capture fresh ProgramWindow snapshots before adding the shade overlay so widgets
+        // immediately swap from live SurfaceViews to screenshots instead of flashing underneath.
+        LauncherProgramWindowSnapshotStore.captureAllNow()
         val shown = overlayWindow.show(
             context = activity,
             params = params,
@@ -130,6 +138,7 @@ internal object LauncherTopShadeWindow {
             }
         }
         if (shown) {
+            _isShowingFlow.value = true
             overlayWindow.composeView?.requestFocus()
             LauncherCar3DModelTrigger.setTopShadeOpen(true)
             DclUiStateNotifier.notifyUiStateChanged(activity, immediate = true)
@@ -141,6 +150,7 @@ internal object LauncherTopShadeWindow {
 
     fun hide(context: Context? = null) {
         if (!overlayWindow.hide()) return
+        _isShowingFlow.value = false
         LauncherCar3DModelTrigger.setTopShadeOpen(false)
         context?.let { DclUiStateNotifier.notifyUiStateChanged(it, immediate = true) }
         LauncherVirtualDisplayFocusController.syncHostWindowFocus(context, reason = "top_shade_hidden")

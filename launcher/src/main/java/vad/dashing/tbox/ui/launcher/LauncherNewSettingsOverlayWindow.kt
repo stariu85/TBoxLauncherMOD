@@ -83,6 +83,9 @@ internal object LauncherNewSettingsOverlayWindow {
         val tboxViewModel = provider[TboxViewModel::class.java]
         val canViewModel = provider[CanDataViewModel::class.java]
 
+        // Capture fresh ProgramWindow snapshots before adding the settings overlay so widgets
+        // swap immediately from live SurfaceViews to screenshots.
+        LauncherProgramWindowSnapshotStore.captureAllNow()
         val shown = overlayWindow.show(
             context = activity,
             params = params,

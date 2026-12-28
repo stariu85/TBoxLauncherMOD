@@ -21,10 +21,44 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.LauncherSafeMode
 import vad.dashing.tbox.R
+import vad.dashing.tbox.api.DclLlmQueryMode
+import vad.dashing.tbox.api.DclLlmQueryOptions
+
+internal data class ExternalLlmStatus(
+    val runtimeReady: Boolean,
+    val modelFilePresent: Boolean,
+    val modelLoaded: Boolean,
+    val downloading: Boolean,
+    val busy: Boolean,
+    val safeMode: Boolean,
+    val modelName: String,
+    val modelSizeBytes: Long,
+    val modelIsFineTuned: Boolean = true,
+) {
+    val modelDownloaded: Boolean
+        get() = runtimeReady && modelFilePresent
+}
+
+internal sealed interface ExternalLlmQueryResult {
+    data class Success(
+        val text: String,
+        val inferenceMs: Long,
+        val loadMs: Long,
+        val modelName: String,
+    ) : ExternalLlmQueryResult
+    data object SafeMode : ExternalLlmQueryResult
+    data class ModelNotDownloaded(val status: ExternalLlmStatus) : ExternalLlmQueryResult
+    data class NotLoaded(val status: ExternalLlmStatus) : ExternalLlmQueryResult
+    data object Busy : ExternalLlmQueryResult
+    data object Timeout : ExternalLlmQueryResult
+    data class LoadFailed(val message: String) : ExternalLlmQueryResult
+    data class InferenceFailed(val message: String) : ExternalLlmQueryResult
+}
 
 internal enum class AssistantStage {
     IDLE,
@@ -78,8 +112,10 @@ internal object AssistantOrchestrator {
     var cloudFallback: AssistantCloudFallback = UnconfiguredAssistantCloudFallback
 
     private var activeJob: Job? = null
+    @Volatile
     private var unloadJob: Job? = null
     private var autoHideJob: Job? = null
+    private val externalLlmBusy = AtomicBoolean(false)
 
     private val _state = MutableStateFlow(AssistantUiState())
     val state: StateFlow<AssistantUiState> = _state.asStateFlow()
@@ -147,6 +183,7 @@ internal object AssistantOrchestrator {
         activeJob = scope.launch {
             try {
                 AssistantSoundPlayer.init(appContext)
+                AssistantTtsEngine.stop()
                 if (!ensureModelsLoaded(appContext)) return@launch
 
                 _state.update {
@@ -166,7 +203,15 @@ internal object AssistantOrchestrator {
                     "Assistant",
                     "Capture done: duration=${capture.captureDurationMs}ms samples=${capture.samples.size} " +
                         "timedOut=${capture.timedOut} preRoll=${capture.preRollMs}ms postCue=${capture.postCueMs}ms " +
-                        "maxRms=${String.format(Locale.US, "%.4f", capture.maxRms)} readErr=${capture.readErrors}",
+                        "source=${capture.audioSource} recState=${capture.recordingState} " +
+                        "minRms=${String.format(Locale.US, "%.4f", capture.minRms)} " +
+                        "avgRms=${String.format(Locale.US, "%.4f", capture.avgRms)} " +
+                        "maxRms=${String.format(Locale.US, "%.4f", capture.maxRms)} " +
+                        "zeroChunks=${capture.zeroChunks}/${capture.totalChunks} " +
+                        "speechDetected=${capture.speechDetected} " +
+                        "vadThresh=${String.format(Locale.US, "%.2f", capture.vadThreshold)} " +
+                        "ns=${capture.nsEnabled} aec=${capture.aecEnabled} agc=${capture.agcEnabled} " +
+                        "readErr=${capture.readErrors}",
                 )
                 if (capture.samples.isEmpty()) {
                     _state.update {
@@ -228,6 +273,7 @@ internal object AssistantOrchestrator {
                 scheduleOverlayHide()
             } finally {
                 if (AssistantConfig.isAutoUnloadEnabled(appContext)) {
+                    AssistantTtsEngine.awaitActivePlayback()
                     unloadModels(updateStatus = false)
                 }
             }
@@ -377,6 +423,7 @@ internal object AssistantOrchestrator {
     }
 
     fun cancel() {
+        AssistantTtsEngine.stop()
         audioEngine.requestStopListening()
         llmEngine.cancelActiveInference()
         activeJob?.cancel()
@@ -393,6 +440,7 @@ internal object AssistantOrchestrator {
     }
 
     fun unloadModels(updateStatus: Boolean = true) {
+        AssistantTtsEngine.release()
         audioEngine.requestStopListening()
         llmEngine.cancelActiveInference()
         activeJob?.cancel()
@@ -653,6 +701,9 @@ internal object AssistantOrchestrator {
                 )
             }
         }
+        if (summary.isNotBlank()) {
+            AssistantTtsEngine.speakAsync(context, summary)
+        }
         scheduleOverlayHide(if (summary.contains('\n')) MULTILINE_RESULT_AUTO_HIDE_MS else RESULT_AUTO_HIDE_MS)
     }
 
@@ -738,6 +789,10 @@ internal object AssistantOrchestrator {
                 }
             }
         }
+        val finalReply = _state.value.lastReply
+        if (finalReply.isNotBlank()) {
+            AssistantTtsEngine.speakAsync(context, finalReply)
+        }
         val hideDelay = if (_state.value.statusText.contains('\n')) MULTILINE_RESULT_AUTO_HIDE_MS else RESULT_AUTO_HIDE_MS
         scheduleOverlayHide(hideDelay)
     }
@@ -751,6 +806,109 @@ internal object AssistantOrchestrator {
 
     private fun showOverlay(context: Context) {
         AssistantStatusOverlayWindow.show(context)
+    }
+
+    fun getExternalLlmStatus(context: Context): ExternalLlmStatus {
+        val appContext = context.applicationContext
+        val modelFile = AssistantConfig.modelFile(appContext, AssistantModelKind.LLM)
+        val modelFilePresent = modelFile.isFile && modelFile.length() > 0L
+        val modelSizeBytes = if (modelFilePresent) modelFile.length() else 0L
+        return ExternalLlmStatus(
+            runtimeReady = AssistantNativeLoader.areLibrariesReady(appContext),
+            modelFilePresent = modelFilePresent,
+            modelLoaded = llmEngine.isLoaded,
+            downloading = AssistantModelStore.state.value.isDownloading,
+            busy = _state.value.isBusy || externalLlmBusy.get(),
+            safeMode = LauncherSafeMode.isActive,
+            modelName = modelFile.name,
+            modelSizeBytes = modelSizeBytes,
+            modelIsFineTuned = true,
+        )
+    }
+
+    /**
+     * Runs a silent single-turn query on the shared [llmEngine] for external DCL API callers.
+     * Loads only the LLM (without VAD/STT or showing the assistant overlay) when [autoLoad] is true.
+     */
+    suspend fun queryLlmExternally(
+        context: Context,
+        prompt: String,
+        options: DclLlmQueryOptions,
+        autoLoad: Boolean,
+    ): ExternalLlmQueryResult {
+        val appContext = context.applicationContext
+        if (LauncherSafeMode.isActive) {
+            return ExternalLlmQueryResult.SafeMode
+        }
+        val initialStatus = getExternalLlmStatus(appContext)
+        if (!initialStatus.modelDownloaded) {
+            return ExternalLlmQueryResult.ModelNotDownloaded(initialStatus)
+        }
+        if (_state.value.isBusy || !externalLlmBusy.compareAndSet(false, true)) {
+            return ExternalLlmQueryResult.Busy
+        }
+        return try {
+            unloadJob?.join()
+            var loadMs = 0L
+            if (!llmEngine.isLoaded) {
+                if (!autoLoad) {
+                    return ExternalLlmQueryResult.NotLoaded(getExternalLlmStatus(appContext))
+                }
+                val loadStart = SystemClock.elapsedRealtime()
+                val loadResult = llmEngine.load(appContext)
+                if (loadResult.isFailure) {
+                    val msg = loadResult.exceptionOrNull()?.message ?: "Не удалось загрузить Qwen3"
+                    DclLogRecorder.log("Assistant", "External LLM load failed: $msg")
+                    return ExternalLlmQueryResult.LoadFailed(msg)
+                }
+                loadMs = SystemClock.elapsedRealtime() - loadStart
+            }
+
+            val inferenceResult = withTimeoutOrNull(options.timeoutMs.toLong()) {
+                when (options.mode) {
+                    DclLlmQueryMode.TOOL_JSON -> {
+                        llmEngine.infer(prompt).map { it.rawJson to it.inferenceMs }
+                    }
+                    DclLlmQueryMode.TEXT -> {
+                        llmEngine.inferText(
+                            userText = prompt,
+                            systemPrompt = options.systemPrompt,
+                            maxTokens = options.maxTokens,
+                            timeoutMs = options.timeoutMs,
+                            temperature = options.temperature,
+                            topP = options.topP,
+                            topK = options.topK,
+                            repeatPenalty = options.repeatPenalty,
+                        ).map { it.text to it.inferenceMs }
+                    }
+                }
+            } ?: run {
+                llmEngine.cancelActiveInference()
+                DclLogRecorder.log("Assistant", "External LLM query timed out after ${options.timeoutMs}ms")
+                return ExternalLlmQueryResult.Timeout
+            }
+
+            inferenceResult.fold(
+                onSuccess = { (text, inferenceMs) ->
+                    ExternalLlmQueryResult.Success(
+                        text = text,
+                        inferenceMs = inferenceMs,
+                        loadMs = loadMs,
+                        modelName = initialStatus.modelName,
+                    )
+                },
+                onFailure = { error ->
+                    val msg = error.message ?: error.javaClass.simpleName
+                    DclLogRecorder.log("Assistant", "External LLM query failed: $msg")
+                    ExternalLlmQueryResult.InferenceFailed(msg)
+                },
+            )
+        } catch (cancelled: CancellationException) {
+            llmEngine.cancelActiveInference()
+            ExternalLlmQueryResult.InferenceFailed(cancelled.message ?: "LLM inference canceled")
+        } finally {
+            externalLlmBusy.set(false)
+        }
     }
 
     private fun scheduleOverlayHide(delayMs: Long = RESULT_AUTO_HIDE_MS) {

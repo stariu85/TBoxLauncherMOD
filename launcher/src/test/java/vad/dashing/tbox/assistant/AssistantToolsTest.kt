@@ -6,9 +6,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import vad.dashing.tbox.BLUETOOTH_MEDIA_PACKAGE
+import vad.dashing.tbox.mbcan.MbCanBinaryState
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.selectPreferredMediaPackageForResume
 import vad.dashing.tbox.ui.launcher.ALL_CLIMATE_DOCK_BUTTONS
+import vad.dashing.tbox.ui.launcher.LauncherCruisePresetController
+import vad.dashing.tbox.ui.launcher.computeSmartCruiseTargetSpeed
+import vad.dashing.tbox.ui.launcher.isNgpAvailableForCruise
 
 class AssistantToolsTest {
 
@@ -143,9 +147,10 @@ class AssistantToolsTest {
 
     @Test
     fun normalizeVadThresholdPercent_clampsAndSnapsTo5PercentSteps() {
-        assertEquals(45, AssistantConfig.DEFAULT_VAD_THRESHOLD_PERCENT)
+        assertEquals(35, AssistantConfig.DEFAULT_VAD_THRESHOLD_PERCENT)
         assertEquals(10, AssistantConfig.normalizeVadThresholdPercent(1))
         assertEquals(10, AssistantConfig.normalizeVadThresholdPercent(10))
+        assertEquals(35, AssistantConfig.normalizeVadThresholdPercent(33))
         assertEquals(45, AssistantConfig.normalizeVadThresholdPercent(43))
         assertEquals(50, AssistantConfig.normalizeVadThresholdPercent(48))
         assertEquals(90, AssistantConfig.normalizeVadThresholdPercent(90))
@@ -235,6 +240,29 @@ class AssistantToolsTest {
         val clampedHigh = resolveAssistantBubbleMotion(progress = 1.5f, startScale = 0.92f, slideOffsetDp = 20f)
         assertEquals(hidden, clampedLow)
         assertEquals(shown, clampedHigh)
+    }
+
+    @Test
+    fun computeAssistantOverlayWindowSize_fitsMaxBubbleAndClampsToScreen() {
+        val huSize = computeAssistantOverlayWindowSize(
+            screenWidthPx = 1920,
+            screenHeightPx = 720,
+            topOffsetPx = 23,
+            density = 1.0f,
+            fontScale = 1.0f,
+        )
+        assertEquals(1336, huSize.widthPx)
+        assertEquals(554, huSize.heightPx)
+
+        val clampedSize = computeAssistantOverlayWindowSize(
+            screenWidthPx = 1920,
+            screenHeightPx = 1080,
+            topOffsetPx = 100,
+            density = 2.0f,
+            fontScale = 1.3f,
+        )
+        assertEquals(1920, clampedSize.widthPx)
+        assertEquals(980, clampedSize.heightPx)
     }
 
     @Test
@@ -737,5 +765,161 @@ class AssistantToolsTest {
         assertEquals("Температура за бортом: Нет данных", AssistantVehicleStatusFormatter.format("outside_temp", VehicleStatusSnapshot()))
         assertEquals("battery", AssistantToolSafety.resolveStatusMetric("voltage"))
         assertEquals("gearbox_temp", AssistantToolSafety.resolveStatusMetric("oil_temp"))
+    }
+
+    @Test
+    fun vadHighPassFilter_attenuatesLowRumbleAndPreservesSpeechBand() {
+        val sampleRate = AssistantConfig.SAMPLE_RATE
+        val sampleCount = 1600 // 100 ms
+        val lowFreqFilter = VadHighPassFilter(sampleRate, AssistantAudioEngine.VAD_HPF_CUTOFF_HZ)
+        val highFreqFilter = VadHighPassFilter(sampleRate, AssistantAudioEngine.VAD_HPF_CUTOFF_HZ)
+
+        var lowSqSum = 0.0
+        var highSqSum = 0.0
+        var measuredSamples = 0
+        for (i in 0 until sampleCount) {
+            val t = i.toDouble() / sampleRate
+            val lowSample = (0.5 * kotlin.math.sin(2.0 * Math.PI * 60.0 * t)).toFloat()
+            val highSample = (0.5 * kotlin.math.sin(2.0 * Math.PI * 1000.0 * t)).toFloat()
+            val lowOut = lowFreqFilter.process(lowSample)
+            val highOut = highFreqFilter.process(highSample)
+            // Skip initial transient (first 20 ms)
+            if (i >= 320) {
+                lowSqSum += lowOut * lowOut
+                highSqSum += highOut * highOut
+                measuredSamples++
+            }
+        }
+        val lowRms = kotlin.math.sqrt(lowSqSum / measuredSamples)
+        val highRms = kotlin.math.sqrt(highSqSum / measuredSamples)
+        val inputRms = 0.5 / kotlin.math.sqrt(2.0)
+
+        assertTrue("60 Hz rumble should be strongly attenuated, got rms=$lowRms", lowRms < inputRms * 0.1)
+        assertTrue("1000 Hz speech band should pass with minimal loss, got rms=$highRms", highRms > inputRms * 0.9)
+
+        lowFreqFilter.reset()
+        assertEquals(0f, lowFreqFilter.process(0f), 0.0001f)
+    }
+
+    @Test
+    fun extractRawSegmentOrFallback_slicesMatchingPcmAndFallsBackWhenOutOfBounds() {
+        val pcmSamples = shortArrayOf(0, 16384, -16384, 8192, -8192, 4096)
+        val pcmBytes = ByteArray(pcmSamples.size * 2)
+        for (i in pcmSamples.indices) {
+            val s = pcmSamples[i].toInt()
+            pcmBytes[i * 2] = (s and 0xFF).toByte()
+            pcmBytes[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
+        }
+
+        val vadFiltered = floatArrayOf(0.01f, 0.02f, 0.03f)
+        val extracted = AssistantAudioEngine.extractRawSegmentOrFallback(
+            vadSegmentSamples = vadFiltered,
+            segmentStart = 1L,
+            postCuePcm = pcmBytes,
+        )
+        assertEquals(3, extracted.size)
+        assertEquals(16384 / 32768.0f, extracted[0], 0.0001f)
+        assertEquals(-16384 / 32768.0f, extracted[1], 0.0001f)
+        assertEquals(8192 / 32768.0f, extracted[2], 0.0001f)
+
+        val fallbackOutOfBounds = AssistantAudioEngine.extractRawSegmentOrFallback(
+            vadSegmentSamples = vadFiltered,
+            segmentStart = 5L,
+            postCuePcm = pcmBytes,
+        )
+        assertTrue(fallbackOutOfBounds === vadFiltered)
+
+        val fallbackNegativeStart = AssistantAudioEngine.extractRawSegmentOrFallback(
+            vadSegmentSamples = vadFiltered,
+            segmentStart = -1L,
+            postCuePcm = pcmBytes,
+        )
+        assertTrue(fallbackNegativeStart === vadFiltered)
+    }
+
+    @Test
+    fun computeDuckVolume_ducksAudibleLevelsWithoutMutingOrRaising() {
+        // Media (max=15)
+        assertEquals(0, AssistantAudioDucker.computeDuckVolume(0, 15, AssistantAudioDucker.MEDIA_DUCK_RATIO, AssistantAudioDucker.MEDIA_DUCK_CAP_RATIO))
+        assertEquals(1, AssistantAudioDucker.computeDuckVolume(1, 15, AssistantAudioDucker.MEDIA_DUCK_RATIO, AssistantAudioDucker.MEDIA_DUCK_CAP_RATIO))
+        assertEquals(1, AssistantAudioDucker.computeDuckVolume(4, 15, AssistantAudioDucker.MEDIA_DUCK_RATIO, AssistantAudioDucker.MEDIA_DUCK_CAP_RATIO))
+        assertEquals(3, AssistantAudioDucker.computeDuckVolume(10, 15, AssistantAudioDucker.MEDIA_DUCK_RATIO, AssistantAudioDucker.MEDIA_DUCK_CAP_RATIO))
+        assertEquals(3, AssistantAudioDucker.computeDuckVolume(15, 15, AssistantAudioDucker.MEDIA_DUCK_RATIO, AssistantAudioDucker.MEDIA_DUCK_CAP_RATIO))
+
+        // Media (A10 max=31)
+        assertEquals(6, AssistantAudioDucker.computeDuckVolume(31, 31, AssistantAudioDucker.MEDIA_DUCK_RATIO, AssistantAudioDucker.MEDIA_DUCK_CAP_RATIO))
+        assertEquals(5, AssistantAudioDucker.computeDuckVolume(20, 31, AssistantAudioDucker.MEDIA_DUCK_RATIO, AssistantAudioDucker.MEDIA_DUCK_CAP_RATIO))
+
+        // Navigation & alerts (max=10, minWhenAudible=0)
+        assertEquals(0, AssistantAudioDucker.computeDuckVolume(0, 10, AssistantAudioDucker.ALERT_DUCK_RATIO, AssistantAudioDucker.ALERT_DUCK_CAP_RATIO, AssistantAudioDucker.ALERT_MIN_WHEN_AUDIBLE))
+        assertEquals(0, AssistantAudioDucker.computeDuckVolume(1, 10, AssistantAudioDucker.ALERT_DUCK_RATIO, AssistantAudioDucker.ALERT_DUCK_CAP_RATIO, AssistantAudioDucker.ALERT_MIN_WHEN_AUDIBLE))
+        assertEquals(0, AssistantAudioDucker.computeDuckVolume(3, 10, AssistantAudioDucker.ALERT_DUCK_RATIO, AssistantAudioDucker.ALERT_DUCK_CAP_RATIO, AssistantAudioDucker.ALERT_MIN_WHEN_AUDIBLE))
+        assertEquals(1, AssistantAudioDucker.computeDuckVolume(5, 10, AssistantAudioDucker.ALERT_DUCK_RATIO, AssistantAudioDucker.ALERT_DUCK_CAP_RATIO, AssistantAudioDucker.ALERT_MIN_WHEN_AUDIBLE))
+        assertEquals(1, AssistantAudioDucker.computeDuckVolume(10, 10, AssistantAudioDucker.ALERT_DUCK_RATIO, AssistantAudioDucker.ALERT_DUCK_CAP_RATIO, AssistantAudioDucker.ALERT_MIN_WHEN_AUDIBLE))
+    }
+
+    @Test
+    fun fastPathRouter_routesCruiseAndSmartCruiseWithoutHittingLaneKeepOrOpenApp() {
+        val cruiseOn = AssistantFastPathRouter.route("включи круиз контроль")
+        assertEquals("set_adas", cruiseOn?.tool)
+        assertEquals("cruise", cruiseOn?.stringArgs?.get("target"))
+        assertEquals("on", cruiseOn?.stringArgs?.get("state"))
+
+        val cruiseHyphen = AssistantFastPathRouter.route("включи круиз-контроль")
+        assertEquals("cruise", cruiseHyphen?.stringArgs?.get("target"))
+        assertEquals("on", cruiseHyphen?.stringArgs?.get("state"))
+
+        val cruiseShort = AssistantFastPathRouter.route("включи круиз")
+        assertEquals("cruise", cruiseShort?.stringArgs?.get("target"))
+        assertEquals("on", cruiseShort?.stringArgs?.get("state"))
+
+        val cruiseOff = AssistantFastPathRouter.route("выключи круиз контроль")
+        assertEquals("cruise", cruiseOff?.stringArgs?.get("target"))
+        assertEquals("off", cruiseOff?.stringArgs?.get("state"))
+
+        val accLatin = AssistantFastPathRouter.route("включи acc")
+        assertEquals("cruise", accLatin?.stringArgs?.get("target"))
+        assertEquals("on", accLatin?.stringArgs?.get("state"))
+
+        val accCyrillic = AssistantFastPathRouter.route("включи асс")
+        assertEquals("cruise", accCyrillic?.stringArgs?.get("target"))
+        assertEquals("on", accCyrillic?.stringArgs?.get("state"))
+
+        val smartOn = AssistantFastPathRouter.route("включи умный круиз контроль")
+        assertEquals("set_adas", smartOn?.tool)
+        assertEquals("smart_cruise", smartOn?.stringArgs?.get("target"))
+        assertEquals("on", smartOn?.stringArgs?.get("state"))
+
+        val smartShort = AssistantFastPathRouter.route("включи умный круиз")
+        assertEquals("smart_cruise", smartShort?.stringArgs?.get("target"))
+        assertEquals("on", smartShort?.stringArgs?.get("state"))
+
+        val smartOff = AssistantFastPathRouter.route("отключи умный круиз")
+        assertEquals("smart_cruise", smartOff?.stringArgs?.get("target"))
+        assertEquals("off", smartOff?.stringArgs?.get("state"))
+
+        val ngpPhrase = AssistantFastPathRouter.route("включи интеллектуальный круиз")
+        assertEquals("ngp", ngpPhrase?.stringArgs?.get("target"))
+        assertEquals("on", ngpPhrase?.stringArgs?.get("state"))
+
+        // Must never misroute to open_app or collide with unrelated Cyrillic words containing "асс".
+        assertEquals(null, AssistantFastPathRouter.route("открой круиз непонятный") { true })
+        assertEquals(null, AssistantFastPathRouter.route("включи ассистент") { false })
+        assertEquals(null, AssistantFastPathRouter.route("открой пассажир") { false })
+    }
+
+    @Test
+    fun cruiseHelpers_resolveNgpAvailabilityAndSmartCruiseSpeedTarget() {
+        assertFalse(isNgpAvailableForCruise(isConventionalCruise = true, tjaIcaState = MbCanBinaryState.On))
+        assertFalse(isNgpAvailableForCruise(isConventionalCruise = true, tjaIcaState = MbCanBinaryState.Unknown))
+        assertFalse(isNgpAvailableForCruise(isConventionalCruise = false, tjaIcaState = MbCanBinaryState.Unavailable("n/a")))
+        assertTrue(isNgpAvailableForCruise(isConventionalCruise = false, tjaIcaState = MbCanBinaryState.Off))
+        assertTrue(isNgpAvailableForCruise(isConventionalCruise = false, tjaIcaState = MbCanBinaryState.On))
+        assertTrue(isNgpAvailableForCruise(isConventionalCruise = false, tjaIcaState = MbCanBinaryState.Unknown))
+
+        assertEquals(109, computeSmartCruiseTargetSpeed(speedLimitKmh = 90, speedOffsetKmh = 19))
+        assertEquals(30, computeSmartCruiseTargetSpeed(speedLimitKmh = 20, speedOffsetKmh = 5))
+        assertEquals(160, computeSmartCruiseTargetSpeed(speedLimitKmh = 150, speedOffsetKmh = 20))
+        assertEquals(2_000L, LauncherCruisePresetController.SMART_CRUISE_SPEED_LIMIT_DELAY_MS)
     }
 }

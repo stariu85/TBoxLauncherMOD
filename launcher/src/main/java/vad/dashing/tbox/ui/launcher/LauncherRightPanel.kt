@@ -3597,7 +3597,8 @@ private fun LauncherDesktopGridItemView(
                     !surfaceCrossedAdasZone
                 val forceImmediateUnmount = session == null ||
                     surfaceCrossedAdasZone ||
-                    programWindowHiddenByMainVd
+                    programWindowHiddenByMainVd ||
+                    session.coveredByOverlay
                 var wasSurfaceHostMounted by remember(item.windowId, session?.generation) {
                     mutableStateOf(false)
                 }

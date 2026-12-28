@@ -1,13 +1,23 @@
 package vad.dashing.tbox.ui.launcher
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -38,9 +48,13 @@ import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.R
 import vad.dashing.tbox.assistant.AssistantConfig
 import vad.dashing.tbox.assistant.AssistantModelStore
+import vad.dashing.tbox.assistant.AssistantNativeLoader
 import vad.dashing.tbox.assistant.AssistantOrchestrator
 import vad.dashing.tbox.assistant.AssistantPermissionActivity
 import vad.dashing.tbox.assistant.AssistantStage
+import vad.dashing.tbox.assistant.AssistantTtsEngine
+import vad.dashing.tbox.assistant.AssistantTtsModel
+import vad.dashing.tbox.assistant.AssistantTtsStore
 
 @Composable
 internal fun NewSettingsAssistantSection(
@@ -51,6 +65,8 @@ internal fun NewSettingsAssistantSection(
 
     val assistantState by AssistantOrchestrator.state.collectAsStateWithLifecycle()
     val modelsState by AssistantModelStore.state.collectAsStateWithLifecycle()
+    val ttsStoreState by AssistantTtsStore.state.collectAsStateWithLifecycle()
+    val ttsEngineState by AssistantTtsEngine.state.collectAsStateWithLifecycle()
 
     var hasMicPermission by remember(context) {
         mutableStateOf(AssistantOrchestrator.hasRecordAudioPermission(context))
@@ -73,6 +89,15 @@ internal fun NewSettingsAssistantSection(
     var vadThresholdSliderPercent by remember(context) {
         mutableFloatStateOf(AssistantConfig.getVadThresholdPercent(context).toFloat())
     }
+    var ttsEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isTtsEnabled(context))
+    }
+    var selectedTtsModel by remember(context) {
+        mutableStateOf(AssistantConfig.getSelectedTtsModel(context))
+    }
+    var selectedTtsVoiceId by remember(context, selectedTtsModel) {
+        mutableStateOf(AssistantConfig.getSelectedTtsVoiceId(context, selectedTtsModel))
+    }
     var testCommandText by remember { mutableStateOf("") }
 
     val isRussian = remember {
@@ -81,6 +106,7 @@ internal fun NewSettingsAssistantSection(
 
     LaunchedEffect(context) {
         AssistantModelStore.refresh(context)
+        AssistantTtsStore.refresh(context)
         hasMicPermission = AssistantOrchestrator.hasRecordAudioPermission(context)
     }
 
@@ -89,6 +115,7 @@ internal fun NewSettingsAssistantSection(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasMicPermission = AssistantOrchestrator.hasRecordAudioPermission(context)
                 AssistantModelStore.refresh(context)
+                AssistantTtsStore.refresh(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -425,6 +452,370 @@ internal fun NewSettingsAssistantSection(
                         style = NewSettingsButtonStyle.Danger,
                         modifier = Modifier.weight(1f),
                     )
+                }
+            }
+        }
+
+        NewSettingsSectionCard(
+            title = stringResource(R.string.assistant_tts_title),
+        ) {
+            NewSettingsToggleRow(
+                label = stringResource(R.string.assistant_tts_enable_title),
+                description = stringResource(R.string.assistant_tts_enable_desc),
+                active = ttsEnabled,
+                onClick = {
+                    val next = !ttsEnabled
+                    ttsEnabled = next
+                    AssistantConfig.setTtsEnabled(context, next)
+                    if (!next) {
+                        AssistantTtsEngine.stop()
+                    }
+                    DclLogRecorder.log("Assistant", "Config changed: ttsEnabled=$next")
+                },
+            )
+
+            AnimatedVisibility(visible = ttsEnabled) {
+                val modelStatus = ttsStoreState.statusOf(selectedTtsModel)
+                val coreLibsReady = remember(modelsState.totalDownloadedBytes, modelsState.completedCount) {
+                    AssistantNativeLoader.areLibrariesReady(context)
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+                ) {
+                    NewSettingsGroupTitle(title = stringResource(R.string.assistant_tts_model_label))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+                    ) {
+                        AssistantTtsModel.entries.forEach { model ->
+                            val isSelected = model == selectedTtsModel
+                            val status = ttsStoreState.statusOf(model)
+                            val badge = if (status.isInstalled) {
+                                stringResource(
+                                    R.string.assistant_tts_model_ready,
+                                    AssistantModelStore.formatBytes(status.sizeBytes),
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.assistant_tts_model_missing,
+                                    AssistantModelStore.formatBytes(model.approxSizeBytes),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+                                    .background(
+                                        if (isSelected) {
+                                            NewSettingsDesign.AccentColor.copy(alpha = 0.16f)
+                                        } else {
+                                            NewSettingsDesign.resolvedSurfaceColor()
+                                        },
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) {
+                                            NewSettingsDesign.AccentColor
+                                        } else {
+                                            NewSettingsDesign.BorderColor.copy(alpha = 0.35f)
+                                        },
+                                        shape = RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius),
+                                    )
+                                    .clickable {
+                                        if (selectedTtsModel != model) {
+                                            AssistantTtsEngine.stop()
+                                            selectedTtsModel = model
+                                            selectedTtsVoiceId = AssistantConfig.getSelectedTtsVoiceId(context, model)
+                                            AssistantConfig.setSelectedTtsModel(context, model)
+                                            DclLogRecorder.log("Assistant", "Config changed: ttsModel=${model.id}")
+                                        }
+                                    }
+                                    .padding(
+                                        horizontal = NewSettingsDesign.ControlRowPaddingHorizontal,
+                                        vertical = NewSettingsDesign.ControlRowPaddingVertical,
+                                    ),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = if (isRussian) model.titleRu else model.titleEn,
+                                    color = NewSettingsDesign.TextPrimaryColor,
+                                    fontSize = NewSettingsDesign.ControlLabelSize,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (isRussian) model.descriptionRu else model.descriptionEn,
+                                    color = NewSettingsDesign.TextMutedColor,
+                                    fontSize = NewSettingsDesign.HelperTextSize,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = badge,
+                                    color = if (status.isInstalled) {
+                                        NewSettingsDesign.SuccessColor
+                                    } else {
+                                        NewSettingsDesign.TextMutedColor
+                                    },
+                                    fontSize = NewSettingsDesign.HelperTextSize,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+
+                    if (!coreLibsReady) {
+                        NewSettingsHelperText(
+                            text = stringResource(R.string.assistant_tts_libs_missing_hint),
+                            color = NewSettingsDesign.DangerColor,
+                        )
+                    }
+
+                    if (!modelStatus.isInstalled || modelStatus.isDownloading) {
+                        NewSettingsHelperText(
+                            text = stringResource(
+                                R.string.assistant_tts_download_hint,
+                                selectedTtsModel.zipFileName,
+                            ),
+                        )
+                    }
+
+                    if (modelStatus.isDownloading) {
+                        val totalBytes = modelStatus.totalBytes ?: selectedTtsModel.approxSizeBytes
+                        Text(
+                            text = if (totalBytes > 0L) {
+                                stringResource(
+                                    R.string.assistant_tts_downloading_file,
+                                    selectedTtsModel.zipFileName,
+                                    AssistantModelStore.formatBytes(modelStatus.downloadedBytes),
+                                    AssistantModelStore.formatBytes(totalBytes),
+                                )
+                            } else {
+                                stringResource(R.string.assistant_tts_preparing)
+                            },
+                            color = NewSettingsDesign.TextSecondaryColor,
+                            fontSize = NewSettingsDesign.HelperTextSize,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = NewSettingsDesign.HelperTextPaddingHorizontal),
+                        )
+                        val progress = modelStatus.progressFraction
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                color = NewSettingsDesign.AccentColor,
+                                trackColor = NewSettingsDesign.resolvedSurfaceColor(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                color = NewSettingsDesign.AccentColor,
+                                trackColor = NewSettingsDesign.resolvedSurfaceColor(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                            )
+                        }
+                    }
+
+                    if (!modelStatus.errorMessage.isNullOrBlank()) {
+                        NewSettingsHelperText(
+                            text = modelStatus.errorMessage,
+                            color = NewSettingsDesign.DangerColor,
+                        )
+                    }
+
+                    if (!ttsEngineState.errorMessage.isNullOrBlank()) {
+                        NewSettingsHelperText(
+                            text = ttsEngineState.errorMessage.orEmpty(),
+                            color = NewSettingsDesign.DangerColor,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+                    ) {
+                        if (modelStatus.isDownloading) {
+                            NewSettingsActionButton(
+                                label = stringResource(R.string.assistant_tts_cancel_button),
+                                onClick = { AssistantTtsStore.cancelDownload() },
+                                style = NewSettingsButtonStyle.Danger,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else if (!modelStatus.isInstalled) {
+                            NewSettingsActionButton(
+                                label = stringResource(
+                                    R.string.assistant_tts_download_button,
+                                    if (isRussian) selectedTtsModel.titleRu else selectedTtsModel.titleEn,
+                                ),
+                                onClick = {
+                                    AssistantTtsStore.startDownload(context, selectedTtsModel, mailRuUrl)
+                                },
+                                style = NewSettingsButtonStyle.Primary,
+                                enabled = !ttsStoreState.isDownloading,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            NewSettingsActionButton(
+                                label = stringResource(R.string.assistant_tts_delete_button),
+                                onClick = { AssistantTtsStore.deleteModel(context, selectedTtsModel) },
+                                style = NewSettingsButtonStyle.Danger,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    NewSettingsGroupTitle(title = stringResource(R.string.assistant_tts_voices_label))
+
+                    if (!modelStatus.isInstalled) {
+                        NewSettingsHelperText(
+                            text = stringResource(R.string.assistant_tts_voices_need_download),
+                        )
+                    } else if (ttsEngineState.isLoading) {
+                        NewSettingsHelperText(
+                            text = stringResource(R.string.assistant_tts_loading_voice),
+                            color = NewSettingsDesign.AccentColor,
+                        )
+                    }
+
+                    selectedTtsModel.voices.forEach { voice ->
+                        val isVoiceSelected = voice.id == selectedTtsVoiceId
+                        val isVoiceActive = ttsEngineState.isVoiceActive(selectedTtsModel, voice.id)
+                        val isVoiceBusy = isVoiceActive && (ttsEngineState.isLoading || ttsEngineState.isSynthesizing)
+                        val isVoicePlaying = isVoiceActive && ttsEngineState.isPlaying
+                        val canPlay = modelStatus.isInstalled && coreLibsReady
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+                                .background(
+                                    if (isVoiceSelected) {
+                                        NewSettingsDesign.AccentColor.copy(alpha = 0.14f)
+                                    } else {
+                                        NewSettingsDesign.resolvedSurfaceColor()
+                                    },
+                                )
+                                .border(
+                                    width = if (isVoiceSelected) 1.dp else 0.dp,
+                                    color = if (isVoiceSelected) {
+                                        NewSettingsDesign.AccentColor
+                                    } else {
+                                        NewSettingsDesign.resolvedSurfaceColor()
+                                    },
+                                    shape = RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius),
+                                )
+                                .clickable {
+                                    selectedTtsVoiceId = voice.id
+                                    AssistantConfig.setSelectedTtsVoiceId(context, selectedTtsModel, voice.id)
+                                    DclLogRecorder.log(
+                                        "Assistant",
+                                        "Config changed: ttsVoice=${selectedTtsModel.id}:${voice.id}",
+                                    )
+                                }
+                                .padding(
+                                    start = NewSettingsDesign.ControlRowPaddingHorizontal,
+                                    end = 8.dp,
+                                    top = 8.dp,
+                                    bottom = 8.dp,
+                                ),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .border(
+                                            width = if (isVoiceSelected) 5.dp else 1.5.dp,
+                                            color = if (isVoiceSelected) {
+                                                NewSettingsDesign.AccentColor
+                                            } else {
+                                                NewSettingsDesign.TextMutedColor
+                                            },
+                                            shape = CircleShape,
+                                        ),
+                                )
+                                Text(
+                                    text = if (isRussian) voice.labelRu else voice.labelEn,
+                                    color = if (isVoiceSelected) {
+                                        NewSettingsDesign.TextPrimaryColor
+                                    } else {
+                                        NewSettingsDesign.TextSecondaryColor
+                                    },
+                                    fontSize = NewSettingsDesign.ControlLabelSize,
+                                    fontWeight = if (isVoiceSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            isVoiceActive -> NewSettingsDesign.DangerColor.copy(alpha = 0.2f)
+                                            canPlay -> NewSettingsDesign.AccentColor.copy(alpha = 0.18f)
+                                            else -> NewSettingsDesign.BorderColor.copy(alpha = 0.2f)
+                                        },
+                                    )
+                                    .clickable(enabled = canPlay || isVoiceActive) {
+                                        AssistantTtsEngine.previewVoice(context, selectedTtsModel, voice)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                when {
+                                    isVoiceBusy -> {
+                                        CircularProgressIndicator(
+                                            color = NewSettingsDesign.AccentColor,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    isVoicePlaying -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(NewSettingsDesign.DangerColor),
+                                        )
+                                    }
+                                    else -> {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = stringResource(R.string.assistant_tts_play_cd),
+                                            tint = if (canPlay) {
+                                                NewSettingsDesign.AccentColor
+                                            } else {
+                                                NewSettingsDesign.TextMutedColor.copy(alpha = 0.5f)
+                                            },
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

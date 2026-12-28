@@ -308,7 +308,7 @@ internal object PlatformAudioRepository {
  * Android 9 head-unit firmware adds a hidden STREAM_NAVIGATION stream; it is not part of
  * the public SDK, so resolve it at runtime instead of hard-coding a stock AOSP stream.
  */
-private fun resolveA9NavigationStream(): Int =
+internal fun resolveA9NavigationStream(): Int =
     runCatching { AudioManager::class.java.getField("STREAM_NAVIGATION").getInt(null) }
         .getOrDefault(10)
 

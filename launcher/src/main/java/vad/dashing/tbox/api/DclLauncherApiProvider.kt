@@ -10,26 +10,45 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
 import vad.dashing.dclwm.Protocol
+import vad.dashing.tbox.assistant.AssistantOrchestrator
+import vad.dashing.tbox.assistant.AssistantStatusOverlayWindow
+import vad.dashing.tbox.assistant.ExternalLlmQueryResult
+import vad.dashing.tbox.assistant.ExternalLlmStatus
+import vad.dashing.tbox.ui.LaunchableAppEntry
 import vad.dashing.tbox.ui.launcher.LauncherActiveAppTracker
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.LauncherAppLaunchMode
 import vad.dashing.tbox.ui.launcher.LauncherCruisePresetController
+import vad.dashing.tbox.ui.launcher.LauncherSplitPresetStore
 import vad.dashing.tbox.ui.launcher.LauncherVirtualDisplayManager
 import vad.dashing.tbox.ui.launcher.launchLauncherAppEmbedded
 import vad.dashing.tbox.ui.launcher.launchLauncherAppFreeWindow
 import vad.dashing.tbox.ui.launcher.launchLauncherAppFullscreen
 import vad.dashing.tbox.ui.launcher.launchLauncherAppFullWidth
+import vad.dashing.tbox.ui.launcher.launchSplitPreset
+import vad.dashing.tbox.ui.launcher.resolveLaunchIntent
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * ContentProvider implementing DCL LAUNCHER API FOR VENDOR RU v1.2 spec.
+ * ContentProvider implementing DCL Launcher API v4.
  *
  * Authority: `ras.dashing.tbox.launcher.api`
  * Transport: `ContentResolver.call(uri, method, arg, extras)`
+ * Allowed callers: `vad.dashing.tbox`, `com.jitur.dashingvoice` (plus own UID).
  *
  * Methods:
- * - `launchApp`: Opens applications in specified mode (`fullscreen` or `app_area`).
+ * - `launchApp`: Opens applications in specified mode (`app_area`, `full_width`, or `fullscreen`).
+ * - `getSplitPresets`: Returns configured split presets and app availability.
+ * - `launchSplitPreset`: Launches a saved split preset by `presetId` or `presetName`.
+ * - `getLlmState`: Returns status of the optional local Qwen3 model.
+ * - `queryLlm`: Runs single-turn inference on the local Qwen3 model (`text` or `tool_json` mode).
+ * - `showAssistantBubble`: Shows or updates the system assistant frosted-glass bubble.
+ * - `hideAssistantBubble`: Hides the external assistant bubble owned by the caller.
+ * - `getAssistantBubbleState`: Returns visibility, owner and stage of the assistant bubble.
  * - `getUiState` / `getUiChrome`: Returns desktop geometry, panel heights, ADAS bounds, screen mode and Smart ACC state.
  * - `getCapabilities`: Returns launcher API capabilities.
  * - `setSmartAcc` / `setSmartSpeedLimit`: Enables or disables Smart ACC by speed limit signs.
@@ -40,7 +59,6 @@ class DclLauncherApiProvider : ContentProvider() {
 
     companion object {
         private const val TAG = "DclLauncherApiProvider"
-        private const val TARGET_PACKAGE = "vad.dashing.tbox"
         private val mainHandler = Handler(Looper.getMainLooper())
         private val smartAccLock = Any()
         private val processedRequestIds = ConcurrentHashMap<String, Long>()
@@ -68,6 +86,13 @@ class DclLauncherApiProvider : ContentProvider() {
 
         return when (method) {
             "launchApp" -> handleLaunchApp(arg, extras)
+            "getSplitPresets" -> handleGetSplitPresets()
+            "launchSplitPreset" -> handleLaunchSplitPreset(arg, extras)
+            "getLlmState" -> handleGetLlmState()
+            "queryLlm" -> handleQueryLlm(arg, extras)
+            "showAssistantBubble" -> handleShowAssistantBubble(arg, extras)
+            "hideAssistantBubble" -> handleHideAssistantBubble()
+            "getAssistantBubbleState" -> handleGetAssistantBubbleState()
             "getUiState", "getUiChrome" -> handleGetUiState()
             "getCapabilities" -> handleGetCapabilities()
             "setSmartAcc", "setSmartSpeedLimit" -> handleSetSmartAcc(arg, extras)
@@ -109,14 +134,18 @@ class DclLauncherApiProvider : ContentProvider() {
 
     private fun checkCallingPermission() {
         val callingUid = Binder.getCallingUid()
-        if (callingUid == Process.myUid()) {
+        val myUid = Process.myUid()
+        if (callingUid == myUid) {
             return
         }
 
         val ctx = context ?: throw SecurityException("Context is null")
         val packages = ctx.packageManager.getPackagesForUid(callingUid)
-        if (packages == null || !packages.contains(TARGET_PACKAGE)) {
-            throw SecurityException("Calling package (UID $callingUid) is not $TARGET_PACKAGE")
+        if (!isDclApiCallerAllowed(callingUid, myUid, packages)) {
+            throw SecurityException(
+                "Calling package (UID $callingUid) is not in allowed packages: " +
+                    DCL_API_ALLOWED_CALLER_PACKAGES.joinToString(", "),
+            )
         }
     }
 
@@ -144,31 +173,13 @@ class DclLauncherApiProvider : ContentProvider() {
             mode.equals("no_adas", ignoreCase = true)
 
         // Idempotency check
-        if (!requestId.isNullOrBlank()) {
-            val now = System.currentTimeMillis()
-            if (processedRequestIds.size >= MAX_PROCESSED_REQUEST_IDS) {
-                cleanExpiredRequestIds(now)
-            }
-            var isDuplicate = false
-            processedRequestIds.compute(requestId) { _, prevTime ->
-                if (prevTime != null && (now - prevTime) < REQUEST_ID_EXPIRE_MS) {
-                    isDuplicate = true
-                    prevTime
-                } else {
-                    now
-                }
-            }
-            if (isDuplicate) {
-                Log.d(TAG, "Duplicate launch request ignored for requestId=$requestId")
-                return Bundle().apply {
-                    putString("status", "accepted")
-                    putString("mode", mode)
-                    putString("packageName", pkg)
-                    putString("message", "Duplicate request ignored")
-                }
-            }
-            if (processedRequestIds.size > MAX_PROCESSED_REQUEST_IDS) {
-                evictOldestRequestIds(now)
+        if (isDuplicateRequestId(requestId)) {
+            Log.d(TAG, "Duplicate launch request ignored for requestId=$requestId")
+            return Bundle().apply {
+                putString("status", "accepted")
+                putString("mode", mode)
+                putString("packageName", pkg)
+                putString("message", "Duplicate request ignored")
             }
         }
 
@@ -176,6 +187,15 @@ class DclLauncherApiProvider : ContentProvider() {
             putString("status", "error")
             putString("errorCode", "internal")
             putString("message", "Application context is null")
+        }
+
+        if (activityClass.isNullOrBlank() && resolveLaunchIntent(appCtx, pkg) == null) {
+            return Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "app_not_found")
+                putString("packageName", pkg)
+                putString("message", "No launchable activity found for package: $pkg")
+            }
         }
 
         val launchMode = when {
@@ -264,6 +284,425 @@ class DclLauncherApiProvider : ContentProvider() {
             putString("status", "ok")
             putString("mode", mode)
             putString("packageName", pkg)
+        }
+    }
+
+    private fun handleGetSplitPresets(): Bundle {
+        val appCtx = context?.applicationContext ?: return Bundle().apply {
+            putString("status", "error")
+            putString("errorCode", "internal")
+            putString("message", "Application context is null")
+        }
+
+        val presets = LauncherSplitPresetStore.loadPresets(appCtx)
+        val availabilityCache = mutableMapOf<String, Boolean>()
+        fun isAppAvailable(pkg: String): Boolean =
+            availabilityCache.getOrPut(pkg) { resolveLaunchIntent(appCtx, pkg) != null }
+
+        val jsonArray = JSONArray()
+        val presetBundles = ArrayList<Bundle>(presets.size)
+        presets.forEach { preset ->
+            val leftAvailable = isAppAvailable(preset.leftPackage)
+            val rightAvailable = isAppAvailable(preset.rightPackage)
+            val available = leftAvailable && rightAvailable
+            jsonArray.put(
+                JSONObject()
+                    .put("id", preset.id)
+                    .put("name", preset.name)
+                    .put("leftPackage", preset.leftPackage)
+                    .put("rightPackage", preset.rightPackage)
+                    .put("leftRatio", preset.leftRatio.toDouble())
+                    .put("leftAvailable", leftAvailable)
+                    .put("rightAvailable", rightAvailable)
+                    .put("available", available),
+            )
+            presetBundles.add(
+                Bundle().apply {
+                    putString("id", preset.id)
+                    putString("name", preset.name)
+                    putString("leftPackage", preset.leftPackage)
+                    putString("rightPackage", preset.rightPackage)
+                    putFloat("leftRatio", preset.leftRatio)
+                    putBoolean("leftAvailable", leftAvailable)
+                    putBoolean("rightAvailable", rightAvailable)
+                    putBoolean("available", available)
+                },
+            )
+        }
+
+        return Bundle().apply {
+            putString("status", "ok")
+            putInt("count", presets.size)
+            putString("presetsJson", jsonArray.toString())
+            putParcelableArrayList("presets", presetBundles)
+        }
+    }
+
+    private fun handleLaunchSplitPreset(arg: String?, extras: Bundle?): Bundle {
+        val appCtx = context?.applicationContext ?: return Bundle().apply {
+            putString("status", "error")
+            putString("errorCode", "internal")
+            putString("message", "Application context is null")
+        }
+
+        val presetId = extras?.getString("presetId")?.takeIf { it.isNotBlank() }
+            ?: arg?.takeIf { it.isNotBlank() }
+        val presetName = extras?.getString("presetName")?.takeIf { it.isNotBlank() }
+        val requestId = extras?.getString("requestId")
+
+        val presets = LauncherSplitPresetStore.loadPresets(appCtx)
+        val preset = when (val result = findSplitPreset(presets, presetId, presetName)) {
+            is SplitPresetLookupResult.Found -> result.preset
+            SplitPresetLookupResult.MissingQuery -> return Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "invalid_args")
+                putString("message", "presetId or presetName parameter is required")
+            }
+            SplitPresetLookupResult.NotFound -> return Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "preset_not_found")
+                putString("message", "Split preset not found")
+                if (!presetId.isNullOrBlank()) putString("presetId", presetId)
+                if (!presetName.isNullOrBlank()) putString("presetName", presetName)
+            }
+            is SplitPresetLookupResult.Ambiguous -> return Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "ambiguous_preset")
+                putString("message", "Multiple split presets match '$presetName'")
+                putStringArrayList("candidateIds", ArrayList(result.candidates.map { it.id }))
+                putStringArrayList("candidateNames", ArrayList(result.candidates.map { it.name }))
+            }
+        }
+
+        val missingPackages = listOf(preset.leftPackage, preset.rightPackage)
+            .distinct()
+            .filter { resolveLaunchIntent(appCtx, it) == null }
+        if (missingPackages.isNotEmpty()) {
+            return Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "app_not_found")
+                putString("presetId", preset.id)
+                putString("presetName", preset.name)
+                putString("message", "Missing launchable app(s): ${missingPackages.joinToString(", ")}")
+                putStringArrayList("missingPackages", ArrayList(missingPackages))
+            }
+        }
+
+        if (isDuplicateRequestId(requestId)) {
+            Log.d(TAG, "Duplicate split preset launch ignored for requestId=$requestId")
+            return Bundle().apply {
+                putString("status", "accepted")
+                putString("presetId", preset.id)
+                putString("presetName", preset.name)
+                putString("leftPackage", preset.leftPackage)
+                putString("rightPackage", preset.rightPackage)
+                putFloat("leftRatio", preset.leftRatio)
+                putString("message", "Duplicate request ignored")
+            }
+        }
+
+        val callingUid = Binder.getCallingUid()
+        Log.d(
+            TAG,
+            "launchSplitPreset id=${preset.id} name=${preset.name} " +
+                "left=${preset.leftPackage} right=${preset.rightPackage} callerUid=$callingUid",
+        )
+
+        mainHandler.post {
+            try {
+                val launchCtx = vad.dashing.tbox.LauncherHomeActivityHolder.instance ?: appCtx
+                val stubApps = listOf(preset.leftPackage, preset.rightPackage)
+                    .distinct()
+                    .map { pkg ->
+                        LaunchableAppEntry(
+                            packageName = pkg,
+                            label = pkg.substringAfterLast('.'),
+                            icon = null,
+                        )
+                    }
+                launchSplitPreset(launchCtx, preset, stubApps)
+                DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to launch split preset id=${preset.id}", e)
+            }
+        }
+
+        return Bundle().apply {
+            putString("status", "ok")
+            putString("presetId", preset.id)
+            putString("presetName", preset.name)
+            putString("leftPackage", preset.leftPackage)
+            putString("rightPackage", preset.rightPackage)
+            putFloat("leftRatio", preset.leftRatio)
+        }
+    }
+
+    private fun handleGetLlmState(): Bundle {
+        val appCtx = context?.applicationContext ?: return Bundle().apply {
+            putString("status", "error")
+            putString("errorCode", "internal")
+            putString("message", "Application context is null")
+        }
+        return buildLlmStateBundle(AssistantOrchestrator.getExternalLlmStatus(appCtx))
+    }
+
+    private fun buildLlmStateBundle(status: ExternalLlmStatus): Bundle = Bundle().apply {
+        putString("status", "ok")
+        putBoolean("runtimeReady", status.runtimeReady)
+        putBoolean("modelFilePresent", status.modelFilePresent)
+        putBoolean("modelDownloaded", status.modelDownloaded)
+        putBoolean("modelLoaded", status.modelLoaded)
+        putBoolean("downloading", status.downloading)
+        putBoolean("busy", status.busy)
+        putBoolean("safeMode", status.safeMode)
+        putString("modelName", status.modelName)
+        putLong("modelSizeBytes", status.modelSizeBytes)
+        putBoolean("modelIsFineTuned", status.modelIsFineTuned)
+    }
+
+    private fun handleQueryLlm(arg: String?, extras: Bundle?): Bundle {
+        val appCtx = context?.applicationContext ?: return Bundle().apply {
+            putString("status", "error")
+            putString("errorCode", "internal")
+            putString("message", "Application context is null")
+        }
+
+        val prompt = extras?.getString("prompt")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: arg?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "invalid_args")
+                putString("message", "prompt parameter is missing or empty")
+            }
+
+        val rawMode = extras?.getString("mode")
+        val mode = parseDclLlmQueryMode(rawMode) ?: return Bundle().apply {
+            putString("status", "error")
+            putString("errorCode", "invalid_args")
+            putString("message", "Unsupported LLM mode: $rawMode (expected 'text' or 'tool_json')")
+        }
+
+        val options = resolveDclLlmQueryOptions(
+            mode = mode,
+            hasExplicitSystemPrompt = extras?.containsKey("systemPrompt") == true,
+            explicitSystemPrompt = extras?.getString("systemPrompt"),
+            requestedMaxTokens = if (extras?.containsKey("maxTokens") == true) extras.getInt("maxTokens") else null,
+            requestedTimeoutMs = if (extras?.containsKey("timeoutMs") == true) extras.getInt("timeoutMs") else null,
+            requestedTemperature = if (extras?.containsKey("temperature") == true) extras.getFloat("temperature") else null,
+            requestedTopP = if (extras?.containsKey("topP") == true) extras.getFloat("topP") else null,
+            requestedTopK = if (extras?.containsKey("topK") == true) extras.getInt("topK") else null,
+            requestedRepeatPenalty = if (extras?.containsKey("repeatPenalty") == true) extras.getFloat("repeatPenalty") else null,
+        )
+        val autoLoad = if (extras?.containsKey("autoLoad") == true) extras.getBoolean("autoLoad", true) else true
+        val requestId = extras?.getString("requestId")
+
+        if (isDuplicateRequestId(requestId)) {
+            Log.d(TAG, "Duplicate LLM query ignored for requestId=$requestId")
+            return Bundle().apply {
+                putString("status", "accepted")
+                putString("mode", mode.wireName)
+                putString("message", "Duplicate request ignored")
+            }
+        }
+
+        Log.d(
+            TAG,
+            "queryLlm mode=${mode.wireName} promptLen=${prompt.length} maxTokens=${options.maxTokens} " +
+                "timeoutMs=${options.timeoutMs} autoLoad=$autoLoad callerUid=${Binder.getCallingUid()}",
+        )
+
+        val result = runBlocking {
+            AssistantOrchestrator.queryLlmExternally(
+                context = appCtx,
+                prompt = prompt,
+                options = options,
+                autoLoad = autoLoad,
+            )
+        }
+
+        return when (result) {
+            is ExternalLlmQueryResult.Success -> Bundle().apply {
+                putString("status", "ok")
+                putString("mode", mode.wireName)
+                putString("text", result.text)
+                putString("rawOutput", result.text)
+                putLong("inferenceMs", result.inferenceMs)
+                putLong("loadMs", result.loadMs)
+                putString("modelName", result.modelName)
+                putBoolean("modelIsFineTuned", true)
+                putBoolean("modelLoaded", true)
+            }
+            ExternalLlmQueryResult.SafeMode -> Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "safe_mode")
+                putString("message", "Local LLM is unavailable in launcher safe mode")
+            }
+            is ExternalLlmQueryResult.ModelNotDownloaded -> Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "model_not_downloaded")
+                putString("message", "Local Qwen model or runtime is not downloaded in launcher settings")
+                putBoolean("runtimeReady", result.status.runtimeReady)
+                putBoolean("modelFilePresent", result.status.modelFilePresent)
+                putBoolean("downloading", result.status.downloading)
+                putString("modelName", result.status.modelName)
+            }
+            is ExternalLlmQueryResult.NotLoaded -> Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "llm_not_loaded")
+                putString("message", "Local Qwen model is not loaded (pass autoLoad=true to load on demand)")
+                putString("modelName", result.status.modelName)
+            }
+            ExternalLlmQueryResult.Busy -> Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "busy")
+                putString("message", "Local LLM is busy with another request")
+            }
+            ExternalLlmQueryResult.Timeout -> Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "timeout")
+                putString("message", "Local LLM inference timed out after ${options.timeoutMs}ms")
+            }
+            is ExternalLlmQueryResult.LoadFailed -> Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "load_failed")
+                putString("message", result.message)
+            }
+            is ExternalLlmQueryResult.InferenceFailed -> Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "inference_failed")
+                putString("message", result.message)
+            }
+        }
+    }
+
+    private fun resolveCallerPackageName(): String {
+        val appCtx = context?.applicationContext ?: return ""
+        val callingUid = Binder.getCallingUid()
+        if (callingUid == Process.myUid()) return appCtx.packageName
+        val packages = appCtx.packageManager.getPackagesForUid(callingUid) ?: return ""
+        return packages.firstOrNull { it in DCL_API_ALLOWED_CALLER_PACKAGES }
+            ?: packages.firstOrNull().orEmpty()
+    }
+
+    private fun handleShowAssistantBubble(arg: String?, extras: Bundle?): Bundle {
+        val appCtx = context?.applicationContext ?: return Bundle().apply {
+            putString("status", "error")
+            putString("errorCode", "internal")
+            putString("message", "Application context is null")
+        }
+
+        val rawText = extras?.getString("text")
+            ?: extras?.getString("statusText")
+            ?: arg
+        val text = sanitizeAssistantBubbleText(rawText, BUBBLE_MAX_TEXT_LENGTH)
+        if (text.isBlank()) {
+            return Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "invalid_args")
+                putString("message", "text parameter is missing or empty")
+            }
+        }
+
+        val rawStage = extras?.getString("stage") ?: extras?.getString("state")
+        val stage = parseAssistantBubbleStage(rawStage) ?: return Bundle().apply {
+            putString("status", "error")
+            putString("errorCode", "invalid_args")
+            putString("message", "Unsupported bubble stage: $rawStage")
+        }
+
+        val transcript = sanitizeAssistantBubbleText(
+            extras?.getString("transcript"),
+            BUBBLE_MAX_TRANSCRIPT_LENGTH,
+        )
+        val requestedAutoHideMs = if (extras?.containsKey("autoHideMs") == true) {
+            extras.getInt("autoHideMs")
+        } else {
+            null
+        }
+        val autoHideMs = resolveAssistantBubbleAutoHideMs(stage, text, requestedAutoHideMs)
+        val ownerPackage = resolveCallerPackageName()
+
+        return when (
+            val result = AssistantStatusOverlayWindow.showExternal(
+                context = appCtx,
+                ownerPackage = ownerPackage,
+                stage = stage,
+                text = text,
+                transcript = transcript,
+                autoHideMs = autoHideMs,
+            )
+        ) {
+            AssistantStatusOverlayWindow.ExternalBubbleActionResult.Shown -> Bundle().apply {
+                putString("status", "ok")
+                putBoolean("visible", true)
+                putString("stage", assistantStageWireName(stage))
+                putString("owner", ownerPackage)
+                putInt("autoHideMs", autoHideMs)
+            }
+            AssistantStatusOverlayWindow.ExternalBubbleActionResult.OverlayPermissionMissing -> Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "overlay_permission_missing")
+                putString("message", "SYSTEM_ALERT_WINDOW permission is not granted to launcher")
+            }
+            is AssistantStatusOverlayWindow.ExternalBubbleActionResult.BusyByInternal -> Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "busy")
+                putString("message", "Assistant bubble is currently used by the built-in assistant")
+                putString("stage", assistantStageWireName(result.stage))
+            }
+            else -> Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "internal")
+                putString("message", "Unexpected bubble action result")
+            }
+        }
+    }
+
+    private fun handleHideAssistantBubble(): Bundle {
+        val callingUid = Binder.getCallingUid()
+        val isSelf = callingUid == Process.myUid()
+        val ownerPackage = resolveCallerPackageName()
+
+        return when (
+            val result = AssistantStatusOverlayWindow.hideExternal(
+                ownerPackage = ownerPackage,
+                allowAnyOwner = isSelf,
+            )
+        ) {
+            is AssistantStatusOverlayWindow.ExternalBubbleActionResult.Hidden -> Bundle().apply {
+                putString("status", "ok")
+                putBoolean("hidden", result.wasVisible)
+                putBoolean("visible", false)
+            }
+            is AssistantStatusOverlayWindow.ExternalBubbleActionResult.BusyByOther -> Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "busy")
+                putString("owner", result.ownerPackage)
+                putString("message", "Assistant bubble is owned by ${result.ownerPackage}")
+            }
+            else -> Bundle().apply {
+                putString("status", "error")
+                putString("errorCode", "internal")
+                putString("message", "Unexpected bubble hide result")
+            }
+        }
+    }
+
+    private fun handleGetAssistantBubbleState(): Bundle {
+        val appCtx = context?.applicationContext ?: return Bundle().apply {
+            putString("status", "error")
+            putString("errorCode", "internal")
+            putString("message", "Application context is null")
+        }
+        val snapshot = AssistantStatusOverlayWindow.getBubbleSnapshot(appCtx)
+        return Bundle().apply {
+            putString("status", "ok")
+            putBoolean("visible", snapshot.visible)
+            putBoolean("overlayPermissionGranted", snapshot.overlayPermissionGranted)
+            putString("mode", snapshot.mode)
+            putString("owner", snapshot.ownerPackage)
+            putString("stage", assistantStageWireName(snapshot.stage))
+            putBoolean("busyByInternal", snapshot.busyByInternal)
         }
     }
 
@@ -409,10 +848,17 @@ class DclLauncherApiProvider : ContentProvider() {
     private fun handleGetCapabilities(): Bundle {
         return Bundle().apply {
             putString("status", "ok")
-            putInt("apiVersion", 1)
+            putInt("apiVersion", 4)
             putBoolean("launchFullscreen", true)
             putBoolean("launchAppArea", true)
             putBoolean("launchFullWidth", true)
+            putBoolean("splitPresets", true)
+            putBoolean("launchSplitPreset", true)
+            putBoolean("localLlm", true)
+            putBoolean("llmStateQuery", true)
+            putBoolean("llmTextQuery", true)
+            putBoolean("llmToolJsonQuery", true)
+            putBoolean("assistantBubble", true)
             putBoolean("uiStateQuery", true)
             putBoolean("uiStateEvents", true)
             putBoolean("adasPanel", true)
@@ -421,6 +867,27 @@ class DclLauncherApiProvider : ContentProvider() {
             putBoolean("smartAccBySpeedLimit", true)
             putString("screenModes", "home,single,full_width,fullscreen,split")
         }
+    }
+
+    private fun isDuplicateRequestId(requestId: String?): Boolean {
+        if (requestId.isNullOrBlank()) return false
+        val now = System.currentTimeMillis()
+        if (processedRequestIds.size >= MAX_PROCESSED_REQUEST_IDS) {
+            cleanExpiredRequestIds(now)
+        }
+        var isDuplicate = false
+        processedRequestIds.compute(requestId) { _, prevTime ->
+            if (prevTime != null && (now - prevTime) < REQUEST_ID_EXPIRE_MS) {
+                isDuplicate = true
+                prevTime
+            } else {
+                now
+            }
+        }
+        if (processedRequestIds.size > MAX_PROCESSED_REQUEST_IDS) {
+            evictOldestRequestIds(now)
+        }
+        return isDuplicate
     }
 
     private fun cleanExpiredRequestIds(now: Long = System.currentTimeMillis()) {

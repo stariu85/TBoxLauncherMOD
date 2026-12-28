@@ -27,13 +27,16 @@ internal object AssistantConfig {
     private const val KEY_WHEEL_BUTTON_ENABLED = "assistant_wheel_button_enabled"
     private const val KEY_VAD_MIN_SILENCE_MS = "assistant_vad_min_silence_ms"
     private const val KEY_VAD_THRESHOLD_PERCENT = "assistant_vad_threshold_percent"
+    private const val KEY_TTS_ENABLED = "assistant_tts_enabled"
+    private const val KEY_TTS_MODEL_ID = "assistant_tts_model_id"
+    private const val KEY_TTS_VOICE_PREFIX = "assistant_tts_voice_"
 
     const val DEFAULT_VAD_MIN_SILENCE_MS = 700
     const val MIN_VAD_MIN_SILENCE_MS = 500
     const val MAX_VAD_MIN_SILENCE_MS = 2_000
     const val VAD_MIN_SILENCE_STEP_MS = 100
 
-    const val DEFAULT_VAD_THRESHOLD_PERCENT = 45
+    const val DEFAULT_VAD_THRESHOLD_PERCENT = 35
     const val MIN_VAD_THRESHOLD_PERCENT = 10
     const val MAX_VAD_THRESHOLD_PERCENT = 90
     const val VAD_THRESHOLD_STEP_PERCENT = 5
@@ -49,6 +52,7 @@ internal object AssistantConfig {
     const val VAD_WINDOW_SIZE = 512
     const val STT_FEATURE_DIM = 64
     const val STT_THREADS = 2
+    const val TTS_THREADS = 2
     // SM6150 has 2x big (CPU 6-7) + 6x little (CPU 0-5): keep decode on 2 threads to avoid
     // big.LITTLE layer-barrier stalls and UI starvation while allowing wider batch prefill.
     const val LLM_THREADS = 2
@@ -106,6 +110,9 @@ internal object AssistantConfig {
         return File(modelsDir(context), spec.fileName)
     }
 
+    fun ttsModelDir(context: Context, model: AssistantTtsModel): File =
+        File(modelsDir(context), model.dirName)
+
     fun getModelsMailRuUrl(context: Context): String {
         val stored = prefs(context).getString(KEY_MODELS_MAILRU_URL, null)?.trim()
         return if (!stored.isNullOrBlank()) stored else DEFAULT_MODELS_MAILRU_URL
@@ -134,6 +141,30 @@ internal object AssistantConfig {
 
     fun setWheelButtonEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_WHEEL_BUTTON_ENABLED, enabled).apply()
+    }
+
+    fun isTtsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_TTS_ENABLED, false)
+
+    fun setTtsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_TTS_ENABLED, enabled).apply()
+    }
+
+    fun getSelectedTtsModel(context: Context): AssistantTtsModel =
+        AssistantTtsModel.fromId(prefs(context).getString(KEY_TTS_MODEL_ID, null))
+
+    fun setSelectedTtsModel(context: Context, model: AssistantTtsModel) {
+        prefs(context).edit().putString(KEY_TTS_MODEL_ID, model.id).apply()
+    }
+
+    fun getSelectedTtsVoiceId(context: Context, model: AssistantTtsModel): String {
+        val stored = prefs(context).getString(KEY_TTS_VOICE_PREFIX + model.id, null)?.trim()
+        return model.voices.firstOrNull { it.id == stored }?.id ?: model.defaultVoiceId
+    }
+
+    fun setSelectedTtsVoiceId(context: Context, model: AssistantTtsModel, voiceId: String) {
+        val valid = model.voices.firstOrNull { it.id == voiceId }?.id ?: model.defaultVoiceId
+        prefs(context).edit().putString(KEY_TTS_VOICE_PREFIX + model.id, valid).apply()
     }
 
     fun normalizeVadMinSilenceMs(ms: Int): Int {

@@ -35,6 +35,7 @@ snakeyamlEngine = "3.0.1"
 sceneview = "4.20.0"
 llamaAndroid = "6.0.0"
 sherpaOnnx = "2.0.1"
+onnxruntimeAndroid = "1.28.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -78,6 +79,7 @@ snakeyaml-engine = { group = "org.snakeyaml", name = "snakeyaml-engine", version
 sceneview = { group = "io.github.sceneview", name = "sceneview", version.ref = "sceneview" }
 llama-android = { group = "net.ladenthin", name = "llama-android", version.ref = "llamaAndroid" }
 sherpa-onnx = { group = "com.github.k2-fsa.sherpa-onnx", name = "sherpa-onnx", version.ref = "sherpaOnnx" }
+onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxruntimeAndroid" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

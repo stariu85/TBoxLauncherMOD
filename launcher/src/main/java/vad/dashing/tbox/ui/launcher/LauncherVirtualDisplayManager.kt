@@ -4402,6 +4402,8 @@ internal object LauncherVirtualDisplayManager {
         val hadVisible = _uiState.value.hasAnyVisible
         val oldState = _uiState.value
         val oldVisibleSlots = oldState.visibleVirtualDisplaySlots()
+        val appCtx = appContext
+        val shouldDeferPauseTimestamp = appCtx != null && pauseDisplays && deferPauseMs > 0L
         val hideNowMs = SystemClock.elapsedRealtime()
         var updatedState = oldState
         val slotsToDetach = mutableListOf<Pair<VirtualDisplaySlot, Long>>()
@@ -4440,7 +4442,7 @@ internal object LauncherVirtualDisplayManager {
                 if (hasHostedApp && holder.displayId > 0) {
                     displayIdsToPause += holder.displayId
                     if (holder.slot in oldVisibleSlots || holder.hiddenAtMs <= 0L) {
-                        holder.hiddenAtMs = hideNowMs + deferPauseMs
+                        holder.hiddenAtMs = if (shouldDeferPauseTimestamp) 0L else hideNowMs
                     }
                 } else {
                     holder.hiddenAtMs = 0L
@@ -4448,7 +4450,6 @@ internal object LauncherVirtualDisplayManager {
                 scheduleHolderDetachLocked(holder, slotsToDetach)
             }
         }
-        val appCtx = appContext
         var launchedAnyPause = false
         if (oldState.mode == VirtualDisplayLayoutMode.FREE_WINDOW && appCtx != null) {
             persistFreeWindowBounds(appCtx, oldState)
@@ -4460,15 +4461,35 @@ internal object LauncherVirtualDisplayManager {
                     {
                         val visibleIds = visibleDisplayIdsSnapshot()
                         var launchedDeferredPause = false
+                        val pauseDispatchedIds = mutableSetOf<Int>()
                         deferredIds.filter { it !in visibleIds }.forEach { displayId ->
-                            if (LauncherVdPauseController.pauseDisplay(
-                                    context = appCtx,
-                                    displayId = displayId,
-                                    reason = VdPauseReason.HIDDEN,
-                                    source = "hide_all_deferred:$source",
-                                )
-                            ) {
+                            val dispatched = LauncherVdPauseController.pauseDisplay(
+                                context = appCtx,
+                                displayId = displayId,
+                                reason = VdPauseReason.HIDDEN,
+                                source = "hide_all_deferred:$source",
+                            )
+                            if (dispatched) {
                                 launchedDeferredPause = true
+                                pauseDispatchedIds += displayId
+                            } else if (LauncherVdPauseController.isPausedForReason(displayId, VdPauseReason.HIDDEN)) {
+                                pauseDispatchedIds += displayId
+                            }
+                        }
+                        if (pauseDispatchedIds.isNotEmpty()) {
+                            val pauseNowMs = SystemClock.elapsedRealtime()
+                            val visibleSlotsNow = _uiState.value.visibleVirtualDisplaySlots()
+                            synchronized(lock) {
+                                slots.values.forEach { holder ->
+                                    val hasHostedApp = holder.currentPackage != null || holder.packages.isNotEmpty()
+                                    if (hasHostedApp &&
+                                        holder.displayId in pauseDispatchedIds &&
+                                        holder.slot !in visibleSlotsNow &&
+                                        holder.hiddenAtMs <= 0L
+                                    ) {
+                                        holder.hiddenAtMs = pauseNowMs
+                                    }
+                                }
                             }
                         }
                         if (launchedDeferredPause) {

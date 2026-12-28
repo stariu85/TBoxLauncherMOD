@@ -162,6 +162,7 @@ internal object LauncherVehicleSettingsOverlayWindow {
         }
 
         return runCatching {
+            LauncherProgramWindowSnapshotStore.captureAllNow()
             lifecycleOwner = owner
             windowManager = wm
             wm.addView(view, params)

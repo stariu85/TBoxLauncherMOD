@@ -507,23 +507,33 @@
   Тот же reconcile подписан на `_uiState`, вызывается из
   `LauncherVirtualDisplayFocusController.syncHostWindowFocus()` (мгновенно для
   всех оверлеев лаунчера), из `LauncherNavAccessibilityService`, из
-  AVM/ScreenOff-хуков и из `LauncherProgramWindowOverlaySyncEffect()` (на
-  уровне `Lifecycle.State.CREATED`).
+  AVM/ScreenOff-хуков и из  `LauncherProgramWindowOverlaySyncEffect()` (на уровне
+  `Lifecycle.State.CREATED`, включая `LauncherTopShadeWindow.isShowingFlow`,
+  `LauncherNewSettingsOverlayWindow.isShowingFlow`,
+  `LauncherVehicleSettingsOverlayWindow.isShowingFlow` и
+  `LauncherVehicleSettingsUiState.open`).
   Для сессий, скрывшихся из-за страницы, добавляется pause-reason
   `DESKTOP_PAGE_HIDDEN`, для скрытых основным VD — `MAIN_VD_VISIBLE`, для
   перекрытых настройками/шторкой/оверлеем — `OVERLAY_COVERED`; новые причины
-  добавляются до снятия старых, чтобы накрытие не мигало. Когда живой виджет перекрывается оверлеем (`OVERLAY_COVERED`) или большой
-  программой на рабочем столе (`MAIN_VD_VISIBLE`), `reconcileProgramWindowVisibility()`
-  синхронно запрашивает свежий скриншот (`LauncherProgramWindowSnapshotStore.captureNow()`)
+  добавляются до снятия старых, чтобы накрытие не мигало. Перед показом
+  `LauncherTopShadeWindow`, `LauncherNewSettingsOverlayWindow` и
+  `LauncherVehicleSettingsOverlayWindow` синхронно вызывается
+  `LauncherProgramWindowSnapshotStore.captureAllNow()`, чтобы свежие снимки
+  были готовы ещё до `wm.addView()`. Когда живой виджет перекрывается оверлеем
+  (`OVERLAY_COVERED`) или большой программой на рабочем столе
+  (`MAIN_VD_VISIBLE`), `reconcileProgramWindowVisibility()` синхронно
+  запрашивает свежий скриншот (`LauncherProgramWindowSnapshotStore.captureNow()`)
   и откладывает запуск `LauncherVdPauseActivity` до отсоединения поверхности в
   `detachSurfaceIfMatches()` (обобщённый буфер `pendingDeferredPausesBySlot` с
   fallback-таймером 100 мс на случай, если Home уже в `onStop`/скрыт). При
-  `hideDesktopContentForFloatingVd == true` хост `VirtualDisplaySurfaceHost`
-  размонтируется сразу (`programWindowHiddenByMainVd`), чтобы верхний
-  `SurfaceView` не задерживался поверх открывающейся большой программы; при
-  этом реальный кадр сохраняется в `LauncherProgramWindowSnapshotStore` и
-  показывается поверх матовой карточки при сворачивании большой программы до
-  первого реального кадра возобновлённого приложения (`holdUntilFirstRealFrame`).
+  `hideDesktopContentForFloatingVd == true` (`programWindowHiddenByMainVd`) или
+  `session.coveredByOverlay == true` хост `VirtualDisplaySurfaceHost`
+  размонтируется сразу (`forceImmediateUnmount`), чтобы верхний `SurfaceView`
+  не задерживался поверх открывающейся большой программы, шторки или оверлея
+  настроек; при этом реальный кадр сохраняется в
+  `LauncherProgramWindowSnapshotStore` и показывается поверх матовой карточки
+  до первого реального кадра возобновлённого приложения
+  (`holdUntilFirstRealFrame`).
   Когда все причины сняты, сессия снова видима; задачи проверяются через `wm` —
   живая задача переиспользуется
   (`displayId`, пакет и задача на дисплее живы), а пропавшая закрывается и
@@ -867,7 +877,8 @@
   `displayId == 0`, `visible == true` и `mode == "fullscreen"`. Для скрытого VD
   `isHiddenVirtualDisplayTaskAwake()` требует `visible == true` у задачи пакета
   на его скрытом `displayId > 0` поверх `LauncherVdPauseActivity` (либо после
-  окна стабилизации `HIDDEN_VD_PAUSE_ABSENT_GRACE_MS = 600 мс`, если pause-задача
+  окна стабилизации `HIDDEN_VD_PAUSE_ABSENT_GRACE_MS = 3000 мс`, считая от
+  фактического вызова `pauseDisplay()` для отложенной паузы, если pause-задача
   отсутствует), поэтому кнопки управления воспроизведением на виджете
   (`Play/Pause/Next`), не поднимающие `Activity`, и свежий `hideAll` никогда не
   открывают приложение ложно. Слоты `ProgramWindow` и дисплеи на паузе `AVM`/
@@ -1717,14 +1728,32 @@
     `YandexDiskClient` (поддерживает публичные ссылки Облака Mail.ru), проверка
     свободного места, прогресс, отмена и удаление (для `NATIVE_LIBS` после
     установки временный архив удаляется).
-  - `AssistantAudioEngine` — запись 16 кГц через `AudioRecord` с `AudioFocus`
-    ducking, `Silero VAD` и оффлайн-распознавание `GigaAM-v4` (greedy CTC).
-    Запрос `AudioFocus` и старт `AudioRecord` выполняются ДО проигрывания
-    сигнала активации (`onRecorderReady` → `AssistantSoundPlayer.playActivate`,
-    защитное окно `ACTIVATE_PLAYBACK_GUARD_MS = 420 мс`), к первому
-    VAD-сегменту подклеивается pre-roll до 300 мс (`prependPreRollSamples`) для
-    защиты от обрезки первого слова; в лог `Capture done` добавлены `preRoll`,
-    `postCue`, `maxRms` и `readErr`.
+  - `AssistantAudioEngine` — запись 16 кГц через `AudioRecord`, `Silero VAD` и
+    оффлайн-распознавание `GigaAM-v4` (greedy CTC). Вместо
+    `AudioManager.requestAudioFocus(...)` (который на ГУ ставит музыку на паузу
+    и игнорируется навигацией) на время слушания вызывается
+    `AssistantAudioDucker`: он напрямую приглушает громкость медиа (включая
+    CAN-громкость штатного радио на A9 через
+    `MbCanKnownAudioPropertyId.VOLUME`, с сохранением минимума `1`), навигации
+    (включая подсказки Яндекс Навигатора через `STREAM_NAVIGATION` на A9 /
+    поток 7 на A10) и системных оповещений (`NOTIFICATION`, `SYSTEM`, `ALARM`,
+    `RING`, с `minWhenAudible = 0`), не трогая `STREAM_VOICE_CALL` и поток
+    ассистента (`9`), и восстанавливает сохранённые уровни в `finally`. Открытие микрофона выполняет
+    проверку `STATE_INITIALIZED` и `RECORDSTATE_RECORDING` с fallback по
+    источникам (`VOICE_RECOGNITION` → `VOICE_COMMUNICATION` → `MIC` → `DEFAULT`,
+    до 3 попыток с паузой 80 мс) и безопасно подключает доступные системные
+    эффекты `NoiseSuppressor` / `AcousticEchoCanceler` / `AutomaticGainControl`
+    (API 28+). Для `Silero VAD` (`minSpeechDuration = 0.15 с`, порог по
+    умолчанию `0.35`) входной поток предварительно проходит через программный
+    high-pass фильтр `VadHighPassFilter` (Butterworth 2-го порядка, 300 Гц), а в
+    `GigaAM-v4` передаётся соответствующий нефильтрованный PCM-фрагмент
+    (`extractRawSegmentOrFallback`) вместе с pre-roll до 300 мс
+    (`prependPreRollSamples`). Приглушение и старт `AudioRecord` выполняются ДО
+    проигрывания сигнала активации (`onRecorderReady` →
+    `AssistantSoundPlayer.playActivate`, защитное окно
+    `ACTIVATE_PLAYBACK_GUARD_MS = 420 мс`); в лог `Capture done` записываются
+    `preRoll`, `postCue`, `source`, `recState`, `minRms`/`avgRms`/`maxRms`,
+    `zeroChunks`, `speechDetected`, `vadThresh`, `ns`/`aec`/`agc` и `readErr`.
   - `AssistantFastPathRouter` — нулевая задержка для однозначных частых команд
     (окна/люк/шторка, громкость/медиа включая «включи/выключи музыку», камеры
     360, подогревы/вентиляция, базовый климат, багажник/зеркала, дисплей, режим
@@ -1787,7 +1816,12 @@
     `unlock_mode`, `lock_feedback`, `wiper_maintenance`, `wiper_sensitivity`,
     `rear_wiper`, `mirror_autofold`), HUD/ICM и дисплей (`auto_brightness`,
     `theme=auto`, `hud_*`, `icm_*`), ADAS (`ngp`, `aeb`, `distance_warning`,
-    `fcw_sensitivity` через `CarSettingsAdasDomain`, `ldw_sensitivity`),
+    `fcw_sensitivity` через `CarSettingsAdasDomain`, `ldw_sensitivity`,
+    `cruise`/`acc` и `smart_cruise`/`smart_acc` через
+    `LauncherCruisePresetController.launchEngageCruiseOrNgp` /
+    `launchSmartCruiseWithSpeedLimit` с идемпотентным включением NGP при
+    доступности и отложенной на `2 с` установкой скорости по знаку +
+    превышению),
     руль (`eps_mode`, `steering_mode`), аудио/радио (`action=like` через
     `SharedMediaControlService.toggleLikeActive`, `headrest`, `eq_mode`/полосы/
     `balance`/`fader`/`volume_speed`/`key_tone`/`radar_volume` через
@@ -1843,8 +1877,41 @@
   и запрашивается лениво из настроек ассистента или при нажатии кнопки в доке
   (без принудительного показа в стартовом диалоге прав).
 - В `proguard-rules.pro` сохранены правила `-keep` для
-  `com.k2fsa.sherpa.onnx.**` и
-  `AssistantNativeLoader.loadSherpaLibrary(String)`; для
+  `com.k2fsa.sherpa.onnx.**`, `ai.onnxruntime.**`,
+  `AssistantNativeLoader.loadSherpaLibrary(String)` и
+  `AssistantNativeLoader.loadOrtLibrary(String)`; для
   `net.ladenthin:llama-android` используются встроенные consumer-правила
   R8/ProGuard из самого AAR.
+- **Опциональная офлайн-озвучка ответов (TTS)**:
+  - В `LauncherNewSettingsAssistantSection` добавлена карточка **«Озвучка ответов (TTS)»**
+    с общим выключателем **«Озвучивать ответы»** (`assistant_tts_enabled`, по умолчанию
+    `false`). Когда выключатель выключен, выбор модели, загрузка архивов и список голосов
+    скрыты.
+  - Две selectable-модели в `AssistantTtsModel` (не входят в `AssistantConfig.REQUIRED_MODELS`
+    и скачиваются опционально из той же публичной папки Облака Mail.ru):
+    - `Supertonic 3 (mobile)` (`tts_supertonic3_mobile.zip`, ~127 МиБ, 24 кГц, 10 голосов `F1–F5` / `M1–M5`) — работает через уже встроенный API `sherpa-onnx` (`OfflineTtsSupertonicModelConfig`).
+    - `TeraTTSv2` (`tts_teratts_v2.zip`, ~390 МиБ, 44.1 кГц, 10 голосов: 4 RU + 6 EN, включая шёпот) — работает через `onnxruntime-android:1.28.0` (distilled 8-step sampler + словарь ударений RUAccent в потоковом режиме `RuAccentStreamingDictionary` поверх `.json.gz`).
+  - Для переиспользования одного `libonnxruntime.so` (`v1.28.2` из `assistant_libs_arm64.zip`)
+    в `launcher/build.gradle.kts` добавлены задачи `patchOnnxRuntimeJar` (ASM-перенаправление
+    `System.loadLibrary` в `ai.onnxruntime.OnnxRuntime` → `AssistantNativeLoader.loadOrtLibrary`)
+    и `patchOnnxRuntimeJni` (патч ELF64 `SHT_GNU_verneed` в `libonnxruntime4j_jni.so`:
+    `VERS_1.28.0` → `VERS_1.28.2` + `vna_hash`).
+  - `AssistantTtsStore` — безопасная распаковка zip (защита от Zip-Slip, снятие одной
+    корневой папки-обёртки, проверка `requiredFiles`), `AssistantTtsEngine` — ленивая
+    загрузка одного активного бэкенда с автовыгрузкой предыдущего при смене модели и
+    предпрослушиванием любого голоса кнопкой Play/Stop, `AssistantTtsPlayer` — вывод PCM
+    через `AudioTrack` с `USAGE_ASSISTANT` / `CONTENT_TYPE_SPEECH` (не приглушается
+    `AssistantAudioDucker`, при этом музыка и навигация приглушаются на время озвучки ответа).
+  - `AssistantSpeechNormalizer` — общий для обеих TTS-моделей нормализатор речи перед
+    синтезом: расшифровывает все системные единицы измерения RU/EN со склонением по
+    числительному (`км/ч`, `л/100 км`, `°C`/`°F`/`°`, `бар`/`кПа`/`МПа`/`psi`, `об/мин`/`rpm`,
+    `км`/`м`/`см`/`мм`, `ч`/`мин`/`сек`/`с`/`мс`, `В`/`А`/`Вт`/`кВт`/`кВт·ч`/`А·ч`,
+    `Гц`/`кГц`/`МГц`/`дБ`, `л`/`мл`/`кг`/`г`, `%`, `руб.`/`₽`, `КБ`/`МБ`/`ГБ`/`Б`, `FPS`)
+    и автомобильные сокращения из ответов (`ПЛ`/`ПП`/`ЗЛ`/`ЗП`/`ЗЦ`, `АКБ`, `КПП`, `ТО`,
+    `Темп.`, `двиг.`, `ср.`, `вкл`/`выкл`, `PM2.5`, пары давления/температуры шин `2.3/25°`),
+    не меняя компактный текст в UI-бабле.
+  - `AssistantOrchestrator` останавливает TTS перед началом записи с микрофона и при отмене,
+    озвучивает финальные ответы при включённом `ttsEnabled`, ждёт завершения озвучки перед
+    автовыгрузкой моделей и освобождает TTS в `unloadModels()`.
+
 

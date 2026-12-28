@@ -56,3 +56,6 @@ adb shell settings put secure accessibility_enabled 1
 Подробности: [docs/ADB_PERMISSIONS_RU.md](docs/ADB_PERMISSIONS_RU.md).
 
 Контекст по реализации: [docs/LAUNCHER_IMPLEMENTATION_CONTEXT_RU.md](docs/LAUNCHER_IMPLEMENTATION_CONTEXT_RU.md).
+API для внешних приложений:
+- TBox Monitor (`vad.dashing.tbox`): [docs/DCL_LAUNCHER_API_INTEGRATION_FOR_TBM.md](docs/DCL_LAUNCHER_API_INTEGRATION_FOR_TBM.md).
+- Голосовой ассистент (`com.jitur.dashingvoice`): [docs/DCL_LAUNCHER_API_INTEGRATION_FOR_DASHINGVOICE.md](docs/DCL_LAUNCHER_API_INTEGRATION_FOR_DASHINGVOICE.md).

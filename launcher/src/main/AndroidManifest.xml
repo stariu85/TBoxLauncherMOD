@@ -19,6 +19,13 @@
         android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
+        android:required="false" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -69,8 +76,9 @@
         android:name="android.permission.BIND_APPWIDGET"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- Kept protectionLevel="normal" because TBox Monitor (vad.dashing.tbox) is signed with a separate key;
-         DclLauncherApiProvider authenticates callers by UID of vad.dashing.tbox. -->
+    <!-- Kept protectionLevel="normal" because TBox Monitor (vad.dashing.tbox) and Dashing Voice
+         (com.jitur.dashingvoice) are signed with separate keys; DclLauncherApiProvider authenticates
+         callers by UID allowlist. -->
     <permission
         android:name="ras.dashing.tbox.launcher.permission.CALL_LAUNCHER_API"
         android:protectionLevel="normal" />
@@ -160,6 +168,7 @@
         <package android:name="com.google.android.wallpaper" />
         <package android:name="com.android.settings" />
         <package android:name="vad.dashing.tbox" />
+        <package android:name="com.jitur.dashingvoice" />
         <package android:name="vad.dashing.dclinstall" />
         <package android:name="android.car.usb.handler" />
         <package android:name="plus.monjaro" />
