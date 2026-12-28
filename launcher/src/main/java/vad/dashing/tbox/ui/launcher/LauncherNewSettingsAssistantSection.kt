@@ -55,6 +55,7 @@ import vad.dashing.tbox.assistant.AssistantStage
 import vad.dashing.tbox.assistant.AssistantTtsEngine
 import vad.dashing.tbox.assistant.AssistantTtsModel
 import vad.dashing.tbox.assistant.AssistantTtsStore
+import vad.dashing.tbox.assistant.AssistantWheelButtonMode
 
 @Composable
 internal fun NewSettingsAssistantSection(
@@ -82,6 +83,9 @@ internal fun NewSettingsAssistantSection(
     }
     var wheelButtonEnabled by remember(context) {
         mutableStateOf(AssistantConfig.isWheelButtonEnabled(context))
+    }
+    var wheelButtonMode by remember(context) {
+        mutableStateOf(AssistantConfig.getWheelButtonMode(context))
     }
     var silencePauseSliderMs by remember(context) {
         mutableFloatStateOf(AssistantConfig.getVadMinSilenceMs(context).toFloat())
@@ -213,6 +217,37 @@ internal fun NewSettingsAssistantSection(
                     DclLogRecorder.log("Assistant", "Config changed: wheelButtonEnabled=$next")
                 },
             )
+            AnimatedVisibility(visible = wheelButtonEnabled) {
+                NewSettingsOptionGroup(
+                    title = stringResource(R.string.assistant_wheel_button_mode_title),
+                    description = stringResource(
+                        if (wheelButtonMode == AssistantWheelButtonMode.LONG_PRESS) {
+                            R.string.assistant_wheel_button_mode_long_desc
+                        } else {
+                            R.string.assistant_wheel_button_mode_single_desc
+                        },
+                    ),
+                    options = listOf(
+                        NewSettingsOption(
+                            value = AssistantWheelButtonMode.SINGLE_PRESS,
+                            label = stringResource(R.string.assistant_wheel_button_mode_single),
+                        ),
+                        NewSettingsOption(
+                            value = AssistantWheelButtonMode.LONG_PRESS,
+                            label = stringResource(R.string.assistant_wheel_button_mode_long),
+                        ),
+                    ),
+                    selectedValue = wheelButtonMode,
+                    singleRowSegmented = true,
+                    onSelect = { mode ->
+                        if (wheelButtonMode != mode) {
+                            wheelButtonMode = mode
+                            AssistantConfig.setWheelButtonMode(context, mode)
+                            DclLogRecorder.log("Assistant", "Config changed: wheelButtonMode=${mode.storageKey}")
+                        }
+                    },
+                )
+            }
         }
 
         NewSettingsSectionCard {

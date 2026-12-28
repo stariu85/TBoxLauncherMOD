@@ -28,6 +28,7 @@ import vad.dashing.tbox.LauncherSafeMode
 import vad.dashing.tbox.R
 import vad.dashing.tbox.api.DclLlmQueryMode
 import vad.dashing.tbox.api.DclLlmQueryOptions
+import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 
 internal data class ExternalLlmStatus(
     val runtimeReady: Boolean,
@@ -83,6 +84,7 @@ internal data class AssistantUiState(
     val modelsLoaded: Boolean = false,
     val errorMessage: String? = null,
     val cloudFallbackTriggered: Boolean = false,
+    val phoneChoices: List<AssistantPhoneChoice> = emptyList(),
 ) {
     val isBusy: Boolean
         get() = stage == AssistantStage.LOADING_MODELS ||
@@ -96,6 +98,7 @@ internal object AssistantOrchestrator {
     private const val TAG = "AssistantOrchestrator"
     private const val RESULT_AUTO_HIDE_MS = 4_500L
     private const val MULTILINE_RESULT_AUTO_HIDE_MS = 12_000L
+    private const val PHONE_CHOICES_AUTO_HIDE_MS = 20_000L
     private const val STARTUP_AUTO_LOAD_DELAY_MS = 2_000L
     private const val COMPOUND_COMMAND_GAP_MS = AssistantTools.SEQUENTIAL_CAN_DELAY_MS
 
@@ -192,6 +195,7 @@ internal object AssistantOrchestrator {
                         statusText = "Слушаю…",
                         errorMessage = null,
                         cloudFallbackTriggered = false,
+                        phoneChoices = emptyList(),
                     )
                 }
                 val capture = audioEngine.captureUtterance(
@@ -297,6 +301,7 @@ internal object AssistantOrchestrator {
                         lastSttMs = 0L,
                         errorMessage = null,
                         cloudFallbackTriggered = false,
+                        phoneChoices = emptyList(),
                     )
                 }
                 DclLogRecorder.log("Assistant", "Text command: \"$trimmed\"")
@@ -418,8 +423,30 @@ internal object AssistantOrchestrator {
             llmEngine.resetContext()
         }
         _state.update {
-            it.copy(statusText = "Контекст диалога сброшен", lastReply = "", lastToolName = "")
+            it.copy(
+                statusText = "Контекст диалога сброшен",
+                lastReply = "",
+                lastToolName = "",
+                phoneChoices = emptyList(),
+            )
         }
+    }
+
+    fun selectPhoneChoice(context: Context, choice: AssistantPhoneChoice) {
+        val appContext = context.applicationContext
+        autoHideJob?.cancel()
+        dialPhoneNumberOrRequestPermission(appContext, choice.dialNumber)
+        DclLogRecorder.log("Assistant", "Phone choice selected: ${choice.label} -> ${choice.dialNumber}")
+        _state.update {
+            it.copy(
+                stage = AssistantStage.RESULT,
+                statusText = "Звоню: ${choice.label}",
+                lastReply = "Звоню: ${choice.label}",
+                errorMessage = null,
+                phoneChoices = emptyList(),
+            )
+        }
+        scheduleOverlayHide(2_500L)
     }
 
     fun cancel() {
@@ -435,6 +462,7 @@ internal object AssistantOrchestrator {
                 stage = AssistantStage.IDLE,
                 statusText = "",
                 errorMessage = null,
+                phoneChoices = emptyList(),
             )
         }
     }
@@ -638,6 +666,7 @@ internal object AssistantOrchestrator {
         val messages = mutableListOf<String>()
         var executedCount = 0
         var lastError: String? = null
+        var pendingPhoneChoices: List<AssistantPhoneChoice> = emptyList()
         for ((index, entry) in calls.withIndex()) {
             val (parsed, _, isFastPath) = entry
             if (index > 0) {
@@ -654,6 +683,15 @@ internal object AssistantOrchestrator {
                     executedCount++
                     messages += execution.message
                     DclLogRecorder.log("Assistant", "Executed: ${execution.tool} -> ${execution.message}")
+                }
+                is AssistantToolExecutionResult.PhoneChoices -> {
+                    executedCount++
+                    messages += execution.message
+                    pendingPhoneChoices = execution.choices
+                    DclLogRecorder.log(
+                        "Assistant",
+                        "PhoneChoices: ${execution.tool} -> ${execution.choices.size} option(s)",
+                    )
                 }
                 is AssistantToolExecutionResult.Blocked -> {
                     lastError = execution.reason
@@ -689,6 +727,7 @@ internal object AssistantOrchestrator {
                     lastReply = summary,
                     lastToolName = calls.joinToString("+") { (call, _, _) -> call.tool }.ifBlank { lastCall?.tool.orEmpty() },
                     errorMessage = null,
+                    phoneChoices = pendingPhoneChoices,
                 )
             }
         } else {
@@ -698,13 +737,19 @@ internal object AssistantOrchestrator {
                     statusText = summary,
                     lastReply = summary,
                     errorMessage = lastError,
+                    phoneChoices = emptyList(),
                 )
             }
         }
         if (summary.isNotBlank()) {
             AssistantTtsEngine.speakAsync(context, summary)
         }
-        scheduleOverlayHide(if (summary.contains('\n')) MULTILINE_RESULT_AUTO_HIDE_MS else RESULT_AUTO_HIDE_MS)
+        val hideDelay = when {
+            pendingPhoneChoices.isNotEmpty() -> PHONE_CHOICES_AUTO_HIDE_MS
+            summary.contains('\n') -> MULTILINE_RESULT_AUTO_HIDE_MS
+            else -> RESULT_AUTO_HIDE_MS
+        }
+        scheduleOverlayHide(hideDelay)
     }
 
     private suspend fun executeParsedTool(
@@ -742,6 +787,23 @@ internal object AssistantOrchestrator {
                         statusText = execution.message,
                         lastReply = execution.message,
                         errorMessage = null,
+                        phoneChoices = emptyList(),
+                    )
+                }
+            }
+            is AssistantToolExecutionResult.PhoneChoices -> {
+                DclLogRecorder.log(
+                    "Assistant",
+                    "PhoneChoices: ${execution.tool} -> ${execution.choices.size} option(s)",
+                )
+                rememberTurn(userText, execution.message)
+                _state.update {
+                    it.copy(
+                        stage = AssistantStage.RESULT,
+                        statusText = execution.message,
+                        lastReply = execution.message,
+                        errorMessage = null,
+                        phoneChoices = execution.choices,
                     )
                 }
             }
@@ -754,6 +816,7 @@ internal object AssistantOrchestrator {
                         statusText = execution.reason,
                         lastReply = execution.reason,
                         errorMessage = execution.reason,
+                        phoneChoices = emptyList(),
                     )
                 }
             }
@@ -765,6 +828,7 @@ internal object AssistantOrchestrator {
                         statusText = execution.reason,
                         lastReply = execution.reason,
                         errorMessage = execution.reason,
+                        phoneChoices = emptyList(),
                     )
                 }
             }
@@ -785,6 +849,7 @@ internal object AssistantOrchestrator {
                         lastReply = cloudReply,
                         cloudFallbackTriggered = true,
                         errorMessage = null,
+                        phoneChoices = emptyList(),
                     )
                 }
             }
@@ -793,7 +858,11 @@ internal object AssistantOrchestrator {
         if (finalReply.isNotBlank()) {
             AssistantTtsEngine.speakAsync(context, finalReply)
         }
-        val hideDelay = if (_state.value.statusText.contains('\n')) MULTILINE_RESULT_AUTO_HIDE_MS else RESULT_AUTO_HIDE_MS
+        val hideDelay = when {
+            _state.value.phoneChoices.isNotEmpty() -> PHONE_CHOICES_AUTO_HIDE_MS
+            _state.value.statusText.contains('\n') -> MULTILINE_RESULT_AUTO_HIDE_MS
+            else -> RESULT_AUTO_HIDE_MS
+        }
         scheduleOverlayHide(hideDelay)
     }
 
@@ -917,7 +986,7 @@ internal object AssistantOrchestrator {
             delay(delayMs)
             if (!_state.value.isBusy) {
                 AssistantStatusOverlayWindow.hide()
-                _state.update { it.copy(stage = AssistantStage.IDLE) }
+                _state.update { it.copy(stage = AssistantStage.IDLE, phoneChoices = emptyList()) }
             }
         }
     }

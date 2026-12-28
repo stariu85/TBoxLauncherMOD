@@ -663,7 +663,7 @@ internal fun rememberResolvedQuickControlState(
                 "parking_radar" -> vehicleControls.parkingRadar == true
                 "esc_off" -> true
                 "hdc" -> vehicleControls.hdc == true
-                "avh" -> vehicleControls.avh == true || vehicleControls.accAutobrake == true
+                "avh" -> vehicleControls.avh == true
                 "rear_fog" -> vehicleControls.rearFogLight == true
                 "wiper_sensitivity" -> true
                 "acc_autobrake" -> vehicleControls.accAutobrake == true

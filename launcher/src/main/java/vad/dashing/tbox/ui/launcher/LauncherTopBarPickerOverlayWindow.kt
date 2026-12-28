@@ -112,6 +112,7 @@ internal object LauncherTopBarDescriptors {
         LauncherTopBarItemDescriptor("autohold", "Auto Hold", isButton = true),
         LauncherTopBarItemDescriptor("pdc", "Парктроники", isButton = true, iconRes = R.drawable.ic_widget_parking_radar),
         LauncherTopBarItemDescriptor("rear_fog", "Задняя ПТФ", isButton = true, iconRes = R.drawable.ic_launcher_rear_fog),
+        LauncherTopBarItemDescriptor("esc_off", "ESP Стабилизация", isButton = true, iconRes = R.drawable.ic_esp_icon),
         LauncherTopBarItemDescriptor("avm", "Камеры 360", isButton = true, iconRes = R.drawable.ic_launcher_avm),
         LauncherTopBarItemDescriptor("screen_off", "Экран выкл", isButton = true, iconRes = R.drawable.ic_widget_screen_off),
         LauncherTopBarItemDescriptor("spacer", "Разделитель", isButton = true),

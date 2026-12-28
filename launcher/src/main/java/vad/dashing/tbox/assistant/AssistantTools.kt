@@ -29,6 +29,8 @@ import vad.dashing.tbox.mbcan.MbCanCommand
 import vad.dashing.tbox.mbcan.MbCanKnownAudioPropertyId
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.UniversalCanRepository
+import vad.dashing.tbox.phone.PhoneBookContact
+import vad.dashing.tbox.phone.PhoneBookStore
 import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 import vad.dashing.tbox.ui.launcher.AccCruiseState
 import vad.dashing.tbox.ui.launcher.HeadUnitBrightnessRepository
@@ -37,6 +39,7 @@ import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.LauncherCruisePresetController
 import vad.dashing.tbox.ui.launcher.LauncherDestinationPresetStore
 import vad.dashing.tbox.ui.launcher.LauncherGasPedalSportAutomation
+import vad.dashing.tbox.ui.launcher.LauncherPhonePreset
 import vad.dashing.tbox.ui.launcher.LauncherPhonePresetStore
 import vad.dashing.tbox.ui.launcher.LauncherRecirculationAutomation
 import vad.dashing.tbox.ui.launcher.computeSmartCruiseTargetSpeed
@@ -62,8 +65,29 @@ internal data class AssistantToolCall(
     val reply: String,
 )
 
+internal data class AssistantPhoneChoice(
+    val id: String,
+    val label: String,
+    val phoneNumber: String,
+    val dialNumber: String,
+)
+
+internal sealed interface ContactCallDecision {
+    data class Dial(val name: String, val number: String) : ContactCallDecision
+    data class Choose(
+        val message: String,
+        val choices: List<AssistantPhoneChoice>,
+    ) : ContactCallDecision
+    data class NotFound(val query: String) : ContactCallDecision
+}
+
 internal sealed interface AssistantToolExecutionResult {
     data class Executed(val tool: String, val message: String) : AssistantToolExecutionResult
+    data class PhoneChoices(
+        val tool: String,
+        val message: String,
+        val choices: List<AssistantPhoneChoice>,
+    ) : AssistantToolExecutionResult
     data class CloudDelegation(val query: String, val fallbackReply: String) : AssistantToolExecutionResult
     data class Blocked(val tool: String, val reason: String) : AssistantToolExecutionResult
     data class Failed(val tool: String, val reason: String) : AssistantToolExecutionResult
@@ -1506,17 +1530,100 @@ internal object AssistantTools {
         return AssistantToolExecutionResult.Executed("navigate_to", reply.ifBlank { "Строю маршрут: ${match.title}" })
     }
 
-    private fun executeCallContact(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
-        val query = args.optString("query").trim().lowercase()
-        if (query.isBlank()) {
+    internal fun resolveContactCallDecision(
+        rawQuery: String,
+        quickDialPresets: List<LauncherPhonePreset>,
+        phoneBookContacts: List<PhoneBookContact>,
+        maxChoices: Int = 8,
+    ): ContactCallDecision {
+        val query = rawQuery.trim().lowercase(Locale.ROOT)
+        if (query.isEmpty()) return ContactCallDecision.NotFound(rawQuery.trim())
+
+        // 1. Quick-dial presets always take priority (unambiguous single-number entries).
+        val presetMatch = quickDialPresets.firstOrNull { it.name.trim().lowercase(Locale.ROOT) == query }
+            ?: quickDialPresets.firstOrNull { it.name.trim().lowercase(Locale.ROOT).contains(query) }
+        if (presetMatch != null) {
+            return ContactCallDecision.Dial(name = presetMatch.name, number = presetMatch.number)
+        }
+
+        // 2. Fallback to the synced Bluetooth phone book.
+        val exactContacts = phoneBookContacts.filter { contact ->
+            contact.displayName.trim().lowercase(Locale.ROOT) == query ||
+                contact.name.trim().lowercase(Locale.ROOT) == query
+        }
+        val candidates = if (exactContacts.isNotEmpty()) {
+            exactContacts
+        } else {
+            phoneBookContacts.filter { contact ->
+                contact.displayName.trim().lowercase(Locale.ROOT).contains(query) ||
+                    contact.name.trim().lowercase(Locale.ROOT).contains(query) ||
+                    contact.nameLetter.trim().lowercase(Locale.ROOT).contains(query)
+            }
+        }
+        if (candidates.isEmpty()) {
+            return ContactCallDecision.NotFound(rawQuery.trim())
+        }
+
+        val uniqueChoices = LinkedHashMap<String, AssistantPhoneChoice>()
+        val singleContact = candidates.size == 1
+        for (contact in candidates) {
+            for (number in contact.numbers) {
+                val dial = number.dialNumber.ifBlank { number.rawNumber }.trim()
+                if (dial.isEmpty()) continue
+                val key = "${contact.id}|$dial"
+                if (uniqueChoices.containsKey(key)) continue
+                uniqueChoices[key] = AssistantPhoneChoice(
+                    id = key,
+                    label = if (singleContact) contact.displayName else "${contact.displayName} · ${number.rawNumber}",
+                    phoneNumber = number.rawNumber,
+                    dialNumber = dial,
+                )
+                if (uniqueChoices.size >= maxChoices) break
+            }
+            if (uniqueChoices.size >= maxChoices) break
+        }
+
+        val choices = uniqueChoices.values.toList()
+        return when {
+            choices.isEmpty() -> ContactCallDecision.NotFound(rawQuery.trim())
+            choices.size == 1 -> ContactCallDecision.Dial(
+                name = candidates.first().displayName,
+                number = choices.first().dialNumber,
+            )
+            else -> {
+                val message = if (singleContact) {
+                    "Выберите телефон: ${candidates.first().displayName}"
+                } else {
+                    "Выберите телефон"
+                }
+                ContactCallDecision.Choose(message = message, choices = choices)
+            }
+        }
+    }
+
+    private suspend fun executeCallContact(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
+        val rawQuery = args.optString("query").trim()
+        if (rawQuery.isBlank()) {
             return AssistantToolExecutionResult.Failed("call_contact", "Не указан контакт")
         }
-        val contacts = LauncherPhonePresetStore.loadPresets(context)
-        val match = contacts.firstOrNull { it.name.lowercase() == query }
-            ?: contacts.firstOrNull { it.name.lowercase().contains(query) }
-            ?: return AssistantToolExecutionResult.Failed("call_contact", "Контакт «$query» не найден")
-        dialPhoneNumberOrRequestPermission(context, match.number)
-        return AssistantToolExecutionResult.Executed("call_contact", reply.ifBlank { "Звоню: ${match.name}" })
+        val presets = LauncherPhonePresetStore.loadPresets(context)
+        val phoneBook = PhoneBookStore.ensureLoaded(context)?.contacts.orEmpty()
+        return when (val decision = resolveContactCallDecision(rawQuery, presets, phoneBook)) {
+            is ContactCallDecision.Dial -> {
+                dialPhoneNumberOrRequestPermission(context, decision.number)
+                AssistantToolExecutionResult.Executed("call_contact", reply.ifBlank { "Звоню: ${decision.name}" })
+            }
+            is ContactCallDecision.Choose -> {
+                AssistantToolExecutionResult.PhoneChoices(
+                    tool = "call_contact",
+                    message = decision.message,
+                    choices = decision.choices,
+                )
+            }
+            is ContactCallDecision.NotFound -> {
+                AssistantToolExecutionResult.Failed("call_contact", "Контакт «${decision.query}» не найден")
+            }
+        }
     }
 
     private fun formatActionState(state: String): String = when (state.lowercase()) {

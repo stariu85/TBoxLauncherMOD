@@ -2949,6 +2949,38 @@
     <string name="widget_builder_contacts_phones">Быстрый набор</string>
     <string name="widget_builder_contacts_empty_hint">Список пуст — добавьте пресеты в разделе настроек «Контакты»</string>
 
+    <!-- Bluetooth Phone Book (local ADB -> wt.bluetooth) -->
+    <string name="new_settings_sub_contacts_phone_book">Телефон</string>
+    <string name="new_settings_contacts_phone_book_title">Телефон</string>
+    <string name="new_settings_contacts_phone_book_desc">Контакты и журнал звонков с подключённого по Bluetooth телефона (синхронизация через локальный ADB)</string>
+    <string name="contacts_phone_book_sync_action">Синхронизировать</string>
+    <string name="contacts_phone_book_syncing">Синхронизация…</string>
+    <string name="contacts_phone_book_never_synced">Контакты ещё не синхронизировались</string>
+    <string name="contacts_phone_book_meta">Контактов: %1$d (номеров: %2$d) · %3$s</string>
+    <string name="contacts_phone_book_tab_contacts">Контакты (%1$d)</string>
+    <string name="contacts_phone_book_tab_calls">Звонки (%1$d)</string>
+    <string name="contacts_phone_book_search_hint">Поиск по имени или номеру…</string>
+    <string name="contacts_phone_book_clear_search">Очистить поиск</string>
+    <string name="contacts_phone_book_empty">Список пуст. Подключите телефон по Bluetooth и нажмите «Синхронизировать».</string>
+    <string name="contacts_phone_book_calls_empty">Журнал звонков пуст. Нажмите «Синхронизировать», чтобы загрузить историю с ГУ.</string>
+    <string name="contacts_phone_book_search_empty">По запросу ничего не найдено</string>
+    <string name="contacts_phone_book_numbers_count">%1$d ном.</string>
+    <string name="contacts_phone_book_add_quick_dial">В быстрый набор</string>
+    <string name="contacts_phone_book_in_quick_dial">Уже в быстром наборе</string>
+    <string name="contacts_phone_book_calls_error">Не удалось загрузить журнал звонков: %1$s</string>
+    <string name="contacts_phone_book_call_incoming">Входящий</string>
+    <string name="contacts_phone_book_call_outgoing">Исходящий</string>
+    <string name="contacts_phone_book_call_missed">Пропущенный</string>
+    <string name="contacts_phone_book_call_unknown">Звонок</string>
+    <string name="contacts_phone_book_err_adb_unavailable">Локальный ADB (127.0.0.1:5555) недоступен</string>
+    <string name="contacts_phone_book_err_adb_auth">Локальный ADB не авторизован — подтвердите доступ на экране ГУ</string>
+    <string name="contacts_phone_book_err_adb_failed">Ошибка выполнения команды через локальный ADB</string>
+    <string name="contacts_phone_book_err_no_phone">Телефон не подключён по Bluetooth (HFP)</string>
+    <string name="contacts_phone_book_err_not_downloaded">Телефонная книга ещё не загружена в ГУ</string>
+    <string name="contacts_phone_book_err_service_unavailable">Служба wt.bluetooth недоступна</string>
+    <string name="contacts_phone_book_err_parse">Не удалось разобрать ответ службы контактов</string>
+    <string name="contacts_phone_book_err_unknown">Ошибка синхронизации контактов</string>
+
     <!-- Quick Dial & CALL_PHONE Permissions -->
     <string name="widget_phone_dial_empty_number">Задайте номер телефона</string>
     <string name="widget_phone_dial_no_permission">Нет разрешения на звонки (CALL_PHONE)</string>
@@ -2971,6 +3003,11 @@
     <string name="assistant_ready_message">Голосовой ассистент готов к работе</string>
     <string name="assistant_wheel_button_title">Вызов ассистента кнопкой на руле</string>
     <string name="assistant_wheel_button_desc">Назначает правую нижнюю кнопку руля (WHEEL_RIGHT_BTN_BOTTOM, код 582) на запуск и остановку ассистента.</string>
+    <string name="assistant_wheel_button_mode_title">Режим нажатия</string>
+    <string name="assistant_wheel_button_mode_single">Одиночное нажатие</string>
+    <string name="assistant_wheel_button_mode_long">Зажатие</string>
+    <string name="assistant_wheel_button_mode_single_desc">Короткое нажатие на кнопку мгновенно запускает или останавливает ассистента.</string>
+    <string name="assistant_wheel_button_mode_long_desc">Удерживайте кнопку 0,5 с, чтобы запустить или остановить ассистента.</string>
     <string name="assistant_mic_permission_title">Доступ к микрофону (RECORD_AUDIO)</string>
     <string name="assistant_mic_permission_granted">Выдано</string>
     <string name="assistant_mic_permission_missing">Не выдано</string>

@@ -899,7 +899,7 @@ internal fun AdasAtomicButtonView(
         AdasAtomicButtonId.HOLD -> {
             val vehicleControls = rememberLauncherVehicleControlSnapshot(enabled = !previewMode)
             var simHold by remember { mutableStateOf(false) }
-            val active = vehicleControls.avh ?: vehicleControls.accAutobrake ?: simHold
+            val active = vehicleControls.avh ?: simHold
             AssistColoredChip(
                 label = "HLD",
                 iconRes = if (compact4) null else R.drawable.ic_hold_brake,

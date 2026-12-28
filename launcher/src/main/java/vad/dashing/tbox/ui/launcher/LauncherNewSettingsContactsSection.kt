@@ -50,6 +50,7 @@ import vad.dashing.tbox.R
 import vad.dashing.tbox.phone.PhoneDialCallActivity
 import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 import vad.dashing.tbox.phone.hasCallPhonePermission
+import vad.dashing.tbox.phone.normalizeDialPhoneNumber
 import vad.dashing.tbox.ui.rememberWrappedOnClick
 
 @Composable
@@ -76,6 +77,10 @@ internal fun NewSettingsContactsSection(
     var editingPhone by remember { mutableStateOf<LauncherPhonePreset?>(null) }
 
     val isPhonesTab = subcategoryId == NEW_SETTINGS_SUBCATEGORY_CONTACTS_PHONES_ID
+    val isPhoneBookTab = subcategoryId == NEW_SETTINGS_SUBCATEGORY_CONTACTS_PHONE_BOOK_ID
+    val quickDialNumbers = remember(phonePresets) {
+        phonePresets.mapNotNull { normalizeDialPhoneNumber(it.number).takeIf(String::isNotEmpty) }.toSet()
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     var permissionCheckTick by remember { mutableIntStateOf(0) }
     DisposableEffect(lifecycleOwner) {
@@ -93,7 +98,7 @@ internal fun NewSettingsContactsSection(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.ContentSectionSpacing),
     ) {
-        if (isPhonesTab && !hasCallPerm) {
+        if ((isPhonesTab || isPhoneBookTab) && !hasCallPerm) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -129,52 +134,69 @@ internal fun NewSettingsContactsSection(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Start,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val addClick = rememberWrappedOnClick {
-                if (isPhonesTab) {
-                    editingPhone = null
-                    showPhoneDialog = true
-                } else {
-                    editingDestination = null
-                    showDestinationDialog = true
-                }
-            }
+        if (!isPhoneBookTab) {
             Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(NewSettingsDesign.ActionButtonCornerRadius))
-                    .background(NewSettingsDesign.AccentColor.copy(alpha = 0.18f))
-                    .border(
-                        1.dp,
-                        NewSettingsDesign.AccentColor.copy(alpha = 0.55f),
-                        RoundedCornerShape(NewSettingsDesign.ActionButtonCornerRadius),
-                    )
-                    .clickable(onClick = addClick)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = null,
-                    tint = NewSettingsDesign.AccentColor,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = stringResource(
-                        if (isPhonesTab) R.string.contacts_add_phone else R.string.contacts_add_destination,
-                    ),
-                    color = NewSettingsDesign.TextPrimaryColor,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                val addClick = rememberWrappedOnClick {
+                    if (isPhonesTab) {
+                        editingPhone = null
+                        showPhoneDialog = true
+                    } else {
+                        editingDestination = null
+                        showDestinationDialog = true
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(NewSettingsDesign.ActionButtonCornerRadius))
+                        .background(NewSettingsDesign.AccentColor.copy(alpha = 0.18f))
+                        .border(
+                            1.dp,
+                            NewSettingsDesign.AccentColor.copy(alpha = 0.55f),
+                            RoundedCornerShape(NewSettingsDesign.ActionButtonCornerRadius),
+                        )
+                        .clickable(onClick = addClick)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                        tint = NewSettingsDesign.AccentColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = stringResource(
+                            if (isPhonesTab) R.string.contacts_add_phone else R.string.contacts_add_destination,
+                        ),
+                        color = NewSettingsDesign.TextPrimaryColor,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
 
-        if (!isPhonesTab) {
+        if (isPhoneBookTab) {
+            NewSettingsPhoneBookTab(
+                quickDialNumbers = quickDialNumbers,
+                onAddToQuickDial = { name, number ->
+                    editingPhone = LauncherPhonePreset(
+                        id = "",
+                        name = name,
+                        number = number,
+                    )
+                    showPhoneDialog = true
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            )
+        } else if (!isPhonesTab) {
             if (destinationPresets.isEmpty()) {
                 NewSettingsSectionCard {
                     Text(
@@ -427,7 +449,7 @@ internal fun NewSettingsContactsSection(
 }
 
 @Composable
-private fun ContactsActionChip(
+internal fun ContactsActionChip(
     label: String,
     accent: Color,
     icon: ImageVector? = null,
@@ -462,7 +484,7 @@ private fun ContactsActionChip(
 }
 
 @Composable
-private fun ContactsActionIconButton(
+internal fun ContactsActionIconButton(
     icon: ImageVector,
     contentDescription: String,
     tint: Color,

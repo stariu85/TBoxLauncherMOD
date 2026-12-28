@@ -158,4 +158,46 @@ class AssistantTtsTest {
             AssistantSpeechNormalizer.normalizeForSpeech("Fuel 64% (42.5 l), 8.2 l/100km, 2500 rpm", "en"),
         )
     }
+
+    @Test
+    fun splitIntoSpeechChunks_splitsSentencesAndSemicolonsWithoutBreakingDecimals() {
+        assertTrue(AssistantTtsEngine.splitIntoSpeechChunks("   ...  ").isEmpty())
+        assertEquals(
+            listOf("Готово."),
+            AssistantTtsEngine.splitIntoSpeechChunks("Готово."),
+        )
+        assertEquals(
+            listOf(
+                "Привет!",
+                "Я голосовой ассистент автомобиля.",
+                "Включаю климат-контроль на 22 градуса.",
+            ),
+            AssistantTtsEngine.splitIntoSpeechChunks(AssistantTtsModel.PREVIEW_TEXT_RU),
+        )
+        assertEquals(
+            listOf(
+                "Климат 22 градуса;",
+                "подогрев сиденья включено;",
+                "фары авто",
+            ),
+            AssistantTtsEngine.splitIntoSpeechChunks("Климат 22 градуса; подогрев сиденья включено; фары авто"),
+        )
+        assertEquals(
+            listOf(
+                "Температура 22.5.",
+                "Аккумулятор 12.6 вольта.",
+            ),
+            AssistantTtsEngine.splitIntoSpeechChunks("Температура 22.5. Аккумулятор 12.6 вольта."),
+        )
+    }
+
+    @Test
+    fun splitIntoSpeechChunks_splitsLongSegmentByClauses() {
+        val longText = "Шины: переднее левое 2.3 бара, 25 градусов, переднее правое 2.4 бара, 26 градусов, " +
+            "заднее левое 2.2 бара, 24 градуса, заднее правое 2.3 бара, 25 градусов"
+        val chunks = AssistantTtsEngine.splitIntoSpeechChunks(longText, maxChunkChars = 70)
+        assertTrue("Expected multiple chunks for long telemetry text, got $chunks", chunks.size >= 2)
+        assertTrue("Each chunk should stay within maxChunkChars where possible: $chunks", chunks.all { it.length <= 70 })
+        assertTrue("Decimal numbers must stay intact: $chunks", chunks.joinToString(" ").contains("2.3 бара"))
+    }
 }

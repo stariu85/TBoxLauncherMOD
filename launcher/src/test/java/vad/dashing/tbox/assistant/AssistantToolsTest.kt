@@ -8,9 +8,12 @@ import org.junit.Test
 import vad.dashing.tbox.BLUETOOTH_MEDIA_PACKAGE
 import vad.dashing.tbox.mbcan.MbCanBinaryState
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
+import vad.dashing.tbox.phone.PhoneBookContact
+import vad.dashing.tbox.phone.PhoneBookNumber
 import vad.dashing.tbox.selectPreferredMediaPackageForResume
 import vad.dashing.tbox.ui.launcher.ALL_CLIMATE_DOCK_BUTTONS
 import vad.dashing.tbox.ui.launcher.LauncherCruisePresetController
+import vad.dashing.tbox.ui.launcher.LauncherPhonePreset
 import vad.dashing.tbox.ui.launcher.computeSmartCruiseTargetSpeed
 import vad.dashing.tbox.ui.launcher.isNgpAvailableForCruise
 
@@ -956,5 +959,91 @@ class AssistantToolsTest {
         assertEquals(30, computeSmartCruiseTargetSpeed(speedLimitKmh = 20, speedOffsetKmh = 5))
         assertEquals(160, computeSmartCruiseTargetSpeed(speedLimitKmh = 150, speedOffsetKmh = 20))
         assertEquals(2_000L, LauncherCruisePresetController.SMART_CRUISE_SPEED_LIMIT_DELAY_MS)
+    }
+
+    @Test
+    fun resolveContactCallDecision_prioritizesQuickDialAndReturnsChoicesForMultipleNumbers() {
+        val quickDial = listOf(
+            LauncherPhonePreset(id = "ph_1", name = "Мама", number = "+79001112233"),
+        )
+        val phoneBook = listOf(
+            PhoneBookContact(
+                id = "name:мама",
+                name = "Мама",
+                displayName = "Мама",
+                sortLetter = "М",
+                nameLetter = "M",
+                numbers = listOf(
+                    PhoneBookNumber("+7 900 111-22-33", "+79001112233", "79001112233"),
+                    PhoneBookNumber("+7 900 999-88-77", "+79009998877", "79009998877"),
+                ),
+            ),
+            PhoneBookContact(
+                id = "name:борис",
+                name = "Борис",
+                displayName = "Борис",
+                sortLetter = "Б",
+                nameLetter = "B",
+                numbers = listOf(
+                    PhoneBookNumber("+7 901 000-00-01", "+79010000001", "79010000001"),
+                ),
+            ),
+            PhoneBookContact(
+                id = "name:алексей",
+                name = "Алексей",
+                displayName = "Алексей",
+                sortLetter = "А",
+                nameLetter = "A",
+                numbers = listOf(
+                    PhoneBookNumber("+7 902 111-11-11", "+79021111111", "79021111111"),
+                    PhoneBookNumber("+7 902 222-22-22", "+79022222222", "79022222222"),
+                ),
+            ),
+            PhoneBookContact(
+                id = "name:иван дом",
+                name = "Иван Дом",
+                displayName = "Иван Дом",
+                sortLetter = "И",
+                nameLetter = "ID",
+                numbers = listOf(PhoneBookNumber("+7 903 111-00-01", "+79031110001", "79031110001")),
+            ),
+            PhoneBookContact(
+                id = "name:иван работа",
+                name = "Иван Работа",
+                displayName = "Иван Работа",
+                sortLetter = "И",
+                nameLetter = "IR",
+                numbers = listOf(PhoneBookNumber("+7 903 222-00-02", "+79032220002", "79032220002")),
+            ),
+        )
+
+        // 1. Quick-dial wins over phone book
+        val mama = AssistantTools.resolveContactCallDecision("мама", quickDial, phoneBook)
+        assertEquals(ContactCallDecision.Dial("Мама", "+79001112233"), mama)
+
+        // 2. Single phone book number dials immediately
+        val boris = AssistantTools.resolveContactCallDecision("Борис", quickDial, phoneBook)
+        assertEquals(ContactCallDecision.Dial("Борис", "+79010000001"), boris)
+
+        // 3. One contact with 2+ numbers returns Choose (does not dial)
+        val alex = AssistantTools.resolveContactCallDecision("алексей", quickDial, phoneBook)
+        assertTrue(alex is ContactCallDecision.Choose)
+        alex as ContactCallDecision.Choose
+        assertEquals("Выберите телефон: Алексей", alex.message)
+        assertEquals(listOf("+79021111111", "+79022222222"), alex.choices.map { it.dialNumber })
+        assertEquals(listOf("Алексей", "Алексей"), alex.choices.map { it.label })
+
+        // 4. Multiple matching contacts include contact name in labels
+        val ivan = AssistantTools.resolveContactCallDecision("иван", quickDial, phoneBook)
+        assertTrue(ivan is ContactCallDecision.Choose)
+        ivan as ContactCallDecision.Choose
+        assertEquals("Выберите телефон", ivan.message)
+        assertEquals(2, ivan.choices.size)
+        assertTrue(ivan.choices[0].label.contains("Иван Дом"))
+        assertTrue(ivan.choices[1].label.contains("Иван Работа"))
+
+        // 5. Missing contact returns NotFound
+        val missing = AssistantTools.resolveContactCallDecision("неизвестный", quickDial, phoneBook)
+        assertTrue(missing is ContactCallDecision.NotFound)
     }
 }

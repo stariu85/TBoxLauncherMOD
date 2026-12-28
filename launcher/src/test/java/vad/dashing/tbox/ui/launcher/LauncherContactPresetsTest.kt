@@ -93,5 +93,6 @@ class LauncherContactPresetsTest {
         assertEquals("contacts", NEW_SETTINGS_CATEGORY_CONTACTS_ID)
         assertEquals("destinations", NEW_SETTINGS_SUBCATEGORY_CONTACTS_DESTINATIONS_ID)
         assertEquals("phones", NEW_SETTINGS_SUBCATEGORY_CONTACTS_PHONES_ID)
+        assertEquals("phone_book", NEW_SETTINGS_SUBCATEGORY_CONTACTS_PHONE_BOOK_ID)
     }
 }

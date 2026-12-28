@@ -19,17 +19,31 @@ internal data class AssistantModelSpec(
     val descriptionEn: String,
 )
 
+internal enum class AssistantWheelButtonMode(val storageKey: String) {
+    SINGLE_PRESS("single_press"),
+    LONG_PRESS("long_press"),
+    ;
+
+    companion object {
+        fun fromStorageKey(raw: String?): AssistantWheelButtonMode =
+            entries.firstOrNull { it.storageKey == raw } ?: SINGLE_PRESS
+    }
+}
+
 internal object AssistantConfig {
     private const val PREFS_NAME = "tbox_assistant_prefs"
     private const val KEY_MODELS_MAILRU_URL = "assistant_models_mailru_url"
     private const val KEY_AUTO_UNLOAD_ENABLED = "assistant_auto_unload_enabled"
     private const val KEY_AUTO_LOAD_ON_STARTUP_ENABLED = "assistant_auto_load_on_startup_enabled"
     private const val KEY_WHEEL_BUTTON_ENABLED = "assistant_wheel_button_enabled"
+    private const val KEY_WHEEL_BUTTON_MODE = "assistant_wheel_button_mode"
     private const val KEY_VAD_MIN_SILENCE_MS = "assistant_vad_min_silence_ms"
     private const val KEY_VAD_THRESHOLD_PERCENT = "assistant_vad_threshold_percent"
     private const val KEY_TTS_ENABLED = "assistant_tts_enabled"
     private const val KEY_TTS_MODEL_ID = "assistant_tts_model_id"
     private const val KEY_TTS_VOICE_PREFIX = "assistant_tts_voice_"
+
+    const val WHEEL_BUTTON_LONG_PRESS_MS = 500L
 
     const val DEFAULT_VAD_MIN_SILENCE_MS = 700
     const val MIN_VAD_MIN_SILENCE_MS = 500
@@ -141,6 +155,15 @@ internal object AssistantConfig {
 
     fun setWheelButtonEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_WHEEL_BUTTON_ENABLED, enabled).apply()
+    }
+
+    fun getWheelButtonMode(context: Context): AssistantWheelButtonMode =
+        AssistantWheelButtonMode.fromStorageKey(
+            prefs(context).getString(KEY_WHEEL_BUTTON_MODE, null),
+        )
+
+    fun setWheelButtonMode(context: Context, mode: AssistantWheelButtonMode) {
+        prefs(context).edit().putString(KEY_WHEEL_BUTTON_MODE, mode.storageKey).apply()
     }
 
     fun isTtsEnabled(context: Context): Boolean =

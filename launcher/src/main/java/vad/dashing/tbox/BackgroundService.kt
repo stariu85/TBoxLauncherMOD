@@ -16,13 +16,16 @@ import androidx.core.app.NotificationCompat
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.mengbo.mbCan.defines.MBAudioSource
 import vad.dashing.tbox.assistant.AssistantConfig
 import vad.dashing.tbox.assistant.AssistantOrchestrator
+import vad.dashing.tbox.assistant.AssistantWheelButtonMode
 import vad.dashing.tbox.mbcan.CcsRememberedSetpoint
 import vad.dashing.tbox.mbcan.MbCanAvailability
 import vad.dashing.tbox.mbcan.MbCanCommand
@@ -55,6 +58,9 @@ class BackgroundService : Service() {
     private var canBoundByService: Boolean = false
     private val lastLeftWheelPressElapsedMs = AtomicLong(-1L)
     private val lastRightWheelBtnElapsedMs = AtomicLong(-1L)
+    private val rightWheelPressDownElapsedMs = AtomicLong(-1L)
+    private val rightWheelLongPressLock = Any()
+    private var rightWheelLongPressJob: Job? = null
     private val lastRightWheelJoySeekElapsedMs = AtomicLong(-1L)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -322,14 +328,10 @@ class BackgroundService : Service() {
             }
             isRightWheelBottomPress(keyCode, keyAction) -> {
                 if (!acceptHardKeyPress(lastRightWheelBtnElapsedMs, now)) return
-                scope.launch(Dispatchers.IO) {
-                    if (!AssistantConfig.isWheelButtonEnabled(applicationContext)) return@launch
-                    Log.i(TAG, "Right wheel bottom press ($keyCode): toggling assistant")
-                    DclLogRecorder.log("Assistant", "Wheel button ($keyCode) pressed: toggling assistant")
-                    withContext(Dispatchers.Main.immediate) {
-                        AssistantOrchestrator.toggleListening(applicationContext)
-                    }
-                }
+                handleRightWheelBottomPressed(keyCode, now)
+            }
+            isRightWheelBottomRelease(keyCode, keyAction) -> {
+                handleRightWheelBottomReleased()
             }
             radioSeekForward != null -> {
                 if (!acceptHardKeyPress(lastRightWheelJoySeekElapsedMs, now)) return
@@ -353,9 +355,64 @@ class BackgroundService : Service() {
         }
     }
 
+    private fun handleRightWheelBottomPressed(keyCode: Int, pressElapsedMs: Long) {
+        if (!AssistantConfig.isWheelButtonEnabled(applicationContext)) return
+        when (AssistantConfig.getWheelButtonMode(applicationContext)) {
+            AssistantWheelButtonMode.SINGLE_PRESS -> {
+                cancelRightWheelLongPressTimer()
+                scope.launch(Dispatchers.IO) {
+                    Log.i(TAG, "Right wheel bottom press ($keyCode): toggling assistant")
+                    DclLogRecorder.log("Assistant", "Wheel button ($keyCode) pressed: toggling assistant")
+                    withContext(Dispatchers.Main.immediate) {
+                        AssistantOrchestrator.toggleListening(applicationContext)
+                    }
+                }
+            }
+            AssistantWheelButtonMode.LONG_PRESS -> {
+                // OEM A9 mbCAN delivers only PRESSED (0) and RELEASED (1) for keyCode 582;
+                // long press is detected by holding the button for WHEEL_BUTTON_LONG_PRESS_MS.
+                synchronized(rightWheelLongPressLock) {
+                    rightWheelLongPressJob?.cancel()
+                    rightWheelPressDownElapsedMs.set(pressElapsedMs)
+                    rightWheelLongPressJob = scope.launch(Dispatchers.IO) {
+                        delay(AssistantConfig.WHEEL_BUTTON_LONG_PRESS_MS)
+                        if (!rightWheelPressDownElapsedMs.compareAndSet(pressElapsedMs, -1L)) return@launch
+                        if (!AssistantConfig.isWheelButtonEnabled(applicationContext)) return@launch
+                        if (AssistantConfig.getWheelButtonMode(applicationContext) != AssistantWheelButtonMode.LONG_PRESS) {
+                            return@launch
+                        }
+                        Log.i(TAG, "Right wheel bottom long press ($keyCode): toggling assistant")
+                        DclLogRecorder.log(
+                            "Assistant",
+                            "Wheel button ($keyCode) long-pressed (${AssistantConfig.WHEEL_BUTTON_LONG_PRESS_MS}ms): toggling assistant",
+                        )
+                        withContext(Dispatchers.Main.immediate) {
+                            AssistantOrchestrator.toggleListening(applicationContext)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleRightWheelBottomReleased() {
+        cancelRightWheelLongPressTimer()
+    }
+
+    private fun cancelRightWheelLongPressTimer() {
+        synchronized(rightWheelLongPressLock) {
+            rightWheelPressDownElapsedMs.set(-1L)
+            rightWheelLongPressJob?.cancel()
+            rightWheelLongPressJob = null
+        }
+    }
+
     companion object {
         private const val TAG = "LauncherService"
         private const val NOTIFICATION_ID = 1601
+
+        /** A9 mbCAN hardkey status: 1 = released (0 = PRESSED in CcsRememberedSetpoint). */
+        internal const val HARDKEY_STATUS_RELEASED = 1
 
         /** A9 mbCAN: left steering wheel joystick press (WHEEL_LEFT_JOY_PRESS). */
         internal const val HARDKEY_WHEEL_LEFT_JOY_PRESS = 33
@@ -376,6 +433,10 @@ class BackgroundService : Service() {
         internal fun isRightWheelBottomPress(keyCode: Int, keyAction: Int): Boolean =
             keyCode == HARDKEY_WHEEL_RIGHT_BTN_BOTTOM &&
                 keyAction == CcsRememberedSetpoint.HARDKEY_STATUS_PRESSED
+
+        internal fun isRightWheelBottomRelease(keyCode: Int, keyAction: Int): Boolean =
+            keyCode == HARDKEY_WHEEL_RIGHT_BTN_BOTTOM &&
+                keyAction == HARDKEY_STATUS_RELEASED
 
         /**
          * Returns `true` for next station (`SEEK_UP`), `false` for previous station (`SEEK_DOWN`),

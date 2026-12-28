@@ -12,25 +12,32 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -261,7 +268,7 @@ internal object AssistantStatusOverlayWindow {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
     private var composeView: ComposeView? = null
-    private var touchView: View? = null
+    private var touchView: FrameLayout? = null
     private var touchLayoutParams: WindowManager.LayoutParams? = null
     private var lifecycleOwner: MyLifecycleOwner? = null
     private val isVisibleState = mutableStateOf(false)
@@ -271,6 +278,9 @@ internal object AssistantStatusOverlayWindow {
     private var touchBoundsUpdateRunnable: Runnable? = null
     private var lastAppliedTouchBounds: Rect? = null
     private var pendingTouchBounds: Rect? = null
+    private var currentPhoneChoices: List<AssistantPhoneChoice> = emptyList()
+    private val choiceBoundsMap: MutableMap<String, Rect> = LinkedHashMap()
+    private var touchAppContext: Context? = null
 
     internal data class ExternalBubbleState(
         val ownerPackage: String,
@@ -439,6 +449,12 @@ internal object AssistantStatusOverlayWindow {
                         onBubbleBoundsChanged = { bounds ->
                             scheduleTouchTargetUpdate(generation, bounds)
                         },
+                        onPhoneChoicesChanged = { choices ->
+                            updatePhoneChoices(generation, choices)
+                        },
+                        onPhoneChoiceBoundsChanged = { choiceId, bounds ->
+                            updatePhoneChoiceBounds(generation, choiceId, bounds)
+                        },
                         onExitFinished = {
                             mainHandler.post { removeOverlayIfCurrent(generation) }
                         },
@@ -486,7 +502,7 @@ internal object AssistantStatusOverlayWindow {
             composeView = view
             lifecycleOwner = owner
 
-            val tapView = View(appContext).apply {
+            val tapView = FrameLayout(appContext).apply {
                 setWillNotDraw(true)
                 isClickable = true
                 setOnClickListener {
@@ -516,6 +532,7 @@ internal object AssistantStatusOverlayWindow {
                 wm.addView(tapView, tapParams)
                 touchView = tapView
                 touchLayoutParams = tapParams
+                touchAppContext = appContext
             }.onFailure { error ->
                 Log.w(TAG, "Failed to add assistant touch target overlay", error)
             }
@@ -596,14 +613,60 @@ internal object AssistantStatusOverlayWindow {
             tp.width == width &&
             tp.height == height &&
             tv.visibility == View.VISIBLE
-        if (unchanged) return
-        tp.x = left
-        tp.y = top
-        tp.width = width
-        tp.height = height
-        tv.visibility = View.VISIBLE
-        lastAppliedTouchBounds = bounds
-        runCatching { wm.updateViewLayout(tv, tp) }
+        if (!unchanged) {
+            tp.x = left
+            tp.y = top
+            tp.width = width
+            tp.height = height
+            tv.visibility = View.VISIBLE
+            lastAppliedTouchBounds = bounds
+            runCatching { wm.updateViewLayout(tv, tp) }
+        }
+        rebuildChoiceTouchViews()
+    }
+
+    private fun updatePhoneChoices(generation: Long, choices: List<AssistantPhoneChoice>) {
+        if (generation != windowGeneration) return
+        currentPhoneChoices = choices
+        val activeIds = choices.mapTo(HashSet()) { it.id }
+        choiceBoundsMap.keys.retainAll(activeIds)
+        rebuildChoiceTouchViews()
+    }
+
+    private fun updatePhoneChoiceBounds(generation: Long, choiceId: String, bounds: Rect) {
+        if (generation != windowGeneration) return
+        if (choiceBoundsMap[choiceId] == bounds) return
+        choiceBoundsMap[choiceId] = bounds
+        rebuildChoiceTouchViews()
+    }
+
+    private fun rebuildChoiceTouchViews() {
+        val tv = touchView ?: return
+        val appCtx = touchAppContext ?: return
+        val bubble = lastAppliedTouchBounds
+        tv.removeAllViews()
+        if (bubble == null || currentPhoneChoices.isEmpty() || tv.visibility != View.VISIBLE) {
+            return
+        }
+        for (choice in currentPhoneChoices) {
+            val rect = choiceBoundsMap[choice.id] ?: continue
+            val w = (rect.right - rect.left).roundToInt().coerceAtLeast(0)
+            val h = (rect.bottom - rect.top).roundToInt().coerceAtLeast(0)
+            if (w <= 0 || h <= 0) continue
+            val lp = FrameLayout.LayoutParams(w, h).apply {
+                leftMargin = (rect.left - bubble.left).roundToInt()
+                topMargin = (rect.top - bubble.top).roundToInt()
+            }
+            val target = View(appCtx).apply {
+                setWillNotDraw(true)
+                isClickable = true
+                contentDescription = "${choice.label} ${choice.phoneNumber}"
+                setOnClickListener {
+                    AssistantOrchestrator.selectPhoneChoice(appCtx, choice)
+                }
+            }
+            tv.addView(target, lp)
+        }
     }
 
     private fun restoreTouchTargetIfNeeded() {
@@ -616,6 +679,7 @@ internal object AssistantStatusOverlayWindow {
         val tv = touchView ?: return
         val tp = touchLayoutParams ?: return
         val wm = windowManager ?: return
+        tv.removeAllViews()
         if (tv.visibility == View.GONE && tp.width == 0 && tp.height == 0) return
         tp.width = 0
         tp.height = 0
@@ -643,10 +707,14 @@ internal object AssistantStatusOverlayWindow {
         composeView = null
         touchView = null
         touchLayoutParams = null
+        touchAppContext = null
         windowManager = null
         lastAppliedTouchBounds = null
         pendingTouchBounds = null
+        currentPhoneChoices = emptyList()
+        choiceBoundsMap.clear()
         if (tapView != null) {
+            tapView.removeAllViews()
             runCatching { wm?.removeView(tapView) }
         }
         if (view != null) {
@@ -662,6 +730,8 @@ internal object AssistantStatusOverlayWindow {
     private fun AssistantStatusPill(
         isVisible: Boolean,
         onBubbleBoundsChanged: (Rect) -> Unit,
+        onPhoneChoicesChanged: (List<AssistantPhoneChoice>) -> Unit,
+        onPhoneChoiceBoundsChanged: (String, Rect) -> Unit,
         onExitFinished: () -> Unit,
     ) {
         val context = LocalContext.current
@@ -672,6 +742,10 @@ internal object AssistantStatusOverlayWindow {
         val displayStage = if (useExternal) externalBubble!!.stage else internalState.stage
         val displayText = if (useExternal) externalBubble!!.text else internalState.statusText
         val displayTranscript = if (useExternal) externalBubble!!.transcript else internalState.lastTranscript
+        val displayPhoneChoices = if (useExternal) emptyList() else internalState.phoneChoices
+        LaunchedEffect(displayPhoneChoices) {
+            onPhoneChoicesChanged(displayPhoneChoices)
+        }
         val isDark = LauncherThemeState.darkTheme
         val transparencyRevision by LauncherAppConfigStore.floatingUiPanelTransparencyRevisionFlow
             .collectAsStateWithLifecycle()
@@ -1003,6 +1077,77 @@ internal object AssistantStatusOverlayWindow {
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        if (displayPhoneChoices.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            val rows = remember(displayPhoneChoices) {
+                                if (displayPhoneChoices.size >= 4) {
+                                    displayPhoneChoices.chunked(2)
+                                } else {
+                                    displayPhoneChoices.map { listOf(it) }
+                                }
+                            }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.widthIn(min = 420.dp, max = 960.dp),
+                            ) {
+                                rows.forEach { rowChoices ->
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        rowChoices.forEach { choice ->
+                                            val displayLabel = choice.label.takeIf { it.contains(" · ") }
+                                                ?: choice.phoneNumber
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .onGloballyPositioned { coords ->
+                                                        view.getLocationOnScreen(windowLocation)
+                                                        val b = coords.boundsInRoot()
+                                                        onPhoneChoiceBoundsChanged(
+                                                            choice.id,
+                                                            Rect(
+                                                                left = windowLocation[0] + b.left,
+                                                                top = windowLocation[1] + b.top,
+                                                                right = windowLocation[0] + b.right,
+                                                                bottom = windowLocation[1] + b.bottom,
+                                                            ),
+                                                        )
+                                                    }
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(accent.copy(alpha = if (isDark) 0.22f else 0.14f))
+                                                    .border(
+                                                        width = 1.5.dp,
+                                                        color = accent.copy(alpha = if (isDark) 0.65f else 0.55f),
+                                                        shape = RoundedCornerShape(14.dp),
+                                                    )
+                                                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Phone,
+                                                    contentDescription = null,
+                                                    tint = accent,
+                                                    modifier = Modifier.size(24.dp),
+                                                )
+                                                Text(
+                                                    text = displayLabel,
+                                                    color = primaryTextColor,
+                                                    fontSize = 24.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        if (rows.any { it.size == 2 } && rowChoices.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

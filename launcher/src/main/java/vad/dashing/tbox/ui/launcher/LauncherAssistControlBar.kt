@@ -497,7 +497,7 @@ fun LauncherChassisControlBar(
 
     // 3. HOLD (Auto Hold) Button Logic:
     // Green when ON, Grey when OFF.
-    val isHoldActive = vehicleControls.avh ?: vehicleControls.accAutobrake ?: simHold
+    val isHoldActive = vehicleControls.avh ?: simHold
     val holdColor = if (isHoldActive) activeGreen else null
     val onHoldClick: () -> Unit = {
         val nextHold = !isHoldActive

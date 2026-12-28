@@ -2946,6 +2946,38 @@
     <string name="widget_builder_contacts_phones">Quick dial</string>
     <string name="widget_builder_contacts_empty_hint">List is empty — add presets in “Contacts” settings</string>
 
+    <!-- Bluetooth Phone Book (local ADB -> wt.bluetooth) -->
+    <string name="new_settings_sub_contacts_phone_book">Phone</string>
+    <string name="new_settings_contacts_phone_book_title">Phone</string>
+    <string name="new_settings_contacts_phone_book_desc">Contacts and call logs from the connected Bluetooth phone (synced via local ADB)</string>
+    <string name="contacts_phone_book_sync_action">Sync</string>
+    <string name="contacts_phone_book_syncing">Syncing…</string>
+    <string name="contacts_phone_book_never_synced">Contacts have not been synced yet</string>
+    <string name="contacts_phone_book_meta">Contacts: %1$d (numbers: %2$d) · %3$s</string>
+    <string name="contacts_phone_book_tab_contacts">Contacts (%1$d)</string>
+    <string name="contacts_phone_book_tab_calls">Calls (%1$d)</string>
+    <string name="contacts_phone_book_search_hint">Search by name or number…</string>
+    <string name="contacts_phone_book_clear_search">Clear search</string>
+    <string name="contacts_phone_book_empty">No contacts yet. Connect a phone over Bluetooth and tap “Sync”.</string>
+    <string name="contacts_phone_book_calls_empty">No call logs yet. Tap “Sync” to load history from the head unit.</string>
+    <string name="contacts_phone_book_search_empty">No matching entries found</string>
+    <string name="contacts_phone_book_numbers_count">%1$d nums</string>
+    <string name="contacts_phone_book_add_quick_dial">Add to quick dial</string>
+    <string name="contacts_phone_book_in_quick_dial">Already in quick dial</string>
+    <string name="contacts_phone_book_calls_error">Failed to load call logs: %1$s</string>
+    <string name="contacts_phone_book_call_incoming">Incoming</string>
+    <string name="contacts_phone_book_call_outgoing">Outgoing</string>
+    <string name="contacts_phone_book_call_missed">Missed</string>
+    <string name="contacts_phone_book_call_unknown">Call</string>
+    <string name="contacts_phone_book_err_adb_unavailable">Local ADB (127.0.0.1:5555) is unavailable</string>
+    <string name="contacts_phone_book_err_adb_auth">Local ADB authorization required — confirm on the head unit screen</string>
+    <string name="contacts_phone_book_err_adb_failed">Failed to run command via local ADB</string>
+    <string name="contacts_phone_book_err_no_phone">No phone connected via Bluetooth (HFP)</string>
+    <string name="contacts_phone_book_err_not_downloaded">Phone book has not been downloaded to the head unit yet</string>
+    <string name="contacts_phone_book_err_service_unavailable">wt.bluetooth service is unavailable</string>
+    <string name="contacts_phone_book_err_parse">Failed to parse contacts service response</string>
+    <string name="contacts_phone_book_err_unknown">Failed to sync contacts</string>
+
     <!-- Quick Dial & CALL_PHONE Permissions -->
     <string name="widget_phone_dial_empty_number">Set a phone number</string>
     <string name="widget_phone_dial_no_permission">No permission to place calls (CALL_PHONE)</string>
@@ -2968,6 +3000,11 @@
     <string name="assistant_ready_message">Voice assistant is ready</string>
     <string name="assistant_wheel_button_title">Activate assistant with steering wheel button</string>
     <string name="assistant_wheel_button_desc">Assigns the bottom-right steering wheel button (WHEEL_RIGHT_BTN_BOTTOM, code 582) to start and stop the assistant.</string>
+    <string name="assistant_wheel_button_mode_title">Press mode</string>
+    <string name="assistant_wheel_button_mode_single">Single press</string>
+    <string name="assistant_wheel_button_mode_long">Long press</string>
+    <string name="assistant_wheel_button_mode_single_desc">A short press immediately starts or stops the assistant.</string>
+    <string name="assistant_wheel_button_mode_long_desc">Hold the button for 0.5 s to start or stop the assistant.</string>
     <string name="assistant_mic_permission_title">Microphone access (RECORD_AUDIO)</string>
     <string name="assistant_mic_permission_granted">Granted</string>
     <string name="assistant_mic_permission_missing">Not granted</string>

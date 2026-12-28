@@ -159,6 +159,7 @@ internal fun openContactsSettings(
 internal const val NEW_SETTINGS_CATEGORY_CONTACTS_ID = "contacts"
 internal const val NEW_SETTINGS_SUBCATEGORY_CONTACTS_DESTINATIONS_ID = "destinations"
 internal const val NEW_SETTINGS_SUBCATEGORY_CONTACTS_PHONES_ID = "phones"
+internal const val NEW_SETTINGS_SUBCATEGORY_CONTACTS_PHONE_BOOK_ID = "phone_book"
 internal const val NEW_SETTINGS_CATEGORY_VEHICLE_ID = "vehicle"
 internal const val NEW_SETTINGS_SUBCATEGORY_VEHICLE_GENERAL_ID = "general"
 internal const val NEW_SETTINGS_SUBCATEGORY_VEHICLE_SEATS_ID = "seats"
@@ -331,6 +332,12 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
                 titleRes = R.string.new_settings_sub_contacts_phones,
                 descriptionRes = R.string.new_settings_contacts_phones_desc,
                 headerTitleRes = R.string.new_settings_contacts_phones_title,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_CONTACTS_PHONE_BOOK_ID,
+                titleRes = R.string.new_settings_sub_contacts_phone_book,
+                descriptionRes = R.string.new_settings_contacts_phone_book_desc,
+                headerTitleRes = R.string.new_settings_contacts_phone_book_title,
             ),
         ),
     ),

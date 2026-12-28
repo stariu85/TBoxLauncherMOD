@@ -125,6 +125,7 @@ import vad.dashing.tbox.ui.LIGHT_CONTROL_POSITION
 import vad.dashing.tbox.ui.sendCycleHeadlightsSwitch
 import vad.dashing.tbox.ui.sendOpenCloseTrunk
 import vad.dashing.tbox.ui.sendToggleAvh
+import vad.dashing.tbox.ui.sendToggleEscOff
 import vad.dashing.tbox.ui.sendToggleHdc
 import vad.dashing.tbox.ui.sendToggleMirrorFold
 import vad.dashing.tbox.ui.sendToggleParkingRadar
@@ -810,7 +811,7 @@ private val TOP_BAR_SYSTEM_ITEMS = setOf("voltage", "cpu", "ram", "gps", "mainte
 private val TOP_BAR_VEHICLE_ITEMS = setOf(
     "vehicle_status", "headlights", "trunk", "theme", "mirrors", "autohold",
 )
-private val TOP_BAR_CONTROL_ITEMS = setOf("pdc", "rear_fog", "hdc", "avm", "screen_off")
+private val TOP_BAR_CONTROL_ITEMS = setOf("pdc", "rear_fog", "hdc", "esc_off", "avm", "screen_off")
 
 @Composable
 private fun RenderTopBarItemContent(
@@ -1944,6 +1945,34 @@ private fun RenderTopBarControlItem(
                     colorFilter = ColorFilter.tint(
                         if (hdcActive) Color.White else LauncherColors.TextPrimary
                     ),
+                )
+            }
+        }
+        itemId == "esc_off" -> {
+            val vehicleControls = rememberLauncherVehicleControlSnapshot(enabled = true)
+            val isEscOff = vehicleControls.escOff == true
+            val accentColor = LauncherColors.contentColor(
+                if (isEscOff) Color(0xFFEF4444) else Color(0xFF10B981)
+            )
+            val buttonCircleBg = if (isDark) Color(0xFF2D3B4E) else Color(0xFFCBD5E1)
+            Box(
+                modifier = Modifier
+                    .size(buttonDiameterDp.dp)
+                    .clip(CircleShape)
+                    .background(buttonCircleBg)
+                    .border(1.5.dp, accentColor, CircleShape)
+                    .clickable {
+                        sendToggleEscOff(context)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_esp_icon),
+                    contentDescription = stringResource(
+                        if (isEscOff) R.string.top_shade_esp_off else R.string.top_shade_esp_on
+                    ),
+                    modifier = Modifier.size((buttonDiameterDp * 0.55f).dp),
+                    colorFilter = ColorFilter.tint(accentColor),
                 )
             }
         }
