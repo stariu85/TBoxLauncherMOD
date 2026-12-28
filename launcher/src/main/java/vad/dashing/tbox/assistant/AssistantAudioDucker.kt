@@ -19,12 +19,14 @@ import vad.dashing.tbox.ui.launcher.resolveA9NavigationStream
  * which causes players and head-unit firmware to pause or mute playback completely and is often
  * ignored by navigation guidance.
  *
- * Phone calls (`STREAM_VOICE_CALL`) and the assistant's own cue stream (`STREAM_ASSISTANT = 9`)
- * are intentionally excluded.
+ * Phone calls (`STREAM_VOICE_CALL`) and assistant/TTS streams (`STREAM_TTS = 9`,
+ * `STREAM_ASSISTANT = 11`) are intentionally excluded.
  */
 internal object AssistantAudioDucker {
     private const val TAG = "AssistantAudioDucker"
-    private const val STREAM_ASSISTANT_HIDDEN = 9
+    private const val STREAM_TTS_HIDDEN = 9
+    private const val STREAM_ASSISTANT_HIDDEN = 11
+    private const val STREAM_ACCESSIBILITY_ID = 10
 
     internal const val MEDIA_DUCK_RATIO = 0.25f
     internal const val MEDIA_DUCK_CAP_RATIO = 0.20f
@@ -33,7 +35,7 @@ internal object AssistantAudioDucker {
     internal const val ALERT_DUCK_CAP_RATIO = 0.10f
     internal const val ALERT_MIN_WHEN_AUDIBLE = 0
 
-    private data class SavedStreamVolume(
+    internal data class SavedStreamVolume(
         val stream: Int,
         val label: String,
         val originalVolume: Int,
@@ -115,6 +117,7 @@ internal object AssistantAudioDucker {
 
         if (am != null) {
             val naviStream = resolveA9NavigationStream()
+            val hasDedicatedNaviStream = hasA9NavigationStreamField()
             val candidates = listOf(
                 DuckStreamSpec(AudioManager.STREAM_MUSIC, "MUSIC", MEDIA_DUCK_RATIO, MEDIA_DUCK_CAP_RATIO, MEDIA_MIN_WHEN_AUDIBLE),
                 DuckStreamSpec(naviStream, "NAVI", ALERT_DUCK_RATIO, ALERT_DUCK_CAP_RATIO, ALERT_MIN_WHEN_AUDIBLE),
@@ -124,21 +127,23 @@ internal object AssistantAudioDucker {
                 DuckStreamSpec(AudioManager.STREAM_RING, "RING", ALERT_DUCK_RATIO, ALERT_DUCK_CAP_RATIO, ALERT_MIN_WHEN_AUDIBLE),
             )
             val seen = HashSet<Int>()
-            for (spec in candidates) {
-                if (spec.stream == AudioManager.STREAM_VOICE_CALL || spec.stream == STREAM_ASSISTANT_HIDDEN) continue
-                if (spec.stream in handledAndroidStreams) continue
-                if (!seen.add(spec.stream)) continue
-                duckAndroidStream(
-                    am = am,
-                    stream = spec.stream,
-                    label = spec.label,
-                    targetRatio = spec.targetRatio,
-                    capRatio = spec.capRatio,
-                    minWhenAudible = spec.minWhenAudible,
-                    savedOut = newSavedStreams,
-                    summaryOut = summary,
-                )
+            val eligible = candidates.filter { spec ->
+                spec.stream != AudioManager.STREAM_VOICE_CALL &&
+                    spec.stream != STREAM_TTS_HIDDEN &&
+                    spec.stream != STREAM_ASSISTANT_HIDDEN &&
+                    !(spec.stream == STREAM_ACCESSIBILITY_ID && !hasDedicatedNaviStream) &&
+                    spec.stream !in handledAndroidStreams &&
+                    seen.add(spec.stream)
             }
+            duckAndroidStreamsAvoidingAliases(
+                specs = eligible,
+                isMuted = { stream -> runCatching { am.isStreamMute(stream) }.getOrDefault(true) },
+                getVolume = { stream -> am.getStreamVolume(stream) },
+                getMaxVolume = { stream -> am.getStreamMaxVolume(stream).coerceAtLeast(0) },
+                setVolume = { stream, value -> am.setStreamVolume(stream, value, 0) },
+                savedOut = newSavedStreams,
+                summaryOut = summary,
+            )
         }
 
         var newSavedCanVolume: Int? = null
@@ -196,7 +201,8 @@ internal object AssistantAudioDucker {
         }
 
         if (am != null) {
-            for (entry in savedStreams) {
+            // Restore in reverse order so higher-priority streams like STREAM_MUSIC win if any alias exists.
+            for (entry in savedStreams.asReversed()) {
                 runCatching {
                     am.setStreamVolume(entry.stream, entry.originalVolume, 0)
                     summary.add("${entry.label}->${entry.originalVolume}")
@@ -233,7 +239,7 @@ internal object AssistantAudioDucker {
         MbCanEngineFacade.isInitialized() && MbCanEngineFacade.availability is MbCanAvailability.Available
     }.getOrDefault(false)
 
-    private data class DuckStreamSpec(
+    internal data class DuckStreamSpec(
         val stream: Int,
         val label: String,
         val targetRatio: Float,
@@ -272,33 +278,59 @@ internal object AssistantAudioDucker {
         Log.w(TAG, "Failed to duck $label (${channel.a10StreamType})", e)
     }.getOrNull()
 
-    private fun duckAndroidStream(
-        am: AudioManager,
-        stream: Int,
-        label: String,
-        targetRatio: Float,
-        capRatio: Float,
-        minWhenAudible: Int,
+    /**
+     * Snapshots all stream volumes before mutating any stream, then skips any subsequent stream
+     * whose live volume already shifted due to a platform stream-volume alias (e.g. AOSP Android 9
+     * aliasing `STREAM_ACCESSIBILITY` to `STREAM_MUSIC`, or `NOTIFICATION`/`SYSTEM` to `RING`).
+     */
+    internal fun duckAndroidStreamsAvoidingAliases(
+        specs: List<DuckStreamSpec>,
+        isMuted: (Int) -> Boolean,
+        getVolume: (Int) -> Int,
+        getMaxVolume: (Int) -> Int,
+        setVolume: (Int, Int) -> Unit,
         savedOut: MutableList<SavedStreamVolume>,
         summaryOut: MutableList<String>,
     ) {
-        runCatching {
-            if (am.isStreamMute(stream)) return
-            val current = am.getStreamVolume(stream)
-            val max = am.getStreamMaxVolume(stream).coerceAtLeast(0)
-            val target = computeDuckVolume(
-                originalVolume = current,
-                maxVolume = max,
-                targetRatio = targetRatio,
-                capRatio = capRatio,
-                minWhenAudible = minWhenAudible,
-            )
-            if (target >= current) return
-            am.setStreamVolume(stream, target, 0)
-            savedOut.add(SavedStreamVolume(stream, label, current))
-            summaryOut.add("$label:$current->$target")
-        }.onFailure { e ->
-            Log.w(TAG, "Failed to duck $label (stream=$stream): ${e.message ?: e.javaClass.simpleName}")
+        data class StreamSnapshot(val spec: DuckStreamSpec, val originalVolume: Int, val maxVolume: Int)
+
+        val snapshots = ArrayList<StreamSnapshot>(specs.size)
+        for (spec in specs) {
+            runCatching {
+                if (isMuted(spec.stream)) return@runCatching
+                val original = getVolume(spec.stream)
+                val max = getMaxVolume(spec.stream).coerceAtLeast(0)
+                snapshots.add(StreamSnapshot(spec, original, max))
+            }.onFailure { e ->
+                Log.w(TAG, "Failed to read ${spec.label} (stream=${spec.stream}): ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+
+        for (snap in snapshots) {
+            val spec = snap.spec
+            runCatching {
+                val liveNow = getVolume(spec.stream)
+                if (liveNow != snap.originalVolume) {
+                    // Already changed by an earlier stream write via platform volume alias.
+                    return@runCatching
+                }
+                val target = computeDuckVolume(
+                    originalVolume = snap.originalVolume,
+                    maxVolume = snap.maxVolume,
+                    targetRatio = spec.targetRatio,
+                    capRatio = spec.capRatio,
+                    minWhenAudible = spec.minWhenAudible,
+                )
+                if (target >= snap.originalVolume) return@runCatching
+                setVolume(spec.stream, target)
+                savedOut.add(SavedStreamVolume(spec.stream, spec.label, snap.originalVolume))
+                summaryOut.add("${spec.label}:${snap.originalVolume}->$target")
+            }.onFailure { e ->
+                Log.w(TAG, "Failed to duck ${spec.label} (stream=${spec.stream}): ${e.message ?: e.javaClass.simpleName}")
+            }
         }
     }
+
+    private fun hasA9NavigationStreamField(): Boolean =
+        runCatching { AudioManager::class.java.getField("STREAM_NAVIGATION"); true }.getOrDefault(false)
 }

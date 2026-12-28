@@ -52,7 +52,7 @@ internal data class AssistantTtsStoreUiState(
 
 /**
  * Downloads, validates, extracts, and deletes optional offline TTS model bundles
- * (`tts_supertonic3_mobile.zip` and `tts_teratts_v2.zip`) from the configured Mail.ru Cloud folder.
+ * (`tts_supertonic3_mobile.zip`) from the configured Mail.ru Cloud folder.
  */
 internal object AssistantTtsStore {
     private const val TAG = "AssistantTtsStore"
@@ -309,7 +309,7 @@ internal object AssistantTtsStore {
                 throw IOException("Архив ${zipFile.name} пуст")
             }
 
-            // Detect optional single top-level wrapper folder (e.g. `tts_teratts_v2/models/...`).
+            // Detect optional single top-level wrapper folder (e.g. `tts_supertonic3_mobile/...`).
             val commonPrefix = detectCommonTopLevelPrefix(fileEntries.map { it.name })
             var totalBytes = 0L
 

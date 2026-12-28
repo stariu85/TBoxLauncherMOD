@@ -1,16 +1,10 @@
 package vad.dashing.tbox.assistant
 
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.io.path.createTempDirectory
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -23,19 +17,11 @@ class AssistantTtsTest {
     @Test
     fun ttsModels_metadataAndVoiceLookup() {
         assertEquals(AssistantTtsModel.SUPERTONIC_3, AssistantTtsModel.fromId("supertonic3"))
-        assertEquals(AssistantTtsModel.TERATTS_V2, AssistantTtsModel.fromId("teratts_v2"))
+        assertEquals(AssistantTtsModel.SUPERTONIC_3, AssistantTtsModel.fromId("teratts_v2"))
         assertEquals(AssistantTtsModel.SUPERTONIC_3, AssistantTtsModel.fromId("unknown"))
 
         assertEquals(10, AssistantTtsModel.SUPERTONIC_3.voices.size)
-        assertEquals(10, AssistantTtsModel.TERATTS_V2.voices.size)
         assertEquals("f1", AssistantTtsModel.SUPERTONIC_3.findVoice("missing").id)
-        assertEquals("ru_f1", AssistantTtsModel.TERATTS_V2.findVoice("missing").id)
-
-        val enVoice = AssistantTtsModel.TERATTS_V2.findVoice("eng_m3")
-        assertEquals(AssistantTtsModel.PREVIEW_TEXT_EN, AssistantTtsModel.TERATTS_V2.previewPhrase(enVoice, isRussianLocale = true))
-
-        val ruVoice = AssistantTtsModel.TERATTS_V2.findVoice("ru_m5")
-        assertEquals(AssistantTtsModel.PREVIEW_TEXT_RU, AssistantTtsModel.TERATTS_V2.previewPhrase(ruVoice, isRussianLocale = false))
 
         val multiVoice = AssistantTtsModel.SUPERTONIC_3.findVoice("m1")
         assertEquals(AssistantTtsModel.PREVIEW_TEXT_RU, AssistantTtsModel.SUPERTONIC_3.previewPhrase(multiVoice, isRussianLocale = true))
@@ -44,104 +30,10 @@ class AssistantTtsTest {
 
     @Test
     fun detectLanguage_distinguishesRuAndEn() {
-        assertEquals("ru", TeraTtsTextProcessor.detectLanguage("Включаю климат на 22 градуса"))
-        assertEquals("en", TeraTtsTextProcessor.detectLanguage("Setting climate to 22 degrees"))
-        assertEquals("ru", TeraTtsTextProcessor.detectLanguage("12345", defaultLang = "ru"))
-        assertEquals("en", TeraTtsTextProcessor.detectLanguage("12345", defaultLang = "en"))
-    }
-
-    @Test
-    fun expandNumbers_ruAndEn() {
-        assertEquals(
-            "двадцать два градуса",
-            TeraTtsTextProcessor.expandNumbers("22 градуса", "ru"),
-        )
-        assertEquals(
-            "минус три целых пять",
-            TeraTtsTextProcessor.expandNumbers("-3,5", "ru"),
-        )
-        assertEquals(
-            "одна тысяча двести тридцать четыре",
-            TeraTtsTextProcessor.expandNumbers("1234", "ru"),
-        )
-        assertEquals(
-            "twenty two degrees",
-            TeraTtsTextProcessor.expandNumbers("22 degrees", "en"),
-        )
-        assertEquals(
-            "minus three point five",
-            TeraTtsTextProcessor.expandNumbers("-3.5", "en"),
-        )
-    }
-
-    @Test
-    fun stressAndCapitalizationHelpers() {
-        assertEquals("Пр+ивет", TeraTtsTextProcessor.transferStressMarkers("Привет", "пр+ивет"))
-        assertEquals("ВклЮчаю", TeraTtsTextProcessor.matchCapitalization("ВклЮчаю", "включаю"))
-        assertEquals(
-            "аар+оновец" to "аар+оновец",
-            TeraTtsTextProcessor.parseJsonStringPair(""" "аар+оновец": "аар+оновец", """),
-        )
-        assertEquals(
-            "слово" to "сл+ово",
-            TeraTtsTextProcessor.parseJsonStringPair(""" "слово": "сл+ово" """),
-        )
-    }
-
-    @Test
-    fun parseNpyFloat32_readsLittleEndianTensor() {
-        val header = "{'descr': '<f4', 'fortran_order': False, 'shape': (1, 2, 2), }"
-        val rawHeader = (header + " ").toByteArray(Charsets.US_ASCII)
-        val totalHeader = 10 + rawHeader.size
-        val padding = (16 - (totalHeader % 16)) % 16
-        val paddedHeader = ByteArray(rawHeader.size + padding) { i ->
-            if (i < rawHeader.size) rawHeader[i] else ' '.code.toByte()
-        }
-        paddedHeader[paddedHeader.lastIndex] = '\n'.code.toByte()
-
-        val values = floatArrayOf(1.5f, -2.25f, 0.0f, 3.75f)
-        val buf = ByteBuffer.allocate(10 + paddedHeader.size + values.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-        buf.put(byteArrayOf(0x93.toByte(), 'N'.code.toByte(), 'U'.code.toByte(), 'M'.code.toByte(), 'P'.code.toByte(), 'Y'.code.toByte()))
-        buf.put(1.toByte())
-        buf.put(0.toByte())
-        buf.putShort(paddedHeader.size.toShort())
-        buf.put(paddedHeader)
-        for (v in values) buf.putFloat(v)
-
-        val parsed = TeraTtsTextProcessor.parseNpyFloat32(ByteArrayInputStream(buf.array()))
-        assertArrayEquals(longArrayOf(1L, 2L, 2L), parsed.shape)
-        assertArrayEquals(values, parsed.data, 1e-6f)
-    }
-
-    @Test
-    fun streamingDictionary_appliesYoAndStressMarkers() {
-        val dir = createTempDirectory("ruaccent_test").toFile()
-        try {
-            val yoFile = File(dir, "yo_words.json.gz")
-            val accentsFile = File(dir, "accents.json.gz")
-            writeGzipText(
-                yoFile,
-                """
-                {
-                 "елка": "ёлка",
-                 "включает": "включает"
-                }
-                """.trimIndent(),
-            )
-            writeGzipText(
-                accentsFile,
-                """
-                {
-                 "ёлка": "ёлка",
-                 "привет": "прив+ет"
-                }
-                """.trimIndent(),
-            )
-            val dict = TeraTtsTextProcessor.RuAccentStreamingDictionary(accentsFile, yoFile)
-            assertEquals("Прив+ет, Ёлка и +о доме", dict.annotate("Привет, Елка и о доме"))
-        } finally {
-            dir.deleteRecursively()
-        }
+        assertEquals("ru", AssistantSpeechNormalizer.detectLanguage("Включаю климат на 22 градуса"))
+        assertEquals("en", AssistantSpeechNormalizer.detectLanguage("Setting climate to 22 degrees"))
+        assertEquals("ru", AssistantSpeechNormalizer.detectLanguage("12345", defaultLang = "ru"))
+        assertEquals("en", AssistantSpeechNormalizer.detectLanguage("12345", defaultLang = "en"))
     }
 
     @Test
@@ -185,18 +77,6 @@ class AssistantTtsTest {
         } finally {
             dir.deleteRecursively()
         }
-    }
-
-    @Test
-    fun unicodeIndexerJson_parses65536Entries() {
-        val entries = IntArray(65_536) { if (it == 'A'.code) 7 else -1 }
-        val json = entries.joinToString(prefix = "[", postfix = "]", separator = ",")
-        val parsed = TeraTtsTextProcessor.parseUnicodeIndexerJson(json)
-        assertEquals(65_536, parsed.size)
-        assertEquals(7, parsed['A'.code])
-        assertEquals(-1, parsed['B'.code])
-        val ids = TeraTtsTextProcessor.encodeTokenIds("AB", parsed)
-        assertArrayEquals(longArrayOf(7L), ids)
     }
 
     @Test
@@ -277,11 +157,5 @@ class AssistantTtsTest {
             "Fuel 64 percent (42.5 liters), 8.2 liters per hundred kilometers, 2500 revolutions per minute",
             AssistantSpeechNormalizer.normalizeForSpeech("Fuel 64% (42.5 l), 8.2 l/100km, 2500 rpm", "en"),
         )
-    }
-
-    private fun writeGzipText(file: File, text: String) {
-        val baos = ByteArrayOutputStream()
-        GZIPOutputStream(baos).use { it.write(text.toByteArray(Charsets.UTF_8)) }
-        file.writeBytes(baos.toByteArray())
     }
 }

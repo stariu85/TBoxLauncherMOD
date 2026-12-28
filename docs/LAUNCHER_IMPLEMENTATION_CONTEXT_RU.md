@@ -1877,38 +1877,34 @@
   и запрашивается лениво из настроек ассистента или при нажатии кнопки в доке
   (без принудительного показа в стартовом диалоге прав).
 - В `proguard-rules.pro` сохранены правила `-keep` для
-  `com.k2fsa.sherpa.onnx.**`, `ai.onnxruntime.**`,
-  `AssistantNativeLoader.loadSherpaLibrary(String)` и
-  `AssistantNativeLoader.loadOrtLibrary(String)`; для
+  `com.k2fsa.sherpa.onnx.**` и
+  `AssistantNativeLoader.loadSherpaLibrary(String)`; для
   `net.ladenthin:llama-android` используются встроенные consumer-правила
   R8/ProGuard из самого AAR.
 - **Опциональная офлайн-озвучка ответов (TTS)**:
   - В `LauncherNewSettingsAssistantSection` добавлена карточка **«Озвучка ответов (TTS)»**
     с общим выключателем **«Озвучивать ответы»** (`assistant_tts_enabled`, по умолчанию
-    `false`). Когда выключатель выключен, выбор модели, загрузка архивов и список голосов
+    `false`). Когда выключатель выключен, модель, загрузка архива и список голосов
     скрыты.
-  - Две selectable-модели в `AssistantTtsModel` (не входят в `AssistantConfig.REQUIRED_MODELS`
-    и скачиваются опционально из той же публичной папки Облака Mail.ru):
-    - `Supertonic 3 (mobile)` (`tts_supertonic3_mobile.zip`, ~127 МиБ, 24 кГц, 10 голосов `F1–F5` / `M1–M5`) — работает через уже встроенный API `sherpa-onnx` (`OfflineTtsSupertonicModelConfig`).
-    - `TeraTTSv2` (`tts_teratts_v2.zip`, ~390 МиБ, 44.1 кГц, 10 голосов: 4 RU + 6 EN, включая шёпот) — работает через `onnxruntime-android:1.28.0` (distilled 8-step sampler + словарь ударений RUAccent в потоковом режиме `RuAccentStreamingDictionary` поверх `.json.gz`).
-  - Для переиспользования одного `libonnxruntime.so` (`v1.28.2` из `assistant_libs_arm64.zip`)
-    в `launcher/build.gradle.kts` добавлены задачи `patchOnnxRuntimeJar` (ASM-перенаправление
-    `System.loadLibrary` в `ai.onnxruntime.OnnxRuntime` → `AssistantNativeLoader.loadOrtLibrary`)
-    и `patchOnnxRuntimeJni` (патч ELF64 `SHT_GNU_verneed` в `libonnxruntime4j_jni.so`:
-    `VERS_1.28.0` → `VERS_1.28.2` + `vna_hash`).
+  - В `AssistantTtsModel` используется `Supertonic 3 (mobile)` (`tts_supertonic3_mobile.zip`,
+    ~127 МиБ, 24 кГц, 10 голосов `F1–F5` / `M1–M5`). Модель не входит в
+    `AssistantConfig.REQUIRED_MODELS`, скачивается опционально из той же публичной папки
+    Облака Mail.ru и работает через уже встроенный API `sherpa-onnx`
+    (`OfflineTtsSupertonicModelConfig`). Ранее сохранённое значение `teratts_v2` через
+    `AssistantTtsModel.fromId(...)` автоматически сбрасывается на `SUPERTONIC_3`.
   - `AssistantTtsStore` — безопасная распаковка zip (защита от Zip-Slip, снятие одной
     корневой папки-обёртки, проверка `requiredFiles`), `AssistantTtsEngine` — ленивая
-    загрузка одного активного бэкенда с автовыгрузкой предыдущего при смене модели и
-    предпрослушиванием любого голоса кнопкой Play/Stop, `AssistantTtsPlayer` — вывод PCM
-    через `AudioTrack` с `USAGE_ASSISTANT` / `CONTENT_TYPE_SPEECH` (не приглушается
-    `AssistantAudioDucker`, при этом музыка и навигация приглушаются на время озвучки ответа).
-  - `AssistantSpeechNormalizer` — общий для обеих TTS-моделей нормализатор речи перед
-    синтезом: расшифровывает все системные единицы измерения RU/EN со склонением по
-    числительному (`км/ч`, `л/100 км`, `°C`/`°F`/`°`, `бар`/`кПа`/`МПа`/`psi`, `об/мин`/`rpm`,
-    `км`/`м`/`см`/`мм`, `ч`/`мин`/`сек`/`с`/`мс`, `В`/`А`/`Вт`/`кВт`/`кВт·ч`/`А·ч`,
-    `Гц`/`кГц`/`МГц`/`дБ`, `л`/`мл`/`кг`/`г`, `%`, `руб.`/`₽`, `КБ`/`МБ`/`ГБ`/`Б`, `FPS`)
-    и автомобильные сокращения из ответов (`ПЛ`/`ПП`/`ЗЛ`/`ЗП`/`ЗЦ`, `АКБ`, `КПП`, `ТО`,
-    `Темп.`, `двиг.`, `ср.`, `вкл`/`выкл`, `PM2.5`, пары давления/температуры шин `2.3/25°`),
+    загрузка бэкенда с выгрузкой по требованию и предпрослушиванием любого голоса
+    кнопкой Play/Stop, `AssistantTtsPlayer` — вывод PCM через `AudioTrack` с
+    `USAGE_ASSISTANT` / `CONTENT_TYPE_SPEECH` (не приглушается `AssistantAudioDucker`,
+    при этом музыка и навигация приглушаются на время озвучки ответа).
+  - `AssistantSpeechNormalizer` — нормализатор речи перед синтезом: расшифровывает все
+    системные единицы измерения RU/EN со склонением по числительному (`км/ч`, `л/100 км`,
+    `°C`/`°F`/`°`, `бар`/`кПа`/`МПа`/`psi`, `об/мин`/`rpm`, `км`/`м`/`см`/`мм`,
+    `ч`/`мин`/`сек`/`с`/`мс`, `В`/`А`/`Вт`/`кВт`/`кВт·ч`/`А·ч`, `Гц`/`кГц`/`МГц`/`дБ`,
+    `л`/`мл`/`кг`/`г`, `%`, `руб.`/`₽`, `КБ`/`МБ`/`ГБ`/`Б`, `FPS`) и автомобильные
+    сокращения из ответов (`ПЛ`/`ПП`/`ЗЛ`/`ЗП`/`ЗЦ`, `АКБ`, `КПП`, `ТО`, `Темп.`,
+    `двиг.`, `ср.`, `вкл`/`выкл`, `PM2.5`, пары давления/температуры шин `2.3/25°`),
     не меняя компактный текст в UI-бабле.
   - `AssistantOrchestrator` останавливает TTS перед началом записи с микрофона и при отмене,
     озвучивает финальные ответы при включённом `ttsEnabled`, ждёт завершения озвучки перед

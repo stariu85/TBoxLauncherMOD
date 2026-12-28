@@ -859,6 +859,41 @@ class AssistantToolsTest {
     }
 
     @Test
+    fun duckAndroidStreamsAvoidingAliases_skipsStreamsAliasedToMusic() {
+        val volumes = mutableMapOf(3 to 14, 10 to 14, 4 to 3)
+        val setValue: (Int, Int) -> Unit = { stream, value ->
+            if (stream == 3 || stream == 10) {
+                volumes[3] = value
+                volumes[10] = value
+            } else {
+                volumes[stream] = value
+            }
+        }
+        val saved = ArrayList<AssistantAudioDucker.SavedStreamVolume>()
+        val summary = ArrayList<String>()
+
+        AssistantAudioDucker.duckAndroidStreamsAvoidingAliases(
+            specs = listOf(
+                AssistantAudioDucker.DuckStreamSpec(3, "MUSIC", AssistantAudioDucker.MEDIA_DUCK_RATIO, AssistantAudioDucker.MEDIA_DUCK_CAP_RATIO, AssistantAudioDucker.MEDIA_MIN_WHEN_AUDIBLE),
+                AssistantAudioDucker.DuckStreamSpec(10, "NAVI", AssistantAudioDucker.ALERT_DUCK_RATIO, AssistantAudioDucker.ALERT_DUCK_CAP_RATIO, AssistantAudioDucker.ALERT_MIN_WHEN_AUDIBLE),
+                AssistantAudioDucker.DuckStreamSpec(4, "ALARM", AssistantAudioDucker.ALERT_DUCK_RATIO, AssistantAudioDucker.ALERT_DUCK_CAP_RATIO, AssistantAudioDucker.ALERT_MIN_WHEN_AUDIBLE),
+            ),
+            isMuted = { false },
+            getVolume = { volumes.getValue(it) },
+            getMaxVolume = { if (it == 4) 7 else 15 },
+            setVolume = setValue,
+            savedOut = saved,
+            summaryOut = summary,
+        )
+
+        assertEquals(3, volumes[3])
+        assertEquals(3, volumes[10])
+        assertEquals(0, volumes[4])
+        assertEquals(listOf(3, 4), saved.map { it.stream })
+        assertEquals(listOf(14, 3), saved.map { it.originalVolume })
+    }
+
+    @Test
     fun fastPathRouter_routesCruiseAndSmartCruiseWithoutHittingLaneKeepOrOpenApp() {
         val cruiseOn = AssistantFastPathRouter.route("включи круиз контроль")
         assertEquals("set_adas", cruiseOn?.tool)

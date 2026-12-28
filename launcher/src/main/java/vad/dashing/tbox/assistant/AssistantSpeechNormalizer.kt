@@ -1,20 +1,29 @@
 package vad.dashing.tbox.assistant
 
 /**
- * Expands compact UI units and vehicle status abbreviations into natural spoken words for all
- * offline TTS backends (`Supertonic 3` and `TeraTTSv2`), keeping the displayed UI text concise.
+ * Expands compact UI units and vehicle status abbreviations into natural spoken words for
+ * offline TTS (`Supertonic 3`), keeping the displayed UI text concise.
  *
- * Numeric values stay as digits so each TTS backend applies its own number reading (e.g.
- * `TeraTtsTextProcessor.expandNumbers` for TeraTTSv2, built-in G2P for Supertonic 3), while
- * Russian/English unit nouns are properly inflected for the preceding number.
+ * Numeric values stay as digits so the TTS backend applies its own number reading (built-in G2P
+ * for Supertonic 3), while Russian/English unit nouns are properly inflected for the preceding
+ * number.
  */
 internal object AssistantSpeechNormalizer {
+
+    private val CYRILLIC_REGEX = Regex("[А-Яа-яЁё]")
+    private val LATIN_REGEX = Regex("[A-Za-z]")
 
     private const val NUM = """([−-]?\d+(?:[.,]\d+)?)"""
     private const val NOT_LETTER = """(?![\p{L}])"""
     private const val NOT_LETTER_BEFORE = """(?<![\p{L}])"""
     // Consumes an abbreviation dot only when it is NOT acting as a sentence terminator.
     private const val OPT_ABBR_DOT = """(?:\.(?!\s*(?:$|[А-ЯЁA-Z])))?"""
+
+    fun detectLanguage(text: String, defaultLang: String = "ru"): String = when {
+        CYRILLIC_REGEX.containsMatchIn(text) -> "ru"
+        LATIN_REGEX.containsMatchIn(text) -> "en"
+        else -> defaultLang
+    }
 
     private data class PluralForms(
         val one: String,

@@ -109,9 +109,6 @@ internal object AssistantNativeLoader {
     private var appContextRef: Context? = null
 
     @Volatile
-    private var ortLoaded: Boolean = false
-
-    @Volatile
     private var sherpaLoaded: Boolean = false
 
     @Volatile
@@ -175,43 +172,6 @@ internal object AssistantNativeLoader {
         ensureSherpaLoaded(ctx).getOrThrow()
     }
 
-    /**
-     * Entry point called by patched `ai.onnxruntime.OnnxRuntime` instead of
-     * `System.loadLibrary("onnxruntime")`.
-     */
-    @JvmStatic
-    fun loadOrtLibrary(libName: String) {
-        if (libName != "onnxruntime") {
-            System.loadLibrary(libName)
-            return
-        }
-        if (ortLoaded) return
-        val ctx = appContextRef
-            ?: throw UnsatisfiedLinkError(
-                "AssistantNativeLoader не инициализирован перед загрузкой onnxruntime",
-            )
-        ensureOrtLoaded(ctx).getOrThrow()
-    }
-
-    fun ensureOrtLoaded(context: Context): Result<Unit> = runCatching {
-        synchronized(loadLock) {
-            init(context)
-            if (ortLoaded) return@runCatching
-            val dir = libsDir(context)
-            check(areLibrariesReadyInDir(dir, currentBundleId)) {
-                "Нативные библиотеки ассистента не скачаны или устарели"
-            }
-            for (name in SHERPA_PRELOAD_ORDER) {
-                val file = File(dir, name)
-                check(file.isFile && file.length() > 0L) { "Не найден файл $name" }
-                System.load(file.absolutePath)
-            }
-            ortLoaded = true
-            Log.i(TAG, "ONNX Runtime loaded from ${dir.absolutePath}")
-            DclLogRecorder.log("Assistant", "Loaded ONNX Runtime from ${dir.absolutePath}")
-        }
-    }
-
     fun ensureSherpaLoaded(context: Context): Result<Unit> = runCatching {
         synchronized(loadLock) {
             init(context)
@@ -220,13 +180,10 @@ internal object AssistantNativeLoader {
             check(areLibrariesReadyInDir(dir, currentBundleId)) {
                 "Нативные библиотеки ассистента не скачаны или устарели"
             }
-            if (!ortLoaded) {
-                for (name in SHERPA_PRELOAD_ORDER) {
-                    val file = File(dir, name)
-                    check(file.isFile && file.length() > 0L) { "Не найден файл $name" }
-                    System.load(file.absolutePath)
-                }
-                ortLoaded = true
+            for (name in SHERPA_PRELOAD_ORDER) {
+                val file = File(dir, name)
+                check(file.isFile && file.length() > 0L) { "Не найден файл $name" }
+                System.load(file.absolutePath)
             }
             val entry = File(dir, SHERPA_ENTRY_LIB)
             check(entry.isFile && entry.length() > 0L) { "Не найден файл $SHERPA_ENTRY_LIB" }
