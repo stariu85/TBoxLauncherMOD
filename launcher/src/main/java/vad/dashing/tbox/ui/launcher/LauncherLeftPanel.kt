@@ -234,6 +234,9 @@ fun LauncherLeftPanel(
     val tboxConnected by tboxViewModel.tboxConnected.collectAsStateWithLifecycle()
     val gearBoxMode by canViewModel.gearBoxMode.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val gearBoxCurrentGear by canViewModel.gearBoxCurrentGear.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isManualGearboxTop by canViewModel.isManualGearbox.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val huGearMode by UniversalCanRepository.huGearModeState.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val reverseGearSwitch by UniversalCanRepository.reverseGearSwitchState.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val vehicleBody by LauncherVehicleBodyRepository.state.collectAsStateWithLifecycle()
     val adasLive by LauncherAdasRepository.state.collectAsStateWithLifecycle()
     val tirePressureConfigRevision by LauncherAppConfigStore.tirePressureConfigRevisionFlow.collectAsStateWithLifecycle()
@@ -322,7 +325,13 @@ fun LauncherLeftPanel(
 
     // Simulation gear override (hidden settings tab) takes precedence over live gearbox.
     val parsedGear = LauncherDevVehicleState.gearSlotOverride
-        ?: resolveActiveGearSlot(gearBoxMode, gearBoxCurrentGear)
+        ?: resolveActiveGearSlot(
+            gearBoxMode = gearBoxMode,
+            gearBoxCurrentGear = gearBoxCurrentGear,
+            isManualGearbox = isManualGearboxTop,
+            huGearMode = huGearMode,
+            reverseGearSwitch = reverseGearSwitch,
+        )
     var latchedGear by remember { mutableStateOf<Char?>(null) }
     SideEffect {
         if (parsedGear != null) latchedGear = parsedGear

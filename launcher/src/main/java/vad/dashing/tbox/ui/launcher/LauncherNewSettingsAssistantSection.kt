@@ -15,8 +15,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -47,15 +53,19 @@ import java.util.Locale
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.R
 import vad.dashing.tbox.assistant.AssistantConfig
+import vad.dashing.tbox.assistant.AssistantLearnedActionFormatter
+import vad.dashing.tbox.assistant.AssistantLearnedCommandStore
 import vad.dashing.tbox.assistant.AssistantModelStore
 import vad.dashing.tbox.assistant.AssistantNativeLoader
 import vad.dashing.tbox.assistant.AssistantOrchestrator
 import vad.dashing.tbox.assistant.AssistantPermissionActivity
 import vad.dashing.tbox.assistant.AssistantStage
+import vad.dashing.tbox.assistant.AssistantTrainingMode
 import vad.dashing.tbox.assistant.AssistantTtsEngine
 import vad.dashing.tbox.assistant.AssistantTtsModel
 import vad.dashing.tbox.assistant.AssistantTtsStore
 import vad.dashing.tbox.assistant.AssistantWheelButtonMode
+import vad.dashing.tbox.assistant.LearnedCommand
 
 @Composable
 internal fun NewSettingsAssistantSection(
@@ -95,6 +105,9 @@ internal fun NewSettingsAssistantSection(
     }
     var ttsEnabled by remember(context) {
         mutableStateOf(AssistantConfig.isTtsEnabled(context))
+    }
+    var announceIncomingCallEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isAnnounceIncomingCallEnabled(context))
     }
     var selectedTtsModel by remember(context) {
         mutableStateOf(AssistantConfig.getSelectedTtsModel(context))
@@ -506,6 +519,24 @@ internal fun NewSettingsAssistantSection(
                         AssistantTtsEngine.stop()
                     }
                     DclLogRecorder.log("Assistant", "Config changed: ttsEnabled=$next")
+                },
+            )
+
+            val selectedTtsReady = ttsStoreState.statusOf(selectedTtsModel).isInstalled
+            val canEnableAnnounce = modelsState.isReady && selectedTtsReady
+            NewSettingsToggleRow(
+                label = stringResource(R.string.assistant_announce_call_title),
+                description = stringResource(
+                    if (canEnableAnnounce) R.string.assistant_announce_call_desc
+                    else R.string.assistant_announce_call_need_models,
+                ),
+                active = announceIncomingCallEnabled && canEnableAnnounce,
+                enabled = canEnableAnnounce || announceIncomingCallEnabled,
+                onClick = {
+                    val next = if (!canEnableAnnounce) false else !announceIncomingCallEnabled
+                    announceIncomingCallEnabled = next
+                    AssistantConfig.setAnnounceIncomingCallEnabled(context, next)
+                    DclLogRecorder.log("Assistant", "Config changed: announceIncomingCallEnabled=$next")
                 },
             )
 
@@ -934,3 +965,351 @@ private fun assistantTextFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedSupportingTextColor = NewSettingsDesign.TextSecondaryColor,
     unfocusedSupportingTextColor = NewSettingsDesign.TextMutedColor,
 )
+
+@Composable
+internal fun NewSettingsAssistantTrainingSection(
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val assistantState by AssistantOrchestrator.state.collectAsStateWithLifecycle()
+    val commands by AssistantLearnedCommandStore.commands.collectAsStateWithLifecycle()
+    val isRussian = remember {
+        Locale.getDefault().language.equals("ru", ignoreCase = true)
+    }
+
+    var expandedCommandId by remember { mutableStateOf<String?>(null) }
+    var editingCommand by remember { mutableStateOf<LearnedCommand?>(null) }
+
+    LaunchedEffect(context) {
+        AssistantLearnedCommandStore.ensureLoaded(context)
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.ContentSectionSpacing),
+    ) {
+        NewSettingsSectionCard(
+            title = stringResource(R.string.assistant_training_header_title),
+            description = stringResource(R.string.assistant_training_tab_desc),
+        ) {
+            NewSettingsActionButton(
+                label = if (assistantState.isTraining) {
+                    stringResource(R.string.assistant_training_stop_button)
+                } else {
+                    stringResource(R.string.assistant_training_start_button)
+                },
+                onClick = {
+                    if (assistantState.isTraining) {
+                        AssistantOrchestrator.cancelTraining()
+                    } else {
+                        AssistantOrchestrator.startTrainingMode(
+                            context = context,
+                            mode = AssistantTrainingMode.NEW,
+                        )
+                    }
+                },
+                style = if (assistantState.isTraining) {
+                    NewSettingsButtonStyle.Danger
+                } else {
+                    NewSettingsButtonStyle.Primary
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (assistantState.isTraining && assistantState.statusText.isNotBlank()) {
+                NewSettingsHelperText(
+                    text = assistantState.statusText,
+                    color = NewSettingsDesign.AccentColor,
+                )
+            }
+        }
+
+        if (commands.isEmpty()) {
+            NewSettingsInfoBanner(
+                title = stringResource(R.string.assistant_training_empty_title),
+                message = stringResource(R.string.assistant_training_empty_desc),
+            )
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                commands.forEach { cmd ->
+                    val hasMultiple = cmd.actions.size > 1
+                    val isExpanded = hasMultiple && expandedCommandId == cmd.id
+                    LearnedCommandCard(
+                        command = cmd,
+                        isRussian = isRussian,
+                        expanded = isExpanded,
+                        onToggleExpand = {
+                            if (hasMultiple) {
+                                expandedCommandId = if (isExpanded) null else cmd.id
+                            }
+                        },
+                        onPlay = { AssistantOrchestrator.runLearnedCommand(context, cmd) },
+                        onEdit = { editingCommand = cmd },
+                        onDeleteCommand = {
+                            if (expandedCommandId == cmd.id) expandedCommandId = null
+                            AssistantLearnedCommandStore.delete(context, cmd.id)
+                        },
+                        onDeleteAction = { actionIndex ->
+                            AssistantLearnedCommandStore.deleteAction(context, cmd.id, actionIndex)
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    val targetForEdit = editingCommand
+    if (targetForEdit != null) {
+        LauncherDarkAlertDialog(
+            onDismissRequest = { editingCommand = null },
+            title = {
+                Text(
+                    text = stringResource(R.string.assistant_training_edit_dialog_title),
+                    color = NewSettingsDesign.TextPrimaryColor,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.assistant_training_edit_dialog_message,
+                            targetForEdit.phrase,
+                        ),
+                        color = NewSettingsDesign.TextSecondaryColor,
+                    )
+                    NewSettingsActionButton(
+                        label = stringResource(R.string.assistant_training_edit_phrase_only),
+                        onClick = {
+                            val cmd = targetForEdit
+                            editingCommand = null
+                            AssistantOrchestrator.startTrainingMode(
+                                context = context,
+                                mode = AssistantTrainingMode.EDIT_PHRASE,
+                                editCommandId = cmd.id,
+                                existingPhrase = cmd.phrase,
+                                existingActions = cmd.actions,
+                            )
+                        },
+                        style = NewSettingsButtonStyle.Secondary,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    NewSettingsActionButton(
+                        label = stringResource(R.string.assistant_training_edit_actions_only),
+                        onClick = {
+                            val cmd = targetForEdit
+                            editingCommand = null
+                            AssistantOrchestrator.startTrainingMode(
+                                context = context,
+                                mode = AssistantTrainingMode.EDIT_ACTIONS,
+                                editCommandId = cmd.id,
+                                existingPhrase = cmd.phrase,
+                                existingActions = cmd.actions,
+                            )
+                        },
+                        style = NewSettingsButtonStyle.Secondary,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    NewSettingsActionButton(
+                        label = stringResource(R.string.assistant_training_edit_both),
+                        onClick = {
+                            val cmd = targetForEdit
+                            editingCommand = null
+                            AssistantOrchestrator.startTrainingMode(
+                                context = context,
+                                mode = AssistantTrainingMode.EDIT_BOTH,
+                                editCommandId = cmd.id,
+                                existingPhrase = cmd.phrase,
+                                existingActions = cmd.actions,
+                            )
+                        },
+                        style = NewSettingsButtonStyle.Primary,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                NewSettingsActionButton(
+                    label = stringResource(R.string.assistant_training_cancel),
+                    onClick = { editingCommand = null },
+                    style = NewSettingsButtonStyle.Secondary,
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun LearnedCommandCard(
+    command: LearnedCommand,
+    isRussian: Boolean,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onPlay: () -> Unit,
+    onEdit: () -> Unit,
+    onDeleteCommand: () -> Unit,
+    onDeleteAction: (Int) -> Unit,
+) {
+    val context = LocalContext.current
+    val hasMultiple = command.actions.size > 1
+    val summary = remember(command.actions, isRussian) {
+        AssistantLearnedActionFormatter.formatSummary(context, command.actions, isRussian)
+    }
+    val cardShape = RoundedCornerShape(NewSettingsDesign.CardCornerRadius)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(NewSettingsDesign.CardColor)
+            .border(
+                width = 1.dp,
+                color = NewSettingsDesign.BorderColor.copy(alpha = 0.55f),
+                shape = cardShape,
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = hasMultiple, onClick = onToggleExpand)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(NewSettingsDesign.AccentColor.copy(alpha = 0.16f))
+                    .border(1.dp, NewSettingsDesign.AccentColor.copy(alpha = 0.55f), CircleShape)
+                    .clickable(onClick = onPlay),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = stringResource(R.string.assistant_training_play_cd),
+                    tint = NewSettingsDesign.AccentColor,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "«${command.phrase}»",
+                    color = NewSettingsDesign.TextPrimaryColor,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1.1f, fill = false),
+            ) {
+                Text(
+                    text = summary,
+                    color = NewSettingsDesign.TextSecondaryColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (hasMultiple) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = NewSettingsDesign.TextSecondaryColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(NewSettingsDesign.BorderColor.copy(alpha = 0.25f))
+                    .clickable(onClick = onEdit),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = stringResource(R.string.assistant_training_edit_cd),
+                    tint = NewSettingsDesign.TextPrimaryColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(NewSettingsDesign.DangerColor.copy(alpha = 0.14f))
+                    .clickable(onClick = onDeleteCommand),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.assistant_training_delete_cd),
+                    tint = NewSettingsDesign.DangerColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 66.dp, end = 14.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                HorizontalDivider(color = NewSettingsDesign.BorderColor.copy(alpha = 0.35f))
+                command.actions.forEachIndexed { index, action ->
+                    val label = AssistantLearnedActionFormatter.format(context, action, isRussian)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(NewSettingsDesign.BorderColor.copy(alpha = 0.14f))
+                            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "${index + 1}. $label",
+                            color = NewSettingsDesign.TextPrimaryColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable { onDeleteAction(index) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.assistant_training_delete_action_cd),
+                                tint = NewSettingsDesign.DangerColor,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

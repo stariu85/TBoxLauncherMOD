@@ -767,8 +767,17 @@ internal fun AdasAtomicButtonView(
         AdasAtomicButtonId.GEAR_INDICATOR -> {
             val gearBoxMode by canViewModel.gearBoxMode.collectAsStateWithLifecycle()
             val gearBoxCurrentGear by canViewModel.gearBoxCurrentGear.collectAsStateWithLifecycle()
+            val isManualGearbox by canViewModel.isManualGearbox.collectAsStateWithLifecycle()
+            val huGearMode by UniversalCanRepository.huGearModeState.collectAsStateWithLifecycle()
+            val reverseGearSwitch by UniversalCanRepository.reverseGearSwitchState.collectAsStateWithLifecycle()
             val parsedGear = LauncherDevVehicleState.gearSlotOverride
-                ?: resolveActiveGearSlot(gearBoxMode, gearBoxCurrentGear)
+                ?: resolveActiveGearSlot(
+                    gearBoxMode = gearBoxMode,
+                    gearBoxCurrentGear = gearBoxCurrentGear,
+                    isManualGearbox = isManualGearbox,
+                    huGearMode = huGearMode,
+                    reverseGearSwitch = reverseGearSwitch,
+                )
             var latchedGear by remember { mutableStateOf<Char?>(null) }
             SideEffect {
                 if (parsedGear != null) latchedGear = parsedGear

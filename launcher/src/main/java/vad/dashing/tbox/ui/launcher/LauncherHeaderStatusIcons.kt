@@ -68,6 +68,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -150,7 +152,7 @@ private fun isSpacerSmall(itemId: String): Boolean = itemId == "spacer_small" ||
 private fun isTimeSignalIndicator(itemId: String): Boolean = itemId in setOf("time", "date", "connectivity")
 
 private fun isStandardIndicator(itemId: String): Boolean = itemId in setOf(
-    "temp", "inside_temp", "combined_temp", "engine_temp", "gearbox_temp", "fuel", "avg_fuel", "instant_fuel", "trip_cost", "trip_duration", "trip_distance", "air_quality", "voltage", "cpu", "ram", "gps", "maintenance", "vehicle_status", "camd_rec", "active_profile"
+    "temp", "inside_temp", "combined_temp", "engine_temp", "gearbox_temp", "manual_gear", "fuel", "avg_fuel", "instant_fuel", "trip_cost", "trip_duration", "trip_distance", "air_quality", "voltage", "cpu", "ram", "gps", "maintenance", "vehicle_status", "camd_rec", "active_profile"
 )
 
 private enum class TopBarGroupType {
@@ -409,11 +411,18 @@ internal fun LauncherTopHeaderBar(
         LauncherAppConfigStore.topBarRightItems(context)
     }
     val isCamdInstalled = remember(context) { vad.dashing.tbox.camd.CamdSocketClient.isInstalled(context) }
-    val effectiveTopBarItems = remember(topBarItems, isCamdInstalled) {
-        if (isCamdInstalled) topBarItems else topBarItems.filter { it != "camd_rec" }
+    val isManualGearbox by canViewModel.isManualGearbox.collectAsStateWithLifecycle()
+    val effectiveTopBarItems = remember(topBarItems, isCamdInstalled, isManualGearbox) {
+        topBarItems.filter { itemId ->
+            (isCamdInstalled || itemId != "camd_rec") &&
+                (isManualGearbox || itemId != "manual_gear")
+        }
     }
-    val effectiveTopBarRightItems = remember(topBarRightItems, isCamdInstalled) {
-        if (isCamdInstalled) topBarRightItems else topBarRightItems.filter { it != "camd_rec" }
+    val effectiveTopBarRightItems = remember(topBarRightItems, isCamdInstalled, isManualGearbox) {
+        topBarRightItems.filter { itemId ->
+            (isCamdInstalled || itemId != "camd_rec") &&
+                (isManualGearbox || itemId != "manual_gear")
+        }
     }
 
     val borderRevision by LauncherAppConfigStore.topBarIndicatorsBorderRevisionFlow
@@ -804,7 +813,7 @@ private val TOP_BAR_BASIC_ITEMS = setOf(
 )
 private val TOP_BAR_CLIMATE_ITEMS = setOf("temp", "inside_temp", "combined_temp", "air_quality")
 private val TOP_BAR_FUEL_ITEMS = setOf(
-    "avg_fuel", "instant_fuel", "trip_cost", "engine_temp", "gearbox_temp",
+    "avg_fuel", "instant_fuel", "trip_cost", "engine_temp", "gearbox_temp", "manual_gear",
 )
 private val TOP_BAR_TRIP_ITEMS = setOf("trip_duration", "trip_distance", "fuel")
 private val TOP_BAR_SYSTEM_ITEMS = setOf("voltage", "cpu", "ram", "gps", "maintenance")
@@ -1317,6 +1326,58 @@ private fun RenderTopBarFuelItem(
                     text = gearboxTempStr,
                     style = indicatorTextStyle,
                     color = LauncherColors.TextPrimary,
+                )
+            }
+        }
+        itemId == "manual_gear" -> {
+            val gearBoxMode by canViewModel.gearBoxMode.collectAsStateWithLifecycle()
+            val huGearMode by UniversalCanRepository.huGearModeState.collectAsStateWithLifecycle()
+            val huGearRaw by UniversalCanRepository.huGearRawState.collectAsStateWithLifecycle()
+            val reverseGearSwitch by UniversalCanRepository.reverseGearSwitchState.collectAsStateWithLifecycle()
+            val reverseGearRaw by UniversalCanRepository.reverseGearSwitchRawState.collectAsStateWithLifecycle()
+            val isReverse = vad.dashing.tbox.mbcan.VehicleGearDomain.isReverseEngaged(
+                reverseGearSwitch = reverseGearSwitch,
+                huGearBoxMode = huGearMode,
+                tboxGearBoxMode = gearBoxMode,
+            )
+            val gearLabel = resolveManualGearStatusLabel(
+                isReverse = isReverse,
+                huGearMode = huGearMode,
+            )
+            val cd = stringResource(R.string.launcher_top_bar_manual_gear_cd)
+            val badgeBg = if (isReverse) {
+                Color(0xFFEF4444)
+            } else {
+                if (isDark) Color(0x33FFFFFF) else Color(0x1F0F172A)
+            }
+            val badgeTextColor = if (isReverse) Color.White else LauncherColors.TextPrimary
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(badgeBg)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            val msg = context.getString(
+                                R.string.launcher_top_bar_manual_gear_diag_toast,
+                                reverseGearRaw?.toString() ?: "null",
+                                huGearRaw?.toString() ?: "null",
+                                huGearMode ?: "null",
+                                gearBoxMode.ifBlank { "empty" },
+                                isReverse.toString(),
+                            )
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                    .semantics { contentDescription = cd }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = gearLabel,
+                    style = indicatorTextStyle.copy(fontWeight = FontWeight.Bold),
+                    color = badgeTextColor,
                 )
             }
         }
@@ -1988,7 +2049,7 @@ private fun RenderTopBarControlItem(
                     .background(buttonCircleBg)
                     .border(1.dp, buttonCircleBorder, CircleShape)
                     .clickable {
-                        launchLauncherAppEmbedded(context, "com.mengbo.avm")
+                        launchLauncherAppFullscreen(context, "com.mengbo.avm")
                     },
                 contentAlignment = Alignment.Center,
             ) {

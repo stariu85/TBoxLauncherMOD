@@ -679,11 +679,21 @@ internal fun sendOpenCloseTrunk(context: Context) {
     }, 100L)
 }
 
-internal fun sendSetMbCanProperty(context: Context, propertyId: Int, value: Int) {
+internal fun sendSetMbCanProperty(
+    context: Context,
+    propertyId: Int,
+    value: Int,
+    recordForTraining: Boolean = true,
+) {
     if (propertyId == MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE ||
         propertyId == MbCanKnownVehiclePropertyId.VEHICLE_DRIVEMODE_6DCT_WET
     ) {
         vad.dashing.tbox.ui.launcher.LauncherGasPedalSportAutomation.onManualDriveModeSelection()
+    }
+    if (recordForTraining && vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+        vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+            vad.dashing.tbox.assistant.LearnedAction.CanSetProperty(propertyId, value),
+        )
     }
     if (DclLogRecorder.isLoggingActive()) {
         DclLogRecorder.log("CanCmdSend", "sendSetMbCanProperty propId=$propertyId value=$value")

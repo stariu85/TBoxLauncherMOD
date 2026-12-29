@@ -804,6 +804,15 @@ object MbCanEngineFacade {
                             MbCanRepository.scheduleBcmWiperPush(wiperVal)
                         }
 
+                        val reverseRaw = runCatching {
+                            (getCachedZeroArgMethod(bcm.javaClass, "getReverseGearSwitch")?.invoke(bcm) as? Number)?.toInt()
+                        }.getOrNull() ?: runCatching {
+                            (getCachedDeclaredField(bcm.javaClass, "nReverseGearSwitch")?.get(bcm) as? Number)?.toInt()
+                        }.getOrNull()
+                        if (reverseRaw != null) {
+                            MbCanRepository.scheduleReverseGearSwitchPush(reverseRaw, source = "bcm_cb")
+                        }
+
                         // OEM CEM A9: 2 = ON, 1 / 0 = OFF (High beam flash pulses 1 -> 2 -> 1)
                         val lowOn = low == 2
                         val highOn = high == 2
@@ -1208,6 +1217,45 @@ object MbCanEngineFacade {
     }
 
     /**
+     * Reads raw `(nGear, nGearValidSts)` from [com.mengbo.mbCan.entity.MBCanVehicleSpeed]
+     * via `eMBCAN_VEHICLE_GEAR` (20), falling back to `eMBCAN_VEHICLE_SPEED` (1).
+     */
+    fun readVehicleGearRaw(): Pair<Int, Int?>? {
+        if (ensureInitialized() !is MbCanAvailability.Available) return null
+        val inst = engineInstance ?: return null
+        val getMbCanData = getMbCanDataMethod ?: return null
+        val speedCls = getCachedClass("com.mengbo.mbCan.entity.MBCanVehicleSpeed") ?: return null
+        return runCatching {
+            withNativeLock {
+                val speedObj = getMbCanData.invoke(inst, 20, speedCls)
+                    ?: getMbCanData.invoke(inst, 1, speedCls)
+                    ?: return null
+                val gear = (getCachedZeroArgMethod(speedCls, "getGear")?.invoke(speedObj) as? Number)?.toInt()
+                    ?: return null
+                val valid = (getCachedZeroArgMethod(speedCls, "getGearValidSts")?.invoke(speedObj) as? Number)?.toInt()
+                gear to valid
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Reads raw `nReverseGearSwitch` from [com.mengbo.mbCan.entity.MBCanVehicleBcmStatus]
+     * via `eMBCAN_VEHICLE_BCM_STATUS` (21).
+     */
+    fun readReverseGearSwitchRaw(): Int? {
+        if (ensureInitialized() !is MbCanAvailability.Available) return null
+        val inst = engineInstance ?: return null
+        val getMbCanData = getMbCanDataMethod ?: return null
+        val bcmCls = getCachedClass("com.mengbo.mbCan.entity.MBCanVehicleBcmStatus") ?: return null
+        return runCatching {
+            withNativeLock {
+                val bcmObj = getMbCanData.invoke(inst, 21, bcmCls) ?: return null
+                (getCachedZeroArgMethod(bcmCls, "getReverseGearSwitch")?.invoke(bcmObj) as? Number)?.toInt()
+            }
+        }.getOrNull()
+    }
+
+    /**
      * Reads wireless phone charging status from [com.mengbo.mbCan.defines.MBCanDataType.eMBCAN_WPC_STATUS] (14).
      */
     fun readWpcStatus(): WirelessChargingCanSnapshot? {
@@ -1475,6 +1523,13 @@ object MbCanEngineFacade {
                         val spd = (args?.getOrNull(0) as? Number)?.toFloat()
                         if (spd != null) {
                             forwardVehicleSpeedPush(spd)
+                        }
+                    }
+                    "onGear" -> {
+                        vad.dashing.tbox.DclLogRecorder.recordCanRx()
+                        val gearRaw = (args?.getOrNull(1) as? Number)?.toInt()
+                        if (gearRaw != null) {
+                            MbCanRepository.scheduleHuGearPush(gearRaw, validSts = null, source = "vehicle_cb")
                         }
                     }
                     "onSteeringWheel" -> {

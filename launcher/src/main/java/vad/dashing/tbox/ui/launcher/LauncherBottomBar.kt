@@ -286,6 +286,7 @@ internal val ALL_CLIMATE_DOCK_BUTTONS = listOf(
     LauncherDockButtonDescriptor("close_apps", "Закрыть приложения", R.drawable.close_apps_24),
     LauncherDockButtonDescriptor("dcl_log", "Запись лога (5 мин)", R.drawable.menu_icon_log),
     LauncherDockButtonDescriptor("car_dialer", "Телефон", R.drawable.ic_widget_phone),
+    LauncherDockButtonDescriptor("dcl_dialer", "Телефон DCL", R.drawable.ic_widget_phone),
     LauncherDockButtonDescriptor("radio_app", "Радио", R.drawable.radio_vtkb246z55e9),
     LauncherDockButtonDescriptor("avm_camera", "Камеры 360", R.drawable.ic_launcher_avm),
     LauncherDockButtonDescriptor("camd_widget", "Виджет камер", R.drawable.ic_camd_widget_eye),
@@ -1635,6 +1636,20 @@ private fun LauncherBottomDockButtonContent(
                 modifier = Modifier.size(dockDp(25.2f)),
             )
         }
+        "dcl_dialer" -> LauncherDockIcon(
+            onClick = {
+                if (!LauncherDialerOverlayWindow.toggle(context)) {
+                    launchLauncherApp(context, "com.autopai.car.dialer")
+                }
+            },
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_widget_phone),
+                contentDescription = stringResource(R.string.dock_button_dcl_dialer),
+                colorFilter = ColorFilter.tint(LauncherColors.TextSecondary),
+                modifier = Modifier.size(dockDp(25.2f)),
+            )
+        }
         "radio_app", "radio", "com.wt.multimedia.local" -> LauncherDockIcon(
             onClick = {
                 launchLauncherApp(context, "com.wt.multimedia.local")
@@ -1651,7 +1666,7 @@ private fun LauncherBottomDockButtonContent(
             onClick = {
                 val useStock = LauncherAppConfigStore.camdUseStockAvm(context)
                 if (useStock) {
-                    launchLauncherAppEmbedded(context, "com.mengbo.avm")
+                    launchLauncherAppFullscreen(context, "com.mengbo.avm")
                 } else {
                     vad.dashing.tbox.camd.CamdCameraRepository.toggleDesktopCameras(context)
                 }
@@ -1682,7 +1697,13 @@ private fun LauncherBottomDockButtonContent(
         "assistant" -> {
             val assistantState by AssistantOrchestrator.state.collectAsStateWithLifecycle()
             val tintColor = when (assistantState.stage) {
-                AssistantStage.LISTENING -> Color(0xFF38BDF8)
+                AssistantStage.LISTENING,
+                AssistantStage.TRAINING_RECORDING_PHRASE,
+                -> Color(0xFF38BDF8)
+                AssistantStage.TRAINING_RECORDING_ACTIONS,
+                AssistantStage.TRAINING_SELECT_ACTIONS,
+                -> Color(0xFF3B82F6)
+                AssistantStage.TRAINING_CONFIRM_OVERWRITE,
                 AssistantStage.LOADING_MODELS,
                 AssistantStage.TRANSCRIBING,
                 AssistantStage.THINKING,

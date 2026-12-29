@@ -236,4 +236,12 @@ class LauncherDefaultConfigTest {
         assertTrue(isTrunkOpenAllowed(activeGear = 'R', requirePark = false))
         assertTrue(isTrunkOpenAllowed(activeGear = null, requirePark = false))
     }
+
+    @Test
+    fun verifyStockAvmIsForcedFullscreen() {
+        assertTrue(LauncherAppConfigStore.isForcedFullscreenPackage("com.mengbo.avm"))
+        assertTrue(LauncherAppConfigStore.FORCED_FULLSCREEN_PACKAGES.contains(LauncherAppConfigStore.STOCK_AVM_PACKAGE))
+        assertFalse(LauncherAppConfigStore.isForcedFullscreenPackage("com.android.settings"))
+        assertFalse(LauncherAppConfigStore.isForcedFullscreenPackage("ru.yandex.yandexnavi"))
+    }
 }

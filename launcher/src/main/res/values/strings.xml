@@ -2943,6 +2943,8 @@
     <string name="contacts_picker_new_destination">+ Новый адрес</string>
     <string name="contacts_picker_new_phone">+ Новый номер</string>
     <string name="launcher_home_add_phone">Быстрый набор</string>
+    <string name="launcher_home_add_dialer">Телефон</string>
+    <string name="dock_button_dcl_dialer">Телефон DCL</string>
     <string name="top_shade_category_contacts">Контакты</string>
     <string name="top_shade_contacts_empty">Нет сохранённых адресов или номеров в разделе «Контакты»</string>
     <string name="widget_builder_contacts_destinations">Адреса навигатора</string>
@@ -2980,6 +2982,38 @@
     <string name="contacts_phone_book_err_sync_rejected">Служба wt.bluetooth отклонила запрос обновления книги</string>
     <string name="contacts_phone_book_err_sync_timeout">Превышено время ожидания загрузки книги с телефона</string>
     <string name="contacts_phone_book_err_unknown">Ошибка синхронизации контактов</string>
+
+    <!-- Built-in Dialer Overlay & Incoming Call Bubble -->
+    <string name="dialer_tab_recents">Недавние</string>
+    <string name="dialer_tab_quick_dial">Быстрый набор</string>
+    <string name="dialer_tab_contacts">Контакты</string>
+    <string name="dialer_sync_cd">Синхронизировать с телефоном</string>
+    <string name="dialer_close_cd">Закрыть звонилку</string>
+    <string name="dialer_phone_disconnected">Телефон не подключён</string>
+    <string name="dialer_backspace_cd">Удалить цифру</string>
+    <string name="dialer_call_cd">Позвонить</string>
+    <string name="dialer_hangup_cd">Завершить вызов</string>
+    <string name="dialer_answer_cd">Ответить</string>
+    <string name="dialer_decline_cd">Отклонить</string>
+    <string name="dialer_mute_label">Микрофон</string>
+    <string name="dialer_muted_label">Без звука</string>
+    <string name="dialer_audio_hu_label">ГУ</string>
+    <string name="dialer_audio_phone_label">Телефон</string>
+    <string name="dialer_keypad_label">Клавиши</string>
+    <string name="dialer_back_to_call_label">К вызову</string>
+    <string name="dialer_unknown_caller">Неизвестный номер</string>
+    <string name="dialer_state_incoming">Входящий вызов</string>
+    <string name="dialer_state_dialing">Вызов…</string>
+    <string name="dialer_state_active">Разговор</string>
+    <string name="dialer_state_held">На удержании</string>
+    <string name="dialer_number_hint">Введите номер</string>
+    <string name="dialer_call_action_failed">Не удалось выполнить действие с вызовом</string>
+    <string name="dialer_open_full_hint">Открыть звонилку</string>
+    <string name="assistant_announce_call_title">Озвучивать входящий звонок</string>
+    <string name="assistant_announce_call_desc">Ассистент произносит имя звонящего и спрашивает, поднять ли трубку. При ответе «Да» вызов принимается автоматически.</string>
+    <string name="assistant_announce_call_need_models">Недоступно: сначала скачайте модели ассистента и голос озвучки (TTS).</string>
+    <string name="assistant_announce_speaking">Озвучиваю звонок…</string>
+    <string name="assistant_announce_listening">Скажите «Да», чтобы ответить</string>
 
     <!-- Quick Dial & CALL_PHONE Permissions -->
     <string name="widget_phone_dial_empty_number">Задайте номер телефона</string>
@@ -3060,4 +3094,40 @@
     <string name="assistant_tts_play_cd">Прослушать голос</string>
     <string name="assistant_tts_stop_cd">Остановить воспроизведение</string>
     <string name="assistant_tts_loading_voice">Загрузка модели… (первый запуск)</string>
+    <string name="new_settings_sub_assistant_general">Основные</string>
+    <string name="new_settings_sub_assistant_training">Обучение</string>
+    <string name="assistant_training_header_title">Обучение голосовым командам</string>
+    <string name="assistant_training_tab_desc">Запишите свою фразу и выполните нужные действия — выберите те из них, которые нужно привязать к команде.</string>
+    <string name="assistant_training_start_button">Режим обучения</string>
+    <string name="assistant_training_stop_button">Остановить обучение</string>
+    <string name="assistant_training_say_phrase">Произнесите новую голосовую команду…</string>
+    <string name="assistant_training_phrase_not_heard">Фраза не распознана, попробуйте ещё раз</string>
+    <string name="assistant_training_perform_actions">Выполните нужные действия, затем нажмите «Готово»</string>
+    <string name="assistant_training_select_actions">Выберите действия для команды и нажмите «Сохранить»</string>
+    <string name="assistant_training_no_actions">Не записано ни одного действия</string>
+    <string name="assistant_training_pick_at_least_one">Выберите хотя бы одно действие</string>
+    <string name="assistant_training_saved_msg">Сохранена команда: «%1$s»</string>
+    <string name="assistant_training_error">Ошибка режима обучения</string>
+    <string name="assistant_training_done">Готово</string>
+    <string name="assistant_training_save">Сохранить</string>
+    <string name="assistant_training_cancel">Отмена</string>
+    <string name="assistant_training_empty_title">Нет обученных команд</string>
+    <string name="assistant_training_empty_desc">Нажмите «Режим обучения» выше или скажите ассистенту «Режим обучения».</string>
+    <string name="assistant_training_play_cd">Запустить команду</string>
+    <string name="assistant_training_edit_cd">Редактировать команду</string>
+    <string name="assistant_training_delete_cd">Удалить команду</string>
+    <string name="assistant_training_delete_action_cd">Удалить действие</string>
+    <string name="assistant_training_edit_dialog_title">Редактирование команды</string>
+    <string name="assistant_training_edit_dialog_message">Что перезаписать для команды «%1$s»?</string>
+    <string name="assistant_training_edit_phrase_only">Перезаписать команду</string>
+    <string name="assistant_training_edit_actions_only">Перезаписать действия</string>
+    <string name="assistant_training_edit_both">Перезаписать и то, и другое</string>
+    <string name="assistant_training_reserved_phrase">Эта фраза зарезервирована для режима обучения</string>
+    <string name="assistant_training_overwrite_prompt">Команда уже существует, перезаписать действия?</string>
+    <string name="assistant_training_overwrite_builtin_prompt">Фраза уже используется ассистентом. Перезаписать на свои действия?</string>
+    <string name="assistant_training_yes">Да</string>
+    <string name="assistant_training_no">Нет</string>
+    <string name="launcher_top_bar_manual_gear_title">Передача МКПП (эксперимент)</string>
+    <string name="launcher_top_bar_manual_gear_cd">Индикатор передачи МКПП (экспериментальный)</string>
+    <string name="launcher_top_bar_manual_gear_diag_toast">МКПП: revSw=%1$s, hu=%2$s (%3$s), tbox=%4$s, R=%5$s</string>
 </resources>

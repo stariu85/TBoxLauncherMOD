@@ -123,8 +123,20 @@ internal object LauncherSunshadeOnDriveAutomation {
                     CanDataRepository.gearBoxMode,
                     CanDataRepository.gearBoxCurrentGear,
                     LauncherDevVehicleState.gearSlotOverrideFlow,
-                ) { mode, currentGear, override ->
-                    override ?: resolveActiveGearSlot(mode, currentGear)
+                    CanDataRepository.isManualGearbox,
+                    combine(
+                        UniversalCanRepository.huGearModeState,
+                        UniversalCanRepository.reverseGearSwitchState,
+                        ::Pair,
+                    ),
+                ) { mode, currentGear, override, isManual, (huGear, revSw) ->
+                    override ?: resolveActiveGearSlot(
+                        gearBoxMode = mode,
+                        gearBoxCurrentGear = currentGear,
+                        isManualGearbox = isManual,
+                        huGearMode = huGear,
+                        reverseGearSwitch = revSw,
+                    )
                 }
                     .distinctUntilChanged()
                     .collect { gear ->
@@ -150,6 +162,7 @@ internal object LauncherSunshadeOnDriveAutomation {
             context,
             MbCanKnownVehiclePropertyId.SUNSHADE_POS,
             writeValue,
+            recordForTraining = false,
         )
         Log.i(TAG, "gear -> D: opening sunshade to 100% (write=$writeValue prev=$currentShade)")
         DclLogRecorder.log("AUTOMATION", "sunshadeOpenOnD write=$writeValue prev=$currentShade")

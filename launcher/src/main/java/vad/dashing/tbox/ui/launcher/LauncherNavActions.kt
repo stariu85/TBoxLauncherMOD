@@ -63,6 +63,7 @@ internal fun goLauncherHome(
     val settingsWereOpen = LauncherVehicleSettingsUiState.open ||
         LauncherVehicleSettingsOverlayWindow.isShowing() ||
         LauncherNewSettingsOverlayWindow.isShowing() ||
+        LauncherDialerOverlayWindow.isShowing() ||
         LauncherVehicleSettingsActivity.isOpen() ||
         LauncherAppDrawerWindow.isShowing() ||
         LauncherAppPickerOverlayWindow.isShowing() ||
@@ -77,6 +78,12 @@ internal fun goLauncherHome(
     runCatching {
         closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
         closedList += "VehicleSettings"
+    }
+    runCatching {
+        if (LauncherDialerOverlayWindow.isShowing()) {
+            LauncherDialerOverlayWindow.hide(restoreHiddenApps = false)
+            closedList += "DialerOverlay"
+        }
     }
     runCatching {
         if (LauncherVehicleStatusOverlayWindow.isShowing()) {
@@ -325,6 +332,11 @@ internal fun goLauncherBack(
             LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Closed VehicleSettingsOverlay")
             return
         }
+        LauncherDialerOverlayWindow.isShowing() -> {
+            LauncherDialerOverlayWindow.hide()
+            LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Closed DialerOverlay")
+            return
+        }
         LauncherAppPickerOverlayWindow.isShowing() -> {
             LauncherAppPickerOverlayWindow.hide()
             LauncherNavLogger.logNavAction("BACK", source, stateBefore, result = "Closed AppPickerOverlay")
@@ -405,6 +417,7 @@ internal fun dispatchPhysicalBack(source: String = "unknown") {
     if (home != null && LauncherHomeActivityHolder.isResumed && findForeignAppTask(home) == null) {
         val hasOverlays = LauncherVehicleSettingsOverlayWindow.isShowing() ||
             LauncherNewSettingsOverlayWindow.isShowing() ||
+            LauncherDialerOverlayWindow.isShowing() ||
             LauncherVehicleSettingsActivity.isOpen() ||
             LauncherAppDrawerWindow.isShowing() ||
             LauncherAppPickerOverlayWindow.isShowing() ||

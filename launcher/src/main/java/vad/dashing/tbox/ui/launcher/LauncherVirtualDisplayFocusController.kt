@@ -185,6 +185,7 @@ internal object LauncherVirtualDisplayFocusController {
             LauncherVehicleSettingsUiState.open ||
             LauncherVehicleSettingsOverlayWindow.isShowing() ||
             LauncherNewSettingsOverlayWindow.isShowing() ||
+            LauncherDialerOverlayWindow.isShowing() ||
             LauncherDarkDialogOverlayWindow.isShowing() ||
             LauncherVehicleSettingsActivity.isOpen() ||
             (includeQuickMenuAndAppDrawer && LauncherAppDrawerWindow.isShowing()) ||
@@ -364,6 +365,7 @@ internal object LauncherVirtualDisplayFocusController {
         if (!shouldRestoreTask) return
         if (home.hasWindowFocus() ||
             LauncherNewSettingsOverlayWindow.hasWindowFocus() ||
+            LauncherDialerOverlayWindow.hasWindowFocus() ||
             LauncherDarkDialogOverlayWindow.hasWindowFocus()
         ) {
             return
@@ -454,6 +456,7 @@ internal object LauncherVirtualDisplayFocusController {
                 }
                 val hostFocused = targetHome.hasWindowFocus() ||
                     LauncherNewSettingsOverlayWindow.hasWindowFocus() ||
+                    LauncherDialerOverlayWindow.hasWindowFocus() ||
                     LauncherDarkDialogOverlayWindow.hasWindowFocus()
                 if (onlyIfStillNeeded && !vdPauseIsTop && hostFocused) {
                     return

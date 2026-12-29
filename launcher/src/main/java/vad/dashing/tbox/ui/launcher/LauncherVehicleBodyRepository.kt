@@ -16,6 +16,7 @@ import vad.dashing.tbox.mbcan.Android10VhalRepository
 import vad.dashing.tbox.mbcan.LauncherVehicleDoorSnapshot
 import vad.dashing.tbox.mbcan.MbCanAvailability
 import vad.dashing.tbox.mbcan.MbCanEngineFacade
+import vad.dashing.tbox.mbcan.MbCanRepository
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.mbcan.VehicleBodyState
 import vad.dashing.tbox.mbcan.decodeMbCanDoorByte
@@ -58,12 +59,29 @@ object LauncherVehicleBodyRepository {
 
     fun refresh() {
         val body = when (UniversalCanRepository.mode.value) {
-            HeadUnitCanMode.Android9MbCan -> readFromMbCan()
-            HeadUnitCanMode.Android10Vhal -> Android10VhalRepository.readVehicleBodyState(_state.value)
-                ?: readFromMbCan()
+            HeadUnitCanMode.Android9MbCan -> {
+                refreshGearFromMbCan()
+                readFromMbCan()
+            }
+            HeadUnitCanMode.Android10Vhal -> {
+                if (!Android10VhalRepository.readGearTelemetry()) {
+                    refreshGearFromMbCan()
+                }
+                Android10VhalRepository.readVehicleBodyState(_state.value)
+                    ?: readFromMbCan()
+            }
         }
         if (body != null) {
             publish(body)
+        }
+    }
+
+    private fun refreshGearFromMbCan() {
+        MbCanEngineFacade.readReverseGearSwitchRaw()?.let { raw ->
+            MbCanRepository.scheduleReverseGearSwitchPush(raw, source = "poll")
+        }
+        MbCanEngineFacade.readVehicleGearRaw()?.let { (gearRaw, validSts) ->
+            MbCanRepository.scheduleHuGearPush(gearRaw, validSts = validSts, source = "poll")
         }
     }
 
@@ -89,8 +107,10 @@ object LauncherVehicleBodyRepository {
                 "eMBCAN_VEHICLE_BCM_STATUS",
                 "eMBCAN_VEHICLE_DOOR",
                 "eMBCAN_VEHICLE_EPB_STATUS",
+                "eMBCAN_VEHICLE_GEAR",
             ),
         )
+        MbCanEngineFacade.ensureVehicleListener()
         registerDoorListener()
     }
 

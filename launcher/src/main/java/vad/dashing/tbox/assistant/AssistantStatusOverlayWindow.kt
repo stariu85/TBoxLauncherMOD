@@ -23,6 +23,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +37,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -62,6 +66,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,6 +78,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import vad.dashing.tbox.R
 import vad.dashing.tbox.ui.MyLifecycleOwner
 import vad.dashing.tbox.ui.launcher.LauncherActiveAmbilightState
 import vad.dashing.tbox.ui.launcher.LauncherAmbilightUiState
@@ -207,7 +213,7 @@ internal fun computeAssistantOverlayWindowSize(
     maxBubbleWidthDp: Float = 1280f,
     shadowPaddingDp: Float = 28f,
     slideOffsetDp: Float = 20f,
-    maxMultilineRows: Int = 12,
+    maxMultilineRows: Int = 16,
     multilineLineHeightSp: Float = 32f,
     transcriptLineHeightSp: Float = 34f,
     contentSpacingDp: Float = 4f,
@@ -280,7 +286,15 @@ internal object AssistantStatusOverlayWindow {
     private var pendingTouchBounds: Rect? = null
     private var currentPhoneChoices: List<AssistantPhoneChoice> = emptyList()
     private val choiceBoundsMap: MutableMap<String, Rect> = LinkedHashMap()
+    private var currentInteractiveTargets: List<OverlayHitTarget> = emptyList()
+    private val interactiveBoundsMap: MutableMap<String, Rect> = LinkedHashMap()
     private var touchAppContext: Context? = null
+
+    private data class OverlayHitTarget(
+        val id: String,
+        val contentDescription: String,
+        val onClick: () -> Unit,
+    )
 
     internal data class ExternalBubbleState(
         val ownerPackage: String,
@@ -455,6 +469,12 @@ internal object AssistantStatusOverlayWindow {
                         onPhoneChoiceBoundsChanged = { choiceId, bounds ->
                             updatePhoneChoiceBounds(generation, choiceId, bounds)
                         },
+                        onInteractiveTargetsChanged = { targets ->
+                            updateInteractiveTargets(generation, targets)
+                        },
+                        onInteractiveTargetBoundsChanged = { targetId, bounds ->
+                            updateInteractiveTargetBounds(generation, targetId, bounds)
+                        },
                         onExitFinished = {
                             mainHandler.post { removeOverlayIfCurrent(generation) }
                         },
@@ -506,7 +526,12 @@ internal object AssistantStatusOverlayWindow {
                 setWillNotDraw(true)
                 isClickable = true
                 setOnClickListener {
-                    if (externalState.value != null && !AssistantOrchestrator.state.value.isBusy) {
+                    val internal = AssistantOrchestrator.state.value
+                    if (internal.isTraining) {
+                        // In training mode only explicit buttons/chips inside the bubble act.
+                        return@setOnClickListener
+                    }
+                    if (externalState.value != null && !internal.isBusy) {
                         cancelExternalAutoHide()
                         externalState.value = null
                         hideWindowOnMain()
@@ -640,32 +665,70 @@ internal object AssistantStatusOverlayWindow {
         rebuildChoiceTouchViews()
     }
 
+    private fun updateInteractiveTargets(generation: Long, targets: List<OverlayHitTarget>) {
+        if (generation != windowGeneration) return
+        currentInteractiveTargets = targets
+        val activeIds = targets.mapTo(HashSet()) { it.id }
+        interactiveBoundsMap.keys.retainAll(activeIds)
+        rebuildChoiceTouchViews()
+    }
+
+    private fun updateInteractiveTargetBounds(generation: Long, targetId: String, bounds: Rect) {
+        if (generation != windowGeneration) return
+        if (interactiveBoundsMap[targetId] == bounds) return
+        interactiveBoundsMap[targetId] = bounds
+        rebuildChoiceTouchViews()
+    }
+
     private fun rebuildChoiceTouchViews() {
         val tv = touchView ?: return
         val appCtx = touchAppContext ?: return
         val bubble = lastAppliedTouchBounds
         tv.removeAllViews()
-        if (bubble == null || currentPhoneChoices.isEmpty() || tv.visibility != View.VISIBLE) {
+        if (bubble == null || tv.visibility != View.VISIBLE) {
             return
         }
-        for (choice in currentPhoneChoices) {
-            val rect = choiceBoundsMap[choice.id] ?: continue
-            val w = (rect.right - rect.left).roundToInt().coerceAtLeast(0)
-            val h = (rect.bottom - rect.top).roundToInt().coerceAtLeast(0)
-            if (w <= 0 || h <= 0) continue
-            val lp = FrameLayout.LayoutParams(w, h).apply {
-                leftMargin = (rect.left - bubble.left).roundToInt()
-                topMargin = (rect.top - bubble.top).roundToInt()
-            }
-            val target = View(appCtx).apply {
-                setWillNotDraw(true)
-                isClickable = true
-                contentDescription = "${choice.label} ${choice.phoneNumber}"
-                setOnClickListener {
-                    AssistantOrchestrator.selectPhoneChoice(appCtx, choice)
+        if (currentPhoneChoices.isNotEmpty()) {
+            for (choice in currentPhoneChoices) {
+                val rect = choiceBoundsMap[choice.id] ?: continue
+                val w = (rect.right - rect.left).roundToInt().coerceAtLeast(0)
+                val h = (rect.bottom - rect.top).roundToInt().coerceAtLeast(0)
+                if (w <= 0 || h <= 0) continue
+                val lp = FrameLayout.LayoutParams(w, h).apply {
+                    leftMargin = (rect.left - bubble.left).roundToInt()
+                    topMargin = (rect.top - bubble.top).roundToInt()
                 }
+                val target = View(appCtx).apply {
+                    setWillNotDraw(true)
+                    isClickable = true
+                    contentDescription = "${choice.label} ${choice.phoneNumber}"
+                    setOnClickListener {
+                        AssistantOrchestrator.selectPhoneChoice(appCtx, choice)
+                    }
+                }
+                tv.addView(target, lp)
             }
-            tv.addView(target, lp)
+        }
+        if (currentInteractiveTargets.isNotEmpty()) {
+            for (hit in currentInteractiveTargets) {
+                val rect = interactiveBoundsMap[hit.id] ?: continue
+                val w = (rect.right - rect.left).roundToInt().coerceAtLeast(0)
+                val h = (rect.bottom - rect.top).roundToInt().coerceAtLeast(0)
+                if (w <= 0 || h <= 0) continue
+                val lp = FrameLayout.LayoutParams(w, h).apply {
+                    leftMargin = (rect.left - bubble.left).roundToInt()
+                    topMargin = (rect.top - bubble.top).roundToInt()
+                }
+                val target = View(appCtx).apply {
+                    setWillNotDraw(true)
+                    isClickable = true
+                    contentDescription = hit.contentDescription
+                    setOnClickListener {
+                        hit.onClick()
+                    }
+                }
+                tv.addView(target, lp)
+            }
         }
     }
 
@@ -713,6 +776,8 @@ internal object AssistantStatusOverlayWindow {
         pendingTouchBounds = null
         currentPhoneChoices = emptyList()
         choiceBoundsMap.clear()
+        currentInteractiveTargets = emptyList()
+        interactiveBoundsMap.clear()
         if (tapView != null) {
             tapView.removeAllViews()
             runCatching { wm?.removeView(tapView) }
@@ -726,12 +791,15 @@ internal object AssistantStatusOverlayWindow {
         lifecycleOwner = null
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     private fun AssistantStatusPill(
         isVisible: Boolean,
         onBubbleBoundsChanged: (Rect) -> Unit,
         onPhoneChoicesChanged: (List<AssistantPhoneChoice>) -> Unit,
         onPhoneChoiceBoundsChanged: (String, Rect) -> Unit,
+        onInteractiveTargetsChanged: (List<OverlayHitTarget>) -> Unit,
+        onInteractiveTargetBoundsChanged: (String, Rect) -> Unit,
         onExitFinished: () -> Unit,
     ) {
         val context = LocalContext.current
@@ -743,8 +811,84 @@ internal object AssistantStatusOverlayWindow {
         val displayText = if (useExternal) externalBubble!!.text else internalState.statusText
         val displayTranscript = if (useExternal) externalBubble!!.transcript else internalState.lastTranscript
         val displayPhoneChoices = if (useExternal) emptyList() else internalState.phoneChoices
+        val displayTrainingSteps = if (useExternal) emptyList() else internalState.trainingSteps
+        val isTrainingRecording = !useExternal && displayStage == AssistantStage.TRAINING_RECORDING_ACTIONS
+        val isTrainingSelecting = !useExternal && displayStage == AssistantStage.TRAINING_SELECT_ACTIONS
+        val showTrainingPanel = isTrainingRecording || isTrainingSelecting
+        val showTrainingPhrase = !useExternal && displayStage == AssistantStage.TRAINING_RECORDING_PHRASE
+        val showTrainingConfirmOverwrite =
+            !useExternal && displayStage == AssistantStage.TRAINING_CONFIRM_OVERWRITE
+        val trainingTargets = remember(
+            displayStage,
+            displayTrainingSteps,
+            context,
+        ) {
+            if (!showTrainingPanel && !showTrainingPhrase && !showTrainingConfirmOverwrite) {
+                emptyList()
+            } else if (showTrainingPhrase) {
+                listOf(
+                    OverlayHitTarget(
+                        id = "training_cancel",
+                        contentDescription = "Cancel",
+                        onClick = { AssistantOrchestrator.cancelTraining() },
+                    ),
+                )
+            } else if (showTrainingConfirmOverwrite) {
+                listOf(
+                    OverlayHitTarget(
+                        id = "training_overwrite_yes",
+                        contentDescription = "Yes",
+                        onClick = { AssistantOrchestrator.confirmTrainingOverwrite(context) },
+                    ),
+                    OverlayHitTarget(
+                        id = "training_overwrite_no",
+                        contentDescription = "No",
+                        onClick = { AssistantOrchestrator.cancelTraining() },
+                    ),
+                )
+            } else {
+                buildList {
+                    displayTrainingSteps.forEach { step ->
+                        add(
+                            OverlayHitTarget(
+                                id = "training_step_${step.id}",
+                                contentDescription = AssistantLearnedActionFormatter.format(context, step.action),
+                                onClick = { AssistantOrchestrator.toggleTrainingStep(step.id) },
+                            ),
+                        )
+                    }
+                    if (isTrainingRecording) {
+                        add(
+                            OverlayHitTarget(
+                                id = "training_done",
+                                contentDescription = "Done",
+                                onClick = { AssistantOrchestrator.finishTrainingActionsRecording(context) },
+                            ),
+                        )
+                    } else {
+                        add(
+                            OverlayHitTarget(
+                                id = "training_save",
+                                contentDescription = "Save",
+                                onClick = { AssistantOrchestrator.saveTrainingSelection(context) },
+                            ),
+                        )
+                    }
+                    add(
+                        OverlayHitTarget(
+                            id = "training_cancel",
+                            contentDescription = "Cancel",
+                            onClick = { AssistantOrchestrator.cancelTraining() },
+                        ),
+                    )
+                }
+            }
+        }
         LaunchedEffect(displayPhoneChoices) {
             onPhoneChoicesChanged(displayPhoneChoices)
+        }
+        LaunchedEffect(trainingTargets) {
+            onInteractiveTargetsChanged(trainingTargets)
         }
         val isDark = LauncherThemeState.darkTheme
         val transparencyRevision by LauncherAppConfigStore.floatingUiPanelTransparencyRevisionFlow
@@ -794,7 +938,13 @@ internal object AssistantStatusOverlayWindow {
         }
 
         val accent = when (displayStage) {
-            AssistantStage.LISTENING -> borderColors[0]
+            AssistantStage.LISTENING,
+            AssistantStage.TRAINING_RECORDING_PHRASE,
+            -> borderColors[0]
+            AssistantStage.TRAINING_RECORDING_ACTIONS,
+            AssistantStage.TRAINING_SELECT_ACTIONS,
+            -> borderColors[1]
+            AssistantStage.TRAINING_CONFIRM_OVERWRITE,
             AssistantStage.TRANSCRIBING,
             AssistantStage.THINKING,
             AssistantStage.EXECUTING,
@@ -1149,9 +1299,240 @@ internal object AssistantStatusOverlayWindow {
                                 }
                             }
                         }
+                        if (showTrainingPhrase) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TrainingBubbleButton(
+                                    label = stringResource(R.string.assistant_training_cancel),
+                                    accent = Color(0xFFEF4444),
+                                    isDark = isDark,
+                                    primary = false,
+                                    textColor = primaryTextColor,
+                                    view = view,
+                                    windowLocation = windowLocation,
+                                    targetId = "training_cancel",
+                                    onBoundsChanged = onInteractiveTargetBoundsChanged,
+                                )
+                            }
+                        }
+                        if (showTrainingConfirmOverwrite) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TrainingBubbleButton(
+                                    label = stringResource(R.string.assistant_training_yes),
+                                    accent = borderColors[2],
+                                    isDark = isDark,
+                                    primary = true,
+                                    textColor = primaryTextColor,
+                                    view = view,
+                                    windowLocation = windowLocation,
+                                    targetId = "training_overwrite_yes",
+                                    onBoundsChanged = onInteractiveTargetBoundsChanged,
+                                )
+                                TrainingBubbleButton(
+                                    label = stringResource(R.string.assistant_training_no),
+                                    accent = Color(0xFFEF4444),
+                                    isDark = isDark,
+                                    primary = false,
+                                    textColor = primaryTextColor,
+                                    view = view,
+                                    windowLocation = windowLocation,
+                                    targetId = "training_overwrite_no",
+                                    onBoundsChanged = onInteractiveTargetBoundsChanged,
+                                )
+                            }
+                        }
+                        if (showTrainingPanel) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            if (displayTrainingSteps.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.widthIn(max = 1040.dp),
+                                ) {
+                                    displayTrainingSteps.forEach { step ->
+                                        val label = AssistantLearnedActionFormatter.format(context, step.action)
+                                        val chipBg = if (step.selected) {
+                                            borderColors[2].copy(alpha = if (isDark) 0.28f else 0.18f)
+                                        } else {
+                                            primaryTextColor.copy(alpha = if (isDark) 0.08f else 0.06f)
+                                        }
+                                        val chipBorder = if (step.selected) {
+                                            borderColors[2].copy(alpha = if (isDark) 0.80f else 0.70f)
+                                        } else {
+                                            secondaryTextColor.copy(alpha = 0.35f)
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .onGloballyPositioned { coords ->
+                                                    view.getLocationOnScreen(windowLocation)
+                                                    val b = coords.boundsInRoot()
+                                                    onInteractiveTargetBoundsChanged(
+                                                        "training_step_${step.id}",
+                                                        Rect(
+                                                            left = windowLocation[0] + b.left,
+                                                            top = windowLocation[1] + b.top,
+                                                            right = windowLocation[0] + b.right,
+                                                            bottom = windowLocation[1] + b.bottom,
+                                                        ),
+                                                    )
+                                                }
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(chipBg)
+                                                .border(
+                                                    width = 1.5.dp,
+                                                    color = chipBorder,
+                                                    shape = RoundedCornerShape(14.dp),
+                                                )
+                                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            if (step.selected) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = borderColors[2],
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            Text(
+                                                text = label,
+                                                color = if (step.selected) primaryTextColor else secondaryTextColor,
+                                                fontSize = 20.sp,
+                                                fontWeight = if (step.selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val selectedCount = displayTrainingSteps.count { it.selected }
+                                if (isTrainingRecording) {
+                                    TrainingBubbleButton(
+                                        label = if (displayTrainingSteps.isNotEmpty()) {
+                                            "${stringResource(R.string.assistant_training_done)} (${displayTrainingSteps.size})"
+                                        } else {
+                                            stringResource(R.string.assistant_training_done)
+                                        },
+                                        accent = borderColors[2],
+                                        isDark = isDark,
+                                        primary = true,
+                                        enabled = displayTrainingSteps.isNotEmpty(),
+                                        textColor = primaryTextColor,
+                                        view = view,
+                                        windowLocation = windowLocation,
+                                        targetId = "training_done",
+                                        onBoundsChanged = onInteractiveTargetBoundsChanged,
+                                    )
+                                } else {
+                                    TrainingBubbleButton(
+                                        label = if (selectedCount > 0) {
+                                            "${stringResource(R.string.assistant_training_save)} ($selectedCount)"
+                                        } else {
+                                            stringResource(R.string.assistant_training_save)
+                                        },
+                                        accent = borderColors[2],
+                                        isDark = isDark,
+                                        primary = true,
+                                        enabled = selectedCount > 0,
+                                        textColor = primaryTextColor,
+                                        view = view,
+                                        windowLocation = windowLocation,
+                                        targetId = "training_save",
+                                        onBoundsChanged = onInteractiveTargetBoundsChanged,
+                                    )
+                                }
+                                TrainingBubbleButton(
+                                    label = stringResource(R.string.assistant_training_cancel),
+                                    accent = Color(0xFFEF4444),
+                                    isDark = isDark,
+                                    primary = false,
+                                    textColor = primaryTextColor,
+                                    view = view,
+                                    windowLocation = windowLocation,
+                                    targetId = "training_cancel",
+                                    onBoundsChanged = onInteractiveTargetBoundsChanged,
+                                )
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun TrainingBubbleButton(
+        label: String,
+        accent: Color,
+        isDark: Boolean,
+        primary: Boolean,
+        enabled: Boolean = true,
+        textColor: Color,
+        view: View,
+        windowLocation: IntArray,
+        targetId: String,
+        onBoundsChanged: (String, Rect) -> Unit,
+    ) {
+        val alphaMul = if (enabled) 1f else 0.45f
+        Row(
+            modifier = Modifier
+                .onGloballyPositioned { coords ->
+                    view.getLocationOnScreen(windowLocation)
+                    val b = coords.boundsInRoot()
+                    onBoundsChanged(
+                        targetId,
+                        Rect(
+                            left = windowLocation[0] + b.left,
+                            top = windowLocation[1] + b.top,
+                            right = windowLocation[0] + b.right,
+                            bottom = windowLocation[1] + b.bottom,
+                        ),
+                    )
+                }
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    if (primary) {
+                        accent.copy(alpha = (if (isDark) 0.30f else 0.20f) * alphaMul)
+                    } else {
+                        accent.copy(alpha = (if (isDark) 0.16f else 0.12f) * alphaMul)
+                    },
+                )
+                .border(
+                    width = 1.5.dp,
+                    color = accent.copy(alpha = (if (isDark) 0.80f else 0.65f) * alphaMul),
+                    shape = RoundedCornerShape(14.dp),
+                )
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = if (primary) Icons.Filled.Check else Icons.Filled.Close,
+                contentDescription = null,
+                tint = accent.copy(alpha = alphaMul),
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = label,
+                color = textColor.copy(alpha = alphaMul),
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
         }
     }
 }

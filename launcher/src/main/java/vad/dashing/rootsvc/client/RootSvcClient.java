@@ -48,9 +48,9 @@ public final class RootSvcClient {
         if (SystemClock.elapsedRealtime() >= RootSvcProtocol.BOOT_WINDOW_MS) {
             return;
         }
-        long deadline = System.currentTimeMillis() + RootSvcProtocol.BOOT_WAIT_MS;
+        long deadline = SystemClock.elapsedRealtime() + RootSvcProtocol.BOOT_WAIT_MS;
         long retryDelayMs = 50L;
-        while (System.currentTimeMillis() < deadline) {
+        while (SystemClock.elapsedRealtime() < deadline) {
             clearCache();
             RootSvcResult r = call(RootSvcProtocol.CMD_PING, null, 1_000L, null, null);
             if (r.isOk()) {
@@ -58,7 +58,7 @@ public final class RootSvcClient {
                 return;
             }
             try {
-                long remaining = deadline - System.currentTimeMillis();
+                long remaining = deadline - SystemClock.elapsedRealtime();
                 if (remaining <= 0L) break;
                 Thread.sleep(Math.min(retryDelayMs, remaining));
                 retryDelayMs = Math.min(retryDelayMs * 2L, 1_000L);

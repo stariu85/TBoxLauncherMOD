@@ -34,6 +34,34 @@ internal object PhoneBookLogic {
         syncState: Int?,
     ): Boolean = sawReload && a9BookReady(downloaded, syncState)
 
+    /**
+     * Allows a reload request to complete once [graceMs] has passed with the book still ready,
+     * so fast reloads between polls or unchanged phone books do not hit the full 30 s timeout.
+     */
+    fun a9ReloadSettledWithoutTransition(
+        sawReload: Boolean,
+        elapsedMs: Long,
+        graceMs: Long,
+        downloaded: Boolean?,
+        syncState: Int?,
+    ): Boolean = !sawReload && elapsedMs >= graceMs && a9BookReady(downloaded, syncState)
+
+    /**
+     * Keeps previously cached call logs when reading fresh call logs failed for the same phone,
+     * while still accepting an empty list when the read itself succeeded (`callLogError == null`).
+     */
+    fun mergeCallLogsOnError(
+        freshCallLogs: List<PhoneBookCallLogEntry>,
+        callLogError: String?,
+        previousCallLogs: List<PhoneBookCallLogEntry>?,
+        sameDevice: Boolean,
+    ): List<PhoneBookCallLogEntry> =
+        if (callLogError != null && freshCallLogs.isEmpty() && sameDevice && !previousCallLogs.isNullOrEmpty()) {
+            previousCallLogs
+        } else {
+            freshCallLogs
+        }
+
     fun a9SnapshotConsistent(
         hfpAfter: Boolean,
         downloadedAfter: Boolean?,

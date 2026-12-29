@@ -3,6 +3,7 @@ package vad.dashing.tbox.phone
 import android.content.Context
 import android.os.DeadObjectException
 import android.os.IBinder
+import android.os.SystemClock
 import dalvik.system.PathClassLoader
 import java.lang.reflect.Field
 import java.lang.reflect.InvocationTargetException
@@ -23,6 +24,7 @@ internal object WtBluetoothPhoneBookClient {
 
     const val RELOAD_TIMEOUT_MS = 30_000L
     const val RELOAD_POLL_MS = 500L
+    const val RELOAD_NO_CHANGE_GRACE_MS = 3_000L
 
     private val lock = Any()
     private var cachedApkPath: String? = null
@@ -45,7 +47,7 @@ internal object WtBluetoothPhoneBookClient {
     }
 
     sealed interface ReloadOutcome {
-        data object Completed : ReloadOutcome
+        data class Completed(val observedTransition: Boolean = true) : ReloadOutcome
         data class Failure(
             val error: PhoneBookSyncError,
             val detail: String? = null,
@@ -60,6 +62,74 @@ internal object WtBluetoothPhoneBookClient {
         val api = getApi(context) ?: return null
         return try {
             tryBoolCall(api, "isHeadsetClientConnected")
+        } catch (t: Throwable) {
+            if (isDeadBinder(t)) resetApiBinding()
+            null
+        }
+    }
+
+    /**
+     * Direct call-control wrappers on `wt.bluetooth` (`IBluetoothInterface`), verified on X50 A9.
+     * Returns `false` when the binder is unavailable or rejected the call.
+     */
+    fun acceptCall(context: Context, flag: Int = 0): Boolean =
+        invokeBoolWithArgs(context, "acceptCall", arrayOf(Int::class.javaPrimitiveType!!), flag) == true
+
+    fun rejectCall(context: Context): Boolean {
+        val api = getApi(context) ?: return false
+        return try {
+            tryBoolCall(api, "rejectCall") == true
+        } catch (t: Throwable) {
+            if (isDeadBinder(t)) resetApiBinding()
+            false
+        }
+    }
+
+    fun hangUpCall(context: Context, number: String): Boolean =
+        invokeBoolWithArgs(context, "hangUpCall", arrayOf(String::class.java), number) == true
+
+    fun dialCall(context: Context, number: String): Boolean =
+        invokeBoolWithArgs(context, "dialCall", arrayOf(String::class.java), number) == true
+
+    fun sendDtmf(context: Context, digit: String): Boolean =
+        invokeBoolWithArgs(context, "sendDtmf", arrayOf(String::class.java), digit) == true
+
+    fun isMicMuted(context: Context): Boolean? {
+        val api = getApi(context) ?: return null
+        return try {
+            tryBoolCall(api, "isMicMuted")
+        } catch (t: Throwable) {
+            if (isDeadBinder(t)) resetApiBinding()
+            null
+        }
+    }
+
+    fun setMicMute(context: Context, muted: Boolean): Boolean =
+        invokeBoolWithArgs(context, "setMicMute", arrayOf(Boolean::class.javaPrimitiveType!!), muted) == true
+
+    fun isAudioInHost(context: Context): Boolean? {
+        val api = getApi(context) ?: return null
+        return try {
+            tryBoolCall(api, "isAudioInHost")
+        } catch (t: Throwable) {
+            if (isDeadBinder(t)) resetApiBinding()
+            null
+        }
+    }
+
+    fun setAudioInHost(context: Context, inHost: Boolean): Boolean =
+        invokeBoolWithArgs(context, "setAudioInHost", arrayOf(Boolean::class.javaPrimitiveType!!), inHost) == true
+
+    private fun invokeBoolWithArgs(
+        context: Context,
+        methodName: String,
+        paramTypes: Array<Class<*>>,
+        vararg args: Any?,
+    ): Boolean? {
+        val api = getApi(context) ?: return null
+        return try {
+            val method = api.javaClass.getMethod(methodName, *paramTypes)
+            method.invoke(api, *args) as? Boolean
         } catch (t: Throwable) {
             if (isDeadBinder(t)) resetApiBinding()
             null
@@ -133,12 +203,14 @@ internal object WtBluetoothPhoneBookClient {
 
     /**
      * Requests a stock phone book reload via `setAutoSyncPhoneBook(true)` and waits until
-     * a reload cycle is observed and finishes (`downloaded == true && syncState == 2`).
+     * a reload cycle is observed and finishes (`downloaded == true && syncState == 2`),
+     * or until [noChangeGraceMs] elapses with the book remaining ready (fast/unchanged reload).
      */
     fun triggerReloadAndWait(
         context: Context,
         timeoutMs: Long = RELOAD_TIMEOUT_MS,
         pollMs: Long = RELOAD_POLL_MS,
+        noChangeGraceMs: Long = RELOAD_NO_CHANGE_GRACE_MS,
     ): ReloadOutcome {
         val api = getApi(context)
             ?: return ReloadOutcome.Failure(
@@ -159,12 +231,13 @@ internal object WtBluetoothPhoneBookClient {
                 )
             }
 
-            val deadline = System.currentTimeMillis() + timeoutMs
+            val startMs = SystemClock.elapsedRealtime()
+            val deadline = startMs + timeoutMs
             var sawReload = false
             var lastSize = beforeSize
             var lastDownloaded: Boolean? = null
             var lastSyncState: Int? = null
-            while (System.currentTimeMillis() < deadline) {
+            while (SystemClock.elapsedRealtime() < deadline) {
                 Thread.sleep(pollMs)
                 if (tryBoolCall(api, "isHeadsetClientConnected") == false) {
                     return ReloadOutcome.Failure(PhoneBookSyncError.NO_PHONE)
@@ -176,7 +249,18 @@ internal object WtBluetoothPhoneBookClient {
                     sawReload = true
                 }
                 if (PhoneBookLogic.a9ReloadComplete(sawReload, lastDownloaded, lastSyncState)) {
-                    return ReloadOutcome.Completed
+                    return ReloadOutcome.Completed(observedTransition = true)
+                }
+                val elapsedMs = SystemClock.elapsedRealtime() - startMs
+                if (PhoneBookLogic.a9ReloadSettledWithoutTransition(
+                        sawReload = sawReload,
+                        elapsedMs = elapsedMs,
+                        graceMs = noChangeGraceMs,
+                        downloaded = lastDownloaded,
+                        syncState = lastSyncState,
+                    )
+                ) {
+                    return ReloadOutcome.Completed(observedTransition = false)
                 }
             }
             ReloadOutcome.Failure(

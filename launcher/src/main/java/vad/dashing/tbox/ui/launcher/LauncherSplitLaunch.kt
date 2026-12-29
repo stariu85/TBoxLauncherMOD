@@ -54,9 +54,21 @@ internal fun launchSplitApps(
     leftRatio: Float = 0.5f,
     recordHistory: Boolean = true,
 ) {
+    val forcedFullscreenPackage = when {
+        LauncherAppConfigStore.isForcedFullscreenPackage(left.packageName) -> left.packageName to left.activityName
+        LauncherAppConfigStore.isForcedFullscreenPackage(right.packageName) -> right.packageName to right.activityName
+        else -> null
+    }
+    if (forcedFullscreenPackage != null) {
+        launchLauncherAppFullscreen(context, forcedFullscreenPackage.first, forcedFullscreenPackage.second)
+        return
+    }
     LauncherRightPanelOverlayWindow.hide()
     if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {
         closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
+    }
+    if (LauncherDialerOverlayWindow.isShowing()) {
+        LauncherDialerOverlayWindow.hide(restoreHiddenApps = false)
     }
     val ratio = leftRatio.coerceIn(0.2f, 0.8f)
 

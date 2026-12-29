@@ -40,21 +40,28 @@ import vad.dashing.tbox.ui.theme.tboxCaption
 @Volatile
 private var classicTargetBeforeSettings: ClassicSavedTarget? = null
 
+internal fun clearClassicTargetBeforeSettings() {
+    classicTargetBeforeSettings = null
+}
+
 internal fun clearSavedAppsBeforeSettings() {
     classicTargetBeforeSettings = null
     LauncherVirtualDisplayManager.clearSavedStateForSettings()
 }
 
-private fun hideClassicAppsForNewSettings(context: Context) {
+internal fun hideClassicAppsForNewSettings(
+    context: Context,
+    source: String = "new_settings_open",
+) {
     val target = captureVisibleClassicTarget(context)
     classicTargetBeforeSettings = target
     if (target == null) return
-    minimizeForeignFreeformTasks(context, source = "new_settings_open")
+    minimizeForeignFreeformTasks(context, source = source)
     LauncherActiveAppTracker.onHomePressed(context)
     LauncherOverlayElevator.bringLauncherToFront(context)
 }
 
-private fun restoreClassicAppsAfterNewSettings(context: Context?) {
+internal fun restoreClassicAppsAfterNewSettings(context: Context?) {
     val saved = classicTargetBeforeSettings
     classicTargetBeforeSettings = null
     if (saved == null) return
@@ -160,19 +167,26 @@ internal fun launchVehicleSettingsWindow(context: Context) {
     if (LauncherAppConfigStore.useNewSettingsView(context)) {
         LauncherVehicleSettingsOverlayWindow.hide()
         LauncherRightPanelOverlayWindow.hide()
+        val transferredFromDialer = LauncherDialerOverlayWindow.isShowing()
+        if (transferredFromDialer) {
+            LauncherDialerOverlayWindow.hide(restoreHiddenApps = false, clearSavedApps = false)
+        }
         val hadVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays()
         val useVdOverlay = shouldOpenNewSettingsInOverlay(
             useNewSettingsView = true,
             virtualDisplayModeEffective = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context),
-            hasVisibleVirtualDisplays = hadVisibleVirtualDisplays,
+            hasVisibleVirtualDisplays = hadVisibleVirtualDisplays ||
+                LauncherVirtualDisplayManager.hasSavedStateForSettings(),
         )
-        if (hadVisibleVirtualDisplays) {
-            classicTargetBeforeSettings = null
-            LauncherVirtualDisplayManager.hideForSettings()
-            LauncherActiveAppTracker.onHomePressed(context)
-        } else {
-            LauncherVirtualDisplayManager.clearSavedStateForSettings()
-            hideClassicAppsForNewSettings(context)
+        if (!transferredFromDialer) {
+            if (hadVisibleVirtualDisplays) {
+                classicTargetBeforeSettings = null
+                LauncherVirtualDisplayManager.hideForSettings()
+                LauncherActiveAppTracker.onHomePressed(context)
+            } else {
+                LauncherVirtualDisplayManager.clearSavedStateForSettings()
+                hideClassicAppsForNewSettings(context)
+            }
         }
         if (useVdOverlay && LauncherNewSettingsOverlayWindow.show(context)) {
             LauncherVehicleSettingsUiState.markOpen(context)
@@ -183,6 +197,9 @@ internal fun launchVehicleSettingsWindow(context: Context) {
         LauncherVehicleSettingsUiState.markOpen(context)
         LauncherVehicleBodyRepository.ensurePolling()
         return
+    }
+    if (LauncherDialerOverlayWindow.isShowing()) {
+        LauncherDialerOverlayWindow.hide(restoreHiddenApps = false)
     }
     clearSavedAppsBeforeSettings()
     LauncherNewSettingsOverlayWindow.hide()
@@ -201,6 +218,7 @@ internal fun launchVehicleSettingsWindow(context: Context) {
 internal fun closeVehicleSettingsOverlay(
     context: Context? = null,
     restoreHiddenApps: Boolean = true,
+    clearSavedApps: Boolean = true,
 ) {
     val resolvedContext = context ?: LauncherHomeActivityHolder.instance
     LauncherVehicleSettingsOverlayWindow.hide()
@@ -210,14 +228,20 @@ internal fun closeVehicleSettingsOverlay(
     LauncherVehicleSettingsUiState.markClosed(resolvedContext)
     LauncherOverlayElevator.setHoldSource("vehicle_settings", false)
     if (!restoreHiddenApps) {
-        clearSavedAppsBeforeSettings()
+        if (clearSavedApps) {
+            clearSavedAppsBeforeSettings()
+        }
         return
     }
+    restoreSavedAppsAfterOverlay(resolvedContext)
+}
+
+internal fun restoreSavedAppsAfterOverlay(context: Context?) {
     if (LauncherVirtualDisplayManager.hasSavedStateForSettings()) {
-        classicTargetBeforeSettings = null
+        clearClassicTargetBeforeSettings()
         LauncherVirtualDisplayManager.restoreAfterSettings()
     } else {
-        restoreClassicAppsAfterNewSettings(resolvedContext)
+        restoreClassicAppsAfterNewSettings(context)
     }
 }
 

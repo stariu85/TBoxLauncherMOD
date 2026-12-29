@@ -52,6 +52,12 @@ sealed class LauncherHomeItem {
         override val key: String = "phone_dial:$presetId@$slotIndex"
     }
 
+    data class Dialer(
+        override val slotIndex: Int,
+    ) : LauncherHomeItem() {
+        override val key: String = "dcl_dialer@$slotIndex"
+    }
+
     data class CustomWidget(
         val widgetId: String,
         val col: Int,
@@ -85,6 +91,7 @@ sealed class LauncherHomeItem {
         is TbmAutomation -> copy(slotIndex = newSlot)
         is Destination -> copy(slotIndex = newSlot)
         is PhoneContact -> copy(slotIndex = newSlot)
+        is Dialer -> copy(slotIndex = newSlot)
         is CustomWidget -> copy(slotIndex = newSlot)
         is ProgramWindow -> copy(slotIndex = newSlot)
     }
@@ -750,6 +757,11 @@ internal object LauncherHomeStore {
                         .put("color_hue", item.colorHue?.toDouble() ?: JSONObject.NULL)
                         .put("slot", item.slotIndex),
                 )
+                is LauncherHomeItem.Dialer -> array.put(
+                    JSONObject()
+                        .put("type", "dcl_dialer")
+                        .put("slot", item.slotIndex),
+                )
                 is LauncherHomeItem.CustomWidget -> array.put(
                     JSONObject()
                         .put("type", "custom_widget")
@@ -851,6 +863,19 @@ internal object LauncherHomeStore {
         val items = loadItems(context, page = normalizedPage).toMutableList()
         val slot = resolveSingleCellSlot(context, items, targetSlot, normalizedPage) ?: return false
         items.add(LauncherHomeItem.TbmAutomation(automationId, automationName, iconName, slot))
+        saveItems(context, items, page = normalizedPage)
+        return true
+    }
+
+    fun addDialer(
+        context: Context,
+        targetSlot: Int = -1,
+        page: Int = LauncherAppConfigStore.homeCurrentPage(context),
+    ): Boolean {
+        val normalizedPage = LauncherAppConfigStore.normalizeHomePage(page)
+        val items = loadItems(context, page = normalizedPage).toMutableList()
+        val slot = resolveSingleCellSlot(context, items, targetSlot, normalizedPage) ?: return false
+        items.add(LauncherHomeItem.Dialer(slot))
         saveItems(context, items, page = normalizedPage)
         return true
     }
@@ -1426,6 +1451,9 @@ internal object LauncherHomeStore {
                                     ),
                                 )
                             }
+                        }
+                        "dcl_dialer" -> {
+                            add(LauncherHomeItem.Dialer(slotIndex = slot))
                         }
                         "custom_widget" -> {
                             val widgetId = obj.optString("widgetId").trim()

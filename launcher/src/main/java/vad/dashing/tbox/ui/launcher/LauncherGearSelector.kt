@@ -18,9 +18,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+import vad.dashing.tbox.mbcan.VehicleGearDomain
+
 private val GEAR_SLOTS = listOf('P', 'R', 'N', 'D')
 
-fun resolveActiveGearSlot(gearBoxMode: String, gearBoxCurrentGear: Int?): Char? {
+private fun resolveLegacyActiveGearSlot(gearBoxMode: String, gearBoxCurrentGear: Int?): Char? {
     val mode = gearBoxMode.uppercase()
     // Mode letter wins. currentGear==0 while in D is "stopped in drive", not Park —
     // treating it as P snapped the 3D camera to top-down with the road still in drive.
@@ -35,6 +37,41 @@ fun resolveActiveGearSlot(gearBoxMode: String, gearBoxCurrentGear: Int?): Char? 
         gearBoxCurrentGear != null && gearBoxCurrentGear > 0 -> 'D'
         else -> null
     }
+}
+
+fun resolveActiveGearSlot(
+    gearBoxMode: String,
+    gearBoxCurrentGear: Int?,
+    isManualGearbox: Boolean = false,
+    huGearMode: String? = null,
+    reverseGearSwitch: Boolean? = null,
+): Char? {
+    if (isManualGearbox) {
+        if (VehicleGearDomain.isReverseEngaged(
+                reverseGearSwitch = reverseGearSwitch,
+                huGearBoxMode = huGearMode,
+                tboxGearBoxMode = gearBoxMode,
+            )
+        ) {
+            return 'R'
+        }
+        val base = resolveLegacyActiveGearSlot(gearBoxMode, gearBoxCurrentGear)
+        return if (base == 'R') null else base
+    }
+    return resolveLegacyActiveGearSlot(gearBoxMode, gearBoxCurrentGear)
+}
+
+/**
+ * Concise display label for the experimental manual-gearbox status bar indicator.
+ * Shows `"R"` when reverse is engaged via [VehicleGearDomain.isReverseEngaged];
+ * otherwise shows HU PRND (if reported by the head unit), else `"—"`.
+ */
+fun resolveManualGearStatusLabel(
+    isReverse: Boolean,
+    huGearMode: String?,
+): String = when {
+    isReverse -> "R"
+    else -> VehicleGearDomain.normalizePrnd(huGearMode) ?: "—"
 }
 
 @Composable

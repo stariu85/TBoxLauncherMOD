@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +75,7 @@ internal data class LauncherTopBarItemDescriptor(
     val title: String,
     val isButton: Boolean,
     val iconRes: Int? = null,
+    val titleRes: Int? = null,
 )
 
 internal object LauncherTopBarDescriptors {
@@ -86,6 +88,7 @@ internal object LauncherTopBarDescriptors {
         LauncherTopBarItemDescriptor("combined_temp", "Температура внутри / снаружи", isButton = false, iconRes = R.drawable.ic_launcher_temp_combined),
         LauncherTopBarItemDescriptor("engine_temp", "Температура двигателя", isButton = false, iconRes = R.drawable.ic_launcher_engine_temp),
         LauncherTopBarItemDescriptor("gearbox_temp", "Температура коробки передач", isButton = false, iconRes = R.drawable.ic_launcher_gearbox_temp),
+        LauncherTopBarItemDescriptor("manual_gear", "Передача МКПП (эксперимент)", isButton = false, iconRes = R.drawable.ic_launcher_gearbox_temp, titleRes = R.string.launcher_top_bar_manual_gear_title),
         LauncherTopBarItemDescriptor("fuel", "Бензин / Запас хода", isButton = false, iconRes = R.drawable.ic_launcher_fuel),
         LauncherTopBarItemDescriptor("avg_fuel", "Средний расход", isButton = false, iconRes = R.drawable.ic_launcher_fuel_drop),
         LauncherTopBarItemDescriptor("instant_fuel", "Моментальный расход", isButton = false, iconRes = R.drawable.ic_launcher_fuel_drops),
@@ -293,12 +296,17 @@ internal fun LauncherTopBarPickerContent(
 
     val context = LocalContext.current
     val isCamdInstalled = remember(context) { vad.dashing.tbox.camd.CamdSocketClient.isInstalled(context) }
+    val isManualGearbox = remember(context) { LauncherAppConfigStore.isManualGearbox(context) }
 
     val availableButtons = LauncherTopBarDescriptors.ALL_BUTTONS.filter { desc ->
         desc.id.startsWith("spacer") || !activeItems.contains(desc.id)
     }
     val availableIndicators = LauncherTopBarDescriptors.ALL_INDICATORS.filter { desc ->
-        if (desc.id == "camd_rec" && !isCamdInstalled) false else !activeItems.contains(desc.id)
+        when {
+            desc.id == "camd_rec" && !isCamdInstalled -> false
+            desc.id == "manual_gear" && !isManualGearbox -> false
+            else -> !activeItems.contains(desc.id)
+        }
     }
 
     Surface(
@@ -628,6 +636,7 @@ internal fun LauncherTopBarPickerContent(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         availableIndicators.forEach { desc ->
+                            val label = desc.titleRes?.let { stringResource(it) } ?: desc.title
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -640,13 +649,13 @@ internal fun LauncherTopBarPickerContent(
                                 desc.iconRes?.let { res ->
                                     Image(
                                         painter = painterResource(res),
-                                        contentDescription = desc.title,
+                                        contentDescription = label,
                                         modifier = Modifier.size(18.dp),
                                         colorFilter = ColorFilter.tint(LauncherColors.TextPrimary),
                                     )
                                 }
                                 Text(
-                                    text = desc.title,
+                                    text = label,
                                     color = LauncherColors.TextPrimary,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium,

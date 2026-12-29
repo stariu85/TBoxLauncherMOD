@@ -3197,7 +3197,9 @@ private fun executeTileAction(
         }
         "car_dialer" -> {
             onClose()
-            launchLauncherAppEmbedded(context, "com.autopai.car.dialer")
+            if (!LauncherDialerOverlayWindow.show(context)) {
+                launchLauncherAppEmbedded(context, "com.autopai.car.dialer")
+            }
         }
         "radio_app" -> {
             onClose()
@@ -3222,7 +3224,7 @@ private fun executeTileAction(
         }
         "avm_camera" -> {
             onClose()
-            launchLauncherAppEmbedded(context, "com.mengbo.avm")
+            launchLauncherAppFullscreen(context, "com.mengbo.avm")
         }
         else -> {
             val destPresetId = destinationPresetIdFromActionKey(spec.actionKey)

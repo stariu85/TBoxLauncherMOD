@@ -99,6 +99,11 @@ object HeadUnitBrightnessRepository {
         if (success) {
             if (recordInProfile) {
                 LauncherVehicleProfileController.recordHuBrightness(context, level)
+                if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                    vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                        vad.dashing.tbox.assistant.LearnedAction.HuBrightness(level),
+                    )
+                }
             }
             publish(context)
         }
@@ -133,6 +138,11 @@ object HeadUnitBrightnessRepository {
         if (success) {
             if (recordInProfile) {
                 LauncherVehicleProfileController.recordHuAutoBrightness(context, enabled)
+                if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                    vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                        vad.dashing.tbox.assistant.LearnedAction.HuAutoBrightness(enabled),
+                    )
+                }
             }
             publish(context)
         }

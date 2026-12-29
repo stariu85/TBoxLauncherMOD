@@ -40,6 +40,7 @@ internal object AssistantConfig {
     private const val KEY_VAD_MIN_SILENCE_MS = "assistant_vad_min_silence_ms"
     private const val KEY_VAD_THRESHOLD_PERCENT = "assistant_vad_threshold_percent"
     private const val KEY_TTS_ENABLED = "assistant_tts_enabled"
+    private const val KEY_ANNOUNCE_INCOMING_CALL = "assistant_announce_incoming_call"
     private const val KEY_TTS_MODEL_ID = "assistant_tts_model_id"
     private const val KEY_TTS_VOICE_PREFIX = "assistant_tts_voice_"
 
@@ -171,6 +172,13 @@ internal object AssistantConfig {
 
     fun setTtsEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_TTS_ENABLED, enabled).apply()
+    }
+
+    fun isAnnounceIncomingCallEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_ANNOUNCE_INCOMING_CALL, false)
+
+    fun setAnnounceIncomingCallEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_ANNOUNCE_INCOMING_CALL, enabled).apply()
     }
 
     fun getSelectedTtsModel(context: Context): AssistantTtsModel =

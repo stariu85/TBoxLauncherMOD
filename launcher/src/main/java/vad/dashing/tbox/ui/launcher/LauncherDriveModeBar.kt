@@ -53,9 +53,18 @@ fun LauncherDriveModeBar(
     // Gear states
     val gearBoxMode by canViewModel.gearBoxMode.collectAsStateWithLifecycle()
     val gearBoxCurrentGear by canViewModel.gearBoxCurrentGear.collectAsStateWithLifecycle()
+    val isManual by canViewModel.isManualGearbox.collectAsStateWithLifecycle()
+    val huGearMode by UniversalCanRepository.huGearModeState.collectAsStateWithLifecycle()
+    val reverseGearSwitch by UniversalCanRepository.reverseGearSwitchState.collectAsStateWithLifecycle()
 
     val simGearOverride = LauncherDevVehicleState.gearSlotOverride
-    val parsedGear = simGearOverride ?: resolveActiveGearSlot(gearBoxMode, gearBoxCurrentGear)
+    val parsedGear = simGearOverride ?: resolveActiveGearSlot(
+        gearBoxMode = gearBoxMode,
+        gearBoxCurrentGear = gearBoxCurrentGear,
+        isManualGearbox = isManual,
+        huGearMode = huGearMode,
+        reverseGearSwitch = reverseGearSwitch,
+    )
     var latchedGear by remember { mutableStateOf<Char?>(null) }
     SideEffect {
         if (parsedGear != null) latchedGear = parsedGear
@@ -67,7 +76,6 @@ fun LauncherDriveModeBar(
     val driveModeWetRaw by UniversalCanRepository.carSettingsDriveMode6dctWet.collectAsStateWithLifecycle()
     val gearBoxDriveMode by canViewModel.gearBoxDriveMode.collectAsStateWithLifecycle()
     val is6Dct by canViewModel.is6DctGearbox.collectAsStateWithLifecycle()
-    val isManual by canViewModel.isManualGearbox.collectAsStateWithLifecycle()
 
     val resolvedLabel = remember(driveModeRaw, driveModeWetRaw, gearBoxDriveMode, is6Dct) {
         resolveDriveModeDisplayLabel(

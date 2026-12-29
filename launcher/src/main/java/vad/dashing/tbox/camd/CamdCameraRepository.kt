@@ -470,9 +470,18 @@ object CamdCameraRepository {
         val activeGearFlow = combine(
             CanDataRepository.gearBoxMode,
             CanDataRepository.gearBoxCurrentGear,
-        ) { gearMode, currentGear ->
+            CanDataRepository.isManualGearbox,
+            UniversalCanRepository.huGearModeState,
+            UniversalCanRepository.reverseGearSwitchState,
+        ) { gearMode, currentGear, isManual, huGearMode, reverseSwitch ->
             vad.dashing.tbox.ui.launcher.LauncherDevVehicleState.gearSlotOverrideFlow.value
-                ?: vad.dashing.tbox.ui.launcher.resolveActiveGearSlot(gearMode, currentGear)
+                ?: vad.dashing.tbox.ui.launcher.resolveActiveGearSlot(
+                    gearBoxMode = gearMode,
+                    gearBoxCurrentGear = currentGear,
+                    isManualGearbox = isManual,
+                    huGearMode = huGearMode,
+                    reverseGearSwitch = reverseSwitch,
+                )
         }.distinctUntilChanged()
 
         val pdcObstacleFlow = LauncherAdasRepository.state
@@ -505,6 +514,7 @@ object CamdCameraRepository {
         autoAvmJob = scope.launch {
             var lastAutoAvmGear: Char? = null
             var lastNonDvrInputs: Pair<Int, VehicleAvmInputs>? = null
+            var lastDvrStatusKey = -1
             combine(
                 LauncherAppConfigStore.camdConfigRevisionFlow,
                 vehicleStateFlow,
@@ -528,6 +538,8 @@ object CamdCameraRepository {
                     hasPdcObstacle = inputs.hasPdcObstacle,
                     isAvmActive = inputs.isAvmActive,
                 )
+                val dvrJustStopped = lastDvrStatusKey != 0 && inputs.dvrStatusKey == 0
+                lastDvrStatusKey = inputs.dvrStatusKey
                 if (nonDvrKey != lastNonDvrInputs) {
                     lastNonDvrInputs = nonDvrKey
                     if (inputs.activeGear == 'P' && lastAutoAvmGear != null && lastAutoAvmGear != 'P') {
@@ -538,6 +550,8 @@ object CamdCameraRepository {
                     check360CamerasWithObstacle(appCtx, inputs.speed, inputs.activeGear, inputs.hasPdcObstacle, inputs.isAvmActive)
                     evaluateSideCameraState(appCtx)
                     checkReverseAvmRetry(appCtx, inputs.activeGear, inputs.isAvmActive)
+                } else if (dvrJustStopped && avmVerificationJob?.isActive != true) {
+                    checkAutoAvmSpeed(appCtx, inputs.speed, inputs.activeGear)
                 }
                 checkDvrAndAvmCoordination(appCtx)
             }
@@ -775,6 +789,10 @@ object CamdCameraRepository {
         avmVerificationJob = scope.launch {
             runCamdAvmRestoreSequence(
                 canRestore = { shouldRestoreStockAvm(context) },
+                isRecorderStopped = {
+                    val connected = _status.value as? CamdConnectionStatus.Connected
+                    connected != null && !connected.recActive && !connected.recEnabled
+                },
                 sendAvmOff = {
                     vad.dashing.tbox.DclLogRecorder.log(
                         "CamdCameraRepository",
@@ -791,6 +809,13 @@ object CamdCameraRepository {
                     val connected = _status.value as? CamdConnectionStatus.Connected
                     shouldRestoreStockAvm(context) &&
                         (!LauncherAvmRepository.isAvmActive.value || connected?.keepAvm != false)
+                },
+                onRecorderStopWaitTimeout = {
+                    val connected = _status.value as? CamdConnectionStatus.Connected
+                    vad.dashing.tbox.DclLogRecorder.log(
+                        "CamdCameraRepository",
+                        "AVM restore deferred: recorder did not stop before timeout (connected=${connected != null}, recEnabled=${connected?.recEnabled}, recActive=${connected?.recActive})"
+                    )
                 },
             )
         }
@@ -813,8 +838,11 @@ object CamdCameraRepository {
     internal fun getCurrentActiveGear(): Char? {
         return vad.dashing.tbox.ui.launcher.LauncherDevVehicleState.gearSlotOverrideFlow.value
             ?: vad.dashing.tbox.ui.launcher.resolveActiveGearSlot(
-                CanDataRepository.gearBoxMode.value,
-                CanDataRepository.gearBoxCurrentGear.value,
+                gearBoxMode = CanDataRepository.gearBoxMode.value,
+                gearBoxCurrentGear = CanDataRepository.gearBoxCurrentGear.value,
+                isManualGearbox = CanDataRepository.isManualGearbox.value,
+                huGearMode = UniversalCanRepository.huGearModeState.value,
+                reverseGearSwitch = UniversalCanRepository.reverseGearSwitchState.value,
             )
     }
 
@@ -1173,6 +1201,17 @@ object CamdCameraRepository {
         val res = cameraOperationMutex.withLock {
             CamdSocketClient.setAvmHold(context, holdOff)
         }
+        if (isCamdCommandSuccessful(res) && vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.CameraAction(
+                    if (holdOff) {
+                        vad.dashing.tbox.assistant.LearnedAction.CAMERA_AVM_HOLD
+                    } else {
+                        vad.dashing.tbox.assistant.LearnedAction.CAMERA_AVM_RELEASE
+                    },
+                ),
+            )
+        }
         if (isCamdCommandSuccessful(res) && LauncherAppConfigStore.camdAutoDisableStockAvm(context)) {
             lastAutoAvmHoldOff = holdOff
             pendingAutoAvmHoldOff = null
@@ -1188,6 +1227,17 @@ object CamdCameraRepository {
         enabled: Boolean,
         updateUserPreference: Boolean = true,
     ): Result<String> {
+        if (updateUserPreference && vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.CameraAction(
+                    if (enabled) {
+                        vad.dashing.tbox.assistant.LearnedAction.CAMERA_REC_ON
+                    } else {
+                        vad.dashing.tbox.assistant.LearnedAction.CAMERA_REC_OFF
+                    },
+                ),
+            )
+        }
         val result = dvrCommandMutex.withLock {
             if (updateUserPreference) {
                 LauncherAppConfigStore.setCamdRecorderEnabled(context, enabled)
@@ -1244,6 +1294,13 @@ object CamdCameraRepository {
 
     suspend fun triggerRecorderSos(context: Context): Result<String> {
         val res = CamdSocketClient.triggerRecorderSos(context)
+        if (res.isSuccess && vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.CameraAction(
+                    vad.dashing.tbox.assistant.LearnedAction.CAMERA_REC_SOS,
+                ),
+            )
+        }
         refreshStatus(context)
         return res
     }
@@ -1432,12 +1489,17 @@ object CamdCameraRepository {
         val targetCtx = vad.dashing.tbox.LauncherHomeActivityHolder.instance ?: context.applicationContext
         scope.launch(Dispatchers.Main.immediate) {
             try {
-                vad.dashing.tbox.ui.launcher.launchLauncherApp(targetCtx, "com.mengbo.avm")
+                vad.dashing.tbox.ui.launcher.launchLauncherAppFullscreen(targetCtx, "com.mengbo.avm")
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to launch stock AVM com.mengbo.avm", t)
             }
         }
     }
+
+    internal fun isStockAvmDisabledForSideCameras(
+        disableStockAvm: Boolean,
+        autoDisableStockAvm: Boolean,
+    ): Boolean = disableStockAvm && !autoDisableStockAvm
 
     internal fun shouldCloseCamerasForStockAvm(
         disableStockAvm: Boolean,
@@ -1856,6 +1918,17 @@ object CamdCameraRepository {
      */
     fun toggleDesktopCameras(context: Context) {
         val installed = CamdSocketClient.isInstalled(context)
+        if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.CameraAction(
+                    if (_isDesktopCamerasOpen.value) {
+                        vad.dashing.tbox.assistant.LearnedAction.CAMERA_CLOSE_ALL
+                    } else {
+                        vad.dashing.tbox.assistant.LearnedAction.CAMERA_DESKTOP_TOGGLE
+                    },
+                ),
+            )
+        }
         vad.dashing.tbox.DclLogRecorder.log(
             "CamdCameraRepository",
             "toggleDesktopCameras: isDesktopOpen=${_isDesktopCamerasOpen.value} isInstalled=$installed"
@@ -1926,8 +1999,28 @@ object CamdCameraRepository {
         if (!isInstalled) return
 
         if (_activeWidgetCameraMode.value == mode) {
+            if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                    vad.dashing.tbox.assistant.LearnedAction.CameraAction(
+                        vad.dashing.tbox.assistant.LearnedAction.CAMERA_CLOSE_ALL,
+                    ),
+                )
+            }
             closeAllIfOpen(appCtx)
             return
+        }
+        if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            val act = when (mode) {
+                CamdWidgetCameraMode.ALL_360 -> vad.dashing.tbox.assistant.LearnedAction.CAMERA_WIDGET_ALL_360
+                CamdWidgetCameraMode.LEFT_RIGHT -> vad.dashing.tbox.assistant.LearnedAction.CAMERA_WIDGET_LEFT_RIGHT
+                CamdWidgetCameraMode.UP_DOWN -> vad.dashing.tbox.assistant.LearnedAction.CAMERA_WIDGET_UP_DOWN
+                CamdWidgetCameraMode.NONE -> null
+            }
+            if (act != null) {
+                vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                    vad.dashing.tbox.assistant.LearnedAction.CameraAction(act),
+                )
+            }
         }
 
         desktopOperationJob?.cancel()
@@ -2249,6 +2342,8 @@ object CamdCameraRepository {
 
         val speed = UniversalCanRepository.carSpeedState.value ?: 0f
         val disableStockAvm = LauncherAppConfigStore.camdDisableStockAvm(context)
+        val autoDisableStockAvm = LauncherAppConfigStore.camdAutoDisableStockAvm(context)
+        val disableStockAvmForSideCameras = isStockAvmDisabledForSideCameras(disableStockAvm, autoDisableStockAvm)
         val activeGear = getCurrentActiveGear()
         val isReverseGear = activeGear == 'R'
         val isAvmActive = LauncherAvmRepository.isAvmActive.value
@@ -2259,12 +2354,12 @@ object CamdCameraRepository {
         val hasOpenSideCamera = _activeTurnSignalCamera.value != null || _activeTurnSignalSide.value != null
         val openHysteresisKmh = if (hasOpenSideCamera) 0f else STOCK_AVM_MIN_SPEED_OPEN_HYSTERESIS_KMH
 
-        if (shouldCloseCamerasForStockAvm(disableStockAvm, activeGear, speed, minSpeed, minSpeedHysteresisKmh = openHysteresisKmh)) {
+        if (shouldCloseCamerasForStockAvm(disableStockAvmForSideCameras, activeGear, speed, minSpeed, minSpeedHysteresisKmh = openHysteresisKmh)) {
             if (!lastSuppressedForStockAvm) {
                 lastSuppressedForStockAvm = true
                 vad.dashing.tbox.DclLogRecorder.log(
                     "CamdCameraRepository",
-                    "evaluateSideCameraState: suppressed by shouldCloseCamerasForStockAvm (disableStockAvm=$disableStockAvm, activeGear=$activeGear, speed=$speed, minSpeed=$minSpeed, openHyst=$openHysteresisKmh)"
+                    "evaluateSideCameraState: suppressed by shouldCloseCamerasForStockAvm (disableStockAvm=$disableStockAvm, autoDisableStockAvm=$autoDisableStockAvm, activeGear=$activeGear, speed=$speed, minSpeed=$minSpeed, openHyst=$openHysteresisKmh)"
                 )
             }
             sideCameraReconciler.clearDesired(immediateClose = true)
@@ -2274,7 +2369,7 @@ object CamdCameraRepository {
                 desktopOperationJob?.isActive == true ||
                 reverseCamerasJob?.isActive == true ||
                 manualTestSideCameraJob?.isActive == true
-            if (hasNonSideOrOpenCamera) {
+            if (!disableStockAvm && hasNonSideOrOpenCamera) {
                 closeAllIfOpen(context)
             }
             return
@@ -2323,7 +2418,7 @@ object CamdCameraRepository {
             isReverseGear = isReverseGear,
             invertSteerOnReverse = invertSteerOnReverse,
             isWidgetActive = isWidgetActive,
-            disableStockAvm = disableStockAvm,
+            disableStockAvm = disableStockAvmForSideCameras,
             activeGear = activeGear,
             minSpeed = effectiveMinSpeed,
         )
@@ -2448,12 +2543,14 @@ object CamdCameraRepository {
         if (isWidgetActive) return false
 
         val disableStockAvm = LauncherAppConfigStore.camdDisableStockAvm(context)
+        val autoDisableStockAvm = LauncherAppConfigStore.camdAutoDisableStockAvm(context)
+        val disableStockAvmForSideCameras = isStockAvmDisabledForSideCameras(disableStockAvm, autoDisableStockAvm)
         val activeGear = getCurrentActiveGear()
         val speed = UniversalCanRepository.carSpeedState.value ?: 0f
         val minSpeed = LauncherAppConfigStore.camdStockAvmSideCamerasMinSpeed(context).toFloat()
         val hasOpenSideCamera = _activeTurnSignalCamera.value != null || _activeTurnSignalSide.value != null
         val openHysteresisKmh = if (hasOpenSideCamera) 0f else STOCK_AVM_MIN_SPEED_OPEN_HYSTERESIS_KMH
-        if (shouldCloseCamerasForStockAvm(disableStockAvm, activeGear, speed, minSpeed, minSpeedHysteresisKmh = openHysteresisKmh)) {
+        if (shouldCloseCamerasForStockAvm(disableStockAvmForSideCameras, activeGear, speed, minSpeed, minSpeedHysteresisKmh = openHysteresisKmh)) {
             return false
         }
 

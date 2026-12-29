@@ -141,6 +141,11 @@ internal object LauncherTopShadeWindow {
             _isShowingFlow.value = true
             overlayWindow.composeView?.requestFocus()
             LauncherCar3DModelTrigger.setTopShadeOpen(true)
+            if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                    vad.dashing.tbox.assistant.LearnedAction.OpenTopShade,
+                )
+            }
             DclUiStateNotifier.notifyUiStateChanged(activity, immediate = true)
             LauncherVirtualDisplayFocusController.syncHostWindowFocus(activity, reason = "top_shade_shown")
             Log.w(TAG, "Top Shade Window shown successfully: width=$screenWidthPx height=$targetHeightPx")

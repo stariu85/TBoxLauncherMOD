@@ -214,6 +214,14 @@ private class CarPropertyBridge(private val context: Context) {
         }.getOrNull()
     }
 
+    fun getIntPropertyQuiet(propertyId: Int, areaId: Int = 0): Int? {
+        val manager = propertyManager ?: return null
+        val method = getIntPropertyMethod ?: return null
+        return runCatching {
+            method.invoke(manager, propertyId, areaId) as Int
+        }.getOrNull()
+    }
+
     fun setIntProperty(propertyId: Int, value: Int, areaId: Int = 0): Boolean {
         val manager = propertyManager ?: return false
         val method = setIntPropertyMethod ?: return false
@@ -401,6 +409,9 @@ object Android10VhalRepository {
     private const val VHAL_HOOD_STS = 289412338
     private const val VHAL_TAILGATE_STS = 289412273
     private const val VHAL_PARKING_BRAKE_ON = 287310850 // VehiclePropertyIds.PARKING_BRAKE_ON (0x11200402)
+    private const val VHAL_REVERSE_GEAR_SWITCH = 289412135 // R_0400_CEM_2_ReverseGearSwitch
+    private const val VHAL_GEAR_SELECTION = 289408000 // VehiclePropertyIds.GEAR_SELECTION
+    private const val VHAL_CURRENT_GEAR = 289408001 // VehiclePropertyIds.CURRENT_GEAR
     private const val VHAL_SUNSHADE_CMD_STS_PROPERTY_ID = 289412302 // R_0402_CEM_Abat_VentCMDSts
     private const val VHAL_SUNROOF_CMD_STS_PROPERTY_ID = 289412303 // R_0402_CEM_PSRFCMDSts
     private const val VHAL_FL_WIN_POSITION_PROPERTY_ID = 289412305 // R_0402_CEM_4_FL_WIN_Position
@@ -694,6 +705,25 @@ object Android10VhalRepository {
 
     private val _bcmWiperStatusState = MutableStateFlow<Int?>(null)
     val bcmWiperStatusState: StateFlow<Int?> = _bcmWiperStatusState.asStateFlow()
+
+    private val _huGearModeState = MutableStateFlow<String?>(null)
+    val huGearModeState: StateFlow<String?> = _huGearModeState.asStateFlow()
+
+    private val _huGearRawState = MutableStateFlow<Int?>(null)
+    val huGearRawState: StateFlow<Int?> = _huGearRawState.asStateFlow()
+
+    private val _reverseGearSwitchState = MutableStateFlow<Boolean?>(null)
+    val reverseGearSwitchState: StateFlow<Boolean?> = _reverseGearSwitchState.asStateFlow()
+
+    private val _reverseGearSwitchRawState = MutableStateFlow<Int?>(null)
+    val reverseGearSwitchRawState: StateFlow<Int?> = _reverseGearSwitchRawState.asStateFlow()
+
+    @Volatile
+    private var lastLoggedGearSelectionRaw: Int? = null
+    @Volatile
+    private var lastLoggedCurrentGearRaw: Int? = null
+    @Volatile
+    private var lastLoggedReverseGearRaw: Int? = null
 
     fun updateLasModeRaw(raw: Int?) {
         val valid = raw?.takeIf { it in 1..3 }
@@ -1519,6 +1549,18 @@ object Android10VhalRepository {
                 if (current == null || newSpeed == null || kotlin.math.abs(current - newSpeed) >= 0.5f || (newSpeed == 0f && current != 0f)) {
                     _carSpeedState.value = newSpeed
                 }
+                return
+            }
+            VHAL_REVERSE_GEAR_SWITCH -> {
+                applyVhalReverseGearSwitchRaw(asIntValue(rawValue), source = "push")
+                return
+            }
+            VHAL_GEAR_SELECTION -> {
+                applyVhalGearRaw(asIntValue(rawValue), isSelection = true, source = "push")
+                return
+            }
+            VHAL_CURRENT_GEAR -> {
+                applyVhalGearRaw(asIntValue(rawValue), isSelection = false, source = "push")
                 return
             }
             VHAL_SUNSHADE_CMD_STS_PROPERTY_ID -> {
@@ -2357,6 +2399,102 @@ object Android10VhalRepository {
             hoodOpen = decodeVhalDoorOpen(b.getIntProperty(VHAL_HOOD_STS), previous.hoodOpen),
             parkingBrakeOn = b.getBooleanPropertyQuiet(VHAL_PARKING_BRAKE_ON) ?: previous.parkingBrakeOn,
         )
+    }
+
+    /**
+     * Reads reverse gear switch (`289412135`) and PRND (`289408000` fallback `289408001`)
+     * from VHAL on Android 10 head units and logs raw value changes to DiagFileLog.
+     *
+     * @return true if VHAL responded for at least one gear/switch property.
+     */
+    fun readGearTelemetry(): Boolean {
+        if (!vhalPollingEnabled) return false
+        val b = bridge ?: return false
+        val revRaw = b.getIntPropertyQuiet(VHAL_REVERSE_GEAR_SWITCH)
+        val selRaw = b.getIntPropertyQuiet(VHAL_GEAR_SELECTION)
+        val curRaw = b.getIntPropertyQuiet(VHAL_CURRENT_GEAR)
+        if (revRaw != null) {
+            applyVhalReverseGearSwitchRaw(revRaw, source = "poll")
+        }
+        val selDecoded = selRaw?.let(VehicleGearDomain::decodePrndBitmask)
+        val curDecoded = curRaw?.let(VehicleGearDomain::decodePrndBitmask)
+        if (selRaw != null) {
+            logVhalGearChange(selRaw, isSelection = true, decoded = selDecoded, source = "poll")
+        }
+        if (curRaw != null) {
+            logVhalGearChange(curRaw, isSelection = false, decoded = curDecoded, source = "poll")
+        }
+        val preferredRaw = when {
+            selDecoded != null -> selRaw
+            curDecoded != null -> curRaw
+            else -> selRaw ?: curRaw
+        }
+        val preferredDecoded = selDecoded ?: curDecoded
+        if (preferredRaw != null) {
+            _huGearRawState.value = preferredRaw
+            if (_huGearModeState.value != preferredDecoded) {
+                _huGearModeState.value = preferredDecoded
+            }
+        }
+        return revRaw != null || selRaw != null || curRaw != null
+    }
+
+    private fun applyVhalReverseGearSwitchRaw(raw: Int?, source: String) {
+        raw ?: return
+        val decoded = VehicleGearDomain.decodeVhalReverseGearSwitch(raw)
+        _reverseGearSwitchRawState.value = raw
+        if (_reverseGearSwitchState.value != decoded) {
+            _reverseGearSwitchState.value = decoded
+        }
+        if (lastLoggedReverseGearRaw != raw) {
+            lastLoggedReverseGearRaw = raw
+            vad.dashing.tbox.DiagFileLog.i(
+                "GearRaw",
+                "a10 revSw src=$source prop=$VHAL_REVERSE_GEAR_SWITCH raw=$raw decoded=$decoded",
+            )
+        }
+    }
+
+    private fun applyVhalGearRaw(raw: Int?, isSelection: Boolean, source: String) {
+        raw ?: return
+        val decoded = VehicleGearDomain.decodePrndBitmask(raw)
+        logVhalGearChange(raw, isSelection = isSelection, decoded = decoded, source = source)
+        val selDecoded = lastLoggedGearSelectionRaw?.let(VehicleGearDomain::decodePrndBitmask)
+        val effectiveDecoded = if (isSelection && decoded != null) {
+            decoded
+        } else {
+            selDecoded ?: decoded
+        }
+        val effectiveRaw = if (isSelection && decoded != null) {
+            raw
+        } else {
+            if (selDecoded != null) lastLoggedGearSelectionRaw else raw
+        }
+        _huGearRawState.value = effectiveRaw
+        if (_huGearModeState.value != effectiveDecoded) {
+            _huGearModeState.value = effectiveDecoded
+        }
+    }
+
+    private fun logVhalGearChange(raw: Int, isSelection: Boolean, decoded: String?, source: String) {
+        val changed = if (isSelection) {
+            if (lastLoggedGearSelectionRaw == raw) false else {
+                lastLoggedGearSelectionRaw = raw
+                true
+            }
+        } else {
+            if (lastLoggedCurrentGearRaw == raw) false else {
+                lastLoggedCurrentGearRaw = raw
+                true
+            }
+        }
+        if (changed) {
+            val propId = if (isSelection) VHAL_GEAR_SELECTION else VHAL_CURRENT_GEAR
+            vad.dashing.tbox.DiagFileLog.i(
+                "GearRaw",
+                "a10 gear src=$source prop=$propId raw=$raw decoded=$decoded",
+            )
+        }
     }
 
     /** Direct VHAL write, bypassing the mbCAN command registry. */

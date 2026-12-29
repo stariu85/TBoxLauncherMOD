@@ -127,16 +127,24 @@ fun placeOutgoingCall(context: Context, rawNumber: String): PlaceCallResult {
     }
     val resolve = context.packageManager.resolveActivity(intent, 0)
     if (resolve == null) {
-        return PlaceCallResult.Failure(PlaceCallFailureReason.ACTIVITY_NOT_FOUND)
+        return if (WtBluetoothPhoneBookClient.dialCall(context, number)) {
+            PlaceCallResult.Success
+        } else {
+            PlaceCallResult.Failure(PlaceCallFailureReason.ACTIVITY_NOT_FOUND)
+        }
     }
     return runCatching {
         context.startActivity(intent)
         PlaceCallResult.Success
     }.getOrElse { error ->
-        PlaceCallResult.Failure(
-            PlaceCallFailureReason.START_FAILED,
-            error.message?.takeIf { it.isNotBlank() },
-        )
+        if (WtBluetoothPhoneBookClient.dialCall(context, number)) {
+            PlaceCallResult.Success
+        } else {
+            PlaceCallResult.Failure(
+                PlaceCallFailureReason.START_FAILED,
+                error.message?.takeIf { it.isNotBlank() },
+            )
+        }
     }
 }
 

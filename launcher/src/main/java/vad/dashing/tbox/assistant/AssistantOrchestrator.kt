@@ -28,6 +28,8 @@ import vad.dashing.tbox.LauncherSafeMode
 import vad.dashing.tbox.R
 import vad.dashing.tbox.api.DclLlmQueryMode
 import vad.dashing.tbox.api.DclLlmQueryOptions
+import vad.dashing.tbox.phone.CallerIdResolver
+import vad.dashing.tbox.phone.IncomingCallVoiceAnswer
 import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 
 internal data class ExternalLlmStatus(
@@ -70,6 +72,10 @@ internal enum class AssistantStage {
     EXECUTING,
     RESULT,
     ERROR,
+    TRAINING_RECORDING_PHRASE,
+    TRAINING_CONFIRM_OVERWRITE,
+    TRAINING_RECORDING_ACTIONS,
+    TRAINING_SELECT_ACTIONS,
 }
 
 internal data class AssistantUiState(
@@ -85,13 +91,24 @@ internal data class AssistantUiState(
     val errorMessage: String? = null,
     val cloudFallbackTriggered: Boolean = false,
     val phoneChoices: List<AssistantPhoneChoice> = emptyList(),
+    val trainingMode: AssistantTrainingMode? = null,
+    val trainingEditCommandId: String? = null,
+    val trainingPhrase: String = "",
+    val trainingSteps: List<RecordedTrainingStep> = emptyList(),
 ) {
+    val isTraining: Boolean
+        get() = stage == AssistantStage.TRAINING_RECORDING_PHRASE ||
+            stage == AssistantStage.TRAINING_CONFIRM_OVERWRITE ||
+            stage == AssistantStage.TRAINING_RECORDING_ACTIONS ||
+            stage == AssistantStage.TRAINING_SELECT_ACTIONS
+
     val isBusy: Boolean
         get() = stage == AssistantStage.LOADING_MODELS ||
             stage == AssistantStage.LISTENING ||
             stage == AssistantStage.TRANSCRIBING ||
             stage == AssistantStage.THINKING ||
-            stage == AssistantStage.EXECUTING
+            stage == AssistantStage.EXECUTING ||
+            isTraining
 }
 
 internal object AssistantOrchestrator {
@@ -115,9 +132,12 @@ internal object AssistantOrchestrator {
     var cloudFallback: AssistantCloudFallback = UnconfiguredAssistantCloudFallback
 
     private var activeJob: Job? = null
+    private var incomingCallJob: Job? = null
     @Volatile
     private var unloadJob: Job? = null
     private var autoHideJob: Job? = null
+    private var trainingStepsObserverJob: Job? = null
+    private var pendingEditExistingActions: List<LearnedAction> = emptyList()
     private val externalLlmBusy = AtomicBoolean(false)
 
     private val _state = MutableStateFlow(AssistantUiState())
@@ -130,8 +150,18 @@ internal object AssistantOrchestrator {
     fun toggleListening(context: Context) {
         val appContext = context.applicationContext
         when (_state.value.stage) {
-            AssistantStage.LISTENING -> {
+            AssistantStage.LISTENING,
+            AssistantStage.TRAINING_RECORDING_PHRASE,
+            -> {
                 audioEngine.requestStopListening()
+            }
+            AssistantStage.TRAINING_RECORDING_ACTIONS -> {
+                finishTrainingActionsRecording(appContext)
+            }
+            AssistantStage.TRAINING_CONFIRM_OVERWRITE,
+            AssistantStage.TRAINING_SELECT_ACTIONS,
+            -> {
+                cancelTraining()
             }
             AssistantStage.LOADING_MODELS,
             AssistantStage.TRANSCRIBING,
@@ -276,7 +306,7 @@ internal object AssistantOrchestrator {
                 }
                 scheduleOverlayHide()
             } finally {
-                if (AssistantConfig.isAutoUnloadEnabled(appContext)) {
+                if (AssistantConfig.isAutoUnloadEnabled(appContext) && !_state.value.isTraining) {
                     AssistantTtsEngine.awaitActivePlayback()
                     unloadModels(updateStatus = false)
                 }
@@ -305,6 +335,12 @@ internal object AssistantOrchestrator {
                     )
                 }
                 DclLogRecorder.log("Assistant", "Text command: \"$trimmed\"")
+                if (handleTrainingTriggerIfMatched(appContext, trimmed)) {
+                    return@launch
+                }
+                if (executeLearnedCommandIfMatched(appContext, trimmed, latencyMs = 0L)) {
+                    return@launch
+                }
                 val fastStart = SystemClock.elapsedRealtime()
                 val fastMatches = tryFastPathAll(appContext, trimmed)
                 if (fastMatches != null) {
@@ -450,7 +486,12 @@ internal object AssistantOrchestrator {
     }
 
     fun cancel() {
+        cancelIncomingCallAnnouncement()
         AssistantTtsEngine.stop()
+        AssistantTrainingRecorder.stopAndClear()
+        trainingStepsObserverJob?.cancel()
+        trainingStepsObserverJob = null
+        pendingEditExistingActions = emptyList()
         audioEngine.requestStopListening()
         llmEngine.cancelActiveInference()
         activeJob?.cancel()
@@ -463,8 +504,663 @@ internal object AssistantOrchestrator {
                 statusText = "",
                 errorMessage = null,
                 phoneChoices = emptyList(),
+                trainingMode = null,
+                trainingEditCommandId = null,
+                trainingPhrase = "",
+                trainingSteps = emptyList(),
             )
         }
+    }
+
+    /**
+     * Announces an incoming call via TTS and listens for a brief affirmative reply ("да" / "yes")
+     * using VAD + GigaAM-v4 STT only (without loading Qwen3 LLM).
+     */
+    fun announceIncomingCallAndListen(
+        context: Context,
+        callerName: String?,
+        onAnswer: () -> Unit,
+        onStatusChanged: (String?) -> Unit,
+    ) {
+        val appContext = context.applicationContext
+        if (!AssistantConfig.isAnnounceIncomingCallEnabled(appContext)) return
+        if (!AssistantModelStore.areAllModelsPresent(appContext)) return
+        val ttsModel = AssistantConfig.getSelectedTtsModel(appContext)
+        if (!AssistantTtsStore.isModelInstalled(appContext, ttsModel)) return
+        if (!hasRecordAudioPermission(appContext)) {
+            DclLogRecorder.log("Assistant", "Incoming call announce skipped: RECORD_AUDIO missing")
+            return
+        }
+
+        cancelIncomingCallAnnouncement()
+        incomingCallJob = scope.launch {
+            try {
+                val isRussian = Locale.getDefault().language.equals("ru", ignoreCase = true)
+                val phrase = CallerIdResolver.formatIncomingCallAnnouncement(callerName, isRussian)
+                onStatusChanged(appContext.getString(R.string.assistant_announce_speaking))
+
+                val ttsJob = AssistantTtsEngine.speakAsync(
+                    context = appContext,
+                    text = phrase,
+                    duckAudio = true,
+                    ignoreTtsSetting = true,
+                )
+                ttsJob?.join()
+                currentCoroutineContext().ensureActive()
+
+                unloadJob?.join()
+                val loadResult = audioEngine.load(appContext)
+                if (loadResult.isFailure) {
+                    DclLogRecorder.log(
+                        "Assistant",
+                        "Incoming call STT load failed: ${loadResult.exceptionOrNull()?.message}",
+                    )
+                    return@launch
+                }
+                currentCoroutineContext().ensureActive()
+
+                onStatusChanged(appContext.getString(R.string.assistant_announce_listening))
+                val capture = audioEngine.captureUtterance(
+                    context = appContext,
+                    cueGuardMs = 150L,
+                ).getOrNull() ?: return@launch
+                currentCoroutineContext().ensureActive()
+
+                if (capture.samples.isEmpty()) return@launch
+                val transcript = audioEngine.transcribe(capture.samples).getOrNull()?.trim().orEmpty()
+                DclLogRecorder.log("Assistant", "Incoming call reply transcript: '$transcript'")
+                currentCoroutineContext().ensureActive()
+
+                if (CallerIdResolver.classifyIncomingCallAnswer(transcript) == IncomingCallVoiceAnswer.ANSWER) {
+                    onAnswer()
+                }
+            } catch (_: CancellationException) {
+                // Call was answered, declined, or ended while announcing/listening.
+            } catch (e: Throwable) {
+                Log.w(TAG, "announceIncomingCallAndListen failed", e)
+            } finally {
+                onStatusChanged(null)
+            }
+        }
+    }
+
+    fun cancelIncomingCallAnnouncement() {
+        val job = incomingCallJob ?: return
+        incomingCallJob = null
+        job.cancel()
+        audioEngine.requestStopListening()
+        AssistantTtsEngine.stop()
+    }
+
+    fun startTrainingMode(
+        context: Context,
+        mode: AssistantTrainingMode = AssistantTrainingMode.NEW,
+        editCommandId: String? = null,
+        existingPhrase: String = "",
+        existingActions: List<LearnedAction> = emptyList(),
+    ) {
+        val appContext = context.applicationContext
+        val needPhrase = mode == AssistantTrainingMode.NEW ||
+            mode == AssistantTrainingMode.EDIT_PHRASE ||
+            mode == AssistantTrainingMode.EDIT_BOTH
+
+        autoHideJob?.cancel()
+        activeJob?.cancel()
+        trainingStepsObserverJob?.cancel()
+        AssistantTrainingRecorder.stopAndClear()
+        AssistantTtsEngine.stop()
+        showOverlay(appContext)
+
+        if (!needPhrase) {
+            beginTrainingActionsCapture(
+                context = appContext,
+                mode = mode,
+                editCommandId = editCommandId,
+                phrase = existingPhrase,
+            )
+            return
+        }
+
+        if (!hasRecordAudioPermission(appContext)) {
+            AssistantPermissionActivity.start(appContext)
+            _state.update {
+                it.copy(
+                    stage = AssistantStage.ERROR,
+                    statusText = "Нет доступа к микрофону",
+                    errorMessage = "Выдайте разрешение RECORD_AUDIO в настройках ассистента",
+                    trainingMode = null,
+                )
+            }
+            scheduleOverlayHide()
+            return
+        }
+        if (!AssistantModelStore.areAllModelsPresent(appContext)) {
+            _state.update {
+                it.copy(
+                    stage = AssistantStage.ERROR,
+                    statusText = "Модели не скачаны",
+                    errorMessage = "Откройте Настройки → Ассистент и нажмите «Скачать необходимые файлы»",
+                    trainingMode = null,
+                )
+            }
+            scheduleOverlayHide()
+            return
+        }
+
+        activeJob = scope.launch {
+            try {
+                AssistantSoundPlayer.init(appContext)
+                if (!ensureModelsLoaded(appContext)) return@launch
+
+                val phrasePrompt = appContext.getString(R.string.assistant_training_say_phrase)
+                _state.update {
+                    it.copy(
+                        stage = AssistantStage.TRAINING_RECORDING_PHRASE,
+                        statusText = phrasePrompt,
+                        lastTranscript = "",
+                        lastReply = "",
+                        errorMessage = null,
+                        phoneChoices = emptyList(),
+                        trainingMode = mode,
+                        trainingEditCommandId = editCommandId,
+                        trainingPhrase = existingPhrase,
+                        trainingSteps = emptyList(),
+                    )
+                }
+                AssistantTtsEngine.speakAsync(appContext, phrasePrompt)
+                AssistantTtsEngine.awaitActivePlayback()
+                currentCoroutineContext().ensureActive()
+
+                val capture = audioEngine.captureUtterance(
+                    context = appContext,
+                    cueGuardMs = AssistantSoundPlayer.ACTIVATE_PLAYBACK_GUARD_MS,
+                    onRecorderReady = { AssistantSoundPlayer.playActivate(appContext) },
+                ).getOrThrow()
+                if (capture.samples.isEmpty()) {
+                    val notHeardMsg = appContext.getString(R.string.assistant_training_phrase_not_heard)
+                    _state.update {
+                        it.copy(
+                            stage = AssistantStage.ERROR,
+                            statusText = notHeardMsg,
+                            trainingMode = null,
+                            trainingEditCommandId = null,
+                        )
+                    }
+                    AssistantTtsEngine.speakAsync(appContext, notHeardMsg)
+                    scheduleOverlayHide(2_500L)
+                    return@launch
+                }
+
+                AssistantSoundPlayer.playConfirm(appContext)
+                _state.update {
+                    it.copy(
+                        stage = AssistantStage.TRANSCRIBING,
+                        statusText = "Распознаю фразу…",
+                        trainingMode = mode,
+                        trainingEditCommandId = editCommandId,
+                    )
+                }
+                val sttStart = SystemClock.elapsedRealtime()
+                val transcript = audioEngine.transcribe(capture.samples).getOrThrow().trim()
+                val sttMs = SystemClock.elapsedRealtime() - sttStart
+                DclLogRecorder.log("Assistant", "Training phrase STT (${sttMs}ms): \"$transcript\"")
+
+                if (transcript.isBlank()) {
+                    val notHeardMsg = appContext.getString(R.string.assistant_training_phrase_not_heard)
+                    _state.update {
+                        it.copy(
+                            stage = AssistantStage.ERROR,
+                            statusText = notHeardMsg,
+                            lastSttMs = sttMs,
+                            trainingMode = null,
+                            trainingEditCommandId = null,
+                        )
+                    }
+                    AssistantTtsEngine.speakAsync(appContext, notHeardMsg)
+                    scheduleOverlayHide(2_500L)
+                    return@launch
+                }
+                if (AssistantLearnedCommandMatcher.isTrainingCancelTrigger(transcript)) {
+                    cancelTraining()
+                    return@launch
+                }
+                if (AssistantLearnedCommandMatcher.isReservedTrainingPhrase(transcript)) {
+                    val reservedMsg = appContext.getString(R.string.assistant_training_reserved_phrase)
+                    _state.update {
+                        it.copy(
+                            stage = AssistantStage.ERROR,
+                            statusText = reservedMsg,
+                            lastTranscript = transcript,
+                            lastSttMs = sttMs,
+                            trainingMode = null,
+                            trainingEditCommandId = null,
+                            trainingPhrase = "",
+                            trainingSteps = emptyList(),
+                        )
+                    }
+                    AssistantTtsEngine.speakAsync(appContext, reservedMsg)
+                    scheduleOverlayHide(3_000L)
+                    return@launch
+                }
+
+                val conflict = AssistantLearnedCommandStore.findConflictByPhrase(
+                    context = appContext,
+                    phrase = transcript,
+                    excludeId = editCommandId,
+                )
+                if (conflict != null) {
+                    pendingEditExistingActions = emptyList()
+                    val promptMsg = appContext.getString(R.string.assistant_training_overwrite_prompt)
+                    _state.update {
+                        it.copy(
+                            stage = AssistantStage.TRAINING_CONFIRM_OVERWRITE,
+                            statusText = promptMsg,
+                            lastTranscript = transcript,
+                            lastSttMs = sttMs,
+                            errorMessage = null,
+                            trainingMode = AssistantTrainingMode.EDIT_ACTIONS,
+                            trainingEditCommandId = conflict.id,
+                            trainingPhrase = conflict.phrase,
+                            trainingSteps = emptyList(),
+                        )
+                    }
+                    AssistantTtsEngine.speakAsync(appContext, promptMsg)
+                    return@launch
+                }
+
+                if (tryFastPathAll(appContext, transcript) != null) {
+                    pendingEditExistingActions = if (mode == AssistantTrainingMode.EDIT_PHRASE) {
+                        existingActions
+                    } else {
+                        emptyList()
+                    }
+                    val promptMsg = appContext.getString(R.string.assistant_training_overwrite_builtin_prompt)
+                    _state.update {
+                        it.copy(
+                            stage = AssistantStage.TRAINING_CONFIRM_OVERWRITE,
+                            statusText = promptMsg,
+                            lastTranscript = transcript,
+                            lastSttMs = sttMs,
+                            errorMessage = null,
+                            trainingMode = mode,
+                            trainingEditCommandId = editCommandId,
+                            trainingPhrase = transcript,
+                            trainingSteps = emptyList(),
+                        )
+                    }
+                    AssistantTtsEngine.speakAsync(appContext, promptMsg)
+                    return@launch
+                }
+
+                if (mode == AssistantTrainingMode.EDIT_PHRASE && editCommandId != null) {
+                    val saved = AssistantLearnedCommandStore.createOrReplace(
+                        context = appContext,
+                        editCommandId = editCommandId,
+                        phrase = transcript,
+                        actions = existingActions,
+                    )
+                    val msg = appContext.getString(R.string.assistant_training_saved_msg, saved.phrase)
+                    _state.update {
+                        it.copy(
+                            stage = AssistantStage.RESULT,
+                            statusText = msg,
+                            lastTranscript = saved.phrase,
+                            lastReply = msg,
+                            lastSttMs = sttMs,
+                            trainingMode = null,
+                            trainingEditCommandId = null,
+                            trainingPhrase = "",
+                            trainingSteps = emptyList(),
+                        )
+                    }
+                    AssistantTtsEngine.speakAsync(appContext, msg)
+                    scheduleOverlayHide(RESULT_AUTO_HIDE_MS)
+                    return@launch
+                }
+
+                _state.update { it.copy(lastTranscript = transcript, lastSttMs = sttMs) }
+                beginTrainingActionsCapture(
+                    context = appContext,
+                    mode = mode,
+                    editCommandId = editCommandId,
+                    phrase = transcript,
+                )
+            } catch (_: CancellationException) {
+                cancelTraining()
+            } catch (error: Throwable) {
+                Log.e(TAG, "Training phrase capture failed", error)
+                _state.update {
+                    it.copy(
+                        stage = AssistantStage.ERROR,
+                        statusText = appContext.getString(R.string.assistant_training_error),
+                        errorMessage = error.message ?: error.javaClass.simpleName,
+                        trainingMode = null,
+                        trainingEditCommandId = null,
+                    )
+                }
+                scheduleOverlayHide()
+            }
+        }
+    }
+
+    fun confirmTrainingOverwrite(context: Context) {
+        val current = _state.value
+        if (current.stage != AssistantStage.TRAINING_CONFIRM_OVERWRITE) return
+        val appContext = context.applicationContext
+        val mode = current.trainingMode ?: AssistantTrainingMode.EDIT_ACTIONS
+        val targetId = current.trainingEditCommandId
+        val phrase = current.trainingPhrase.ifBlank { return cancelTraining() }
+        val existingActions = pendingEditExistingActions
+        pendingEditExistingActions = emptyList()
+
+        if (mode == AssistantTrainingMode.EDIT_PHRASE && targetId != null && existingActions.isNotEmpty()) {
+            val saved = AssistantLearnedCommandStore.createOrReplace(
+                context = appContext,
+                editCommandId = targetId,
+                phrase = phrase,
+                actions = existingActions,
+            )
+            val msg = appContext.getString(R.string.assistant_training_saved_msg, saved.phrase)
+            _state.update {
+                it.copy(
+                    stage = AssistantStage.RESULT,
+                    statusText = msg,
+                    lastTranscript = saved.phrase,
+                    lastReply = msg,
+                    trainingMode = null,
+                    trainingEditCommandId = null,
+                    trainingPhrase = "",
+                    trainingSteps = emptyList(),
+                )
+            }
+            AssistantTtsEngine.speakAsync(appContext, msg)
+            scheduleOverlayHide(RESULT_AUTO_HIDE_MS)
+            return
+        }
+
+        beginTrainingActionsCapture(
+            context = appContext,
+            mode = mode,
+            editCommandId = targetId,
+            phrase = phrase,
+        )
+    }
+
+    private fun beginTrainingActionsCapture(
+        context: Context,
+        mode: AssistantTrainingMode,
+        editCommandId: String?,
+        phrase: String,
+    ) {
+        AssistantTrainingRecorder.startSession()
+        trainingStepsObserverJob?.cancel()
+        trainingStepsObserverJob = scope.launch {
+            AssistantTrainingRecorder.steps.collect { steps ->
+                _state.update { current ->
+                    if (current.stage == AssistantStage.TRAINING_RECORDING_ACTIONS ||
+                        current.stage == AssistantStage.TRAINING_SELECT_ACTIONS
+                    ) {
+                        current.copy(trainingSteps = steps)
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
+        val promptMsg = context.getString(R.string.assistant_training_perform_actions)
+        _state.update {
+            it.copy(
+                stage = AssistantStage.TRAINING_RECORDING_ACTIONS,
+                statusText = promptMsg,
+                lastTranscript = phrase,
+                lastReply = "",
+                errorMessage = null,
+                phoneChoices = emptyList(),
+                trainingMode = mode,
+                trainingEditCommandId = editCommandId,
+                trainingPhrase = phrase,
+                trainingSteps = emptyList(),
+            )
+        }
+        showOverlay(context)
+        AssistantTtsEngine.speakAsync(context, promptMsg)
+    }
+
+    fun finishTrainingActionsRecording(context: Context) {
+        val appContext = context.applicationContext
+        if (_state.value.stage != AssistantStage.TRAINING_RECORDING_ACTIONS) return
+        AssistantTrainingRecorder.pauseRecording()
+        val steps = AssistantTrainingRecorder.steps.value
+        if (steps.isEmpty()) {
+            val msg = appContext.getString(R.string.assistant_training_no_actions)
+            AssistantTrainingRecorder.stopAndClear()
+            trainingStepsObserverJob?.cancel()
+            trainingStepsObserverJob = null
+            _state.update {
+                it.copy(
+                    stage = AssistantStage.ERROR,
+                    statusText = msg,
+                    errorMessage = null,
+                    trainingMode = null,
+                    trainingEditCommandId = null,
+                    trainingPhrase = "",
+                    trainingSteps = emptyList(),
+                )
+            }
+            AssistantTtsEngine.speakAsync(appContext, msg)
+            scheduleOverlayHide(3_000L)
+            return
+        }
+        val selectMsg = appContext.getString(R.string.assistant_training_select_actions)
+        _state.update {
+            it.copy(
+                stage = AssistantStage.TRAINING_SELECT_ACTIONS,
+                statusText = selectMsg,
+                trainingSteps = steps,
+            )
+        }
+        AssistantTtsEngine.speakAsync(appContext, selectMsg)
+    }
+
+    fun toggleTrainingStep(stepId: String) {
+        if (_state.value.stage != AssistantStage.TRAINING_SELECT_ACTIONS &&
+            _state.value.stage != AssistantStage.TRAINING_RECORDING_ACTIONS
+        ) {
+            return
+        }
+        AssistantTrainingRecorder.toggleStepSelection(stepId)
+    }
+
+    fun saveTrainingSelection(context: Context) {
+        val appContext = context.applicationContext
+        val current = _state.value
+        val selected = AssistantTrainingRecorder.selectedActions()
+        if (selected.isEmpty() || current.trainingPhrase.isBlank()) {
+            _state.update {
+                it.copy(statusText = appContext.getString(R.string.assistant_training_pick_at_least_one))
+            }
+            return
+        }
+        val editId = when (current.trainingMode) {
+            AssistantTrainingMode.EDIT_ACTIONS,
+            AssistantTrainingMode.EDIT_BOTH,
+            -> current.trainingEditCommandId
+            else -> null
+        }
+        val saved = AssistantLearnedCommandStore.createOrReplace(
+            context = appContext,
+            editCommandId = editId,
+            phrase = current.trainingPhrase,
+            actions = selected,
+        )
+        AssistantTrainingRecorder.stopAndClear()
+        trainingStepsObserverJob?.cancel()
+        trainingStepsObserverJob = null
+        val msg = appContext.getString(R.string.assistant_training_saved_msg, saved.phrase)
+        DclLogRecorder.log("Assistant", "Training command saved: \"${saved.phrase}\" (${saved.actions.size} action(s))")
+        _state.update {
+            it.copy(
+                stage = AssistantStage.RESULT,
+                statusText = msg,
+                lastTranscript = saved.phrase,
+                lastReply = msg,
+                lastToolName = "learned_command",
+                errorMessage = null,
+                trainingMode = null,
+                trainingEditCommandId = null,
+                trainingPhrase = "",
+                trainingSteps = emptyList(),
+            )
+        }
+        AssistantTtsEngine.speakAsync(appContext, msg)
+        scheduleOverlayHide(RESULT_AUTO_HIDE_MS)
+    }
+
+    fun cancelTraining() {
+        AssistantTtsEngine.stop()
+        AssistantTrainingRecorder.stopAndClear()
+        trainingStepsObserverJob?.cancel()
+        trainingStepsObserverJob = null
+        pendingEditExistingActions = emptyList()
+        audioEngine.requestStopListening()
+        activeJob?.cancel()
+        activeJob = null
+        autoHideJob?.cancel()
+        AssistantStatusOverlayWindow.hide()
+        _state.update {
+            it.copy(
+                stage = AssistantStage.IDLE,
+                statusText = "",
+                errorMessage = null,
+                phoneChoices = emptyList(),
+                trainingMode = null,
+                trainingEditCommandId = null,
+                trainingPhrase = "",
+                trainingSteps = emptyList(),
+            )
+        }
+    }
+
+    fun runLearnedCommand(context: Context, command: LearnedCommand) {
+        val appContext = context.applicationContext
+        autoHideJob?.cancel()
+        activeJob?.cancel()
+        showOverlay(appContext)
+        activeJob = scope.launch {
+            _state.update {
+                it.copy(
+                    stage = AssistantStage.EXECUTING,
+                    statusText = "Выполняю…",
+                    lastTranscript = command.phrase,
+                    lastToolName = "learned_command",
+                    lastRawJson = "[learned] ${command.phrase} (${command.actions.size})",
+                    errorMessage = null,
+                    phoneChoices = emptyList(),
+                )
+            }
+            val result = AssistantLearnedActionExecutor.execute(appContext, command.actions)
+            result.fold(
+                onSuccess = { summary ->
+                    DclLogRecorder.log("Assistant", "Learned command executed: \"${command.phrase}\" -> $summary")
+                    _state.update {
+                        it.copy(
+                            stage = AssistantStage.RESULT,
+                            statusText = summary,
+                            lastReply = summary,
+                            errorMessage = null,
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val reason = err.message ?: err.javaClass.simpleName
+                    DclLogRecorder.log("Assistant", "Learned command failed: \"${command.phrase}\" -> $reason")
+                    _state.update {
+                        it.copy(
+                            stage = AssistantStage.ERROR,
+                            statusText = reason,
+                            lastReply = reason,
+                            errorMessage = reason,
+                        )
+                    }
+                },
+            )
+            val finalReply = _state.value.lastReply
+            if (finalReply.isNotBlank()) {
+                AssistantTtsEngine.speakAsync(appContext, finalReply)
+            }
+            scheduleOverlayHide(RESULT_AUTO_HIDE_MS)
+        }
+    }
+
+    private fun handleTrainingTriggerIfMatched(context: Context, userText: String): Boolean {
+        if (AssistantLearnedCommandMatcher.isTrainingTrigger(userText)) {
+            startTrainingMode(context, mode = AssistantTrainingMode.NEW)
+            return true
+        }
+        if (_state.value.isTraining) {
+            if (AssistantLearnedCommandMatcher.isTrainingCancelTrigger(userText)) {
+                cancelTraining()
+                return true
+            }
+            if (AssistantLearnedCommandMatcher.isTrainingStopTrigger(userText)) {
+                finishTrainingActionsRecording(context)
+                return true
+            }
+        }
+        return false
+    }
+
+    private suspend fun executeLearnedCommandIfMatched(
+        context: Context,
+        userText: String,
+        latencyMs: Long,
+    ): Boolean {
+        val commands = AssistantLearnedCommandStore.getCommands(context)
+        val matched = AssistantLearnedCommandMatcher.findBestMatch(userText, commands) ?: return false
+        _state.update {
+            it.copy(
+                stage = AssistantStage.EXECUTING,
+                statusText = "Выполняю…",
+                lastToolName = "learned_command",
+                lastRawJson = "[learned] ${matched.phrase} (${matched.actions.size})",
+                lastLlmMs = latencyMs,
+                errorMessage = null,
+                phoneChoices = emptyList(),
+            )
+        }
+        val result = AssistantLearnedActionExecutor.execute(context, matched.actions)
+        result.fold(
+            onSuccess = { summary ->
+                DclLogRecorder.log("Assistant", "Learned command matched: \"${matched.phrase}\" -> $summary")
+                rememberTurn(userText, summary)
+                _state.update {
+                    it.copy(
+                        stage = AssistantStage.RESULT,
+                        statusText = summary,
+                        lastReply = summary,
+                        errorMessage = null,
+                    )
+                }
+            },
+            onFailure = { err ->
+                val reason = err.message ?: err.javaClass.simpleName
+                DclLogRecorder.log("Assistant", "Learned command failed: \"${matched.phrase}\" -> $reason")
+                _state.update {
+                    it.copy(
+                        stage = AssistantStage.ERROR,
+                        statusText = reason,
+                        lastReply = reason,
+                        errorMessage = reason,
+                    )
+                }
+            },
+        )
+        val finalReply = _state.value.lastReply
+        if (finalReply.isNotBlank()) {
+            AssistantTtsEngine.speakAsync(context, finalReply)
+        }
+        scheduleOverlayHide(RESULT_AUTO_HIDE_MS)
+        return true
     }
 
     fun unloadModels(updateStatus: Boolean = true) {
@@ -532,7 +1228,13 @@ internal object AssistantOrchestrator {
     }
 
     private suspend fun processTextInternal(context: Context, userText: String) {
+        if (handleTrainingTriggerIfMatched(context, userText)) {
+            return
+        }
         val fastStart = SystemClock.elapsedRealtime()
+        if (executeLearnedCommandIfMatched(context, userText, SystemClock.elapsedRealtime() - fastStart)) {
+            return
+        }
         val fastMatches = tryFastPathAll(context, userText)
         if (fastMatches != null) {
             val elapsed = SystemClock.elapsedRealtime() - fastStart

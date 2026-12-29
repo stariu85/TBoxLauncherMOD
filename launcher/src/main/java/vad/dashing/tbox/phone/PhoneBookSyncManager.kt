@@ -2,12 +2,15 @@ package vad.dashing.tbox.phone
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.connectivity.BluetoothController
@@ -26,61 +29,87 @@ internal object PhoneBookSyncManager {
     private const val TRANSIENT_RETRY_DELAY_MS = 400L
 
     private val syncMutex = Mutex()
+    private val reloadLock = Any()
+    private var activeReload: CompletableDeferred<PhoneBookSnapshot?>? = null
     private val _state = MutableStateFlow<PhoneBookSyncState>(PhoneBookSyncState.Idle)
     val stateFlow: StateFlow<PhoneBookSyncState> = _state.asStateFlow()
 
     /**
      * Fast read-only refresh from `wt.bluetooth` (no phone-book reload request).
+     * Waits for any in-flight sync or reload to finish instead of skipping.
      */
     suspend fun sync(context: Context): PhoneBookSnapshot? {
-        if (!syncMutex.tryLock()) {
-            return null
-        }
         val appCtx = context.applicationContext
-        _state.value = PhoneBookSyncState.Reading
-        try {
-            return readAndPersistLocked(appCtx, allowTransientRetry = true)
-        } finally {
-            syncMutex.unlock()
+        return syncMutex.withLock {
+            _state.value = PhoneBookSyncState.Reading
+            readAndPersistLocked(appCtx, allowTransientRetry = true)
         }
     }
 
     /**
      * Requests the head unit to reload the phone book from the connected phone via
      * `setAutoSyncPhoneBook(true)`, waits for the reload cycle to finish, then reads it.
+     * Concurrent callers share the active reload instead of sending a duplicate request.
      */
     suspend fun reloadFromPhone(context: Context): PhoneBookSnapshot? {
-        if (!syncMutex.tryLock()) {
-            return null
+        val (deferred, isOwner) = synchronized(reloadLock) {
+            val current = activeReload
+            if (current != null) {
+                current to false
+            } else {
+                val created = CompletableDeferred<PhoneBookSnapshot?>()
+                activeReload = created
+                created to true
+            }
         }
-        val appCtx = context.applicationContext
-        _state.value = PhoneBookSyncState.Reloading
-        try {
-            val reloadResult = withContext(Dispatchers.IO) {
-                WtBluetoothPhoneBookClient.triggerReloadAndWait(appCtx)
-            }
-            when (reloadResult) {
-                is WtBluetoothPhoneBookClient.ReloadOutcome.Completed -> {
-                    _state.value = PhoneBookSyncState.Reading
-                    return readAndPersistLocked(appCtx, allowTransientRetry = true)
-                }
+        if (!isOwner) {
+            return deferred.await()
+        }
 
-                is WtBluetoothPhoneBookClient.ReloadOutcome.Failure -> {
-                    if (reloadResult.error == PhoneBookSyncError.NO_PHONE) {
-                        PhoneBookStore.clear(appCtx)
+        val appCtx = context.applicationContext
+        var result: PhoneBookSnapshot? = null
+        try {
+            result = syncMutex.withLock {
+                _state.value = PhoneBookSyncState.Reloading
+                val reloadResult = withContext(Dispatchers.IO) {
+                    WtBluetoothPhoneBookClient.triggerReloadAndWait(appCtx)
+                }
+                when (reloadResult) {
+                    is WtBluetoothPhoneBookClient.ReloadOutcome.Completed -> {
+                        if (!reloadResult.observedTransition) {
+                            val msg = "Reload settled without transition; reading current snapshot"
+                            Log.i(TAG, msg)
+                            DclLogRecorder.log("PHONEBOOK", msg)
+                        }
+                        _state.value = PhoneBookSyncState.Reading
+                        readAndPersistLocked(appCtx, allowTransientRetry = true)
                     }
-                    logFailure("reload", reloadResult.error, reloadResult.detail)
-                    _state.value = PhoneBookSyncState.Error(reloadResult.error, reloadResult.detail)
-                    return null
+
+                    is WtBluetoothPhoneBookClient.ReloadOutcome.Failure -> {
+                        if (reloadResult.error == PhoneBookSyncError.NO_PHONE) {
+                            PhoneBookStore.clear(appCtx)
+                        }
+                        logFailure("reload", reloadResult.error, reloadResult.detail)
+                        _state.value = PhoneBookSyncState.Error(reloadResult.error, reloadResult.detail)
+                        null
+                    }
                 }
             }
+            return result
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Unexpected phone book reload error", e)
             DclLogRecorder.log("PHONEBOOK", "reload exception: ${e.javaClass.simpleName}")
             _state.value = PhoneBookSyncState.Error(PhoneBookSyncError.UNKNOWN, e.message)
             return null
         } finally {
-            syncMutex.unlock()
+            synchronized(reloadLock) {
+                if (activeReload === deferred) {
+                    activeReload = null
+                }
+            }
+            deferred.complete(result)
         }
     }
 
@@ -109,9 +138,8 @@ internal object PhoneBookSyncManager {
         if (deviceChanged) {
             PhoneBookStore.clear(appCtx)
         }
-        if (cached == null || deviceChanged) {
-            sync(appCtx)
-        }
+        // Always perform a quick read-only refresh so background stock updates appear on open.
+        sync(appCtx)
     }
 
     /**
@@ -166,9 +194,20 @@ internal object PhoneBookSyncManager {
             }
             when (outcome) {
                 is WtBluetoothPhoneBookClient.ReadOutcome.Success -> {
+                    val previousSnapshot = PhoneBookStore.ensureLoaded(appCtx)
                     val connectedDevice = BluetoothController.snapshot.value.connected.firstOrNull()
                     val contacts = PhoneBookLogic.groupContacts(outcome.rawContacts)
-                    val callLogs = PhoneBookLogic.mapCallLogs(outcome.rawCallLogs)
+                    val freshCallLogs = PhoneBookLogic.mapCallLogs(outcome.rawCallLogs)
+                    val sameDevice = !isDeviceChanged(previousSnapshot?.deviceAddress, connectedDevice?.address)
+                    val callLogs = PhoneBookLogic.mergeCallLogsOnError(
+                        freshCallLogs = freshCallLogs,
+                        callLogError = outcome.callLogError,
+                        previousCallLogs = previousSnapshot?.callLogs,
+                        sameDevice = sameDevice,
+                    )
+                    val keptCachedCallLogs = outcome.callLogError != null &&
+                        freshCallLogs.isEmpty() &&
+                        callLogs.isNotEmpty()
                     val snapshot = PhoneBookSnapshot(
                         contacts = contacts,
                         callLogs = callLogs,
@@ -182,6 +221,7 @@ internal object PhoneBookSyncManager {
                     _state.value = PhoneBookSyncState.Idle
                     val msg = "Read ${snapshot.contacts.size} contacts (${snapshot.rawContactRows} rows), " +
                         "${snapshot.callLogs.size} call logs" +
+                        (if (keptCachedCallLogs) " (kept cached)" else "") +
                         (snapshot.callLogError?.let { ", callLogError=$it" } ?: "")
                     Log.i(TAG, msg)
                     DclLogRecorder.log("PHONEBOOK", msg)

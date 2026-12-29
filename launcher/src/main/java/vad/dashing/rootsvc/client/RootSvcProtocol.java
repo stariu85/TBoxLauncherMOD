@@ -21,8 +21,8 @@ public final class RootSvcProtocol {
     public static final long SCRIPT_MAX_TIMEOUT_MS = 120_000L;
     public static final long IS_UP_CACHE_MS = 5_000L;
     public static final long DOWN_CACHE_MS = 30_000L;
-    public static final long BOOT_WAIT_MS = 5_000L;
-    public static final long BOOT_WINDOW_MS = 60_000L;
+    public static final long BOOT_WAIT_MS = 10_000L;
+    public static final long BOOT_WINDOW_MS = 120_000L;
     public static final String ERR_FORBIDDEN = "forbidden";
     public static final String ERR_BAD_ARGS = "bad_args";
     public static final String ERR_UNKNOWN_CMD = "unknown_cmd";

@@ -409,6 +409,10 @@ internal fun tryLaunchIntentInBounds(
     launchAdjacent: Boolean = false,
     excludePackages: Set<String> = emptySet(),
 ): Boolean {
+    if (LauncherAppConfigStore.isForcedFullscreenPackage(packageName)) {
+        launchLauncherAppFullscreen(context, packageName, intent.component?.className)
+        return true
+    }
     if (!launchAdjacent) {
         cancelPendingSplitRightLaunch()
         cancelPendingDeferredLaunches(excludePackages = excludePackages)
@@ -1067,14 +1071,33 @@ private fun isPackageSafeToStop(context: Context, pkg: String): Boolean {
 private val dclwmWatcherScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private const val MAX_DCLWM_ATTEMPTS = 15
 private const val MAX_DCLWM_ENSURE_ATTEMPTS = 2
+private const val MAX_DCLWM_RECOVERY_ENSURE_ATTEMPTS = 3
 private const val DCLWM_ENSURE_FAILURE_COOLDOWN_MS = 5_000L
+private const val DCLWM_RECOVERY_INITIAL_DELAY_MS = 10_000L
+private const val DCLWM_RECOVERY_MAX_DELAY_MS = 30_000L
+
+internal fun nextDclwmRecoveryDelayMs(recoveryAttempt: Int): Long {
+    var delayMs = DCLWM_RECOVERY_INITIAL_DELAY_MS
+    val steps = recoveryAttempt.coerceIn(0, 8)
+    repeat(steps) {
+        delayMs = (delayMs * 3L) / 2L
+        if (delayMs >= DCLWM_RECOVERY_MAX_DELAY_MS) {
+            return DCLWM_RECOVERY_MAX_DELAY_MS
+        }
+    }
+    return delayMs.coerceAtMost(DCLWM_RECOVERY_MAX_DELAY_MS)
+}
+
+internal fun shouldLogRootSvcProbeStatus(previousStatus: String?, currentStatus: String): Boolean =
+    previousStatus != currentStatus
 
 internal fun ensureDclwmStartedWithCooldown(
     context: Context,
     cooldownMs: Long = DCLWM_ENSURE_FAILURE_COOLDOWN_MS,
     respectCooldown: Boolean = true,
+    waitForBoot: Boolean = true,
 ): Boolean {
-    val rootSvcProbe = RootSvcDclwmBridge.probe(context, waitForBoot = true)
+    val rootSvcProbe = RootSvcDclwmBridge.probe(context, waitForBoot = waitForBoot)
     if (rootSvcProbe.compatible) {
         lastDclwmEnsureFailedAtMs = 0L
         Log.i("LauncherAppLaunch", "Using shared rootsvc for dclwm: ${rootSvcProbe.detail}")
@@ -1114,8 +1137,9 @@ internal fun ensureDclwmStartedWithCooldown(
 
 /**
  * Periodically checks if external storage is mounted (every 1s) and starts the dclwm daemon
- * as soon as storage is ready. Terminates once dclwm is up and running, or after at most
- * [MAX_DCLWM_ATTEMPTS] attempts (to prevent endless loop).
+ * as soon as storage is ready. After [MAX_DCLWM_ATTEMPTS] checks or [MAX_DCLWM_ENSURE_ATTEMPTS]
+ * ensure failures, enters recovery mode with exponential backoff (10s..30s) so VD mode can
+ * automatically re-arm if rootsvc or dclwm becomes available later.
  */
 internal fun startDclwmStorageWatcher(context: Context) {
     val appCtx = context.applicationContext
@@ -1123,9 +1147,25 @@ internal fun startDclwmStorageWatcher(context: Context) {
     if (dclwmWatcherJob?.isActive == true) return
 
     dclwmWatcherJob = dclwmWatcherScope.launch {
-        Log.i("LauncherAppLaunch", "Starting dclwm storage watcher (check every 1s, max $MAX_DCLWM_ATTEMPTS attempts)")
+        Log.i("LauncherAppLaunch", "Starting dclwm storage watcher (check every 1s, max $MAX_DCLWM_ATTEMPTS initial attempts)")
         var attempt = 0
         var ensureAttempts = 0
+        var recoveryEnsureAttempts = 0
+        var recoveryAttempt = 0
+        var inRecoveryMode = false
+        var lastLoggedProbeStatus: String? = null
+        val maxTotalEnsureAttempts = MAX_DCLWM_ENSURE_ATTEMPTS + MAX_DCLWM_RECOVERY_ENSURE_ATTEMPTS
+
+        fun enterRecoveryMode(reason: String) {
+            if (inRecoveryMode) return
+            inRecoveryMode = true
+            Log.w("LauncherAppLaunch", "dclwm watcher entering recovery mode (reason=$reason)")
+            vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: entering recovery mode (reason=$reason, backoff retries enabled)")
+            if (LauncherAppConfigStore.experimentalVirtualDisplayMode(appCtx)) {
+                LauncherVirtualDisplayManager.onDclwmUnavailable(appCtx, reason = reason)
+            }
+        }
+
         while (isActive) {
             attempt++
             if (!LauncherAppConfigStore.isAnyDclwmRequired(appCtx)) {
@@ -1133,10 +1173,11 @@ internal fun startDclwmStorageWatcher(context: Context) {
                 break
             }
 
-            val rootSvcProbe = RootSvcDclwmBridge.probe(appCtx, waitForBoot = attempt == 1)
+            val rootSvcProbe = RootSvcDclwmBridge.probe(appCtx, waitForBoot = !inRecoveryMode && attempt == 1)
             if (rootSvcProbe.compatible) {
-                Log.i("LauncherAppLaunch", "rootsvc is compatible, legacy dclwm will not be started: ${rootSvcProbe.detail}")
-                vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Using shared rootsvc: ${rootSvcProbe.detail}")
+                val recoveredPrefix = if (inRecoveryMode) "recovered via " else ""
+                Log.i("LauncherAppLaunch", "rootsvc is compatible (${recoveredPrefix}shared rootsvc), legacy dclwm will not be started: ${rootSvcProbe.detail}")
+                vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Using ${recoveredPrefix}shared rootsvc: ${rootSvcProbe.detail}")
                 LauncherVirtualDisplayManager.onDclwmAvailable()
                 // Stage 2 may have run before the handshake completed; retry the theme sync now
                 // that DAY_NIGHT_STATUS can be written through rootsvc's script.run.
@@ -1147,61 +1188,98 @@ internal fun startDclwmStorageWatcher(context: Context) {
                 }
                 break
             }
+
+            val probeStatus = "allowFallback=${rootSvcProbe.allowFallback} detail=${rootSvcProbe.detail}"
+            if (shouldLogRootSvcProbeStatus(lastLoggedProbeStatus, probeStatus)) {
+                lastLoggedProbeStatus = probeStatus
+                vad.dashing.tbox.DclLogRecorder.tryFlushMemoryBuffer(appCtx)
+                vad.dashing.tbox.DclLogRecorder.log(
+                    "DCLWM",
+                    "Watcher: rootsvc probe incompatible ($probeStatus)",
+                )
+            }
+
             if (!rootSvcProbe.allowFallback) {
                 Log.w("LauncherAppLaunch", "rootsvc integration rejected: ${rootSvcProbe.detail}")
-                delay(1000L)
+                if (!inRecoveryMode && attempt >= MAX_DCLWM_ATTEMPTS) {
+                    enterRecoveryMode("watcher_max_attempts")
+                }
+                val delayMs = if (inRecoveryMode) {
+                    nextDclwmRecoveryDelayMs(recoveryAttempt++)
+                } else {
+                    1000L
+                }
+                delay(delayMs)
                 continue
             }
             RootSvcClient.kick(appCtx)
 
             if (DclwmStarter.isCurrentVersionRunning()) {
-                Log.i("LauncherAppLaunch", "dclwm v${vad.dashing.dclwm.Protocol.VERSION} is already running, storage watcher finished")
+                val msg = if (inRecoveryMode) {
+                    "dclwm v${vad.dashing.dclwm.Protocol.VERSION} recovered, storage watcher finished"
+                } else {
+                    "dclwm v${vad.dashing.dclwm.Protocol.VERSION} is already running, storage watcher finished"
+                }
+                Log.i("LauncherAppLaunch", msg)
+                if (inRecoveryMode) {
+                    vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: $msg")
+                }
                 LauncherVirtualDisplayManager.onDclwmAvailable()
                 break
             }
 
-            if (DclwmStarter.isStorageMounted()) {
-                ensureAttempts++
+            val canAttemptEnsure = if (!inRecoveryMode) {
+                ensureAttempts < MAX_DCLWM_ENSURE_ATTEMPTS
+            } else {
+                recoveryEnsureAttempts < MAX_DCLWM_RECOVERY_ENSURE_ATTEMPTS
+            }
+
+            if (DclwmStarter.isStorageMounted() && canAttemptEnsure) {
+                if (inRecoveryMode) {
+                    recoveryEnsureAttempts++
+                } else {
+                    ensureAttempts++
+                }
+                val totalEnsure = ensureAttempts + recoveryEnsureAttempts
                 vad.dashing.tbox.DclLogRecorder.tryFlushMemoryBuffer(appCtx)
-                vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: storage mounted (attempt $attempt/$MAX_DCLWM_ATTEMPTS, ensure $ensureAttempts/$MAX_DCLWM_ENSURE_ATTEMPTS), starting dclwm...")
-                Log.i("LauncherAppLaunch", "dclwm watcher: external storage is ready (attempt $attempt/$MAX_DCLWM_ATTEMPTS, ensure $ensureAttempts/$MAX_DCLWM_ENSURE_ATTEMPTS), starting dclwm...")
+                vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: storage mounted (attempt $attempt, ensure $totalEnsure/$maxTotalEnsureAttempts, recovery=$inRecoveryMode), starting dclwm...")
+                Log.i("LauncherAppLaunch", "dclwm watcher: external storage is ready (attempt $attempt, ensure $totalEnsure/$maxTotalEnsureAttempts, recovery=$inRecoveryMode), starting dclwm...")
                 val started = runCatching {
-                    ensureDclwmStartedWithCooldown(appCtx, respectCooldown = false)
+                    ensureDclwmStartedWithCooldown(
+                        appCtx,
+                        respectCooldown = inRecoveryMode,
+                        waitForBoot = false,
+                    )
                     DclwmStarter.isCurrentVersionRunning()
                 }.onFailure { err ->
-                    Log.w("LauncherAppLaunch", "dclwm watcher Starter.ensure failed (ensure $ensureAttempts/$MAX_DCLWM_ENSURE_ATTEMPTS): ${err.message}")
+                    Log.w("LauncherAppLaunch", "dclwm watcher Starter.ensure failed (ensure $totalEnsure/$maxTotalEnsureAttempts, recovery=$inRecoveryMode): ${err.message}")
                     vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: Starter.ensure failed: ${err.message}")
                 }.getOrDefault(false)
 
                 if (started) {
-                    Log.i("LauncherAppLaunch", "dclwm daemon successfully started by storage watcher (attempt $attempt/$MAX_DCLWM_ATTEMPTS)")
-                    vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: dclwm daemon successfully started (attempt $attempt/$MAX_DCLWM_ATTEMPTS)")
+                    Log.i("LauncherAppLaunch", "dclwm daemon successfully started by storage watcher (attempt $attempt, recovery=$inRecoveryMode)")
+                    vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: dclwm daemon successfully started (attempt $attempt, recovery=$inRecoveryMode)")
                     LauncherVirtualDisplayManager.onDclwmAvailable()
                     break
                 }
 
-                if (ensureAttempts >= MAX_DCLWM_ENSURE_ATTEMPTS) {
-                    Log.w("LauncherAppLaunch", "dclwm watcher reached maximum ensure attempts ($MAX_DCLWM_ENSURE_ATTEMPTS), stopping watcher")
-                    vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: reached max ensure attempts ($MAX_DCLWM_ENSURE_ATTEMPTS), stopped")
-                    if (LauncherAppConfigStore.experimentalVirtualDisplayMode(appCtx)) {
-                        LauncherVirtualDisplayManager.onDclwmUnavailable(appCtx, reason = "watcher_ensure_failed")
-                    }
-                    break
+                if (!inRecoveryMode && ensureAttempts >= MAX_DCLWM_ENSURE_ATTEMPTS) {
+                    enterRecoveryMode("watcher_ensure_failed")
                 }
+            } else if (!DclwmStarter.isStorageMounted()) {
+                Log.d("LauncherAppLaunch", "dclwm watcher: storage not mounted yet (state=${Environment.getExternalStorageState()}), attempt $attempt, recovery=$inRecoveryMode")
+            }
+
+            if (!inRecoveryMode && attempt >= MAX_DCLWM_ATTEMPTS) {
+                enterRecoveryMode("watcher_max_attempts")
+            }
+
+            val delayMs = if (inRecoveryMode) {
+                nextDclwmRecoveryDelayMs(recoveryAttempt++)
             } else {
-                Log.d("LauncherAppLaunch", "dclwm watcher: storage not mounted yet (state=${Environment.getExternalStorageState()}), attempt $attempt/$MAX_DCLWM_ATTEMPTS. Next check in 1s")
+                1000L
             }
-
-            if (attempt >= MAX_DCLWM_ATTEMPTS) {
-                Log.w("LauncherAppLaunch", "dclwm watcher reached maximum attempts ($MAX_DCLWM_ATTEMPTS), stopping watcher")
-                vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Watcher: reached max attempts ($MAX_DCLWM_ATTEMPTS), stopped")
-                if (LauncherAppConfigStore.experimentalVirtualDisplayMode(appCtx)) {
-                    LauncherVirtualDisplayManager.onDclwmUnavailable(appCtx, reason = "watcher_max_attempts")
-                }
-                break
-            }
-
-            delay(1000L)
+            delay(delayMs)
         }
     }
 }
@@ -1256,12 +1334,18 @@ internal fun minimizeForeignFreeformTasksViaDclwm(
     context: Context,
     source: String = "unknown",
     isActiveCheck: () -> Boolean = { true },
-): Boolean {
+): Boolean = minimizeForeignFreeformTasksViaDclwmDetailed(context, source, isActiveCheck) != null
+
+internal fun minimizeForeignFreeformTasksViaDclwmDetailed(
+    context: Context,
+    source: String = "unknown",
+    isActiveCheck: () -> Boolean = { true },
+): String? {
     val appCtx = context.applicationContext
     val useRootSvc = RootSvcWmBridge.isEnabled(appCtx)
     val client = if (useRootSvc) null else DclwmClient()
     val tasks = if (useRootSvc) {
-        runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull() ?: return false
+        runCatching { RootSvcWmBridge.listTasks(appCtx) }.getOrNull() ?: return null
     } else {
         runCatching {
             client!!.list()
@@ -1269,14 +1353,15 @@ internal fun minimizeForeignFreeformTasksViaDclwm(
             Log.w("LauncherAppLaunch", "dclwm client.list() failed: ${err.message}, checking rootsvc before legacy fallback")
             ensureDclwmStartedWithCooldown(context, respectCooldown = false)
             client!!.list()
-        }.getOrNull() ?: return false
+        }.getOrNull() ?: return null
     }
 
     val ownPackages = setOf(appCtx.packageName, DclwmProtocol.LAUNCHER_PACKAGE, RootSvcProtocol.PACKAGE)
     val launcherStackIds = if (useRootSvc) collectLauncherStackIds(tasks, ownPackages) else emptySet()
     var minimizedCount = 0
+    val usedBackends = linkedSetOf<String>()
     for (task in tasks) {
-        if (!isActiveCheck()) return false
+        if (!isActiveCheck()) return null
         if (task.packageName in ownPackages) continue
         if (LauncherVirtualDisplayManager.isProgramWindowDisplay(task.displayId)) continue
         if (task.packageName in SYSTEM_PROTECTED_PACKAGES) continue
@@ -1290,6 +1375,7 @@ internal fun minimizeForeignFreeformTasksViaDclwm(
             val res = RootSvcWmBridge.minimizeTask(appCtx, task.id)
             if (res.ok) {
                 minimizedCount++
+                usedBackends += res.backend
                 LauncherActiveAppTracker.recordKnownTaskId(task.packageName, task.id)
                 if (isYandexNavigationPackage(task.packageName)) {
                     YandexNavWindowTracker.onWindowMinimized(task.packageName)
@@ -1302,6 +1388,7 @@ internal fun minimizeForeignFreeformTasksViaDclwm(
             runCatching {
                 client!!.minimize(task.id)
                 minimizedCount++
+                usedBackends += "dclwm:minimize"
                 LauncherActiveAppTracker.recordKnownTaskId(task.packageName, task.id)
                 if (isYandexNavigationPackage(task.packageName)) {
                     YandexNavWindowTracker.onWindowMinimized(task.packageName)
@@ -1312,8 +1399,13 @@ internal fun minimizeForeignFreeformTasksViaDclwm(
             }
         }
     }
-    Log.w("LauncherAppLaunch", "minimize complete: minimized $minimizedCount tasks (source=$source, useRootSvc=$useRootSvc)")
-    return true
+    val backendSummary = if (usedBackends.isEmpty()) {
+        if (useRootSvc) "rootsvc:none" else "dclwm:none"
+    } else {
+        usedBackends.joinToString(",")
+    }
+    Log.w("LauncherAppLaunch", "minimize complete: minimized $minimizedCount tasks (source=$source, useRootSvc=$useRootSvc, backend=$backendSummary)")
+    return "Successfully minimized $minimizedCount foreign tasks off-screen (backend=$backendSummary)"
 }
 
 /**
@@ -1562,18 +1654,18 @@ internal fun minimizeForeignFreeformTasks(
                 }
                 Log.w("LauncherAppLaunch", "dclwm moveTaskToBack failed or returned false, falling back to legacy cleanup")
             } else if (LauncherAppConfigStore.experimentalHideAppsOnHome(appCtx)) {
-                val dclwmOk = runCatching {
-                    minimizeForeignFreeformTasksViaDclwm(appCtx, source, activeCheck)
-                }.getOrDefault(false)
+                val dclwmSummary = runCatching {
+                    minimizeForeignFreeformTasksViaDclwmDetailed(appCtx, source, activeCheck)
+                }.getOrNull()
 
                 if (!isActive) return@launch
 
-                if (dclwmOk) {
+                if (dclwmSummary != null) {
                     LauncherNavLogger.logNavAction(
                         action = "MINIMIZE_APPS_DCLWM",
                         source = source,
                         stateBefore = stateBefore,
-                        result = "Successfully minimized foreign tasks off-screen",
+                        result = dclwmSummary,
                     )
                     withContext(Dispatchers.Main) {
                         onComplete()

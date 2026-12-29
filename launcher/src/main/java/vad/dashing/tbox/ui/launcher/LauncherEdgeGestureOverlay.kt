@@ -539,6 +539,9 @@ private fun launchHomeItem(context: Context, item: LauncherHomeItem) {
             val livePreset = LauncherPhonePresetStore.getPreset(context, item.presetId)
             dialPhoneNumberOrRequestPermission(context, livePreset?.number ?: item.number)
         }
+        is LauncherHomeItem.Dialer -> {
+            LauncherDialerOverlayWindow.show(context)
+        }
         is LauncherHomeItem.TbmAutomation -> {
             val tbmRepo = TbmRepositoryProvider.get(context)
             LauncherEdgeGestureOverlay.overlayScope.launch {

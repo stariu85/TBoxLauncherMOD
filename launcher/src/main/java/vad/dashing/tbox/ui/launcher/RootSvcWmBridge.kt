@@ -74,6 +74,30 @@ internal object RootSvcWmBridge {
         }
     }
 
+    private fun <T> callLegacyDclwmWithEnsure(
+        context: Context,
+        operation: String,
+        block: (DclwmClient) -> T,
+    ): T {
+        val client = DclwmClient()
+        return try {
+            block(client)
+        } catch (firstError: Throwable) {
+            Log.w(TAG, "legacy dclwm $operation failed: ${firstError.message}, ensuring dclwm and retrying")
+            val usingRootSvc = try {
+                ensureDclwmStartedWithCooldown(context, waitForBoot = false)
+            } catch (ensureError: Throwable) {
+                Log.w(TAG, "ensureDclwmStartedWithCooldown failed for $operation: ${ensureError.message}")
+                throw firstError
+            }
+            if (usingRootSvc) {
+                Log.w(TAG, "rootsvc became compatible during $operation fallback; skipping legacy dclwm retry")
+                throw firstError
+            }
+            block(client)
+        }
+    }
+
     fun listTasks(context: Context): List<DclwmWindowTask> {
         if (!isEnabled(context)) {
             return DclwmClient().list()
@@ -92,10 +116,11 @@ internal object RootSvcWmBridge {
                 return parseRootSvcWmListTasks(result.raw)
             }
             Log.w(TAG, "wm.list response has no tasks array, falling back to dclwm list")
+            return callLegacyDclwmWithEnsure(appCtx, "list") { it.list() }
         }
         if (FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_LIST)) {
             Log.w(TAG, "wm.list fallback to dclwm: kind=${result.kind} err=${result.err} msg=${result.msg}")
-            return DclwmClient().list()
+            return callLegacyDclwmWithEnsure(appCtx, "list") { it.list() }
         }
         throw IllegalStateException(
             "rootsvc wm.list failed: kind=${result.kind} err=${result.err} msg=${result.msg}",
@@ -125,7 +150,7 @@ internal object RootSvcWmBridge {
         }
         if (FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_MINIMIZE)) {
             return runCatching {
-                DclwmClient().minimize(taskId)
+                callLegacyDclwmWithEnsure(appCtx, "minimize") { it.minimize(taskId) }
                 RootSvcWmResult(ok = true, backend = "dclwm:minimize")
             }.getOrElse { err ->
                 RootSvcWmResult(ok = false, backend = "dclwm:minimize", detail = err.message)
@@ -161,7 +186,7 @@ internal object RootSvcWmBridge {
         }
         if (FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_SET_WINDOWING_MODE)) {
             return runCatching {
-                DclwmClient().setWindowingMode(taskId, mode)
+                callLegacyDclwmWithEnsure(appCtx, "set_windowing_mode") { it.setWindowingMode(taskId, mode) }
                 RootSvcWmResult(ok = true, backend = "dclwm:set_windowing_mode")
             }.getOrElse { err ->
                 RootSvcWmResult(ok = false, backend = "dclwm:set_windowing_mode", detail = err.message)
@@ -197,7 +222,7 @@ internal object RootSvcWmBridge {
         }
         if (FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_DISMISS)) {
             return runCatching {
-                DclwmClient().dismiss(taskId)
+                callLegacyDclwmWithEnsure(appCtx, "dismiss") { it.dismiss(taskId) }
                 RootSvcWmResult(ok = true, backend = "dclwm:dismiss")
             }.getOrElse { err ->
                 RootSvcWmResult(ok = false, backend = "dclwm:dismiss", detail = err.message)
@@ -233,7 +258,7 @@ internal object RootSvcWmBridge {
         }
         if (FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_WM_MOVE_TO_BACK)) {
             return runCatching {
-                DclwmClient().moveTaskToBack(taskId)
+                callLegacyDclwmWithEnsure(appCtx, "move_to_back") { it.moveTaskToBack(taskId) }
                 RootSvcWmResult(ok = true, backend = "dclwm:move_to_back")
             }.getOrElse { err ->
                 RootSvcWmResult(ok = false, backend = "dclwm:move_to_back", detail = err.message)
@@ -284,7 +309,7 @@ internal object RootSvcWmBridge {
             }
         }
         return runCatching {
-            DclwmClient().forceStop(packageName)
+            callLegacyDclwmWithEnsure(appCtx, "force_stop") { it.forceStop(packageName) }
             RootSvcWmResult(ok = true, backend = "dclwm:force_stop")
         }.getOrElse { err ->
             RootSvcWmResult(ok = false, backend = "dclwm:force_stop", detail = err.message)
@@ -322,7 +347,9 @@ internal object RootSvcWmBridge {
             }
         }
         return runCatching {
-            DclwmClient().resize(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
+            callLegacyDclwmWithEnsure(appCtx, "resize") {
+                it.resize(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
+            }
             RootSvcWmResult(ok = true, backend = "dclwm:resize")
         }.getOrElse { err ->
             RootSvcWmResult(ok = false, backend = "dclwm:resize", detail = err.message)
@@ -360,7 +387,9 @@ internal object RootSvcWmBridge {
             }
         }
         return runCatching {
-            DclwmClient().restoreFreeform(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
+            callLegacyDclwmWithEnsure(appCtx, "restore_freeform") {
+                it.restoreFreeform(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
+            }
             RootSvcWmResult(ok = true, backend = "dclwm:restore_freeform")
         }.getOrElse { err ->
             RootSvcWmResult(ok = false, backend = "dclwm:restore_freeform", detail = err.message)
@@ -399,7 +428,9 @@ internal object RootSvcWmBridge {
             }
         }
         return runCatching {
-            DclwmClient().movePackageToDisplay(packageName, displayId)
+            callLegacyDclwmWithEnsure(appCtx, "move_pkg_to_display") {
+                it.movePackageToDisplay(packageName, displayId)
+            }
             RootSvcWmResult(ok = true, backend = "dclwm:move_pkg_to_display")
         }.getOrElse { err ->
             RootSvcWmResult(ok = false, backend = "dclwm:move_pkg_to_display", detail = err.message)

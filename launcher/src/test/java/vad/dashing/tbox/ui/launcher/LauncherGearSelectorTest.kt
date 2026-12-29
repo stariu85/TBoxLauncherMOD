@@ -21,4 +21,88 @@ class LauncherGearSelectorTest {
         assertEquals('N', resolveActiveGearSlot("N", 0))
         assertEquals('R', resolveActiveGearSlot("R", 0))
     }
+
+    @Test
+    fun manualGearboxUsesReversePriorityLadder() {
+        assertEquals(
+            'R',
+            resolveActiveGearSlot(
+                gearBoxMode = "",
+                gearBoxCurrentGear = 0,
+                isManualGearbox = true,
+                huGearMode = null,
+                reverseGearSwitch = true,
+            ),
+        )
+        assertEquals(
+            'R',
+            resolveActiveGearSlot(
+                gearBoxMode = "",
+                gearBoxCurrentGear = 0,
+                isManualGearbox = true,
+                huGearMode = "R",
+                reverseGearSwitch = false,
+            ),
+        )
+        assertNull(
+            resolveActiveGearSlot(
+                gearBoxMode = "R",
+                gearBoxCurrentGear = 0,
+                isManualGearbox = true,
+                huGearMode = "N",
+                reverseGearSwitch = true,
+            ),
+        )
+        assertEquals(
+            'R',
+            resolveActiveGearSlot(
+                gearBoxMode = "R",
+                gearBoxCurrentGear = 0,
+                isManualGearbox = true,
+                huGearMode = null,
+                reverseGearSwitch = false,
+            ),
+        )
+        assertNull(
+            resolveActiveGearSlot(
+                gearBoxMode = "",
+                gearBoxCurrentGear = 0,
+                isManualGearbox = true,
+                huGearMode = null,
+                reverseGearSwitch = false,
+            ),
+        )
+    }
+
+    @Test
+    fun nonManualGearboxIgnoresReverseSwitchAndHuGear() {
+        assertNull(
+            resolveActiveGearSlot(
+                gearBoxMode = "",
+                gearBoxCurrentGear = 0,
+                isManualGearbox = false,
+                huGearMode = "R",
+                reverseGearSwitch = true,
+            ),
+        )
+        assertEquals(
+            'D',
+            resolveActiveGearSlot(
+                gearBoxMode = "D",
+                gearBoxCurrentGear = 0,
+                isManualGearbox = false,
+                huGearMode = "R",
+                reverseGearSwitch = true,
+            ),
+        )
+    }
+
+    @Test
+    fun manualGearStatusLabelFormatsStates() {
+        assertEquals("R", resolveManualGearStatusLabel(isReverse = true, huGearMode = null))
+        assertEquals("R", resolveManualGearStatusLabel(isReverse = true, huGearMode = "r"))
+        assertEquals("N", resolveManualGearStatusLabel(isReverse = false, huGearMode = "n"))
+        assertEquals("—", resolveManualGearStatusLabel(isReverse = false, huGearMode = null))
+        assertEquals("—", resolveManualGearStatusLabel(isReverse = false, huGearMode = "  "))
+    }
 }

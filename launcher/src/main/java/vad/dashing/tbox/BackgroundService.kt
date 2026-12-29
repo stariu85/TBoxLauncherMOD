@@ -1,5 +1,6 @@
 package vad.dashing.tbox
 
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,6 +13,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
+import android.view.Display
 import androidx.core.app.NotificationCompat
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
@@ -73,6 +75,7 @@ class BackgroundService : Service() {
         DclLogRecorder.log("BACKGROUND_SERVICE", "BackgroundService onCreate: startAsForeground done")
         YandexNavRepository.start(applicationContext)
         vad.dashing.tbox.phone.PhoneCallStateRepository.start(applicationContext)
+        vad.dashing.tbox.phone.IncomingCallCoordinator.start(applicationContext)
         scope.launch(Dispatchers.IO) {
             MbCanEngineFacade.ensureInitialized()
             MbCanEngineFacade.setTurnLightCallback { left, right ->
@@ -261,6 +264,24 @@ class BackgroundService : Service() {
         preferEmbedded: Boolean = true,
         forceFullscreen: Boolean = false,
     ) {
+        if (LauncherAppConfigStore.isForcedFullscreenPackage(packageName)) {
+            val launch = buildLaunchIntent(packageName, component) ?: return
+            launch.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
+            )
+            val opts = ActivityOptions.makeBasic()
+                .setLaunchDisplayId(Display.DEFAULT_DISPLAY)
+                .toBundle()
+            runCatching { startActivity(launch, opts) }
+                .onSuccess {
+                    if (packageName.isNotBlank()) LastAppTracker.recordLaunch(this, packageName)
+                    LauncherForegroundHandoff.requestLauncherHandoff()
+                }
+                .onFailure {
+                    Log.w(TAG, "Forced fullscreen startActivity failed pkg=$packageName", it)
+                }
+            return
+        }
         if (forceFullscreen) {
             if (tryLaunchFullscreenFreeform(packageName, component)) {
                 LauncherForegroundHandoff.requestLauncherHandoff()

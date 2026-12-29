@@ -412,7 +412,12 @@ internal object LauncherSeatHeatStepDownAutomation {
         }
 
         val context = appContext ?: return
-        sendSetMbCanProperty(context, command.slot.propertyId, command.rawValue)
+        sendSetMbCanProperty(
+            context,
+            command.slot.propertyId,
+            command.rawValue,
+            recordForTraining = false,
+        )
         Log.i(TAG, "seat=${command.slot} -> ${command.targetState} (raw=${command.rawValue})")
         DclLogRecorder.log(
             "AUTOMATION",

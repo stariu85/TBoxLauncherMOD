@@ -87,9 +87,10 @@ internal object AssistantTtsEngine {
         context: Context,
         text: String,
         duckAudio: Boolean = true,
+        ignoreTtsSetting: Boolean = false,
     ): Job? {
         val appContext = context.applicationContext
-        if (!AssistantConfig.isTtsEnabled(appContext)) return null
+        if (!ignoreTtsSetting && !AssistantConfig.isTtsEnabled(appContext)) return null
         val cleaned = sanitizeSpeechText(text)
         if (cleaned.isEmpty()) return null
 

@@ -155,7 +155,7 @@ internal fun NewSettingsPhoneBookTab(
                     }
                     val meta = buildString {
                         append(
-                            context.getString(
+                            stringResource(
                                 R.string.contacts_phone_book_meta,
                                 currentSnapshot.contacts.size,
                                 currentSnapshot.rawContactRows,
@@ -613,7 +613,7 @@ private fun PhoneBookSegmentButton(
 }
 
 @Composable
-private fun PhoneBookErrorBanner(
+internal fun PhoneBookErrorBanner(
     error: PhoneBookSyncError,
     detail: String?,
 ) {
@@ -722,7 +722,7 @@ private fun syncErrorMessage(context: Context, error: PhoneBookSyncError): Strin
 }
 
 @Composable
-private fun callLogTypeColor(type: PhoneCallLogType): Color = when (type) {
+internal fun callLogTypeColor(type: PhoneCallLogType): Color = when (type) {
     PhoneCallLogType.INCOMING -> NewSettingsDesign.SuccessColor
     PhoneCallLogType.OUTGOING -> NewSettingsDesign.AccentColor
     PhoneCallLogType.MISSED -> NewSettingsDesign.DangerColor
@@ -730,7 +730,7 @@ private fun callLogTypeColor(type: PhoneCallLogType): Color = when (type) {
 }
 
 @Composable
-private fun callLogTypeLabel(type: PhoneCallLogType): String = when (type) {
+internal fun callLogTypeLabel(type: PhoneCallLogType): String = when (type) {
     PhoneCallLogType.INCOMING -> stringResource(R.string.contacts_phone_book_call_incoming)
     PhoneCallLogType.OUTGOING -> stringResource(R.string.contacts_phone_book_call_outgoing)
     PhoneCallLogType.MISSED -> stringResource(R.string.contacts_phone_book_call_missed)
@@ -742,5 +742,5 @@ private fun formatSyncTime(epochMs: Long): String {
     return SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(epochMs))
 }
 
-private fun formatCallLogTime(epochMs: Long): String =
+internal fun formatCallLogTime(epochMs: Long): String =
     SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(epochMs))

@@ -198,11 +198,13 @@ class DclLauncherApiProvider : ContentProvider() {
             }
         }
 
+        val forcedFullscreen = LauncherAppConfigStore.isForcedFullscreenPackage(pkg)
         val launchMode = when {
-            isFullscreen -> LauncherAppLaunchMode.FULLSCREEN
+            forcedFullscreen || isFullscreen -> LauncherAppLaunchMode.FULLSCREEN
             isFullWidth -> LauncherAppLaunchMode.FULL_WIDTH
             else -> LauncherAppLaunchMode.EMBEDDED
         }
+        val effectiveIsFullscreen = forcedFullscreen || isFullscreen
         val callingUid = Binder.getCallingUid()
         Log.d(TAG, "launchApp pkg=$pkg mode=$mode activity=$activityClass callerUid=$callingUid")
 
@@ -257,10 +259,14 @@ class DclLauncherApiProvider : ContentProvider() {
                     Log.d(TAG, "Ignored delayed app_area launch for full_width app $pkg")
                     return@post
                 }
-                val effectiveLaunchMode = resolveEffectiveApiLaunchMode(
-                    requestedMode = launchMode,
-                    configuredMode = LauncherAppConfigStore.appLaunchMode(appCtx, pkg),
-                )
+                val effectiveLaunchMode = if (forcedFullscreen) {
+                    LauncherAppLaunchMode.FULLSCREEN
+                } else {
+                    resolveEffectiveApiLaunchMode(
+                        requestedMode = launchMode,
+                        configuredMode = LauncherAppConfigStore.appLaunchMode(appCtx, pkg),
+                    )
+                }
                 val launchCtx = vad.dashing.tbox.LauncherHomeActivityHolder.instance ?: appCtx
                 when (effectiveLaunchMode) {
                     LauncherAppLaunchMode.FULLSCREEN -> launchLauncherAppFullscreen(launchCtx, pkg, activityClass)
@@ -271,7 +277,7 @@ class DclLauncherApiProvider : ContentProvider() {
                 LauncherActiveAppTracker.onAppLaunched(
                     packageName = pkg,
                     topActivityClass = activityClass,
-                    isFullscreen = isFullscreen,
+                    isFullscreen = effectiveIsFullscreen,
                     launchMode = effectiveLaunchMode,
                 )
                 DclUiStateNotifier.notifyUiStateChanged(appCtx, immediate = true)

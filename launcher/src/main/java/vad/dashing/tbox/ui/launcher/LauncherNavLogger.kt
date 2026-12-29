@@ -109,12 +109,14 @@ object LauncherNavLogger {
                 LauncherVehicleSettingsOverlayWindow.isShowing() ||
                 LauncherNewSettingsOverlayWindow.isShowing() ||
                 LauncherVehicleSettingsActivity.isOpen()
+            val dialer = LauncherDialerOverlayWindow.isShowing()
             val drawer = LauncherAppDrawerWindow.isShowing()
             val picker = LauncherAppPickerOverlayWindow.isShowing()
             val rightPanel = LauncherRightPanelOverlayWindow.isShowing()
 
             val openOverlays = mutableListOf<String>()
             if (vehicleSettings) openOverlays += "VehicleSettings"
+            if (dialer) openOverlays += "DialerOverlay"
             if (drawer) openOverlays += "AppDrawer"
             if (picker) openOverlays += "AppPicker"
             if (rightPanel) openOverlays += "RightPanelOverlay"

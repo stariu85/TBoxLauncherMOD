@@ -66,6 +66,10 @@ internal fun launchLauncherAppFullWidth(
     activityName: String? = null,
 ) {
     if (packageName.isBlank()) return
+    if (LauncherAppConfigStore.isForcedFullscreenPackage(packageName)) {
+        launchLauncherAppFullscreen(context, packageName, activityName)
+        return
+    }
     val intent = activityName?.takeIf { it.isNotBlank() }?.let { activity ->
         Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -76,9 +80,21 @@ internal fun launchLauncherAppFullWidth(
         Toast.makeText(context, "Не удалось найти запуск для $packageName", Toast.LENGTH_SHORT).show()
         return
     }
+    if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+        val label = runCatching {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+        }.getOrDefault(packageName)
+        vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+            vad.dashing.tbox.assistant.LearnedAction.LaunchApp(packageName, label),
+        )
+    }
     LauncherRightPanelOverlayWindow.hide()
     if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {
         closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
+    }
+    if (LauncherDialerOverlayWindow.isShowing()) {
+        LauncherDialerOverlayWindow.hide(restoreHiddenApps = false)
     }
     if (LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
         cancelPendingMinimizeTasks()
@@ -115,10 +131,14 @@ internal fun launchSingleAppInClassicFreeform(
     customBounds: Rect? = null,
 ) {
     if (packageName.isBlank()) return
+    val component = componentName?.takeIf { it.isNotBlank() }?.let { ComponentName.unflattenFromString(it) }
+    if (LauncherAppConfigStore.isForcedFullscreenPackage(packageName)) {
+        launchLauncherAppFullscreen(context, packageName, component?.className)
+        return
+    }
     val launchContext: Context = LauncherHomeActivityHolder.instance
         ?.takeUnless { it.isFinishing || it.isDestroyed }
         ?: context
-    val component = componentName?.takeIf { it.isNotBlank() }?.let { ComponentName.unflattenFromString(it) }
     val intent = component?.let {
         Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -157,6 +177,10 @@ internal fun launchLauncherAppInAdas(
     activityName: String? = null,
 ) {
     if (packageName.isBlank()) return
+    if (LauncherAppConfigStore.isForcedFullscreenPackage(packageName)) {
+        launchLauncherAppFullscreen(context, packageName, activityName)
+        return
+    }
     val intent = activityName?.takeIf { it.isNotBlank() }?.let { activity ->
         Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -170,6 +194,9 @@ internal fun launchLauncherAppInAdas(
     LauncherRightPanelOverlayWindow.hide()
     if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {
         closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
+    }
+    if (LauncherDialerOverlayWindow.isShowing()) {
+        LauncherDialerOverlayWindow.hide(restoreHiddenApps = false)
     }
     val bounds = LauncherEmbeddedBoundsState.adasSquareBounds(context)
     if (tryLaunchIntentInBounds(
@@ -257,6 +284,9 @@ internal fun launchDestinationShortcut(
     }
     if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {
         closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
+    }
+    if (LauncherDialerOverlayWindow.isShowing()) {
+        LauncherDialerOverlayWindow.hide(restoreHiddenApps = false)
     }
     val activity = LauncherHomeActivityHolder.instance
         ?.takeUnless { it.isFinishing || it.isDestroyed }
@@ -365,9 +395,13 @@ private fun launchWithTarget(
     freeWindow: Boolean = false,
 ) {
     if (packageName.isBlank()) return
+    val forcedFullscreen = LauncherAppConfigStore.isForcedFullscreenPackage(packageName)
+    val effectiveFullscreen = fullscreen || forcedFullscreen
+    val effectiveEmbedded = embedded && !effectiveFullscreen
+    val effectiveFreeWindow = freeWindow && !effectiveFullscreen
     Log.w(
         TAG,
-        "launch pkg=$packageName activity=$activityName embedded=$embedded fullscreen=$fullscreen",
+        "launch pkg=$packageName activity=$activityName embedded=$effectiveEmbedded fullscreen=$effectiveFullscreen",
     )
     // Prefer explicit activity (own MainActivity / multi-activity packages) over package default.
     val intent = activityName?.takeIf { it.isNotBlank() }?.let { activity ->
@@ -389,10 +423,10 @@ private fun launchWithTarget(
         context = context,
         packageName = packageName,
         intent = intent,
-        preferEmbedded = embedded && !fullscreen,
-        forceFullscreen = fullscreen,
+        preferEmbedded = effectiveEmbedded,
+        forceFullscreen = effectiveFullscreen,
         recordHistory = recordHistory,
-        freeWindow = freeWindow,
+        freeWindow = effectiveFreeWindow,
     )
 }
 
@@ -693,21 +727,25 @@ private fun startResolved(
         if (categories?.isEmpty() != false) addCategory(Intent.CATEGORY_LAUNCHER)
     }
     val component = launchIntent.component
+    val forcedFullscreen = LauncherAppConfigStore.isForcedFullscreenPackage(packageName)
+    val effectiveFullscreen = forceFullscreen || forcedFullscreen
+    val effectiveEmbedded = preferEmbedded && !effectiveFullscreen
+    val effectiveFreeWindow = freeWindow && !effectiveFullscreen
     val modeStr = when {
-        forceFullscreen -> "FULLSCREEN"
-        freeWindow -> "FREE_WINDOW"
-        preferEmbedded -> "EMBEDDED"
+        effectiveFullscreen -> "FULLSCREEN"
+        effectiveFreeWindow -> "FREE_WINDOW"
+        effectiveEmbedded -> "EMBEDDED"
         else -> "FULL_WIDTH"
     }
     Log.w(
         TAG,
-        "startResolved pkg=$packageName component=$component embedded=$preferEmbedded fullscreen=$forceFullscreen mode=$modeStr",
+        "startResolved pkg=$packageName component=$component embedded=$effectiveEmbedded fullscreen=$effectiveFullscreen mode=$modeStr",
     )
 
     val flagsHex = "0x" + Integer.toHexString(launchIntent.flags)
-    val targetBounds = if (forceFullscreen) {
+    val targetBounds = if (effectiveFullscreen) {
         LauncherEmbeddedBoundsState.fullScreenBounds()
-    } else if (preferEmbedded || freeWindow) {
+    } else if (effectiveEmbedded || effectiveFreeWindow) {
         LauncherEmbeddedBoundsState.embeddedBounds()
     } else {
         LauncherEmbeddedBoundsState.fullWidthBounds()
@@ -724,8 +762,8 @@ private fun startResolved(
         intentAction = launchIntent.action,
         intentCategories = launchIntent.categories,
         intentFlags = flagsHex,
-        preferEmbedded = preferEmbedded,
-        forceFullscreen = forceFullscreen,
+        preferEmbedded = effectiveEmbedded,
+        forceFullscreen = effectiveFullscreen,
         bounds = targetBounds,
         extras = extrasMap,
     )
@@ -745,6 +783,9 @@ private fun startResolved(
     if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {
         closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
     }
+    if (LauncherDialerOverlayWindow.isShowing()) {
+        LauncherDialerOverlayWindow.hide(restoreHiddenApps = false)
+    }
     if (recordHistory) {
         LauncherHistoryTracker.recordLaunch(
             context,
@@ -754,13 +795,13 @@ private fun startResolved(
     }
 
     if (LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
-        if (!forceFullscreen) {
+        if (!effectiveFullscreen) {
             LauncherVirtualDisplayManager.launchSingleApp(
                 context = context,
                 packageName = packageName,
                 componentName = component?.flattenToString(),
-                fullWidth = !preferEmbedded,
-                freeWindow = freeWindow,
+                fullWidth = !effectiveEmbedded,
+                freeWindow = effectiveFreeWindow,
             )
             return
         }
@@ -775,6 +816,17 @@ private fun startResolved(
                 targetBounds = targetBounds,
             )
         }
+        return
+    }
+    if (forcedFullscreen) {
+        launchFullscreenOnDefaultDisplay(
+            context = context,
+            activity = activity,
+            packageName = packageName,
+            launchIntent = launchIntent,
+            component = component,
+            targetBounds = targetBounds,
+        )
         return
     }
     if (LauncherAppConfigStore.experimentalVirtualDisplayMode(context)) {

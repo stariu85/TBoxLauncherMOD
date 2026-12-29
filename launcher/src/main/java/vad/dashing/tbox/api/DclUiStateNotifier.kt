@@ -11,6 +11,7 @@ import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.LauncherAppLaunchMode
 import vad.dashing.tbox.ui.launcher.LauncherCruisePresetController
 import vad.dashing.tbox.ui.launcher.LauncherEmbeddedBoundsState
+import vad.dashing.tbox.ui.launcher.LauncherDialerOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherNewSettingsOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherRightPanelOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherTopShadeWindow
@@ -109,9 +110,10 @@ object DclUiStateNotifier {
         val isVehicleSettingsOpen = LauncherVehicleSettingsUiState.open ||
             LauncherVehicleSettingsOverlayWindow.isShowing() ||
             LauncherNewSettingsOverlayWindow.isShowing()
+        val isDialerOpen = LauncherDialerOverlayWindow.isShowing()
         val isTopShadeOpen = LauncherTopShadeWindow.isShowing()
         val isRightPanelOpen = LauncherRightPanelOverlayWindow.isShowing()
-        val isOverlayOpen = isVehicleSettingsOpen || isTopShadeOpen || isRightPanelOpen
+        val isOverlayOpen = isVehicleSettingsOpen || isDialerOpen || isTopShadeOpen || isRightPanelOpen
 
         val screenMode = when {
             vdApiState.splitVisible -> "split"

@@ -614,16 +614,34 @@
   с camd — соответствующая ошибка.
 - Когда автоматическое управление AVM включает штатную систему 360 (скорость
   ниже `onSpeed` / режим `R`), активная запись сначала останавливается
-  (`REC OFF`), и только через 1 секунду отправляется `AVM OFF`, ещё через
-  1,5 секунды — `STATUS`. Пока выполняется последовательность, монитор
-  скорости не отправляет дублирующий `AVM OFF`; если условие низкой скорости
-  исчезает до команды, восстановление отменяется.
+  (`REC OFF`), затем через 1 секунду запрашивается `STATUS` и при необходимости
+  повторяется каждые 0,5 секунды (до 10 дополнительных проверок, всего до 6 с),
+  пока `camd` явно не подтвердит `rec_active = 0` и `rec_enabled = 0`. Только
+  после этого отправляется `AVM OFF`, ещё через 1,5 секунды — контрольный
+  `STATUS` (с повторным `AVM OFF` при необходимости). Если запись не остановилась
+  до таймаута, `AVM OFF` вслепую не отправляется (после последующего перехода
+  `STATUS` в остановленное состояние `autoAvmJob` сам перепроверит и отправит
+  `AVM OFF`). Пока выполняется последовательность, монитор скорости не
+  отправляет дублирующий `AVM OFF`; если условие низкой скорости исчезает до
+  команды, восстановление отменяется.
 - Когда штатная AVM при парковке выключена (`camdDisableStockAvm = true`),
   доступны взаимоисключающие опции для передачи `R`: 4 камеры 360
   (`camdReverseCameras`) либо только задняя камера (`camdReverseRearOnlyCamera`).
   Режим «только задняя камера» открывает камеру из пресета виджета задней
   камеры (`camdWidgetUdBottomPreset`, fallback `CAMERA_ID_REAR`) на всю ширину
   экрана между верхней и нижней панелями (`fullWidthBounds`).
+- Штатное приложение 360 (`com.mengbo.avm`, `FORCED_FULLSCREEN_PACKAGES`) всегда
+  игнорирует сохранённые и запрошенные режимы запуска (`EMBEDDED`, `FULL_WIDTH`,
+  `FREE_WINDOW`, сплит, freeform, VirtualDisplay и внешний API) и открывается
+  полноэкранно на основном дисплее `Display.DEFAULT_DISPLAY` (`0`).
+- При включённом автоматическом управлении штатной AVM (`camdAutoDisableStockAvm = true`,
+  в том числе в режиме `onSpeed = 0` / «только R») временное выключение штатной AVM
+  (`camdDisableStockAvm = true` на скорости `> offSpeed`) не отключает порог
+  `camdStockAvmSideCamerasMinSpeed` для боковых камер и камер по поворотникам
+  (`isStockAvmDisabledForSideCameras`), поэтому они закрываются при снижении скорости
+  ниже `minSpeed` в `D` и не блокируют возврат AVM. Слайдер `minSpeed` в настройках
+  остаётся активным. Для R-камер, PDC и инверсии руля по-прежнему используется
+  фактический `camdDisableStockAvm`.
 
 ## Нижняя панель
 
@@ -1909,5 +1927,29 @@
   - `AssistantOrchestrator` останавливает TTS перед началом записи с микрофона и при отмене,
     озвучивает финальные ответы при включённом `ttsEnabled`, ждёт завершения озвучки перед
     автовыгрузкой моделей и освобождает TTS в `unloadModels()`.
+
+## Задний ход на МКПП и экспериментальный индикатор передачи в статус-баре
+
+- `vad.dashing.tbox.mbcan.VehicleGearDomain` реализует декодирование PRND-битовой маски
+  (`1 -> N`, `2 -> R`, `4 -> P`, `8 -> D`), `reverseGearSwitch` с обратной полярностью
+  между A9 mbCAN (`0, 2 -> true`, `1 -> false`) и A10 VHAL `289412135` (`1, 2 -> true`,
+  `0 -> false`), и приоритетную схему `isReverseEngaged(...)`:
+  1. HU PRND == `"R"` → `true`;
+  2. HU PRND известен и не `"R"` → `false` (переключатель и TBox игнорируются);
+  3. HU PRND отсутствует → `reverseGearSwitch == true`;
+  4. иначе TBox PRND == `"R"`.
+- Сырые значения при изменении пишутся в `DiagFileLog` с тегом `GearRaw`:
+  - A9 mbCAN: `MBCanVehicleBcmStatus.getReverseGearSwitch()` (`bcm_cb`/`poll`) и
+    `MBCanVehicleSpeed.getGear()`/`getGearValidSts()` (type `20`, fallback `1`; `vehicle_cb`/`poll`).
+  - A10 VHAL: `289412135` (`R_0400_CEM_2_ReverseGearSwitch`), `289408000` (`GEAR_SELECTION`)
+    и `289408001` (`CURRENT_GEAR`) при push-обновлениях и опросе из `LauncherVehicleBodyRepository`.
+- Единые `StateFlow` опубликованы в `UniversalCanRepository`: `huGearModeState`,
+  `huGearRawState`, `reverseGearSwitchState`, `reverseGearSwitchRawState`.
+- `resolveActiveGearSlot(...)` использует `VehicleGearDomain.isReverseEngaged(...)` **только**
+  при `isManualGearbox == true` (`GearboxType.MANUAL`), не меняя поведение для `DCT_6`/`DCT_7`.
+- В пикер и рендер верхнего статус-бара добавлен экспериментальный индикатор `manual_gear`
+  (виден только при выбранной МКПП): показывает `R` (выделен красным) при активном заднем ходе,
+  HU PRND при его наличии или `—`. По нажатию выводится диагностический Toast с сырыми значениями.
+
 
 

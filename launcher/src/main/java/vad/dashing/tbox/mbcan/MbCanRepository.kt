@@ -538,6 +538,25 @@ object MbCanRepository {
     private val _bcmWiperStatusState = MutableStateFlow<Int?>(null)
     val bcmWiperStatusState: StateFlow<Int?> = _bcmWiperStatusState.asStateFlow()
 
+    private val _huGearModeState = MutableStateFlow<String?>(null)
+    val huGearModeState: StateFlow<String?> = _huGearModeState.asStateFlow()
+
+    private val _huGearRawState = MutableStateFlow<Int?>(null)
+    val huGearRawState: StateFlow<Int?> = _huGearRawState.asStateFlow()
+
+    private val _reverseGearSwitchState = MutableStateFlow<Boolean?>(null)
+    val reverseGearSwitchState: StateFlow<Boolean?> = _reverseGearSwitchState.asStateFlow()
+
+    private val _reverseGearSwitchRawState = MutableStateFlow<Int?>(null)
+    val reverseGearSwitchRawState: StateFlow<Int?> = _reverseGearSwitchRawState.asStateFlow()
+
+    @Volatile
+    private var lastLoggedHuGearRaw: Int? = null
+    @Volatile
+    private var lastLoggedHuGearValid: Int? = null
+    @Volatile
+    private var lastLoggedReverseGearRaw: Int? = null
+
     fun scheduleBcmLightPush(lowBeam: Boolean, highBeam: Boolean, hmaOn: Boolean) {
         _bcmLowBeamState.value = lowBeam
         _bcmHighBeamState.value = highBeam
@@ -548,6 +567,43 @@ object MbCanRepository {
     fun scheduleBcmWiperPush(wiperStatus: Int) {
         _bcmWiperStatusState.value = wiperStatus
         recordPushDebugEvent("telemetry/bcm_wiper", "wiper=$wiperStatus")
+    }
+
+    fun scheduleHuGearPush(raw: Int, validSts: Int? = null, source: String = "poll") {
+        val decoded = VehicleGearDomain.decodePrndBitmask(raw)
+        _huGearRawState.value = raw
+        if (_huGearModeState.value != decoded) {
+            _huGearModeState.value = decoded
+        }
+        val rawChanged = lastLoggedHuGearRaw != raw
+        val validChanged = validSts != null && lastLoggedHuGearValid != validSts
+        if (rawChanged || validChanged) {
+            lastLoggedHuGearRaw = raw
+            if (validSts != null) {
+                lastLoggedHuGearValid = validSts
+            }
+            vad.dashing.tbox.DiagFileLog.i(
+                "GearRaw",
+                "a9 gear src=$source raw=$raw valid=${validSts ?: lastLoggedHuGearValid} decoded=$decoded",
+            )
+            recordPushDebugEvent("telemetry/hu_gear", "src=$source raw=$raw valid=$validSts decoded=$decoded")
+        }
+    }
+
+    fun scheduleReverseGearSwitchPush(raw: Int, source: String = "poll") {
+        val decoded = VehicleGearDomain.decodeReverseGearSwitch(raw)
+        _reverseGearSwitchRawState.value = raw
+        if (_reverseGearSwitchState.value != decoded) {
+            _reverseGearSwitchState.value = decoded
+        }
+        if (lastLoggedReverseGearRaw != raw) {
+            lastLoggedReverseGearRaw = raw
+            vad.dashing.tbox.DiagFileLog.i(
+                "GearRaw",
+                "a9 revSw src=$source raw=$raw decoded=$decoded",
+            )
+            recordPushDebugEvent("telemetry/reverse_switch", "src=$source raw=$raw decoded=$decoded")
+        }
     }
 
     private val _carSettingsEpsMode = MutableStateFlow<Int?>(null)

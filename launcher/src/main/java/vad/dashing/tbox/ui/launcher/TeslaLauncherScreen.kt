@@ -647,6 +647,8 @@ private fun LauncherRenderThreadAffinityEffect() {
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isNewSettingsOverlayShowing by LauncherNewSettingsOverlayWindow.isShowingFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isDialerOverlayShowing by LauncherDialerOverlayWindow.isShowingFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isVehicleSettingsActivityOpen by LauncherVehicleSettingsActivity.isOpenFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isQuickSettingsOpen by LauncherAdasQuickSettingsWindow.isShowingFlow
@@ -660,6 +662,7 @@ private fun LauncherRenderThreadAffinityEffect() {
         isVehicleSettingsOpen ||
         isVehicleSettingsOverlayShowing ||
         isNewSettingsOverlayShowing ||
+        isDialerOverlayShowing ||
         isVehicleSettingsActivityOpen ||
         isQuickSettingsOpen
 
@@ -728,6 +731,8 @@ private fun LauncherProgramWindowOverlaySyncEffect() {
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isNewSettingsOverlayShowing by LauncherNewSettingsOverlayWindow.isShowingFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
+    val isDialerOverlayShowing by LauncherDialerOverlayWindow.isShowingFlow
+        .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isVehicleSettingsOverlayShowing by LauncherVehicleSettingsOverlayWindow.isShowingFlow
         .collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
     val isVehicleSettingsUiOpen = LauncherVehicleSettingsUiState.open
@@ -778,6 +783,7 @@ private fun LauncherProgramWindowOverlaySyncEffect() {
         isVehicleSettingsActivityOpen ||
         isTopShadeShowing ||
         isNewSettingsOverlayShowing ||
+        isDialerOverlayShowing ||
         isVehicleSettingsOverlayShowing ||
         isVehicleSettingsUiOpen ||
         isSystemOverlayVisible ||

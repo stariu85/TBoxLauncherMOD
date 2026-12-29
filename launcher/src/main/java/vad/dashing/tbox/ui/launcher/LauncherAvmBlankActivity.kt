@@ -307,6 +307,7 @@ object LauncherHomeSnapshotHolder {
         val wallpaperReady = LauncherDesktopWallpaperReadiness.isReady.value || readinessTimedOut
         val carModelReady = !requiresCarModel || LauncherCarRenderTracker.activeModelReady.value || readinessTimedOut
         val inHomeOverlayOpen = LauncherNewSettingsOverlayWindow.isShowing() ||
+            LauncherDialerOverlayWindow.isShowing() ||
             LauncherVehicleSettingsOverlayWindow.isShowing() ||
             LauncherVehicleSettingsActivity.isOpen() ||
             LauncherAppDrawerWindow.isShowing() ||

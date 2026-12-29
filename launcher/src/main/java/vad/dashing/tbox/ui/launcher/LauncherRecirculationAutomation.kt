@@ -289,6 +289,7 @@ internal object LauncherRecirculationAutomation {
             context,
             MbCanKnownVehiclePropertyId.HVAC_AIR_RECIRCULATION,
             MbCanKnownVehiclePropertyId.HVAC_AIR_RECIRCULATION_VALUE_OFF,
+            recordForTraining = false,
         )
     }
 }

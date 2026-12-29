@@ -5508,11 +5508,19 @@ internal object LauncherAppConfigStore {
 
     val DEFAULT_FULL_WIDTH_PACKAGES = setOf("com.android.settings")
 
+    const val STOCK_AVM_PACKAGE = "com.mengbo.avm"
+
+    val FORCED_FULLSCREEN_PACKAGES = setOf(STOCK_AVM_PACKAGE)
+
+    fun isForcedFullscreenPackage(packageName: String): Boolean =
+        packageName in FORCED_FULLSCREEN_PACKAGES
+
     fun fullWidthPackages(context: Context): Set<String> =
         prefs(context).getStringSet(KEY_FULL_WIDTH, DEFAULT_FULL_WIDTH_PACKAGES).orEmpty()
 
     fun appLaunchMode(context: Context, packageName: String): LauncherAppLaunchMode {
         if (packageName.isBlank()) return LauncherAppLaunchMode.EMBEDDED
+        if (isForcedFullscreenPackage(packageName)) return LauncherAppLaunchMode.FULLSCREEN
         if (packageName in fullscreenPackages(context)) return LauncherAppLaunchMode.FULLSCREEN
         if (packageName in freeWindowPackages(context)) return LauncherAppLaunchMode.FREE_WINDOW
         if (packageName in fullWidthPackages(context)) return LauncherAppLaunchMode.FULL_WIDTH
@@ -5523,7 +5531,7 @@ internal object LauncherAppConfigStore {
         prefs(context).getStringSet(KEY_FREE_WINDOW, emptySet()).orEmpty()
 
     fun setAppLaunchMode(context: Context, packageName: String, mode: LauncherAppLaunchMode) {
-        if (packageName.isBlank()) return
+        if (packageName.isBlank() || isForcedFullscreenPackage(packageName)) return
         val full = fullscreenPackages(context).toMutableSet()
         val fw = fullWidthPackages(context).toMutableSet()
         val free = freeWindowPackages(context).toMutableSet()
@@ -5758,8 +5766,11 @@ internal fun isTrunkOpenAllowed(context: Context): Boolean {
     if (!LauncherAppConfigStore.trunkRequirePark(context)) return true
     val activeGear = LauncherDevVehicleState.gearSlotOverride
         ?: resolveActiveGearSlot(
-            CanDataRepository.gearBoxMode.value,
-            CanDataRepository.gearBoxCurrentGear.value,
+            gearBoxMode = CanDataRepository.gearBoxMode.value,
+            gearBoxCurrentGear = CanDataRepository.gearBoxCurrentGear.value,
+            isManualGearbox = CanDataRepository.isManualGearbox.value,
+            huGearMode = UniversalCanRepository.huGearModeState.value,
+            reverseGearSwitch = UniversalCanRepository.reverseGearSwitchState.value,
         )
     return isTrunkOpenAllowed(activeGear = activeGear, requirePark = true)
 }

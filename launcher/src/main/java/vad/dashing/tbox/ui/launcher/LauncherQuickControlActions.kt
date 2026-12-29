@@ -947,7 +947,9 @@ internal fun executeQuickControlAction(
         }
         "car_dialer" -> {
             onClose()
-            launchLauncherAppEmbedded(context, "com.autopai.car.dialer")
+            if (!LauncherDialerOverlayWindow.show(context)) {
+                launchLauncherAppEmbedded(context, "com.autopai.car.dialer")
+            }
         }
         "radio_app" -> {
             onClose()
@@ -980,7 +982,7 @@ internal fun executeQuickControlAction(
         }
         "avm_camera" -> {
             onClose()
-            launchLauncherAppEmbedded(context, "com.mengbo.avm")
+            launchLauncherAppFullscreen(context, "com.mengbo.avm")
         }
         "reset_trip_auto" -> {
             CanDataRepository.resetLocalTripDistance()

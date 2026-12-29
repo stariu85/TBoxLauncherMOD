@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.SystemClock
+import android.telecom.TelecomManager
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +47,12 @@ object PhoneCallStateRepository {
     @Volatile
     private var hangupViaHeadsetClient: Boolean = false
 
+    @Volatile
+    private var activeCallDevice: BluetoothDevice? = null
+
+    @Volatile
+    private var activeCallObject: Any? = null
+
     /**
      * Last seen HEADSET_CLIENT profile connection from
      * `BluetoothHeadsetClient.ACTION_CONNECTION_STATE_CHANGED` (`EXTRA_STATE`).
@@ -66,6 +74,8 @@ object PhoneCallStateRepository {
         override fun onServiceDisconnected(profile: Int) {
             if (profile != BLUETOOTH_PROFILE_HEADSET_CLIENT) return
             headsetClientProxy = null
+            activeCallDevice = null
+            activeCallObject = null
             lastHeadsetClientBroadcastConnected = false
             publish {
                 it.copy(
@@ -74,6 +84,7 @@ object PhoneCallStateRepository {
                     direction = PhoneCallDirection.NONE,
                     answerSupported = answerViaHeadsetClient,
                     hangupSupported = hangupViaHeadsetClient,
+                    callStartedAtElapsedMs = 0L,
                 )
             }
         }
@@ -124,6 +135,8 @@ object PhoneCallStateRepository {
             runCatching { adapter.closeProfileProxy(BLUETOOTH_PROFILE_HEADSET_CLIENT, proxy) }
         }
         headsetClientProxy = null
+        activeCallDevice = null
+        activeCallObject = null
         lastHeadsetClientBroadcastConnected = null
         started.set(false)
         publish {
@@ -133,6 +146,159 @@ object PhoneCallStateRepository {
             )
         }
     }
+
+    /**
+     * Accepts the currently ringing incoming call via `BluetoothHeadsetClient`, falling back to
+     * `wt.bluetooth` (`IBluetoothInterface.acceptCall`) and then `TelecomManager.acceptRingingCall`.
+     */
+    fun answerCall(context: Context): PhoneCallControlResult {
+        val appCtx = context.applicationContext
+        val proxy = headsetClientProxy
+        val device = activeCallDevice ?: firstConnectedHeadsetDevice(proxy)
+        if (proxy != null && device != null) {
+            if (HeadsetClientCommands.accept(proxy, device)) {
+                Log.i(TAG, "answerCall succeeded via HeadsetClient")
+                return PhoneCallControlResult.Success
+            }
+        }
+        if (WtBluetoothPhoneBookClient.acceptCall(appCtx, 0)) {
+            Log.i(TAG, "answerCall succeeded via wt.bluetooth")
+            return PhoneCallControlResult.Success
+        }
+        if (Build.VERSION.SDK_INT >= 26 && hasAnswerPhoneCallsPermission(appCtx)) {
+            val ok = runCatching {
+                val tm = appCtx.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+                @Suppress("MissingPermission")
+                tm?.acceptRingingCall()
+                tm != null
+            }.getOrDefault(false)
+            if (ok) {
+                Log.i(TAG, "answerCall succeeded via TelecomManager")
+                return PhoneCallControlResult.Success
+            }
+        }
+        return PhoneCallControlResult.Failure("Не удалось принять вызов")
+    }
+
+    /**
+     * Rejects a ringing incoming call via `BluetoothHeadsetClient.rejectCall`, falling back to
+     * `wt.bluetooth.rejectCall` and `TelecomManager.endCall` (API 28+).
+     */
+    fun rejectCall(context: Context): PhoneCallControlResult {
+        val appCtx = context.applicationContext
+        val proxy = headsetClientProxy
+        val device = activeCallDevice ?: firstConnectedHeadsetDevice(proxy)
+        if (proxy != null && device != null) {
+            if (HeadsetClientCommands.hangup(proxy, device, activeCallObject, ringing = true)) {
+                Log.i(TAG, "rejectCall succeeded via HeadsetClient")
+                return PhoneCallControlResult.Success
+            }
+        }
+        if (WtBluetoothPhoneBookClient.rejectCall(appCtx)) {
+            Log.i(TAG, "rejectCall succeeded via wt.bluetooth")
+            return PhoneCallControlResult.Success
+        }
+        if (tryTelecomEndCall(appCtx)) {
+            Log.i(TAG, "rejectCall succeeded via TelecomManager")
+            return PhoneCallControlResult.Success
+        }
+        return PhoneCallControlResult.Failure("Не удалось отклонить вызов")
+    }
+
+    /**
+     * Ends an active/dialing/held call (or rejects if currently incoming).
+     */
+    fun hangupCall(context: Context): PhoneCallControlResult {
+        val current = _snapshot.value
+        if (current.callState == PhoneCallState.INCOMING) {
+            return rejectCall(context)
+        }
+        val appCtx = context.applicationContext
+        val proxy = headsetClientProxy
+        val device = activeCallDevice ?: firstConnectedHeadsetDevice(proxy)
+        if (proxy != null && device != null) {
+            if (HeadsetClientCommands.hangup(proxy, device, activeCallObject, ringing = false)) {
+                Log.i(TAG, "hangupCall succeeded via HeadsetClient")
+                return PhoneCallControlResult.Success
+            }
+        }
+        if (WtBluetoothPhoneBookClient.hangUpCall(appCtx, current.number)) {
+            Log.i(TAG, "hangupCall succeeded via wt.bluetooth")
+            return PhoneCallControlResult.Success
+        }
+        if (tryTelecomEndCall(appCtx)) {
+            Log.i(TAG, "hangupCall succeeded via TelecomManager")
+            return PhoneCallControlResult.Success
+        }
+        return PhoneCallControlResult.Failure("Не удалось завершить вызов")
+    }
+
+    fun sendDtmf(context: Context, digit: String): Boolean {
+        val clean = digit.trim().take(1)
+        if (clean.isEmpty()) return false
+        val ch = clean[0]
+        if (ch !in '0'..'9' && ch != '*' && ch != '#') return false
+        val appCtx = context.applicationContext
+        val proxy = headsetClientProxy
+        val device = activeCallDevice ?: firstConnectedHeadsetDevice(proxy)
+        if (proxy != null && device != null) {
+            val ok = invokeStackCommand(
+                proxy,
+                "sendDTMF",
+                arrayOf(BluetoothDevice::class.java, Byte::class.javaPrimitiveType!!),
+                device,
+                ch.code.toByte(),
+            )
+            if (ok == true) return true
+        }
+        return WtBluetoothPhoneBookClient.sendDtmf(appCtx, clean)
+    }
+
+    fun toggleMicMute(context: Context): Boolean? {
+        val appCtx = context.applicationContext
+        val current = WtBluetoothPhoneBookClient.isMicMuted(appCtx) ?: _snapshot.value.micMuted
+        val next = !current
+        if (!WtBluetoothPhoneBookClient.setMicMute(appCtx, next)) return null
+        publish { it.copy(micMuted = next) }
+        return next
+    }
+
+    fun toggleAudioRoute(context: Context): Boolean? {
+        val appCtx = context.applicationContext
+        val current = WtBluetoothPhoneBookClient.isAudioInHost(appCtx) ?: _snapshot.value.audioInHost
+        val next = !current
+        if (!WtBluetoothPhoneBookClient.setAudioInHost(appCtx, next)) return null
+        publish { it.copy(audioInHost = next) }
+        return next
+    }
+
+    fun refreshAudioFlags(context: Context) {
+        val appCtx = context.applicationContext
+        val muted = WtBluetoothPhoneBookClient.isMicMuted(appCtx)
+        val inHost = WtBluetoothPhoneBookClient.isAudioInHost(appCtx)
+        if (muted != null || inHost != null) {
+            publish {
+                it.copy(
+                    micMuted = muted ?: it.micMuted,
+                    audioInHost = inHost ?: it.audioInHost,
+                )
+            }
+        }
+    }
+
+    private fun tryTelecomEndCall(appCtx: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 28 || !hasAnswerPhoneCallsPermission(appCtx)) return false
+        return runCatching {
+            val tm = appCtx.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return false
+            @Suppress("DEPRECATION", "MissingPermission")
+            tm.endCall()
+        }.getOrDefault(false)
+    }
+
+    private fun firstConnectedHeadsetDevice(proxy: Any?): BluetoothDevice? =
+        runCatching {
+            (proxy as? BluetoothProfile)?.connectedDevices?.firstOrNull()
+        }.getOrNull()
 
     private fun probeCapabilities() {
         val clientClass = runCatching {
@@ -265,6 +431,8 @@ object PhoneCallStateRepository {
             if (fromIntent != null) {
                 applyParsedCall(fromIntent, hfpConnected = hfp, observerActive = true)
             } else {
+                activeCallDevice = null
+                activeCallObject = null
                 publish {
                     it.copy(
                         hfpConnected = hfp,
@@ -274,6 +442,8 @@ object PhoneCallStateRepository {
                         answerSupported = answerViaHeadsetClient,
                         hangupSupported = hangupViaHeadsetClient,
                         observerActive = true,
+                        micMuted = false,
+                        callStartedAtElapsedMs = 0L,
                     )
                 }
             }
@@ -322,8 +492,21 @@ object PhoneCallStateRepository {
         hfpConnected: Boolean,
         observerActive: Boolean,
     ) {
+        if (parsed.state == PhoneCallState.IDLE) {
+            activeCallDevice = null
+            activeCallObject = null
+        } else {
+            if (parsed.device != null) activeCallDevice = parsed.device
+            if (parsed.rawCall != null) activeCallObject = parsed.rawCall
+        }
         val number = normalizeDialPhoneNumber(parsed.number).ifBlank { parsed.number.trim() }
+        val nowElapsed = SystemClock.elapsedRealtime()
         publish {
+            val nextStartedAt = when (parsed.state) {
+                PhoneCallState.ACTIVE -> if (it.callStartedAtElapsedMs > 0L) it.callStartedAtElapsedMs else nowElapsed
+                PhoneCallState.HELD -> it.callStartedAtElapsedMs
+                else -> 0L
+            }
             it.copy(
                 hfpConnected = hfpConnected,
                 callState = parsed.state,
@@ -332,6 +515,8 @@ object PhoneCallStateRepository {
                 answerSupported = answerViaHeadsetClient,
                 hangupSupported = hangupViaHeadsetClient,
                 observerActive = observerActive,
+                micMuted = if (parsed.state == PhoneCallState.IDLE) false else it.micMuted,
+                callStartedAtElapsedMs = nextStartedAt,
             )
         }
     }
@@ -340,6 +525,8 @@ object PhoneCallStateRepository {
         val state: PhoneCallState,
         val direction: PhoneCallDirection,
         val number: String,
+        val device: BluetoothDevice? = null,
+        val rawCall: Any? = null,
     )
 
     private fun pickPreferredCall(calls: List<ParsedCall>): ParsedCall? {
@@ -373,13 +560,15 @@ object PhoneCallStateRepository {
             readable = true
             for (raw in rawCalls) {
                 if (raw == null) continue
-                results += parseCallObject(raw)
+                results += parseCallObject(raw, device = device)
             }
         }
         return if (readable) results else null
     }
 
     private fun parseCallExtra(intent: Intent): ParsedCall? {
+        @Suppress("DEPRECATION")
+        val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
         val extraKeys = listOf(
             "android.bluetooth.headsetclient.extra.CALL",
             runCatching {
@@ -390,12 +579,12 @@ object PhoneCallStateRepository {
         for (key in extraKeys) {
             @Suppress("DEPRECATION")
             val raw = intent.extras?.get(key) ?: continue
-            return parseCallObject(raw)
+            return parseCallObject(raw, device = device)
         }
         return null
     }
 
-    private fun parseCallObject(raw: Any): ParsedCall {
+    private fun parseCallObject(raw: Any, device: BluetoothDevice? = null): ParsedCall {
         val stateInt = runCatching {
             raw.javaClass.getMethod("getState").invoke(raw) as? Int
         }.getOrNull()
@@ -424,6 +613,8 @@ object PhoneCallStateRepository {
             state = state,
             direction = direction,
             number = number,
+            device = device,
+            rawCall = raw,
         )
     }
 

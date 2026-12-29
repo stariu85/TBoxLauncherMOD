@@ -344,8 +344,17 @@ private fun LauncherAdasQuickSettingsContent(
     val adas = LauncherDevVehicleState.adasStateOrNull() ?: adasLive
     val gearBoxMode by canViewModel.gearBoxMode.collectAsStateWithLifecycle()
     val gearBoxCurrentGear by canViewModel.gearBoxCurrentGear.collectAsStateWithLifecycle()
+    val isManualGearbox by canViewModel.isManualGearbox.collectAsStateWithLifecycle()
+    val huGearMode by vad.dashing.tbox.mbcan.UniversalCanRepository.huGearModeState.collectAsStateWithLifecycle()
+    val reverseGearSwitch by vad.dashing.tbox.mbcan.UniversalCanRepository.reverseGearSwitchState.collectAsStateWithLifecycle()
     val parsedGear = LauncherDevVehicleState.gearSlotOverride
-        ?: resolveActiveGearSlot(gearBoxMode, gearBoxCurrentGear)
+        ?: resolveActiveGearSlot(
+            gearBoxMode = gearBoxMode,
+            gearBoxCurrentGear = gearBoxCurrentGear,
+            isManualGearbox = isManualGearbox,
+            huGearMode = huGearMode,
+            reverseGearSwitch = reverseGearSwitch,
+        )
     val activeGear = parsedGear ?: 'P'
 
     val adasPanelVisibleRevision by LauncherAppConfigStore.adasPanelVisibleRevisionFlow.collectAsStateWithLifecycle()

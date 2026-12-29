@@ -55,6 +55,7 @@ import vad.dashing.tbox.ui.launcher.PlatformVolumeChannel
 import vad.dashing.tbox.ui.launcher.isTrunkOpenAllowed
 import vad.dashing.tbox.ui.launcher.launchDestinationShortcut
 import vad.dashing.tbox.ui.launcher.launchLauncherAppEmbedded
+import vad.dashing.tbox.ui.launcher.launchLauncherAppFullscreen
 import vad.dashing.tbox.ui.launcher.mergeTireStateWithCanData
 import vad.dashing.tbox.ui.sendSetMbCanProperty
 import vad.dashing.tbox.ui.sendToggleMbCanProperty
@@ -561,7 +562,7 @@ internal object AssistantTools {
                 AssistantToolExecutionResult.Executed("open_camera", reply.ifBlank { "Штатный круговой обзор возвращён" })
             }
             else -> {
-                launchLauncherAppEmbedded(context, "com.mengbo.avm")
+                launchLauncherAppFullscreen(context, "com.mengbo.avm")
                 AssistantToolExecutionResult.Executed("open_camera", reply.ifBlank { "Открываю камеры 360" })
             }
         }

@@ -209,6 +209,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 private fun isOverlayMode(): Boolean {
     return LauncherVehicleSettingsOverlayWindow.isShowing() ||
             LauncherNewSettingsOverlayWindow.isShowing() ||
+            LauncherDialerOverlayWindow.isShowing() ||
             LauncherVehicleStatusOverlayWindow.isShowing() ||
             LauncherAppPickerOverlayWindow.isShowing() ||
             LauncherDockSlotPickerOverlayWindow.isShowing() ||

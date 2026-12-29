@@ -510,7 +510,7 @@ private fun ConnectivityFeedbackText(result: ConnectivityActionResult) {
     NewSettingsHelperText(text = result.message, color = color)
 }
 
-private fun openSystemConnectivitySettings(context: Context, action: String) {
+internal fun openSystemConnectivitySettings(context: Context, action: String) {
     runCatching {
         context.startActivity(
             Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),

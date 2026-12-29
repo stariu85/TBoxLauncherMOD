@@ -330,6 +330,7 @@ internal object LauncherParkingRadarStopAutomation {
             context,
             MbCanKnownVehiclePropertyId.PARKING_RADAR_SWITCH,
             value,
+            recordForTraining = false,
         )
         Log.i(TAG, "parking radar -> $actionToSend speed=${snapshot.speedKmh}")
         DclLogRecorder.log("AUTOMATION", "parkingRadar $actionToSend speed=${snapshot.speedKmh}")

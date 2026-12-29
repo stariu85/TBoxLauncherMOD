@@ -2940,6 +2940,8 @@
     <string name="contacts_picker_new_destination">+ New address</string>
     <string name="contacts_picker_new_phone">+ New number</string>
     <string name="launcher_home_add_phone">Quick dial</string>
+    <string name="launcher_home_add_dialer">Phone</string>
+    <string name="dock_button_dcl_dialer">DCL Phone</string>
     <string name="top_shade_category_contacts">Contacts</string>
     <string name="top_shade_contacts_empty">No saved addresses or numbers in “Contacts”</string>
     <string name="widget_builder_contacts_destinations">Navigator addresses</string>
@@ -2977,6 +2979,38 @@
     <string name="contacts_phone_book_err_sync_rejected">wt.bluetooth rejected the phone book reload request</string>
     <string name="contacts_phone_book_err_sync_timeout">Timed out waiting for phone book reload</string>
     <string name="contacts_phone_book_err_unknown">Failed to sync contacts</string>
+
+    <!-- Built-in Dialer Overlay & Incoming Call Bubble -->
+    <string name="dialer_tab_recents">Recents</string>
+    <string name="dialer_tab_quick_dial">Quick dial</string>
+    <string name="dialer_tab_contacts">Contacts</string>
+    <string name="dialer_sync_cd">Sync from phone</string>
+    <string name="dialer_close_cd">Close dialer</string>
+    <string name="dialer_phone_disconnected">Phone not connected</string>
+    <string name="dialer_backspace_cd">Delete digit</string>
+    <string name="dialer_call_cd">Call</string>
+    <string name="dialer_hangup_cd">End call</string>
+    <string name="dialer_answer_cd">Answer</string>
+    <string name="dialer_decline_cd">Decline</string>
+    <string name="dialer_mute_label">Mic</string>
+    <string name="dialer_muted_label">Muted</string>
+    <string name="dialer_audio_hu_label">Head unit</string>
+    <string name="dialer_audio_phone_label">Phone</string>
+    <string name="dialer_keypad_label">Keypad</string>
+    <string name="dialer_back_to_call_label">Call</string>
+    <string name="dialer_unknown_caller">Unknown number</string>
+    <string name="dialer_state_incoming">Incoming call</string>
+    <string name="dialer_state_dialing">Dialing…</string>
+    <string name="dialer_state_active">Active call</string>
+    <string name="dialer_state_held">On hold</string>
+    <string name="dialer_number_hint">Enter number</string>
+    <string name="dialer_call_action_failed">Couldn\u0027t control the call</string>
+    <string name="dialer_open_full_hint">Open dialer</string>
+    <string name="assistant_announce_call_title">Announce incoming calls</string>
+    <string name="assistant_announce_call_desc">The assistant speaks the caller name and asks whether to answer. Saying “Yes” accepts the call automatically.</string>
+    <string name="assistant_announce_call_need_models">Unavailable: download the assistant models and TTS voice model first.</string>
+    <string name="assistant_announce_speaking">Announcing call…</string>
+    <string name="assistant_announce_listening">Say “Yes” to answer</string>
 
     <!-- Quick Dial & CALL_PHONE Permissions -->
     <string name="widget_phone_dial_empty_number">Set a phone number</string>
@@ -3057,4 +3091,40 @@
     <string name="assistant_tts_play_cd">Preview voice</string>
     <string name="assistant_tts_stop_cd">Stop playback</string>
     <string name="assistant_tts_loading_voice">Loading model… (first run)</string>
+    <string name="new_settings_sub_assistant_general">General</string>
+    <string name="new_settings_sub_assistant_training">Training</string>
+    <string name="assistant_training_header_title">Voice command training</string>
+    <string name="assistant_training_tab_desc">Record a custom phrase and perform the desired actions — pick which actions to assign to the command.</string>
+    <string name="assistant_training_start_button">Training mode</string>
+    <string name="assistant_training_stop_button">Stop training</string>
+    <string name="assistant_training_say_phrase">Say your new voice command…</string>
+    <string name="assistant_training_phrase_not_heard">Could not recognize phrase, try again</string>
+    <string name="assistant_training_perform_actions">Perform the actions, then tap Done</string>
+    <string name="assistant_training_select_actions">Select actions for the command and tap Save</string>
+    <string name="assistant_training_no_actions">No actions were recorded</string>
+    <string name="assistant_training_pick_at_least_one">Select at least one action</string>
+    <string name="assistant_training_saved_msg">Saved command: «%1$s»</string>
+    <string name="assistant_training_error">Training mode error</string>
+    <string name="assistant_training_done">Done</string>
+    <string name="assistant_training_save">Save</string>
+    <string name="assistant_training_cancel">Cancel</string>
+    <string name="assistant_training_empty_title">No trained commands yet</string>
+    <string name="assistant_training_empty_desc">Tap «Training mode» above or tell the assistant «Training mode».</string>
+    <string name="assistant_training_play_cd">Run command</string>
+    <string name="assistant_training_edit_cd">Edit command</string>
+    <string name="assistant_training_delete_cd">Delete command</string>
+    <string name="assistant_training_delete_action_cd">Remove action</string>
+    <string name="assistant_training_edit_dialog_title">Edit command</string>
+    <string name="assistant_training_edit_dialog_message">What would you like to re-record for «%1$s»?</string>
+    <string name="assistant_training_edit_phrase_only">Re-record phrase</string>
+    <string name="assistant_training_edit_actions_only">Re-record actions</string>
+    <string name="assistant_training_edit_both">Re-record both</string>
+    <string name="assistant_training_reserved_phrase">This phrase is reserved for training mode</string>
+    <string name="assistant_training_overwrite_prompt">Command already exists, overwrite actions?</string>
+    <string name="assistant_training_overwrite_builtin_prompt">This phrase is already used by the assistant. Overwrite with your actions?</string>
+    <string name="assistant_training_yes">Yes</string>
+    <string name="assistant_training_no">No</string>
+    <string name="launcher_top_bar_manual_gear_title">MT Gear (experimental)</string>
+    <string name="launcher_top_bar_manual_gear_cd">Manual gearbox indicator (experimental)</string>
+    <string name="launcher_top_bar_manual_gear_diag_toast">MT: revSw=%1$s, hu=%2$s (%3$s), tbox=%4$s, R=%5$s</string>
 </resources>

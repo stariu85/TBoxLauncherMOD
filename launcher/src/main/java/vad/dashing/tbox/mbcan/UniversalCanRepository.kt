@@ -170,6 +170,46 @@ object UniversalCanRepository {
         }
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000L), null)
 
+    val huGearModeState: StateFlow<String?> = mode
+        .flatMapLatest { activeMode ->
+            if (activeMode == HeadUnitCanMode.Android9MbCan) {
+                MbCanRepository.huGearModeState
+            } else {
+                Android10VhalRepository.huGearModeState
+            }
+        }
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    val huGearRawState: StateFlow<Int?> = mode
+        .flatMapLatest { activeMode ->
+            if (activeMode == HeadUnitCanMode.Android9MbCan) {
+                MbCanRepository.huGearRawState
+            } else {
+                Android10VhalRepository.huGearRawState
+            }
+        }
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000L), null)
+
+    val reverseGearSwitchState: StateFlow<Boolean?> = mode
+        .flatMapLatest { activeMode ->
+            if (activeMode == HeadUnitCanMode.Android9MbCan) {
+                MbCanRepository.reverseGearSwitchState
+            } else {
+                Android10VhalRepository.reverseGearSwitchState
+            }
+        }
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    val reverseGearSwitchRawState: StateFlow<Int?> = mode
+        .flatMapLatest { activeMode ->
+            if (activeMode == HeadUnitCanMode.Android9MbCan) {
+                MbCanRepository.reverseGearSwitchRawState
+            } else {
+                Android10VhalRepository.reverseGearSwitchRawState
+            }
+        }
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000L), null)
+
     val hvacDefrosterState: StateFlow<MbCanBinaryState> = mode
         .flatMapLatest { activeMode ->
             if (activeMode == HeadUnitCanMode.Android9MbCan) {
@@ -597,6 +637,42 @@ object UniversalCanRepository {
             AppContextHolder.appContextOrNull?.let { appCtx ->
                 LauncherVehicleProfileController.recordCanCommand(appCtx, command, result, activeMode)
             }
+            if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                val learned = when (command) {
+                    is MbCanCommand.SetProperty ->
+                        vad.dashing.tbox.assistant.LearnedAction.CanSetProperty(
+                            command.propertyId,
+                            result.appliedValue ?: command.value,
+                        )
+                    is MbCanCommand.ToggleProperty -> {
+                        val applied = result.appliedValue
+                        if (applied != null) {
+                            vad.dashing.tbox.assistant.LearnedAction.CanSetProperty(command.propertyId, applied)
+                        } else {
+                            vad.dashing.tbox.assistant.LearnedAction.CanToggleProperty(command.propertyId)
+                        }
+                    }
+                    is MbCanCommand.SetAudioProperty ->
+                        vad.dashing.tbox.assistant.LearnedAction.CanAudioSetProperty(
+                            command.propertyId,
+                            result.appliedValue ?: command.value,
+                        )
+                    is MbCanCommand.ToggleAudioProperty -> {
+                        val applied = result.appliedValue
+                        if (applied != null) {
+                            vad.dashing.tbox.assistant.LearnedAction.CanAudioSetProperty(command.propertyId, applied)
+                        } else {
+                            vad.dashing.tbox.assistant.LearnedAction.CanAudioToggleProperty(command.propertyId)
+                        }
+                    }
+                    is MbCanCommand.SetFcwEnabled ->
+                        vad.dashing.tbox.assistant.LearnedAction.CanFcwEnabled(command.enabled)
+                    is MbCanCommand.RefreshSignal -> null
+                }
+                if (learned != null) {
+                    vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(learned)
+                }
+            }
         }
         return result
     }
@@ -621,6 +697,11 @@ object UniversalCanRepository {
         if (recordInProfile && result.success) {
             AppContextHolder.appContextOrNull?.let { appCtx ->
                 LauncherVehicleProfileController.recordSlaRecognition(appCtx, enabled, result.success)
+            }
+            if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                    vad.dashing.tbox.assistant.LearnedAction.CanSlaEnabled(enabled),
+                )
             }
         }
         return result

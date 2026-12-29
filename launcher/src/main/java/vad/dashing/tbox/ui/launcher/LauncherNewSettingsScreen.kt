@@ -95,6 +95,8 @@ internal const val NEW_SETTINGS_CATEGORY_FAVORITES_ID = "favorites"
 internal const val NEW_SETTINGS_CATEGORY_LAUNCHER_ID = "launcher"
 internal const val NEW_SETTINGS_CATEGORY_AUTOMATIONS_ID = "automations"
 internal const val NEW_SETTINGS_CATEGORY_ASSISTANT_ID = "assistant"
+internal const val NEW_SETTINGS_SUBCATEGORY_ASSISTANT_GENERAL_ID = "general"
+internal const val NEW_SETTINGS_SUBCATEGORY_ASSISTANT_TRAINING_ID = "training"
 internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_GENERAL_ID = "general"
 internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_THEME_ID = "theme"
 internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_WIDGETS_ID = "widget_builder"
@@ -121,6 +123,13 @@ internal object LauncherNewSettingsNavigationState {
 
     fun navigateToContacts(subcategoryId: String = NEW_SETTINGS_SUBCATEGORY_CONTACTS_DESTINATIONS_ID) {
         pendingCategoryId = NEW_SETTINGS_CATEGORY_CONTACTS_ID
+        pendingSubcategoryId = subcategoryId
+        pendingEditWidgetId = null
+        _pendingNavVersion.value++
+    }
+
+    fun navigateToCategory(categoryId: String, subcategoryId: String?) {
+        pendingCategoryId = categoryId
         pendingSubcategoryId = subcategoryId
         pendingEditWidgetId = null
         _pendingNavVersion.value++
@@ -154,6 +163,15 @@ internal fun openContactsSettings(
     subcategoryId: String = NEW_SETTINGS_SUBCATEGORY_CONTACTS_DESTINATIONS_ID,
 ) {
     LauncherNewSettingsNavigationState.navigateToContacts(subcategoryId)
+    launchVehicleSettingsWindow(context)
+}
+
+internal fun openNewSettingsDestination(
+    context: Context,
+    categoryId: String,
+    subcategoryId: String? = null,
+) {
+    LauncherNewSettingsNavigationState.navigateToCategory(categoryId, subcategoryId)
     launchVehicleSettingsWindow(context)
 }
 internal const val NEW_SETTINGS_CATEGORY_CONTACTS_ID = "contacts"
@@ -271,7 +289,7 @@ data class NewSettingsCategory(
     @param:StringRes val descriptionRes: Int? = null,
 )
 
-private val NEW_SETTINGS_CATEGORIES = listOf(
+internal val NEW_SETTINGS_CATEGORIES = listOf(
     NewSettingsCategory(
         id = NEW_SETTINGS_CATEGORY_FAVORITES_ID,
         titleRes = R.string.new_settings_category_favorites,
@@ -315,6 +333,20 @@ private val NEW_SETTINGS_CATEGORIES = listOf(
         titleRes = R.string.new_settings_category_assistant,
         iconRes = R.drawable.ic_widget_assistant_mic,
         descriptionRes = R.string.new_settings_category_assistant_desc,
+        subcategories = listOf(
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_ASSISTANT_GENERAL_ID,
+                titleRes = R.string.new_settings_sub_assistant_general,
+                descriptionRes = R.string.new_settings_category_assistant_desc,
+                headerTitleRes = R.string.new_settings_category_assistant,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_ASSISTANT_TRAINING_ID,
+                titleRes = R.string.new_settings_sub_assistant_training,
+                descriptionRes = R.string.assistant_training_tab_desc,
+                headerTitleRes = R.string.new_settings_sub_assistant_training,
+            ),
+        ),
     ),
     NewSettingsCategory(
         id = NEW_SETTINGS_CATEGORY_CONTACTS_ID,
@@ -785,6 +817,17 @@ fun LauncherNewSettingsScreen(
             categoryId = currentCategory.id,
             subcategoryId = activeSubcategoryId,
         )
+        val isAssistantTrainingTab =
+            currentCategory.id == NEW_SETTINGS_CATEGORY_ASSISTANT_ID &&
+                activeSubcategoryId == NEW_SETTINGS_SUBCATEGORY_ASSISTANT_TRAINING_ID
+        if (!isAssistantTrainingTab && vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.OpenSettings(
+                    categoryId = currentCategory.id,
+                    subcategoryId = activeSubcategoryId,
+                ),
+            )
+        }
     }
 
     val needCarSettingsCan = (
@@ -1452,7 +1495,14 @@ fun LauncherNewSettingsScreen(
                                     NewSettingsAutomationsSection()
                                 }
                                 NEW_SETTINGS_CATEGORY_ASSISTANT_ID -> {
-                                    NewSettingsAssistantSection()
+                                    when (activeSub?.id) {
+                                        NEW_SETTINGS_SUBCATEGORY_ASSISTANT_TRAINING_ID -> {
+                                            NewSettingsAssistantTrainingSection()
+                                        }
+                                        else -> {
+                                            NewSettingsAssistantSection()
+                                        }
+                                    }
                                 }
                                 NEW_SETTINGS_CATEGORY_CONTACTS_ID -> {
                                     NewSettingsContactsSection(

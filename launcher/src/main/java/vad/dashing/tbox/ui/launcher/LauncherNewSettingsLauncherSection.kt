@@ -1042,6 +1042,7 @@ private fun NewSettingsEdgeGestureActionPickerRow(
     val labelScreenOff = stringResource(R.string.top_shade_tile_screen_off)
     val shortcutFormat = stringResource(R.string.launcher_edge_action_shortcut)
     val splitFormat = stringResource(R.string.launcher_edge_action_split)
+    val dialerLabel = stringResource(R.string.launcher_home_add_dialer)
 
     val builtInActions = remember(
         labelShade,
@@ -1065,9 +1066,7 @@ private fun NewSettingsEdgeGestureActionPickerRow(
 
     val desktopActions by produceState<List<Pair<String, String>>>(
         initialValue = emptyList(),
-        key1 = context,
-        key2 = shortcutFormat,
-        key3 = splitFormat,
+        keys = arrayOf(context, shortcutFormat, splitFormat, dialerLabel),
     ) {
         value = withContext(Dispatchers.IO) {
             val desktopItems = LauncherHomeStore.loadAllPagesItems(context)
@@ -1095,6 +1094,7 @@ private fun NewSettingsEdgeGestureActionPickerRow(
                     is LauncherHomeItem.PhoneContact -> {
                         phonePresets[item.presetId]?.name ?: item.name
                     }
+                    is LauncherHomeItem.Dialer -> dialerLabel
                     is LauncherHomeItem.TbmAutomation -> {
                         item.automationName.ifBlank { "TBM: ${item.automationId}" }
                     }

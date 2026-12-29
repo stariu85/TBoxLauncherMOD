@@ -222,6 +222,11 @@ internal object PlatformAudioRepository {
             (appContext ?: AppContextHolder.appContextOrNull)?.let { ctx ->
                 LauncherVehicleProfileController.recordHeadrestMode(ctx, uiValue)
             }
+            if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                    vad.dashing.tbox.assistant.LearnedAction.HeadrestMode(uiValue),
+                )
+            }
         }
         Log.d(TAG, "setHeadrestMode to $uiValue (ok=$ok)")
         return ok

@@ -592,7 +592,7 @@ internal object LauncherStartupHeatAutomation {
             )
         }
         if (alreadyOn) return false
-        sendSetMbCanProperty(context, propertyId, value)
+        sendSetMbCanProperty(context, propertyId, value, recordForTraining = false)
         Log.i(TAG, "enabled $target (propertyId=$propertyId value=$value)")
         DclLogRecorder.log("AUTOMATION", "startupHeat $target prop=$propertyId val=$value")
         return true

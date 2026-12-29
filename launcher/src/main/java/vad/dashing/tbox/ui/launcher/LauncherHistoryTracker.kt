@@ -422,6 +422,10 @@ internal fun performUndoLaunch(context: Context, source: String = "unknown") {
         closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
         closedList += "VehicleSettings"
     }
+    if (LauncherDialerOverlayWindow.isShowing()) {
+        LauncherDialerOverlayWindow.hide(restoreHiddenApps = false)
+        closedList += "DialerOverlay"
+    }
 
     val oneAppPerDisplay = LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(context)
     val hasVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays()

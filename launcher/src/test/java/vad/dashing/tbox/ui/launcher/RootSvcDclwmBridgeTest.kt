@@ -1,5 +1,6 @@
 package vad.dashing.tbox.ui.launcher
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -45,5 +46,21 @@ class RootSvcDclwmBridgeTest {
             RootSvcResult.unknownOutcome("1", "result_timeout"),
             RootSvcProtocol.CMD_VD_ENSURE_AGENT,
         ))
+    }
+
+    @Test
+    fun dclwmRecoveryDelayUsesExponentialBackoffWithCap() {
+        assertEquals(10_000L, nextDclwmRecoveryDelayMs(0))
+        assertEquals(15_000L, nextDclwmRecoveryDelayMs(1))
+        assertEquals(22_500L, nextDclwmRecoveryDelayMs(2))
+        assertEquals(30_000L, nextDclwmRecoveryDelayMs(3))
+        assertEquals(30_000L, nextDclwmRecoveryDelayMs(10))
+    }
+
+    @Test
+    fun rootSvcProbeStatusLoggingDeduplicatesRepeatedValues() {
+        assertTrue(shouldLogRootSvcProbeStatus(null, "allowFallback=true detail=unavailable"))
+        assertFalse(shouldLogRootSvcProbeStatus("allowFallback=true detail=unavailable", "allowFallback=true detail=unavailable"))
+        assertTrue(shouldLogRootSvcProbeStatus("allowFallback=true detail=unavailable", "allowFallback=false detail=forbidden"))
     }
 }

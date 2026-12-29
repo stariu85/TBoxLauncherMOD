@@ -23,6 +23,9 @@ data class PhoneCallSnapshot(
     val answerSupported: Boolean = false,
     val hangupSupported: Boolean = false,
     val observerActive: Boolean = false,
+    val micMuted: Boolean = false,
+    val audioInHost: Boolean = true,
+    val callStartedAtElapsedMs: Long = 0L,
 )
 
 sealed class PhoneCallControlResult {

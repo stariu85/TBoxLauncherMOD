@@ -45,6 +45,110 @@ class PhoneBookLogicTest {
     }
 
     @Test
+    fun a9ReloadSettledWithoutTransitionWaitsForGraceWindowAndReadyState() {
+        // Before grace window -> do not complete yet
+        assertFalse(
+            PhoneBookLogic.a9ReloadSettledWithoutTransition(
+                sawReload = false,
+                elapsedMs = 2_999L,
+                graceMs = 3_000L,
+                downloaded = true,
+                syncState = 2,
+            ),
+        )
+        // After grace window with ready state -> fast/unchanged reload may complete
+        assertTrue(
+            PhoneBookLogic.a9ReloadSettledWithoutTransition(
+                sawReload = false,
+                elapsedMs = 3_000L,
+                graceMs = 3_000L,
+                downloaded = true,
+                syncState = 2,
+            ),
+        )
+        // Not ready -> never settle
+        assertFalse(
+            PhoneBookLogic.a9ReloadSettledWithoutTransition(
+                sawReload = false,
+                elapsedMs = 5_000L,
+                graceMs = 3_000L,
+                downloaded = false,
+                syncState = 2,
+            ),
+        )
+        assertFalse(
+            PhoneBookLogic.a9ReloadSettledWithoutTransition(
+                sawReload = false,
+                elapsedMs = 5_000L,
+                graceMs = 3_000L,
+                downloaded = true,
+                syncState = 1,
+            ),
+        )
+        // Transition already observed -> handled by a9ReloadComplete instead
+        assertFalse(
+            PhoneBookLogic.a9ReloadSettledWithoutTransition(
+                sawReload = true,
+                elapsedMs = 5_000L,
+                graceMs = 3_000L,
+                downloaded = true,
+                syncState = 2,
+            ),
+        )
+    }
+
+    @Test
+    fun mergeCallLogsOnErrorKeepsCachedLogsOnlyOnErrorForSameDevice() {
+        val cached = PhoneBookLogic.mapCallLogs(
+            listOf(RawBtCallLogRow("Сергей", "+7 916 123-45-67", 1, "1766910000000", phoneTimeMillis = 1766910000000L)),
+        )
+        val fresh = PhoneBookLogic.mapCallLogs(
+            listOf(RawBtCallLogRow("Анна", "+7 903 777-88-99", 2, "1766913600000", phoneTimeMillis = 1766913600000L)),
+        )
+
+        // Error + empty fresh + same device -> preserve cached
+        assertEquals(
+            cached,
+            PhoneBookLogic.mergeCallLogsOnError(
+                freshCallLogs = emptyList(),
+                callLogError = "syncState=1",
+                previousCallLogs = cached,
+                sameDevice = true,
+            ),
+        )
+        // Error + different device -> do NOT leak previous phone's call logs
+        assertEquals(
+            emptyList<PhoneBookCallLogEntry>(),
+            PhoneBookLogic.mergeCallLogsOnError(
+                freshCallLogs = emptyList(),
+                callLogError = "syncState=1",
+                previousCallLogs = cached,
+                sameDevice = false,
+            ),
+        )
+        // No error + empty fresh -> legitimately empty call log list replaces cache
+        assertEquals(
+            emptyList<PhoneBookCallLogEntry>(),
+            PhoneBookLogic.mergeCallLogsOnError(
+                freshCallLogs = emptyList(),
+                callLogError = null,
+                previousCallLogs = cached,
+                sameDevice = true,
+            ),
+        )
+        // Non-empty fresh always wins
+        assertEquals(
+            fresh,
+            PhoneBookLogic.mergeCallLogsOnError(
+                freshCallLogs = fresh,
+                callLogError = "partial",
+                previousCallLogs = cached,
+                sameDevice = true,
+            ),
+        )
+    }
+
+    @Test
     fun a9ConsistencyChecksRejectMidSyncSnapshotsAndDisconnects() {
         assertTrue(
             PhoneBookLogic.a9SnapshotConsistent(

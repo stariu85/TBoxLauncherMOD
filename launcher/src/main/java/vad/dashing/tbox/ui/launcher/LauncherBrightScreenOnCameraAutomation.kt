@@ -243,7 +243,12 @@ internal object LauncherBrightScreenOnCameraAutomation {
 
     private fun setRearFogLight(context: Context, turnOn: Boolean) {
         val rawValue = if (turnOn) CAMERA_REAR_FOG_ON_VALUE else CAMERA_REAR_FOG_OFF_VALUE
-        sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.REAR_FOG_LIGHT, rawValue)
+        sendSetMbCanProperty(
+            context,
+            MbCanKnownVehiclePropertyId.REAR_FOG_LIGHT,
+            rawValue,
+            recordForTraining = false,
+        )
         Log.i(TAG, "camera rearFog -> ${if (turnOn) "ON" else "OFF"} (value=$rawValue)")
         DclLogRecorder.log(
             "AUTOMATION",

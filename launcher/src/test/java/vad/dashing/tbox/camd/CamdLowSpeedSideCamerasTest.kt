@@ -1277,4 +1277,64 @@ class CamdLowSpeedSideCamerasTest {
         assertEquals(TurnSignalSide.Left, side)
         assertTrue(isLow)
     }
+
+    @Test
+    fun isStockAvmDisabledForSideCameras_autoAvmKeepsMinSpeedPolicyActive() {
+        assertFalse(
+            CamdCameraRepository.isStockAvmDisabledForSideCameras(
+                disableStockAvm = true,
+                autoDisableStockAvm = true,
+            ),
+        )
+        assertFalse(
+            CamdCameraRepository.isStockAvmDisabledForSideCameras(
+                disableStockAvm = false,
+                autoDisableStockAvm = true,
+            ),
+        )
+        assertFalse(
+            CamdCameraRepository.isStockAvmDisabledForSideCameras(
+                disableStockAvm = false,
+                autoDisableStockAvm = false,
+            ),
+        )
+        assertTrue(
+            CamdCameraRepository.isStockAvmDisabledForSideCameras(
+                disableStockAvm = true,
+                autoDisableStockAvm = false,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldCloseCamerasForStockAvm_autoAvmTemporarilyDisabled_stillClosesTurnSignalBelowMinSpeedInD() {
+        val disableForSideCameras = CamdCameraRepository.isStockAvmDisabledForSideCameras(
+            disableStockAvm = true,
+            autoDisableStockAvm = true,
+        )
+        assertTrue(
+            CamdCameraRepository.shouldCloseCamerasForStockAvm(
+                disableStockAvm = disableForSideCameras,
+                activeGear = 'D',
+                speed = 4f,
+                minSpeed = 5f,
+            ),
+        )
+        val (side, isLow) = resolveTargetSideCamera(
+            speed = 4f,
+            lowSpeedThreshold = 20f,
+            lowSpeedEnabled = true,
+            turnSignalCamerasEnabled = true,
+            triggerMode = "both",
+            turnSignalSide = TurnSignalSide.Left,
+            steerSide = null,
+            activeSide = TurnSignalSide.Left,
+            activeIsLowSpeed = false,
+            activeGear = 'D',
+            disableStockAvm = disableForSideCameras,
+            minSpeed = 5f,
+        )
+        assertNull(side)
+        assertFalse(isLow)
+    }
 }

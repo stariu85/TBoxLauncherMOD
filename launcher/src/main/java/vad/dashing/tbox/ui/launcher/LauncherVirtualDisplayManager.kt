@@ -3237,6 +3237,13 @@ internal object LauncherVirtualDisplayManager {
         freeWindow: Boolean = false,
     ): Boolean {
         if (packageName.isBlank()) return false
+        if (LauncherAppConfigStore.isForcedFullscreenPackage(packageName)) {
+            val activityName = componentName
+                ?.takeIf { it.isNotBlank() }
+                ?.let { ComponentName.unflattenFromString(it)?.className }
+            launchLauncherAppFullscreen(context, packageName, activityName)
+            return true
+        }
         val appCtx = context.applicationContext
         LauncherExternalFullscreenAdoption.clearSuppression(packageName)
         cleanupOrphanVdTaskIfNeeded(appCtx, packageName)
@@ -3732,7 +3739,7 @@ internal object LauncherVirtualDisplayManager {
         fullWidth: Boolean,
         freeWindow: Boolean = false,
     ): Boolean {
-        if (packageName.isBlank()) return false
+        if (packageName.isBlank() || LauncherAppConfigStore.isForcedFullscreenPackage(packageName)) return false
         val appCtx = context.applicationContext
         if (!isVirtualDisplayModeEffective(appCtx)) return false
 
@@ -4182,6 +4189,11 @@ internal object LauncherVirtualDisplayManager {
         leftRatio: Float,
     ): Boolean {
         if (leftPackage.isBlank() || rightPackage.isBlank()) return false
+        if (LauncherAppConfigStore.isForcedFullscreenPackage(leftPackage) ||
+            LauncherAppConfigStore.isForcedFullscreenPackage(rightPackage)
+        ) {
+            return false
+        }
         val appCtx = context.applicationContext
         LauncherExternalFullscreenAdoption.clearSuppression(leftPackage)
         LauncherExternalFullscreenAdoption.clearSuppression(rightPackage)
@@ -6505,6 +6517,7 @@ internal object LauncherVirtualDisplayManager {
             source = "LauncherVirtualDisplayManager",
             reason = "Falling back to freeform: $reason action=$fallbackAction",
         )
+        startDclwmStorageWatcher(appCtx)
 
         mainHandler.post {
             LauncherVirtualDisplaySplitHandleOverlay.hide()

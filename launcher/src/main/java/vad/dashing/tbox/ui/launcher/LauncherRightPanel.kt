@@ -169,8 +169,17 @@ fun LauncherRightPanel(
     }
     val gearBoxMode by canViewModel.gearBoxMode.collectAsStateWithLifecycle()
     val gearBoxCurrentGear by canViewModel.gearBoxCurrentGear.collectAsStateWithLifecycle()
+    val isManualGearbox by canViewModel.isManualGearbox.collectAsStateWithLifecycle()
+    val huGearMode by vad.dashing.tbox.mbcan.UniversalCanRepository.huGearModeState.collectAsStateWithLifecycle()
+    val reverseGearSwitch by vad.dashing.tbox.mbcan.UniversalCanRepository.reverseGearSwitchState.collectAsStateWithLifecycle()
     val parsedGear = LauncherDevVehicleState.gearSlotOverride
-        ?: resolveActiveGearSlot(gearBoxMode, gearBoxCurrentGear)
+        ?: resolveActiveGearSlot(
+            gearBoxMode = gearBoxMode,
+            gearBoxCurrentGear = gearBoxCurrentGear,
+            isManualGearbox = isManualGearbox,
+            huGearMode = huGearMode,
+            reverseGearSwitch = reverseGearSwitch,
+        )
     var latchedGear by remember { mutableStateOf<Char?>(null) }
     SideEffect {
         if (parsedGear != null) latchedGear = parsedGear
@@ -687,6 +696,27 @@ fun LauncherRightPanel(
                             .clickable {
                                 addMenuVisible = false
                                 phonePickerVisible = true
+                            }
+                            .padding(12.dp),
+                        color = LauncherColors.TextPrimary,
+                    )
+                    Text(
+                        text = stringResource(R.string.launcher_home_add_dialer),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                addMenuVisible = false
+                                val added = LauncherHomeStore.addDialer(
+                                    context = context,
+                                    targetSlot = pickerSlotIndex,
+                                    page = pickerPageIndex,
+                                )
+                                if (!added) {
+                                    Toast.makeText(context, desktopFullToastMsg, Toast.LENGTH_SHORT).show()
+                                }
+                                onConfigChanged()
+                                pickerSlotIndex = -1
                             }
                             .padding(12.dp),
                         color = LauncherColors.TextPrimary,
@@ -2334,116 +2364,128 @@ private fun LauncherRightPanelAppSettingsDialog(
     onReplace: () -> Unit,
 ) {
     if (settingsItem == null) return
-var currentMode by remember(settingsItem.packageName, settingsIndex) {
-    mutableStateOf(LauncherAppConfigStore.appLaunchMode(context, settingsItem.packageName))
-}
-val appLabel = appsByPackage[settingsItem.packageName]?.label
-    ?: settingsItem.packageName.substringAfterLast('.')
-LauncherDarkAlertDialog(
-    onDismissRequest = onDismiss,
-    maxWidth = LAUNCHER_ENLARGED_DIALOG_MAX_WIDTH,
-    textScale = LAUNCHER_DIALOG_TEXT_SCALE,
-    title = { Text(stringResource(R.string.launcher_icon_settings_title)) },
-    text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = appLabel,
-                color = LauncherColors.TextSecondary,
-                fontSize = 14.sp,
-            )
-            Text(
-                text = stringResource(R.string.launcher_icon_menu_mode_title),
-                color = LauncherColors.TextMuted,
-                fontSize = 12.sp,
-            )
+    val forcedFullscreen = LauncherAppConfigStore.isForcedFullscreenPackage(settingsItem.packageName)
+    var currentMode by remember(settingsItem.packageName, settingsIndex) {
+        mutableStateOf(
+            if (forcedFullscreen) {
+                LauncherAppLaunchMode.FULLSCREEN
+            } else {
+                LauncherAppConfigStore.appLaunchMode(context, settingsItem.packageName)
+            },
+        )
+    }
+    val appLabel = appsByPackage[settingsItem.packageName]?.label
+        ?: settingsItem.packageName.substringAfterLast('.')
+    LauncherDarkAlertDialog(
+        onDismissRequest = onDismiss,
+        maxWidth = LAUNCHER_ENLARGED_DIALOG_MAX_WIDTH,
+        textScale = LAUNCHER_DIALOG_TEXT_SCALE,
+        title = { Text(stringResource(R.string.launcher_icon_settings_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = appLabel,
+                    color = LauncherColors.TextSecondary,
+                    fontSize = 14.sp,
+                )
+                Text(
+                    text = stringResource(R.string.launcher_icon_menu_mode_title),
+                    color = LauncherColors.TextMuted,
+                    fontSize = 12.sp,
+                )
 
-            val modeLabels = mapOf(
-                LauncherAppLaunchMode.EMBEDDED to (
-                    stringResource(R.string.launcher_icon_menu_mode_embedded) to
-                        stringResource(R.string.launcher_icon_menu_mode_embedded_desc)
-                ),
-                LauncherAppLaunchMode.FULL_WIDTH to (
-                    stringResource(R.string.launcher_icon_menu_mode_full_width) to
-                        stringResource(R.string.launcher_icon_menu_mode_full_width_desc)
-                ),
-                LauncherAppLaunchMode.FREE_WINDOW to (
-                    stringResource(R.string.launcher_icon_menu_mode_free_window) to
-                        stringResource(R.string.launcher_icon_menu_mode_free_window_desc)
-                ),
-                LauncherAppLaunchMode.FULLSCREEN to (
-                    stringResource(R.string.launcher_icon_menu_mode_fullscreen) to
-                        stringResource(R.string.launcher_icon_menu_mode_fullscreen_desc)
-                ),
-            )
-            val modes = visibleAppLaunchModes().mapNotNull { mode ->
-                modeLabels[mode]?.let { labels -> mode to labels }
-            }
+                val modeLabels = mapOf(
+                    LauncherAppLaunchMode.EMBEDDED to (
+                        stringResource(R.string.launcher_icon_menu_mode_embedded) to
+                            stringResource(R.string.launcher_icon_menu_mode_embedded_desc)
+                    ),
+                    LauncherAppLaunchMode.FULL_WIDTH to (
+                        stringResource(R.string.launcher_icon_menu_mode_full_width) to
+                            stringResource(R.string.launcher_icon_menu_mode_full_width_desc)
+                    ),
+                    LauncherAppLaunchMode.FREE_WINDOW to (
+                        stringResource(R.string.launcher_icon_menu_mode_free_window) to
+                            stringResource(R.string.launcher_icon_menu_mode_free_window_desc)
+                    ),
+                    LauncherAppLaunchMode.FULLSCREEN to (
+                        stringResource(R.string.launcher_icon_menu_mode_fullscreen) to
+                            stringResource(R.string.launcher_icon_menu_mode_fullscreen_desc)
+                    ),
+                )
+                val modes = visibleAppLaunchModes()
+                    .filter { !forcedFullscreen || it == LauncherAppLaunchMode.FULLSCREEN }
+                    .mapNotNull { mode ->
+                        modeLabels[mode]?.let { labels -> mode to labels }
+                    }
 
-            modes.forEach { (mode, titles) ->
-                val selected = currentMode == mode
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (selected) LauncherColors.AccentCyan.copy(alpha = 0.15f)
-                            else LauncherColors.CardDark,
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (selected) LauncherColors.AccentCyan else Color.Transparent,
-                            shape = RoundedCornerShape(10.dp),
-                        )
-                        .clickable {
-                            currentMode = mode
-                            LauncherAppConfigStore.setAppLaunchMode(
-                                context,
-                                settingsItem.packageName,
-                                mode,
+                modes.forEach { (mode, titles) ->
+                    val selected = currentMode == mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (selected) LauncherColors.AccentCyan.copy(alpha = 0.15f)
+                                else LauncherColors.CardDark,
                             )
-                            onConfigChanged()
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) LauncherColors.AccentCyan else Color.Transparent,
+                                shape = RoundedCornerShape(10.dp),
+                            )
+                            .clickable(enabled = !forcedFullscreen) {
+                                currentMode = mode
+                                LauncherAppConfigStore.setAppLaunchMode(
+                                    context,
+                                    settingsItem.packageName,
+                                    mode,
+                                )
+                                onConfigChanged()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = titles.first,
+                                color = if (selected) LauncherColors.AccentCyan else LauncherColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            )
+                            Text(
+                                text = titles.second,
+                                color = LauncherColors.TextMuted,
+                                fontSize = 11.sp,
+                            )
                         }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = titles.first,
-                            color = if (selected) LauncherColors.AccentCyan else LauncherColors.TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        )
-                        Text(
-                            text = titles.second,
-                            color = LauncherColors.TextMuted,
-                            fontSize = 11.sp,
+                        RadioButton(
+                            selected = selected,
+                            enabled = !forcedFullscreen,
+                            onClick = {
+                                currentMode = mode
+                                LauncherAppConfigStore.setAppLaunchMode(
+                                    context,
+                                    settingsItem.packageName,
+                                    mode,
+                                )
+                                onConfigChanged()
+                            },
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = LauncherColors.AccentCyan,
+                                unselectedColor = LauncherColors.TextMuted,
+                            ),
                         )
                     }
-                    RadioButton(
-                        selected = selected,
-                        onClick = {
-                            currentMode = mode
-                            LauncherAppConfigStore.setAppLaunchMode(
-                                context,
-                                settingsItem.packageName,
-                                mode,
-                            )
-                            onConfigChanged()
-                        },
-                        colors = RadioButtonDefaults.colors(
-                            selectedColor = LauncherColors.AccentCyan,
-                            unselectedColor = LauncherColors.TextMuted,
-                        ),
+                }
+
+                if (!forcedFullscreen) {
+                    LauncherVirtualDisplayDpiSetting(
+                        context = context,
+                        packageName = settingsItem.packageName,
+                        resetKey = settingsIndex,
                     )
                 }
-            }
-
-            LauncherVirtualDisplayDpiSetting(
-                context = context,
-                packageName = settingsItem.packageName,
-                resetKey = settingsIndex,
-            )
 
             Text(
                 text = stringResource(R.string.launcher_icon_menu_change_app),
@@ -3537,6 +3579,23 @@ private fun LauncherDesktopGridItemView(
                     },
                     onLongClick = onEnableDragMode,
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            is LauncherHomeItem.Dialer -> {
+                LauncherDialerDockIcon(
+                    autostart = item.key == autostartKey,
+                    iconScale = effectiveSquareIconScale,
+                    cornerRadiusDp = cornerRadiusDp,
+                    isDragMode = isDragMode,
+                    borderEnabled = borderEnabled,
+                    onClick = {
+                        if (!isDragMode) {
+                            LauncherDialerOverlayWindow.toggle(context)
+                        } else {
+                            onOpenContextMenu()
+                        }
+                    },
+                    onLongClick = onEnableDragMode,
                 )
             }
             is LauncherHomeItem.ProgramWindow -> {
@@ -4733,6 +4792,78 @@ private fun LauncherAppDockIcon(
                 fontWeight = FontWeight.Bold,
             )
         }
+        if (autostart) {
+            LauncherAutostartBadge(Modifier.align(Alignment.TopEnd).padding((3 * iconScale).dp))
+        }
+    }
+}
+
+@Composable
+private fun LauncherDialerDockIcon(
+    autostart: Boolean = false,
+    iconScale: Float = 1f,
+    cornerRadiusDp: Int = FLOATING_CARD_CORNER_RADIUS_DEFAULT,
+    isDragMode: Boolean = false,
+    borderEnabled: Boolean = true,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val isDark = LauncherThemeState.darkTheme
+    val ambilightState = LocalLauncherAmbilightState.current
+    val floatingUiEnabled = ambilightState.floatingUiEnabledState.value
+    val cornerRadius = cornerRadiusDp.dp
+    val cardBg = if (isDark) {
+        LauncherColors.CardDarkElevated.copy(alpha = 0.40f)
+    } else {
+        Color.White.copy(alpha = 0.75f)
+    }
+    val cardBorder = if (isDark) {
+        LauncherColors.TextMuted.copy(alpha = 0.25f)
+    } else {
+        Color.Black.copy(alpha = 0.15f)
+    }
+    var cardBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+
+    Box(
+        modifier = Modifier
+            .size((60 * iconScale).dp)
+            .onGloballyPositioned { coordinates ->
+                cardBounds = coordinates.boundsInWindow()
+            }
+            .floatingDesktopCardSurface(
+                floatingUiEnabled = floatingUiEnabled,
+                isDarkTheme = isDark,
+                ambilightState = ambilightState,
+                cardBoundsProvider = { cardBounds },
+                cornerRadius = cornerRadius,
+                borderEnabled = borderEnabled,
+                classicBackgroundColor = cardBg,
+                classicBorderColor = cardBorder,
+            )
+            .then(
+                if (isDragMode) {
+                    Modifier.clickableWithSound(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier.combinedClickableWithSound(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    )
+                }
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_dialer_call),
+            contentDescription = stringResource(R.string.launcher_home_add_dialer),
+            modifier = Modifier.size((39 * iconScale).dp),
+            contentScale = ContentScale.Fit,
+        )
         if (autostart) {
             LauncherAutostartBadge(Modifier.align(Alignment.TopEnd).padding((3 * iconScale).dp))
         }

@@ -808,10 +808,14 @@ internal fun RenderCamerasNewSetting(
             val disableStockAvm = remember(context, camdConfigRevision) {
                 LauncherAppConfigStore.camdDisableStockAvm(context)
             }
+            val autoDisableStockAvm = remember(context, camdConfigRevision) {
+                LauncherAppConfigStore.camdAutoDisableStockAvm(context)
+            }
             val stockAvmMinSpeed = remember(context, camdConfigRevision) {
                 LauncherAppConfigStore.camdStockAvmSideCamerasMinSpeed(context)
             }
-            val isStockAvmEnabled = isInstalled && !disableStockAvm
+            val isStockAvmEnabled = isInstalled &&
+                !CamdCameraRepository.isStockAvmDisabledForSideCameras(disableStockAvm, autoDisableStockAvm)
             var stockAvmMinSpeedSlider by remember(stockAvmMinSpeed) {
                 mutableFloatStateOf(stockAvmMinSpeed.toFloat())
             }
