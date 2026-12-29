@@ -30,6 +30,25 @@ internal object AssistantFastPathRouter {
         "пауза", "стоп", "играй", "продолжи", "дальше",
         "громче", "тише", "теплее", "холоднее", "прохладнее", "жарче",
     )
+    private val RADIO_OPEN_PHRASES = setOf(
+        "радио",
+        "включи радио",
+        "включить радио",
+        "открой радио",
+        "открыть радио",
+        "запусти радио",
+        "запустить радио",
+        "штатное радио",
+        "открой штатное радио",
+        "включи штатное радио",
+        "radio",
+        "open radio",
+        "turn on radio",
+        "start radio",
+        "launch radio",
+        "open the radio",
+        "turn on the radio",
+    )
     private val POSITION_MARKERS = listOf(
         "водит", "пассаж", "передн", "задн", "лев", "прав", "все",
     )
@@ -613,7 +632,7 @@ internal object AssistantFastPathRouter {
             }
             return AssistantFastPathMatch("set_audio", intArgs = mapOf("radar_volume" to level), reply = "Громкость парктроника: $level")
         }
-        if (text.contains("радио") || text in setOf("переключи на fm", "переключи на am", "fm вкл", "am вкл")) {
+        if (text.contains("радио") || text.contains("radio") || text in setOf("переключи на fm", "переключи на am", "fm вкл", "am вкл")) {
             val band = when {
                 Regex("\\b(fm|фм)\\b").containsMatchIn(text) -> "fm"
                 Regex("\\b(am|ам)\\b").containsMatchIn(text) -> "am"
@@ -624,6 +643,13 @@ internal object AssistantFastPathRouter {
                     "set_audio",
                     stringArgs = mapOf("radio_band" to band),
                     reply = "Радио: ${band.uppercase()}",
+                )
+            }
+            if (text in RADIO_OPEN_PHRASES) {
+                return AssistantFastPathMatch(
+                    tool = "open_app",
+                    stringArgs = mapOf("query" to "радио"),
+                    reply = "Открываю радио",
                 )
             }
         }

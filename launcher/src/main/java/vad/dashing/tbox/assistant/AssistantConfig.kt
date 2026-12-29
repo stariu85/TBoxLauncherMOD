@@ -68,11 +68,13 @@ internal object AssistantConfig {
     const val STT_FEATURE_DIM = 64
     const val STT_THREADS = 2
     const val TTS_THREADS = 2
+    const val TTS_IDLE_UNLOAD_TIMEOUT_MS = 120_000L
     // SM6150 has 2x big (CPU 6-7) + 6x little (CPU 0-5): keep decode on 2 threads to avoid
     // big.LITTLE layer-barrier stalls and UI starvation while allowing wider batch prefill.
     const val LLM_THREADS = 2
     const val LLM_THREADS_BATCH = 4
     const val LLM_CONTEXT_SIZE = 1024
+    const val LLM_CONTEXT_CHECKPOINTS = 0
     const val LLM_BATCH_SIZE = 256
     const val LLM_UBATCH_SIZE = 256
     const val LLM_MAX_OUTPUT_TOKENS = 96

@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -79,6 +80,9 @@ internal object AssistantTtsEngine {
 
     @Volatile
     private var activeJob: Job? = null
+
+    @Volatile
+    private var idleUnloadJob: Job? = null
 
     private val _state = MutableStateFlow(AssistantTtsEngineState())
     val state: StateFlow<AssistantTtsEngineState> = _state.asStateFlow()
@@ -163,6 +167,9 @@ internal object AssistantTtsEngine {
                 activeVoiceKey = null,
             )
         }
+        if (activeBackend != null) {
+            scheduleIdleUnload(ownerJob = null)
+        }
     }
 
     fun releaseIfModel(model: AssistantTtsModel) {
@@ -171,7 +178,26 @@ internal object AssistantTtsEngine {
         }
     }
 
+    private fun cancelIdleUnload() {
+        idleUnloadJob?.cancel()
+        idleUnloadJob = null
+    }
+
+    private fun scheduleIdleUnload(ownerJob: Job?) {
+        cancelIdleUnload()
+        val unloadJob = scope.launch {
+            delay(AssistantConfig.TTS_IDLE_UNLOAD_TIMEOUT_MS)
+            backendMutex.withLock {
+                if ((ownerJob == null || activeJob === ownerJob) && activeBackend != null) {
+                    releaseBackendLocked(reason = "idle-timeout")
+                }
+            }
+        }
+        idleUnloadJob = unloadJob
+    }
+
     private fun releaseBackendLocked(reason: String) {
+        cancelIdleUnload()
         activeBackend?.let { backend ->
             runCatching { backend.close() }
                 .onFailure { Log.w(TAG, "Failed to close TTS backend ${backend.model.id}", it) }
@@ -203,6 +229,7 @@ internal object AssistantTtsEngine {
         voiceKey: String?,
         duckAudio: Boolean,
     ): Job {
+        cancelIdleUnload()
         stop()
         val job = scope.launch {
             var ducked = false
@@ -341,16 +368,17 @@ internal object AssistantTtsEngine {
                     }
                 }
                 val selfJob = currentCoroutineContext()[Job]
-                if (selfJob != null &&
-                    activeJob === selfJob &&
-                    AssistantConfig.isAutoUnloadEnabled(context)
-                ) {
-                    withContext(NonCancellable) {
-                        backendMutex.withLock {
-                            if (activeJob === selfJob && AssistantConfig.isAutoUnloadEnabled(context)) {
-                                releaseBackendLocked(reason = "auto-unload")
+                if (selfJob != null && activeJob === selfJob) {
+                    if (AssistantConfig.isAutoUnloadEnabled(context)) {
+                        withContext(NonCancellable) {
+                            backendMutex.withLock {
+                                if (activeJob === selfJob && AssistantConfig.isAutoUnloadEnabled(context)) {
+                                    releaseBackendLocked(reason = "auto-unload")
+                                }
                             }
                         }
+                    } else if (activeBackend != null) {
+                        scheduleIdleUnload(selfJob)
                     }
                 }
             }
@@ -507,7 +535,7 @@ private class SupertonicTtsBackend(
     ): AssistantTtsSynthesizedAudio {
         val genConfig = GenerationConfig(
             sid = voice.sid,
-            speed = 1.0f,
+            speed = SUPERTONIC_SPEED,
             numSteps = 5,
             extra = mapOf("lang" to if (lang == "ru") "ru" else "en"),
         )
@@ -523,6 +551,7 @@ private class SupertonicTtsBackend(
     }
 
     companion object {
+        const val SUPERTONIC_SPEED = 0.92f
         fun create(context: Context, modelDir: File): SupertonicTtsBackend {
             AssistantNativeLoader.ensureSherpaLoaded(context).getOrThrow()
             val supertonic = OfflineTtsSupertonicModelConfig(

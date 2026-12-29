@@ -216,6 +216,7 @@ internal class AssistantLlmEngine {
                     .setOffline(true)
                     .setFit(false)
                     .setCtxSize(AssistantConfig.LLM_CONTEXT_SIZE)
+                    .setCtxCheckpoints(AssistantConfig.LLM_CONTEXT_CHECKPOINTS)
                     .setBatchSize(AssistantConfig.LLM_BATCH_SIZE)
                     .setUbatchSize(AssistantConfig.LLM_UBATCH_SIZE)
                     .setThreads(AssistantConfig.LLM_THREADS)
@@ -224,7 +225,9 @@ internal class AssistantLlmEngine {
                     .setParallel(1)
                     .setCacheRamMib(0)
                     .setClearIdle(false)
-                    .setLoadMode(LoadMode.MMAP)
+                    // llama-android 6.0.0 does not expose --no-repack; LoadMode.NONE avoids keeping
+                    // a duplicate ~371 MiB clean GGUF file mmap in PSS alongside CPU_REPACK weights.
+                    .setLoadMode(LoadMode.NONE)
                     .setLogVerbosity(4)
                     .enableSlotsEndpoint()
 
@@ -235,8 +238,9 @@ internal class AssistantLlmEngine {
                 systemPrefixWarmed = false
                 val buildInfo = runCatching { LlamaModel.getLlamaCppBuildInfo() }.getOrDefault("unknown")
                 val msg = "${modelFile.name} loaded (llama-android, ctx=${AssistantConfig.LLM_CONTEXT_SIZE}, " +
+                    "ctxCheckpoints=${AssistantConfig.LLM_CONTEXT_CHECKPOINTS}, " +
                     "batch=${AssistantConfig.LLM_BATCH_SIZE}, ubatch=${AssistantConfig.LLM_UBATCH_SIZE}, " +
-                    "cacheRam=0, threads=${AssistantConfig.LLM_THREADS}/${AssistantConfig.LLM_THREADS_BATCH}, " +
+                    "cacheRam=0, loadMode=none, threads=${AssistantConfig.LLM_THREADS}/${AssistantConfig.LLM_THREADS_BATCH}, " +
                     "stateless=true, nativeHeap=$heapBeforeMb->$heapAfterMb MB, build=$buildInfo)"
                 loadedModelSummary = msg
                 Log.i(TAG, msg)

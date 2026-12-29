@@ -23,7 +23,9 @@ class AssistantMemoryPolicyTest {
     @Test
     fun assistantConfig_usesCompactLlmBuffers() {
         assertEquals(1024, AssistantConfig.LLM_CONTEXT_SIZE)
+        assertEquals(0, AssistantConfig.LLM_CONTEXT_CHECKPOINTS)
         assertEquals(256, AssistantConfig.LLM_BATCH_SIZE)
         assertEquals(256, AssistantConfig.LLM_UBATCH_SIZE)
+        assertEquals(120_000L, AssistantConfig.TTS_IDLE_UNLOAD_TIMEOUT_MS)
     }
 }

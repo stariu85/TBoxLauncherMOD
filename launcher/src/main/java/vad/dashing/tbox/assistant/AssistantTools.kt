@@ -54,6 +54,7 @@ import vad.dashing.tbox.ui.launcher.PlatformAudioRepository
 import vad.dashing.tbox.ui.launcher.PlatformVolumeChannel
 import vad.dashing.tbox.ui.launcher.isTrunkOpenAllowed
 import vad.dashing.tbox.ui.launcher.launchDestinationShortcut
+import vad.dashing.tbox.ui.launcher.launchLauncherApp
 import vad.dashing.tbox.ui.launcher.launchLauncherAppEmbedded
 import vad.dashing.tbox.ui.launcher.launchLauncherAppFullscreen
 import vad.dashing.tbox.ui.launcher.mergeTireStateWithCanData
@@ -348,8 +349,8 @@ internal object AssistantAppMatcher {
             listOf("com.whatsapp"),
         setOf("браузер", "хром", "chrome", "яндекс браузер") to
             listOf("com.yandex.browser", "com.android.chrome"),
-        setOf("радио", "radio") to
-            listOf("com.mengbo.radio", "com.adayo.app.radio"),
+        setOf("радио", "radio", "штатное радио", "штатный медиаплеер", "radio app") to
+            listOf("com.wt.multimedia.local", "com.mengbo.radio", "com.adayo.app.radio"),
         setOf("настройки", "settings") to
             listOf("com.android.settings"),
         setOf("камера", "камеры", "камеры 360", "360", "круговой обзор", "авм", "avm") to
@@ -521,7 +522,7 @@ internal object AssistantTools {
                 val query = call.args.optString("query").trim()
                 AssistantToolExecutionResult.CloudDelegation(
                     query = query,
-                    fallbackReply = reply.ifBlank { "Передаю запрос в облако" },
+                    fallbackReply = reply.trim(),
                 )
             }
             "reply_only" -> AssistantToolExecutionResult.Executed(call.tool, reply.ifBlank { "Готово" })
@@ -1507,14 +1508,40 @@ internal object AssistantTools {
         return AssistantAppMatcher.findBestMatch(trimmed, apps)
     }
 
+    internal const val DOCK_RADIO_PACKAGE = "com.wt.multimedia.local"
+
+    private val RADIO_APP_QUERY_ALIASES = setOf(
+        "радио",
+        "radio",
+        "штатное радио",
+        "штатный медиаплеер",
+        "radio app",
+        "fm радио",
+        "фм радио",
+    )
+
+    internal fun isRadioAppQuery(query: String): Boolean {
+        val trimmed = query.trim()
+        if (trimmed.equals(DOCK_RADIO_PACKAGE, ignoreCase = true)) return true
+        return AssistantAppMatcher.normalize(trimmed) in RADIO_APP_QUERY_ALIASES
+    }
+
     private fun executeOpenApp(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
         val query = args.optString("query").trim()
         if (query.isBlank()) {
             return AssistantToolExecutionResult.Failed("open_app", "Не указано название приложения")
         }
+        if (isRadioAppQuery(query)) {
+            launchLauncherApp(context, DOCK_RADIO_PACKAGE)
+            return AssistantToolExecutionResult.Executed("open_app", reply.ifBlank { "Открываю радио" })
+        }
         val match = matchInstalledApp(context, query)
             ?: return AssistantToolExecutionResult.Failed("open_app", "Приложение «$query» не найдено")
-        launchLauncherAppEmbedded(context, match.first)
+        if (match.first.equals(DOCK_RADIO_PACKAGE, ignoreCase = true)) {
+            launchLauncherApp(context, match.first)
+        } else {
+            launchLauncherAppEmbedded(context, match.first)
+        }
         return AssistantToolExecutionResult.Executed("open_app", reply.ifBlank { "Открываю ${match.second}" })
     }
 

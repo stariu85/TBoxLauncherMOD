@@ -1,12 +1,12 @@
 package vad.dashing.tbox.assistant
 
 /**
- * Expands compact UI units and vehicle status abbreviations into natural spoken words for
- * offline TTS (`Supertonic 3`), keeping the displayed UI text concise.
+ * Expands compact UI units, vehicle status abbreviations, and numeric values into natural spoken
+ * words for offline TTS (`Supertonic 3`), keeping the displayed UI text concise.
  *
- * Numeric values stay as digits so the TTS backend applies its own number reading (built-in G2P
- * for Supertonic 3), while Russian/English unit nouns are properly inflected for the preceding
- * number.
+ * Russian/English unit nouns are first inflected for the preceding number while it is still in
+ * digit form, then numeric values are spelled out as words so compact multilingual TTS backends
+ * do not skip or rush digits.
  */
 internal object AssistantSpeechNormalizer {
 
@@ -469,6 +469,9 @@ internal object AssistantSpeechNormalizer {
             text = regex.replace(text, replacement)
         }
 
+        // Spell out numbers as words so Supertonic 3 reads digits clearly and at an even pace.
+        text = spellOutNumbers(text, isRu)
+
         // Clean up minor punctuation artifacts created by replacements.
         return text
             .replace(Regex("""\s*:\s*\."""), ".")
@@ -476,5 +479,232 @@ internal object AssistantSpeechNormalizer {
             .replace(Regex("""\s+([,.;:!?])"""), "$1")
             .replace(Regex("""\s+"""), " ")
             .trim()
+    }
+
+    private val TIME_REGEX = Regex("""(?<!\d)(\d{1,2}):([0-5]\d)(?!\d)""")
+    private val PLUS_DIGITS_REGEX = Regex("""(?<![\p{L}\d])\+(\d{7,})(?!\d)""")
+    private val NUMBER_TOKEN_REGEX = Regex("""(?<![\p{L}\d])([−-]?)(\d+)(?:[.,](\d+))?(?![\p{L}\d])""")
+    private val RU_FEMININE_NEXT_WORD_REGEX =
+        Regex("""^\s+(?:секунд\p{L}*|минут\p{L}*|миллисекунд\p{L}*|мил\p{L}*)""", RegexOption.IGNORE_CASE)
+
+    private val RU_UNITS_M = arrayOf(
+        "", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять",
+    )
+    private val RU_UNITS_F = arrayOf(
+        "", "одна", "две", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять",
+    )
+    private val RU_TEENS = arrayOf(
+        "десять", "одиннадцать", "двенадцать", "тринадцать", "четырнадцать",
+        "пятнадцать", "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать",
+    )
+    private val RU_TENS = arrayOf(
+        "", "", "двадцать", "тридцать", "сорок", "пятьдесят",
+        "шестьдесят", "семьдесят", "восемьдесят", "девяносто",
+    )
+    private val RU_HUNDREDS = arrayOf(
+        "", "сто", "двести", "триста", "четыреста", "пятьсот",
+        "шестьсот", "семьсот", "восемьсот", "девятьсот",
+    )
+    private val RU_DIGITS = arrayOf(
+        "ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять",
+    )
+
+    private val EN_UNITS = arrayOf(
+        "", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    )
+    private val EN_TEENS = arrayOf(
+        "ten", "eleven", "twelve", "thirteen", "fourteen",
+        "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+    )
+    private val EN_TENS = arrayOf(
+        "", "", "twenty", "thirty", "forty", "fifty",
+        "sixty", "seventy", "eighty", "ninety",
+    )
+    private val EN_DIGITS = arrayOf(
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    )
+
+    private fun spellOutNumbers(input: String, isRu: Boolean): String {
+        var text = PLUS_DIGITS_REGEX.replace(input) { m ->
+            val prefix = if (isRu) "плюс " else "plus "
+            prefix + spellDigitsIndividually(m.groupValues[1], isRu)
+        }
+        text = TIME_REGEX.replace(text) { m ->
+            val hh = m.groupValues[1].toIntOrNull() ?: return@replace m.value
+            val mmStr = m.groupValues[2]
+            val mm = mmStr.toIntOrNull() ?: return@replace m.value
+            if (hh > 23 || mm > 59) return@replace m.value
+            val hWords = if (isRu) intToRuWords(hh, feminine = false) else intToEnWords(hh)
+            val mWords = when {
+                mm == 0 -> if (isRu) "ноль ноль" else "oh oh"
+                mm < 10 -> if (isRu) "ноль ${RU_DIGITS[mm]}" else "oh ${EN_DIGITS[mm]}"
+                else -> if (isRu) intToRuWords(mm, feminine = false) else intToEnWords(mm)
+            }
+            "$hWords $mWords"
+        }
+        return NUMBER_TOKEN_REGEX.replace(text) { m ->
+            val sign = m.groupValues[1]
+            val intPartRaw = m.groupValues[2]
+            val fracPartRaw = m.groupValues[3]
+            val isNegative = sign.isNotEmpty()
+            val afterMatch = text.substring(m.range.last + 1)
+
+            // Long numeric sequences (e.g. phone numbers, IDs) should be read digit by digit.
+            if (fracPartRaw.isEmpty() && intPartRaw.length >= 7) {
+                val spoken = spellDigitsIndividually(intPartRaw, isRu)
+                return@replace if (isNegative) (if (isRu) "минус $spoken" else "minus $spoken") else spoken
+            }
+
+            // Preserve leading zeros when reading very short integer codes isn't intended;
+            // parse integer magnitude cleanly.
+            val intVal = intPartRaw.toLongOrNull()
+            if (intVal == null || intVal > 999_999_999L) {
+                val spoken = spellDigitsIndividually(intPartRaw, isRu)
+                return@replace if (isNegative) (if (isRu) "минус $spoken" else "minus $spoken") else spoken
+            }
+
+            val hasNonZeroFrac = fracPartRaw.isNotEmpty() && fracPartRaw.any { it != '0' }
+            val useFeminine = isRu && !hasNonZeroFrac && RU_FEMININE_NEXT_WORD_REGEX.containsMatchIn(afterMatch)
+            val signPrefix = if (isNegative) (if (isRu) "минус " else "minus ") else ""
+
+            if (!hasNonZeroFrac) {
+                val intWords = if (isRu) {
+                    intToRuWords(intVal.toInt(), feminine = useFeminine)
+                } else {
+                    intToEnWords(intVal.toInt())
+                }
+                "$signPrefix$intWords"
+            } else if (isRu) {
+                "$signPrefix${spellRuDecimal(intVal.toInt(), fracPartRaw)}"
+            } else {
+                val intWords = intToEnWords(intVal.toInt())
+                val fracWords = spellEnFractionPart(fracPartRaw)
+                "$signPrefix$intWords point $fracWords"
+            }
+        }
+    }
+
+    private fun spellRuDecimal(intVal: Int, rawFrac: String): String {
+        val trimmed = rawFrac.trimEnd('0').ifEmpty { "0" }
+        val intWords = intToRuWords(intVal, feminine = true)
+        val wholeWord = pluralForm(intVal, "целая", "целых", "целых")
+        val fracVal = trimmed.toIntOrNull()
+        if (trimmed.length > 3 || fracVal == null) {
+            return "$intWords $wholeWord ${spellDigitsIndividually(trimmed, isRu = true)}"
+        }
+        val fracWords = intToRuWords(fracVal, feminine = true)
+        val unitWord = when (trimmed.length) {
+            1 -> pluralForm(fracVal, "десятая", "десятых", "десятых")
+            2 -> pluralForm(fracVal, "сотая", "сотых", "сотых")
+            else -> pluralForm(fracVal, "тысячная", "тысячных", "тысячных")
+        }
+        return "$intWords $wholeWord $fracWords $unitWord"
+    }
+
+    private fun spellEnFractionPart(rawFrac: String): String {
+        val trimmed = rawFrac.trimEnd('0').ifEmpty { "0" }
+        val leadingZeros = trimmed.takeWhile { it == '0' }.length
+        if (leadingZeros > 0 || trimmed.length > 2) {
+            return spellDigitsIndividually(trimmed, isRu = false)
+        }
+        val fracVal = trimmed.toIntOrNull() ?: return spellDigitsIndividually(trimmed, isRu = false)
+        return intToEnWords(fracVal)
+    }
+
+    private fun spellDigitsIndividually(digits: String, isRu: Boolean): String {
+        val table = if (isRu) RU_DIGITS else EN_DIGITS
+        return digits.mapNotNull { ch ->
+            if (ch in '0'..'9') table[ch - '0'] else null
+        }.joinToString(" ")
+    }
+
+    private fun intToRuWords(value: Int, feminine: Boolean): String {
+        if (value == 0) return "ноль"
+        val parts = mutableListOf<String>()
+        val millions = value / 1_000_000
+        val thousands = (value % 1_000_000) / 1_000
+        val rest = value % 1_000
+
+        if (millions > 0) {
+            parts += triadToRuWords(millions, feminine = false)
+            parts += pluralForm(millions, "миллион", "миллиона", "миллионов")
+        }
+        if (thousands > 0) {
+            parts += triadToRuWords(thousands, feminine = true)
+            parts += pluralForm(thousands, "тысяча", "тысячи", "тысяч")
+        }
+        if (rest > 0) {
+            parts += triadToRuWords(rest, feminine = feminine)
+        }
+        return parts.joinToString(" ")
+    }
+
+    private fun triadToRuWords(value: Int, feminine: Boolean): String {
+        val parts = mutableListOf<String>()
+        val h = value / 100
+        val rem = value % 100
+        if (h > 0) parts += RU_HUNDREDS[h]
+        when {
+            rem in 10..19 -> parts += RU_TEENS[rem - 10]
+            rem > 0 -> {
+                val t = rem / 10
+                val u = rem % 10
+                if (t > 0) parts += RU_TENS[t]
+                if (u > 0) parts += if (feminine) RU_UNITS_F[u] else RU_UNITS_M[u]
+            }
+        }
+        return parts.joinToString(" ")
+    }
+
+    private fun pluralForm(value: Int, one: String, few: String, many: String): String {
+        val mod100 = value % 100
+        val mod10 = value % 10
+        return when {
+            mod100 in 11..19 -> many
+            mod10 == 1 -> one
+            mod10 in 2..4 -> few
+            else -> many
+        }
+    }
+
+    private fun intToEnWords(value: Int): String {
+        if (value == 0) return "zero"
+        val parts = mutableListOf<String>()
+        val millions = value / 1_000_000
+        val thousands = (value % 1_000_000) / 1_000
+        val rest = value % 1_000
+
+        if (millions > 0) {
+            parts += triadToEnWords(millions)
+            parts += "million"
+        }
+        if (thousands > 0) {
+            parts += triadToEnWords(thousands)
+            parts += "thousand"
+        }
+        if (rest > 0) {
+            parts += triadToEnWords(rest)
+        }
+        return parts.joinToString(" ")
+    }
+
+    private fun triadToEnWords(value: Int): String {
+        val parts = mutableListOf<String>()
+        val h = value / 100
+        val rem = value % 100
+        if (h > 0) {
+            parts += EN_UNITS[h]
+            parts += "hundred"
+        }
+        when {
+            rem in 10..19 -> parts += EN_TEENS[rem - 10]
+            rem > 0 -> {
+                val t = rem / 10
+                val u = rem % 10
+                if (t > 0) parts += EN_TENS[t]
+                if (u > 0) parts += EN_UNITS[u]
+            }
+        }
+        return parts.joinToString(" ")
     }
 }

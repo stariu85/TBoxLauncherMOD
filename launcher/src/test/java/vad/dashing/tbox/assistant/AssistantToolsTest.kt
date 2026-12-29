@@ -115,6 +115,8 @@ class AssistantToolsTest {
             history = emptyList(),
         )
         assertTrue(result is AssistantCloudResult.NotConfigured)
+        val reason = (result as AssistantCloudResult.NotConfigured).reason
+        assertFalse(reason.contains("какая погода"))
     }
 
     @Test
@@ -666,6 +668,25 @@ class AssistantToolsTest {
         val radioFm = AssistantFastPathRouter.route("радио fm")
         assertEquals("set_audio", radioFm?.tool)
         assertEquals("fm", radioFm?.stringArgs?.get("radio_band"))
+
+        for (phrase in listOf("включи радио", "открой радио", "open radio", "turn on radio")) {
+            val openRadio = AssistantFastPathRouter.route(phrase)
+            assertEquals(phrase, "open_app", openRadio?.tool)
+            assertEquals(phrase, "радио", openRadio?.stringArgs?.get("query"))
+        }
+        assertTrue(AssistantTools.isRadioAppQuery("радио"))
+        assertTrue(AssistantTools.isRadioAppQuery("radio"))
+        assertTrue(AssistantTools.isRadioAppQuery("com.wt.multimedia.local"))
+        assertEquals(
+            "com.wt.multimedia.local" to "Мультимедиа",
+            AssistantAppMatcher.findBestMatch(
+                "radio",
+                listOf(
+                    "com.mengbo.radio" to "Radio",
+                    "com.wt.multimedia.local" to "Мультимедиа",
+                ),
+            ),
+        )
 
         val recOn = AssistantFastPathRouter.route("включи регистратор")
         assertEquals("open_camera", recOn?.tool)

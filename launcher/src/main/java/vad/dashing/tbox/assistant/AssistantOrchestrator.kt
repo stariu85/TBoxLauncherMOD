@@ -1481,11 +1481,11 @@ internal object AssistantOrchestrator {
                     val query = execution.query.ifBlank { userText }
                     val effectiveSnapshot = AssistantTools.buildVehicleStateSnapshot()
                     DclLogRecorder.log("Assistant", "CloudDelegation (compound): \"$query\"")
-                    val cloudReply = when (val res = cloudFallback.ask(query, effectiveSnapshot, history.toList())) {
-                        is AssistantCloudResult.Answer -> res.text
-                        is AssistantCloudResult.NotConfigured -> res.reason
-                        is AssistantCloudResult.Error -> "Ошибка облачной модели: ${res.message}"
-                    }
+                    val (cloudReply, _) = resolveCloudDelegation(
+                        query = query,
+                        fallbackReply = execution.fallbackReply,
+                        snapshot = effectiveSnapshot,
+                    )
                     messages += cloudReply
                 }
             }
@@ -1610,18 +1610,18 @@ internal object AssistantOrchestrator {
                 val query = execution.query.ifBlank { userText }
                 val effectiveSnapshot = snapshot.ifBlank { AssistantTools.buildVehicleStateSnapshot() }
                 DclLogRecorder.log("Assistant", "CloudDelegation: \"$query\"")
-                val cloudReply = when (val res = cloudFallback.ask(query, effectiveSnapshot, history.toList())) {
-                    is AssistantCloudResult.Answer -> res.text
-                    is AssistantCloudResult.NotConfigured -> res.reason
-                    is AssistantCloudResult.Error -> "Ошибка облачной модели: ${res.message}"
-                }
+                val (cloudReply, triggeredCloud) = resolveCloudDelegation(
+                    query = query,
+                    fallbackReply = execution.fallbackReply,
+                    snapshot = effectiveSnapshot,
+                )
                 rememberTurn(userText, cloudReply)
                 _state.update {
                     it.copy(
                         stage = AssistantStage.RESULT,
                         statusText = cloudReply,
                         lastReply = cloudReply,
-                        cloudFallbackTriggered = true,
+                        cloudFallbackTriggered = triggeredCloud,
                         errorMessage = null,
                         phoneChoices = emptyList(),
                     )
@@ -1638,6 +1638,25 @@ internal object AssistantOrchestrator {
             else -> RESULT_AUTO_HIDE_MS
         }
         scheduleOverlayHide(hideDelay)
+    }
+
+    private suspend fun resolveCloudDelegation(
+        query: String,
+        fallbackReply: String,
+        snapshot: String,
+    ): Pair<String, Boolean> {
+        return when (val res = cloudFallback.ask(query, snapshot, history.toList())) {
+            is AssistantCloudResult.Answer -> res.text to true
+            is AssistantCloudResult.NotConfigured -> {
+                val trimmedFallback = fallbackReply.trim()
+                val lowerFallback = trimmedFallback.lowercase()
+                val usableLocalReply = trimmedFallback.isNotEmpty() &&
+                    !lowerFallback.contains("облак") &&
+                    !lowerFallback.contains("cloud")
+                (if (usableLocalReply) trimmedFallback else res.reason) to false
+            }
+            is AssistantCloudResult.Error -> "Ошибка облачной модели: ${res.message}" to true
+        }
     }
 
     private fun rememberTurn(userText: String, reply: String) {

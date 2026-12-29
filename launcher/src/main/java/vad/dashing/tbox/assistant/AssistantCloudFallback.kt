@@ -33,6 +33,6 @@ internal object UnconfiguredAssistantCloudFallback : AssistantCloudFallback {
         vehicleContext: String,
         history: List<AssistantTurn>,
     ): AssistantCloudResult = AssistantCloudResult.NotConfigured(
-        reason = "Облачная модель пока не подключена (запрос: \"$query\").",
+        reason = "Этот вопрос вне команд автомобиля, а облачная модель пока не подключена.",
     )
 }
