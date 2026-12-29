@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.wifi.WifiManager
 import android.provider.Settings
 import android.widget.Toast
+import vad.dashing.tbox.assistant.AssistantTrainingRecorder
+import vad.dashing.tbox.assistant.LearnedAction
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -311,6 +313,9 @@ internal fun quickControlRequiredCanSignals(actionKey: String): Set<MbCanSignal>
 }
 
 internal fun recallSeatMemorySlot(context: Context, slot: Int, scope: CoroutineScope) {
+    if (AssistantTrainingRecorder.isRecording) {
+        AssistantTrainingRecorder.record(LearnedAction.SeatMemory(slot))
+    }
     activeSeatMemorySlotFlow.value = slot
     Toast.makeText(context, context.getString(R.string.top_shade_seat_memory_toast, slot), Toast.LENGTH_SHORT).show()
     scope.launch(Dispatchers.IO) {
@@ -787,7 +792,14 @@ internal fun executeQuickControlAction(
                 Toast.makeText(context, context.getString(R.string.top_shade_shift_to_p), Toast.LENGTH_SHORT).show()
             }
         }
-        "windows" -> triggerSequentialWindows(0, scope)
+        "windows" -> {
+            if (AssistantTrainingRecorder.isRecording) {
+                AssistantTrainingRecorder.record(
+                    LearnedAction.QuickControl(actionKey, context.getString(R.string.top_shade_tile_windows)),
+                )
+            }
+            triggerSequentialWindows(0, scope)
+        }
         "seat_memory_1", "seat_memory_2", "seat_memory_3",
         "seat_memory_4", "seat_memory_5", "seat_memory_6" -> {
             val slot = actionKey.removePrefix("seat_memory_").toIntOrNull() ?: 1
@@ -811,9 +823,24 @@ internal fun executeQuickControlAction(
             onClose()
             launchMirrorAdjustSettingsEmbedded(context)
         }
-        "acc" -> LauncherCruisePresetController.launchStatusSingleTap(context)
-        "ngp" -> LauncherCruisePresetController.launchNgpWithSetMinus(context)
+        "acc" -> {
+            if (AssistantTrainingRecorder.isRecording) {
+                AssistantTrainingRecorder.record(LearnedAction.QuickControl("acc", "ACC"))
+            }
+            LauncherCruisePresetController.launchStatusSingleTap(context)
+        }
+        "ngp" -> {
+            if (AssistantTrainingRecorder.isRecording) {
+                AssistantTrainingRecorder.record(
+                    LearnedAction.QuickControl("ngp", context.getString(R.string.launcher_cruise_ngp_title)),
+                )
+            }
+            LauncherCruisePresetController.launchNgpWithSetMinus(context)
+        }
         "adas_dist" -> {
+            if (AssistantTrainingRecorder.isRecording) {
+                AssistantTrainingRecorder.record(LearnedAction.QuickControl("adas_dist", "DIST"))
+            }
             val adas = LauncherDevVehicleState.adasStateOrNull() ?: LauncherAdasRepository.state.value
             val rawGap = adas.timeGapLevel ?: LauncherDevVehicleState.adasTimeGapLevel
             val nextRaw = when (rawGap) {
@@ -825,6 +852,11 @@ internal fun executeQuickControlAction(
             LauncherCruisePresetController.setTimeGap(context, nextRaw)
         }
         "smart_acc" -> {
+            if (AssistantTrainingRecorder.isRecording) {
+                AssistantTrainingRecorder.record(
+                    LearnedAction.QuickControl(actionKey, actionKey),
+                )
+            }
             if (LauncherCruisePresetController.isSmartSpeedLimitActive.value) {
                 LauncherCruisePresetController.setSmartSpeedLimitActive(false)
             } else {
@@ -960,6 +992,11 @@ internal fun executeQuickControlAction(
             runCatching {
                 val intent = Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
+                if (AssistantTrainingRecorder.isRecording) {
+                    AssistantTrainingRecorder.record(
+                        LearnedAction.OpenOverlay(LearnedAction.OVERLAY_ANDROID_WIFI_SETTINGS),
+                    )
+                }
                 onClose()
             }
         }
@@ -985,20 +1022,40 @@ internal fun executeQuickControlAction(
             launchLauncherAppFullscreen(context, "com.mengbo.avm")
         }
         "reset_trip_auto" -> {
+            if (AssistantTrainingRecorder.isRecording) {
+                AssistantTrainingRecorder.record(
+                    LearnedAction.QuickControl(actionKey, context.getString(R.string.widget_toast_trip_auto_reset)),
+                )
+            }
             CanDataRepository.resetLocalTripDistance()
             Toast.makeText(context, context.getString(R.string.widget_toast_trip_auto_reset), Toast.LENGTH_SHORT).show()
         }
         "reset_trip_manual" -> {
+            if (AssistantTrainingRecorder.isRecording) {
+                AssistantTrainingRecorder.record(
+                    LearnedAction.QuickControl(actionKey, context.getString(R.string.widget_toast_trip_manual_reset)),
+                )
+            }
             CanDataRepository.resetManualTripDistance()
             Toast.makeText(context, context.getString(R.string.widget_toast_trip_manual_reset), Toast.LENGTH_SHORT).show()
         }
         "reset_avg_fuel" -> {
+            if (AssistantTrainingRecorder.isRecording) {
+                AssistantTrainingRecorder.record(
+                    LearnedAction.QuickControl(actionKey, context.getString(R.string.widget_toast_avg_fuel_reset)),
+                )
+            }
             CanDataRepository.resetOverallAverageFuelConsumption()
             Toast.makeText(context, context.getString(R.string.widget_toast_avg_fuel_reset), Toast.LENGTH_SHORT).show()
         }
         else -> {
             when {
                 actionKey.startsWith("tbm_auto:") -> {
+                    if (AssistantTrainingRecorder.isRecording) {
+                        AssistantTrainingRecorder.record(
+                            LearnedAction.QuickControl(actionKey, actionKey),
+                        )
+                    }
                     onClose()
                     val parts = actionKey.removePrefix("tbm_auto:").split(":")
                     val autoId = parts.getOrNull(0) ?: ""
@@ -1027,6 +1084,11 @@ internal fun executeQuickControlAction(
                     }
                 }
                 actionKey.startsWith("destination:") -> {
+                    if (AssistantTrainingRecorder.isRecording) {
+                        AssistantTrainingRecorder.record(
+                            LearnedAction.QuickControl(actionKey, actionKey),
+                        )
+                    }
                     onClose()
                     val url = actionKey.removePrefix("destination:")
                     if (url.isNotBlank()) {
@@ -1037,6 +1099,11 @@ internal fun executeQuickControlAction(
                     val presetId = destinationPresetIdFromActionKey(actionKey)
                     val preset = presetId?.let { LauncherDestinationPresetStore.getPreset(context, it) }
                     if (preset != null) {
+                        if (AssistantTrainingRecorder.isRecording) {
+                            AssistantTrainingRecorder.record(
+                                LearnedAction.QuickControl(actionKey, preset.title),
+                            )
+                        }
                         onClose()
                         launchDestinationShortcut(
                             context = context,
@@ -1049,6 +1116,11 @@ internal fun executeQuickControlAction(
                     val presetId = phonePresetIdFromActionKey(actionKey)
                     val preset = presetId?.let { LauncherPhonePresetStore.getPreset(context, it) }
                     if (preset != null) {
+                        if (AssistantTrainingRecorder.isRecording) {
+                            AssistantTrainingRecorder.record(
+                                LearnedAction.QuickControl(actionKey, preset.name),
+                            )
+                        }
                         onClose()
                         dialPhoneNumberOrRequestPermission(context, preset.number)
                     }

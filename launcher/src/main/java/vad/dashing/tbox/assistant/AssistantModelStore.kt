@@ -230,6 +230,9 @@ internal object AssistantModelStore {
                         } else {
                             Log.i(TAG, "Downloaded ${spec.fileName}: ${destination.length()} bytes")
                             DclLogRecorder.log("Assistant", "Download done: ${spec.fileName} (${destination.length()} bytes)")
+                            if (spec.kind == AssistantModelKind.LLM) {
+                                removeLegacyLlmFiles(dir, currentFileName = spec.fileName)
+                            }
                         }
                     } finally {
                         if (isNativeBundle && destination.exists()) {
@@ -304,6 +307,23 @@ internal object AssistantModelStore {
             b >= 1024L * 1024L -> "%.1f МБ".format(b / (1024.0 * 1024.0))
             b >= 1024L -> "%.0f КБ".format(b / 1024.0)
             else -> "$b Б"
+        }
+    }
+
+    private fun removeLegacyLlmFiles(dir: File, currentFileName: String) {
+        for (legacyName in AssistantConfig.LEGACY_LLM_FILE_NAMES) {
+            if (legacyName == currentFileName) continue
+            val legacyFile = File(dir, legacyName)
+            if (legacyFile.isFile) {
+                val size = legacyFile.length()
+                val deleted = runCatching { legacyFile.delete() }.getOrDefault(false)
+                if (deleted) {
+                    Log.i(TAG, "Removed legacy LLM file $legacyName ($size bytes)")
+                    DclLogRecorder.log("Assistant", "Removed legacy LLM: $legacyName ($size bytes)")
+                } else {
+                    Log.w(TAG, "Failed to remove legacy LLM file $legacyName")
+                }
+            }
         }
     }
 

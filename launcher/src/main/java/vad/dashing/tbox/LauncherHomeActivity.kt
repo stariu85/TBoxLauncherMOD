@@ -609,6 +609,7 @@ class LauncherHomeActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         vad.dashing.tbox.DclLogRecorder.log("SYS_MEMORY", "LauncherHomeActivity onTrimMemory level=$level")
+        vad.dashing.tbox.assistant.AssistantOrchestrator.onTrimMemory(level)
     }
 
     @SuppressLint("BackPressed", "GestureBackNavigation")

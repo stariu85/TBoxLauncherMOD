@@ -14,4 +14,6 @@
 
     <color name="on_dark_background">#FFE2E2E6</color>
     <color name="on_light_background">#FF1A1C1E</color>
+
+    <color name="launcher_window_background">#FF0F1115</color>
 </resources>

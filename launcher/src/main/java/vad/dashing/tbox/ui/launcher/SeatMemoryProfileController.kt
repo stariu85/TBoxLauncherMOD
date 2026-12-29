@@ -154,6 +154,11 @@ internal object LauncherProfileSwitchCoordinator {
         _isSwitchingFlow.value = true
         _switchingProfileIndexFlow.value = profile.index
         onSlotChanged?.invoke(slot)
+        if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.SwitchProfile(profile.index, displayName),
+            )
+        }
 
         val requestLog = "applyProfile start index=${profile.index} name=\"$displayName\" memorySlot=${profile.memorySlot}"
         Log.i(TAG, requestLog)
@@ -209,6 +214,11 @@ internal class SeatMemoryProfileController(
     fun apply(slot: Int) {
         activeSlot = slot
         seatOnlyJob?.cancel()
+        if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.SeatMemory(slot),
+            )
+        }
         Toast.makeText(
             context,
             context.getString(R.string.top_shade_seat_memory_toast, slot),

@@ -1,6 +1,7 @@
 package vad.dashing.tbox.assistant
 
 import android.Manifest
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.SystemClock
@@ -10,8 +11,10 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -21,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import vad.dashing.tbox.DclLogRecorder
@@ -111,6 +115,12 @@ internal data class AssistantUiState(
             isTraining
 }
 
+@Suppress("DEPRECATION")
+internal fun shouldUnloadAssistantOnTrimMemory(level: Int): Boolean =
+    level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+        level == ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+        level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+
 internal object AssistantOrchestrator {
     private const val TAG = "AssistantOrchestrator"
     private const val RESULT_AUTO_HIDE_MS = 4_500L
@@ -133,6 +143,9 @@ internal object AssistantOrchestrator {
 
     private var activeJob: Job? = null
     private var incomingCallJob: Job? = null
+
+    @Volatile
+    private var incomingCallStatusCallback: ((String?) -> Unit)? = null
     @Volatile
     private var unloadJob: Job? = null
     private var autoHideJob: Job? = null
@@ -306,10 +319,7 @@ internal object AssistantOrchestrator {
                 }
                 scheduleOverlayHide()
             } finally {
-                if (AssistantConfig.isAutoUnloadEnabled(appContext) && !_state.value.isTraining) {
-                    AssistantTtsEngine.awaitActivePlayback()
-                    unloadModels(updateStatus = false)
-                }
+                maybeAutoUnloadAfterSession(appContext, currentCoroutineContext()[Job])
             }
         }
     }
@@ -382,6 +392,8 @@ internal object AssistantOrchestrator {
                     )
                 }
                 scheduleOverlayHide()
+            } finally {
+                maybeAutoUnloadAfterSession(appContext, currentCoroutineContext()[Job])
             }
         }
     }
@@ -532,12 +544,19 @@ internal object AssistantOrchestrator {
             return
         }
 
-        cancelIncomingCallAnnouncement()
-        incomingCallJob = scope.launch {
+        cancelIncomingCallAnnouncement(clearStatus = false)
+        incomingCallStatusCallback = onStatusChanged
+        lateinit var selfJob: Job
+        val notifyStatus: (String?) -> Unit = { status ->
+            if (incomingCallJob === selfJob) {
+                onStatusChanged(status)
+            }
+        }
+        selfJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val isRussian = Locale.getDefault().language.equals("ru", ignoreCase = true)
                 val phrase = CallerIdResolver.formatIncomingCallAnnouncement(callerName, isRussian)
-                onStatusChanged(appContext.getString(R.string.assistant_announce_speaking))
+                notifyStatus(appContext.getString(R.string.assistant_announce_speaking))
 
                 val ttsJob = AssistantTtsEngine.speakAsync(
                     context = appContext,
@@ -559,7 +578,7 @@ internal object AssistantOrchestrator {
                 }
                 currentCoroutineContext().ensureActive()
 
-                onStatusChanged(appContext.getString(R.string.assistant_announce_listening))
+                notifyStatus(appContext.getString(R.string.assistant_announce_listening))
                 val capture = audioEngine.captureUtterance(
                     context = appContext,
                     cueGuardMs = 150L,
@@ -579,17 +598,38 @@ internal object AssistantOrchestrator {
             } catch (e: Throwable) {
                 Log.w(TAG, "announceIncomingCallAndListen failed", e)
             } finally {
-                onStatusChanged(null)
+                if (incomingCallJob === selfJob) {
+                    incomingCallJob = null
+                    incomingCallStatusCallback = null
+                    onStatusChanged(null)
+                    if (AssistantConfig.isAutoUnloadEnabled(appContext) &&
+                        !_state.value.isBusy &&
+                        !externalLlmBusy.get() &&
+                        !llmEngine.isLoaded
+                    ) {
+                        audioEngine.release()
+                        AssistantTtsEngine.release()
+                    }
+                }
             }
         }
+        incomingCallJob = selfJob
+        selfJob.start()
     }
 
-    fun cancelIncomingCallAnnouncement() {
-        val job = incomingCallJob ?: return
+    fun cancelIncomingCallAnnouncement(clearStatus: Boolean = true) {
+        val job = incomingCallJob
+        val statusCb = incomingCallStatusCallback
         incomingCallJob = null
-        job.cancel()
-        audioEngine.requestStopListening()
-        AssistantTtsEngine.stop()
+        incomingCallStatusCallback = null
+        if (job != null) {
+            job.cancel()
+            audioEngine.requestStopListening()
+            AssistantTtsEngine.stop()
+        }
+        if (clearStatus) {
+            statusCb?.invoke(null)
+        }
     }
 
     fun startTrainingMode(
@@ -1163,6 +1203,38 @@ internal object AssistantOrchestrator {
         return true
     }
 
+    private fun hasAnyModelsLoaded(): Boolean =
+        audioEngine.isLoaded ||
+            llmEngine.isLoaded ||
+            AssistantTtsEngine.state.value.loadedModel != null
+
+    private suspend fun maybeAutoUnloadAfterSession(appContext: Context, sessionJob: Job?) {
+        if (!AssistantConfig.isAutoUnloadEnabled(appContext) || _state.value.isTraining) return
+        if (!hasAnyModelsLoaded()) return
+        withContext(NonCancellable) {
+            AssistantTtsEngine.awaitActivePlayback()
+            if (sessionJob != null && activeJob !== sessionJob) {
+                return@withContext
+            }
+            if (!AssistantConfig.isAutoUnloadEnabled(appContext) || _state.value.isTraining) {
+                return@withContext
+            }
+            if (!hasAnyModelsLoaded()) return@withContext
+            unloadModels(updateStatus = false)
+        }
+    }
+
+    fun onTrimMemory(level: Int) {
+        if (!shouldUnloadAssistantOnTrimMemory(level)) return
+        if (_state.value.isBusy || externalLlmBusy.get() || incomingCallJob?.isActive == true) {
+            DclLogRecorder.log("Assistant", "Trim memory level=$level ignored: assistant is busy")
+            return
+        }
+        if (!hasAnyModelsLoaded()) return
+        DclLogRecorder.log("Assistant", "Trim memory level=$level: unloading models from RAM")
+        unloadModels(updateStatus = false)
+    }
+
     fun unloadModels(updateStatus: Boolean = true) {
         AssistantTtsEngine.release()
         audioEngine.requestStopListening()
@@ -1618,6 +1690,7 @@ internal object AssistantOrchestrator {
         if (_state.value.isBusy || !externalLlmBusy.compareAndSet(false, true)) {
             return ExternalLlmQueryResult.Busy
         }
+        var loadedByThisCall = false
         return try {
             unloadJob?.join()
             var loadMs = 0L
@@ -1633,6 +1706,7 @@ internal object AssistantOrchestrator {
                     return ExternalLlmQueryResult.LoadFailed(msg)
                 }
                 loadMs = SystemClock.elapsedRealtime() - loadStart
+                loadedByThisCall = true
             }
 
             val inferenceResult = withTimeoutOrNull(options.timeoutMs.toLong()) {
@@ -1678,6 +1752,16 @@ internal object AssistantOrchestrator {
             llmEngine.cancelActiveInference()
             ExternalLlmQueryResult.InferenceFailed(cancelled.message ?: "LLM inference canceled")
         } finally {
+            if (loadedByThisCall &&
+                AssistantConfig.isAutoUnloadEnabled(appContext) &&
+                !_state.value.isBusy
+            ) {
+                withContext(NonCancellable) {
+                    runCatching { llmEngine.release() }
+                    DclLogRecorder.log("Assistant", "External LLM auto-unloaded from RAM")
+                    _state.update { it.copy(modelsLoaded = audioEngine.isLoaded && llmEngine.isLoaded) }
+                }
+            }
             externalLlmBusy.set(false)
         }
     }

@@ -74,7 +74,7 @@ internal object RootSvcWmBridge {
         }
     }
 
-    private fun <T> callLegacyDclwmWithEnsure(
+    internal fun <T> callLegacyDclwmWithEnsure(
         context: Context,
         operation: String,
         block: (DclwmClient) -> T,

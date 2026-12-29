@@ -369,6 +369,13 @@ internal fun sendToggleHvacSync(context: Context) {
             )
             if (writtenPass == null) {
                 sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.HVAC_FR_TEMPERATURE, driverRaw)
+            } else if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                    vad.dashing.tbox.assistant.LearnedAction.CanSetProperty(
+                        MbCanKnownVehiclePropertyId.HVAC_FR_TEMPERATURE,
+                        driverRaw,
+                    ),
+                )
             }
         }
         val syncOnRaw = 2 // 2 = On for HVAC_SYNC_SWITCH
@@ -378,6 +385,13 @@ internal fun sendToggleHvacSync(context: Context) {
         )
         if (writtenSync == null) {
             sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.HVAC_SYNC_SWITCH, syncOnRaw)
+        } else if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.CanSetProperty(
+                    MbCanKnownVehiclePropertyId.HVAC_SYNC_SWITCH,
+                    syncOnRaw,
+                ),
+            )
         }
     } else {
         // Turning SYNC OFF
@@ -388,6 +402,13 @@ internal fun sendToggleHvacSync(context: Context) {
         )
         if (writtenSync == null) {
             sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.HVAC_SYNC_SWITCH, syncOffRaw)
+        } else if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.CanSetProperty(
+                    MbCanKnownVehiclePropertyId.HVAC_SYNC_SWITCH,
+                    syncOffRaw,
+                ),
+            )
         }
     }
 }
@@ -509,6 +530,13 @@ internal fun sendAdjustHvacTemperature(
                 )
                 if (written1 == null) {
                     sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.HVAC_TEMPERATURE, nextRaw)
+                } else if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                    vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                        vad.dashing.tbox.assistant.LearnedAction.CanSetProperty(
+                            MbCanKnownVehiclePropertyId.HVAC_TEMPERATURE,
+                            nextRaw,
+                        ),
+                    )
                 }
             } else {
                 if (zone == HvacTempZone.Passenger && syncActive) {
@@ -520,6 +548,13 @@ internal fun sendAdjustHvacTemperature(
                     )
                     if (writtenSync == null) {
                         sendSetMbCanProperty(context, MbCanKnownVehiclePropertyId.HVAC_SYNC_SWITCH, syncOffRaw)
+                    } else if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                        vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                            vad.dashing.tbox.assistant.LearnedAction.CanSetProperty(
+                                MbCanKnownVehiclePropertyId.HVAC_SYNC_SWITCH,
+                                syncOffRaw,
+                            ),
+                        )
                     }
                 }
 
@@ -531,6 +566,10 @@ internal fun sendAdjustHvacTemperature(
                 val written = MbCanEngineFacade.canSetVehicleParam(propertyId, nextRaw)
                 if (written == null) {
                     sendSetMbCanProperty(context, propertyId, nextRaw)
+                } else if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                    vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                        vad.dashing.tbox.assistant.LearnedAction.CanSetProperty(propertyId, nextRaw),
+                    )
                 }
             }
         } catch (_: Exception) {
@@ -749,6 +788,11 @@ internal fun sendAdjustAudioVolume(context: Context, delta: Int) {
         target,
         android.media.AudioManager.FLAG_SHOW_UI,
     )
+    if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+        vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+            vad.dashing.tbox.assistant.LearnedAction.MediaVolume(target),
+        )
+    }
 
     CoroutineScope(Dispatchers.IO).launch {
         runCatching { UniversalCanRepository.setAudioVolume(target) }

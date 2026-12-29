@@ -59,6 +59,25 @@ private val LAUNCH_CATEGORIES = listOf(
     null,
 )
 
+internal fun recordAppLaunchForTraining(
+    context: Context,
+    packageName: String,
+    activityName: String? = null,
+) {
+    if (!vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) return
+    val label = runCatching {
+        val pm = context.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+    }.getOrDefault(packageName)
+    vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+        vad.dashing.tbox.assistant.LearnedAction.LaunchApp(
+            packageName = packageName,
+            label = label,
+            activityName = activityName?.takeIf { it.isNotBlank() },
+        ),
+    )
+}
+
 /** Launch app in full-width mode (between top and bottom panels). */
 internal fun launchLauncherAppFullWidth(
     context: Context,
@@ -80,15 +99,7 @@ internal fun launchLauncherAppFullWidth(
         Toast.makeText(context, "Не удалось найти запуск для $packageName", Toast.LENGTH_SHORT).show()
         return
     }
-    if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
-        val label = runCatching {
-            val pm = context.packageManager
-            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
-        }.getOrDefault(packageName)
-        vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
-            vad.dashing.tbox.assistant.LearnedAction.LaunchApp(packageName, label),
-        )
-    }
+    recordAppLaunchForTraining(context, packageName, intent.component?.className)
     LauncherRightPanelOverlayWindow.hide()
     if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {
         closeVehicleSettingsOverlay(context, restoreHiddenApps = false)
@@ -153,10 +164,12 @@ internal fun launchSingleAppInClassicFreeform(
     if (fullWidth) {
         val bounds = LauncherEmbeddedBoundsState.fullWidthBounds() ?: Rect(0, 51, 1920, 998)
         if (tryLaunchIntentInBounds(launchContext, packageName, intent, bounds)) {
+            recordAppLaunchForTraining(launchContext, packageName, intent.component?.className)
             return
         }
     } else if (customBounds != null && !customBounds.isEmpty) {
         if (tryLaunchIntentInBounds(launchContext, packageName, intent, customBounds)) {
+            recordAppLaunchForTraining(launchContext, packageName, intent.component?.className)
             return
         }
     }
@@ -211,6 +224,7 @@ internal fun launchLauncherAppInAdas(
             LaunchedTarget.SingleApp(packageName, intent.component?.className),
             isExplicit = true,
         )
+        recordAppLaunchForTraining(context, packageName, intent.component?.className)
     }
 }
 
@@ -778,6 +792,7 @@ private fun startResolved(
         strategy = "startResolved (freeformEnabled=${isFreeformEnabled(context)})",
         success = true,
     )
+    recordAppLaunchForTraining(context, packageName, component?.className)
 
     LauncherRightPanelOverlayWindow.hide()
     if (LauncherNewSettingsOverlayWindow.isShowing() || LauncherVehicleSettingsUiState.open) {

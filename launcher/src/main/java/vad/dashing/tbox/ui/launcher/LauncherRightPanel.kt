@@ -3539,6 +3539,17 @@ private fun LauncherDesktopGridItemView(
                     borderEnabled = borderEnabled,
                     onClick = {
                         if (!isDragMode) {
+                            if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                                val actionKey = resolvedItem.presetId
+                                    ?.let { destinationPresetActionKey(it) }
+                                    ?: "destination:${resolvedItem.url}"
+                                vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                                    vad.dashing.tbox.assistant.LearnedAction.QuickControl(
+                                        actionKey,
+                                        resolvedItem.title,
+                                    ),
+                                )
+                            }
                             launchDestinationShortcut(
                                 context = context,
                                 rawUrl = resolvedItem.url,
@@ -3572,6 +3583,15 @@ private fun LauncherDesktopGridItemView(
                     borderEnabled = borderEnabled,
                     onClick = {
                         if (!isDragMode) {
+                            if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                                val actionKey = phonePresetActionKey(item.presetId)
+                                vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                                    vad.dashing.tbox.assistant.LearnedAction.QuickControl(
+                                        actionKey,
+                                        resolvedName,
+                                    ),
+                                )
+                            }
                             dialPhoneNumberOrRequestPermission(context, resolvedNumber)
                         } else {
                             onOpenContextMenu()

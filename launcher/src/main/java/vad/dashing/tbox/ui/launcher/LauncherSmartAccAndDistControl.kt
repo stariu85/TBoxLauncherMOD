@@ -101,6 +101,11 @@ internal fun LauncherSmartAccAndDistControl(
                         )
                     },
                     onClick = {
+                        if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                                vad.dashing.tbox.assistant.LearnedAction.QuickControl("adas_dist", "DIST"),
+                            )
+                        }
                         val nextRaw = when (rawGap) {
                             0 -> 1
                             1 -> 2
@@ -222,6 +227,14 @@ internal fun SmartAccSpeedLimitButton(
         isActive = isActive,
         cornerRadius = cornerRadius,
         onClick = {
+            if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                    vad.dashing.tbox.assistant.LearnedAction.QuickControl(
+                        "smart_acc",
+                        if (displayedLimit != null) "$displayedLimit+$offset" else "S-ACC",
+                    ),
+                )
+            }
             if (isSmartActive) {
                 LauncherCruisePresetController.setSmartSpeedLimitActive(false)
             } else {

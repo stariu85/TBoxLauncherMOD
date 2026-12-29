@@ -13,6 +13,8 @@ import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherStateStore
 import vad.dashing.tbox.LauncherVehicleSettingsActivity
 import vad.dashing.tbox.LauncherWindowState
+import vad.dashing.tbox.assistant.AssistantTrainingRecorder
+import vad.dashing.tbox.assistant.LearnedAction
 import vad.dashing.tbox.ui.LaunchableAppEntry
 
 private const val TAG = "LauncherHistory"
@@ -405,6 +407,11 @@ internal fun resolveUndoLaunchState(
  * - If currently inside an app: launches the previous launched app or split preset.
  */
 internal fun performUndoLaunch(context: Context, source: String = "unknown") {
+    if (AssistantTrainingRecorder.isRecording) {
+        AssistantTrainingRecorder.record(
+            LearnedAction.NavAction(LearnedAction.NAV_UNDO_APP),
+        )
+    }
     LauncherCar3DModelTrigger.notifyPreviousAppPressed()
     val stateBefore = LauncherNavLogger.captureCurrentState(context)
     LauncherRightPanelOverlayWindow.hide()

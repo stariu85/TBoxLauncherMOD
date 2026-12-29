@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.wifi.WifiManager
 import android.provider.Settings
 import android.widget.Toast
+import vad.dashing.tbox.assistant.AssistantTrainingRecorder
+import vad.dashing.tbox.assistant.LearnedAction
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -3210,6 +3212,11 @@ private fun executeTileAction(
             runCatching {
                 val intent = Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
+                if (AssistantTrainingRecorder.isRecording) {
+                    AssistantTrainingRecorder.record(
+                        LearnedAction.OpenOverlay(LearnedAction.OVERLAY_ANDROID_WIFI_SETTINGS),
+                    )
+                }
                 onClose()
             }
         }
@@ -3233,6 +3240,11 @@ private fun executeTileAction(
                 destPresetId != null -> {
                     val preset = LauncherDestinationPresetStore.getPreset(context, destPresetId)
                     if (preset != null) {
+                        if (AssistantTrainingRecorder.isRecording) {
+                            AssistantTrainingRecorder.record(
+                                LearnedAction.QuickControl(spec.actionKey, preset.title),
+                            )
+                        }
                         onClose()
                         launchDestinationShortcut(
                             context = context,
@@ -3244,11 +3256,21 @@ private fun executeTileAction(
                 phonePresetId != null -> {
                     val preset = LauncherPhonePresetStore.getPreset(context, phonePresetId)
                     if (preset != null) {
+                        if (AssistantTrainingRecorder.isRecording) {
+                            AssistantTrainingRecorder.record(
+                                LearnedAction.QuickControl(spec.actionKey, preset.name),
+                            )
+                        }
                         onClose()
                         dialPhoneNumberOrRequestPermission(context, preset.number)
                     }
                 }
                 spec.actionKey.startsWith("tbm_auto:") -> {
+                    if (AssistantTrainingRecorder.isRecording) {
+                        AssistantTrainingRecorder.record(
+                            LearnedAction.QuickControl(spec.actionKey, spec.actionKey),
+                        )
+                    }
                     onClose()
                     val parts = spec.actionKey.removePrefix("tbm_auto:").split(":")
                     val autoId = parts.getOrNull(0) ?: ""

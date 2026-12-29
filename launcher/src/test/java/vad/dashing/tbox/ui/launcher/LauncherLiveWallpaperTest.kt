@@ -293,12 +293,68 @@ class LauncherLiveWallpaperTest {
     }
 
     @Test
-    fun shouldDeferSurfaceViewPauseHide_defersOnlyWhenTransitioningFromVisibleToPaused() {
-        assertTrue(shouldDeferSurfaceViewPauseHide(paused = true, currentVisibility = android.view.View.VISIBLE))
-        assertFalse(shouldDeferSurfaceViewPauseHide(paused = true, currentVisibility = android.view.View.INVISIBLE))
-        assertFalse(shouldDeferSurfaceViewPauseHide(paused = true, currentVisibility = android.view.View.GONE))
-        assertFalse(shouldDeferSurfaceViewPauseHide(paused = false, currentVisibility = android.view.View.VISIBLE))
-        assertFalse(shouldDeferSurfaceViewPauseHide(paused = false, currentVisibility = android.view.View.INVISIBLE))
+    fun nextLiveVideoSurfaceViewMountReady_waitsForFirstDrawAndWindowFocusAndUnmountsOnPause() {
+        // Before first draw or without window focus on startup -> do not mount
+        assertFalse(
+            nextLiveVideoSurfaceViewMountReady(
+                currentlyMounted = false,
+                isFirstDrawComplete = false,
+                isWindowFocused = true,
+                effectivePaused = false,
+            ),
+        )
+        assertFalse(
+            nextLiveVideoSurfaceViewMountReady(
+                currentlyMounted = false,
+                isFirstDrawComplete = true,
+                isWindowFocused = false,
+                effectivePaused = false,
+            ),
+        )
+        // Ready once first draw completed, window has focus, and not paused
+        assertTrue(
+            nextLiveVideoSurfaceViewMountReady(
+                currentlyMounted = false,
+                isFirstDrawComplete = true,
+                isWindowFocused = true,
+                effectivePaused = false,
+            ),
+        )
+        // Transient focus loss while already mounted and not paused keeps SurfaceView mounted
+        assertTrue(
+            nextLiveVideoSurfaceViewMountReady(
+                currentlyMounted = true,
+                isFirstDrawComplete = true,
+                isWindowFocused = false,
+                effectivePaused = false,
+            ),
+        )
+        // Pause immediately unmounts SurfaceView even when window is focused
+        assertFalse(
+            nextLiveVideoSurfaceViewMountReady(
+                currentlyMounted = true,
+                isFirstDrawComplete = true,
+                isWindowFocused = true,
+                effectivePaused = true,
+            ),
+        )
+        // First draw loss also unmounts
+        assertFalse(
+            nextLiveVideoSurfaceViewMountReady(
+                currentlyMounted = true,
+                isFirstDrawComplete = false,
+                isWindowFocused = true,
+                effectivePaused = false,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldMountLiveVideoSurfaceView_requiresReadyNotFailedAndNotPaused() {
+        assertTrue(shouldMountLiveVideoSurfaceView(playbackFailed = false, mountReady = true, effectivePaused = false))
+        assertFalse(shouldMountLiveVideoSurfaceView(playbackFailed = true, mountReady = true, effectivePaused = false))
+        assertFalse(shouldMountLiveVideoSurfaceView(playbackFailed = false, mountReady = false, effectivePaused = false))
+        assertFalse(shouldMountLiveVideoSurfaceView(playbackFailed = false, mountReady = true, effectivePaused = true))
     }
 
     @Test

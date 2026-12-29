@@ -861,27 +861,40 @@ private class LiveVideoSurfaceContainerView(context: Context) : FrameLayout(cont
     }
 }
 
-private const val SURFACE_VIEW_PAUSE_COVER_FRAMES = 3
-private const val SURFACE_VIEW_PAUSE_FALLBACK_TIMEOUT_MS = 200L
-private const val SURFACE_VIEW_HIDE_AFTER_RELEASE_DELAY_MS = 80L
+internal fun nextLiveVideoSurfaceViewMountReady(
+    currentlyMounted: Boolean,
+    isFirstDrawComplete: Boolean,
+    isWindowFocused: Boolean,
+    effectivePaused: Boolean,
+): Boolean {
+    if (effectivePaused || !isFirstDrawComplete) return false
+    if (currentlyMounted) return true
+    return isWindowFocused
+}
 
-internal fun shouldDeferSurfaceViewPauseHide(
-    paused: Boolean,
-    currentVisibility: Int,
-): Boolean = paused && currentVisibility == View.VISIBLE
+internal fun shouldMountLiveVideoSurfaceView(
+    playbackFailed: Boolean,
+    mountReady: Boolean,
+    effectivePaused: Boolean,
+): Boolean = !playbackFailed && mountReady && !effectivePaused
 
 /**
  * Renders video directly onto a [SurfaceView] behind the launcher window so SurfaceFlinger
  * composites video frames independently without waking the Activity UI thread or RenderThread.
+ *
+ * The hosting Compose layer only mounts this view after the first HOME frame is drawn and the
+ * window has focus, and unmounts it immediately on pause instead of leaving a deferred INVISIBLE
+ * SurfaceView punch-through hole behind Compose.
  */
 private class LiveVideoSurfaceWallpaperController(
     private val containerView: LiveVideoSurfaceContainerView,
+    initialPositionMs: Int = 0,
+    private val onPositionSaved: (Int) -> Unit = {},
     private val onFirstFrameRendered: (Boolean) -> Unit,
     private val onPlaybackError: () -> Unit,
 ) : SurfaceHolder.Callback {
 
     private val surfaceView: SurfaceView = containerView.surfaceView
-    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var filePath: String = ""
     private var wallpaperRevision: Int = 0
@@ -894,13 +907,7 @@ private class LiveVideoSurfaceWallpaperController(
     private var isPrepared: Boolean = false
     private var hasReportedFirstFrame: Boolean = false
 
-    private var deferredPauseToken: Int = 0
-    private var deferredPauseScheduled: Boolean = false
-    private var pendingFrameRunnable: Runnable? = null
-    private var pendingFallbackRunnable: Runnable? = null
-    private var pendingHideRunnable: Runnable? = null
-
-    private var lastPositionMs: Int = 0
+    private var lastPositionMs: Int = initialPositionMs.coerceAtLeast(0)
     private var videoWidth: Int = 0
     private var videoHeight: Int = 0
     private var containerWidth: Int = 0
@@ -932,11 +939,11 @@ private class LiveVideoSurfaceWallpaperController(
         val pauseChanged = newPaused != paused
 
         if (fileChanged) {
-            cancelDeferredPause()
             releasePlayer(savePosition = false, awaitRelease = false)
             filePath = newFilePath
             wallpaperRevision = newWallpaperRevision
             lastPositionMs = 0
+            onPositionSaved(0)
             videoWidth = 0
             videoHeight = 0
         }
@@ -954,22 +961,13 @@ private class LiveVideoSurfaceWallpaperController(
         }
 
         if (paused) {
-            if (shouldDeferSurfaceViewPauseHide(paused = true, currentVisibility = surfaceView.visibility)) {
-                // Keep the SurfaceView layer alive for a few frames until Compose finishes drawing
-                // and SurfaceFlinger latches the opaque backing Image over the punch-through hole,
-                // then release MediaCodec asynchronously and hide SurfaceView without a black flash.
-                scheduleDeferredPause(logPauseTransition = pauseChanged)
-            } else {
-                cancelDeferredPause()
-                if (videoPlayer != null) {
-                    if (pauseChanged) {
-                        Log.d(TAG, "Smart pause (SurfaceView) -> releasing video decoder at pos=${lastPositionMs}ms")
-                    }
-                    releasePlayer(savePosition = true, awaitRelease = false)
+            if (videoPlayer != null) {
+                if (pauseChanged) {
+                    Log.d(TAG, "Smart pause (SurfaceView) -> releasing video decoder at pos=${lastPositionMs}ms")
                 }
+                releasePlayer(savePosition = true, awaitRelease = false)
             }
         } else {
-            cancelDeferredPause()
             if (surfaceView.visibility != View.VISIBLE) {
                 surfaceView.visibility = View.VISIBLE
             }
@@ -989,89 +987,10 @@ private class LiveVideoSurfaceWallpaperController(
 
     fun destroy() {
         destroyed = true
-        cancelDeferredPause()
         containerView.onContainerSizeChanged = null
         surfaceView.holder.removeCallback(this)
-        releasePlayer(savePosition = false, awaitRelease = true)
+        releasePlayer(savePosition = true, awaitRelease = true)
         surfaceReady = false
-    }
-
-    private fun cancelDeferredPause() {
-        deferredPauseToken++
-        deferredPauseScheduled = false
-        pendingFrameRunnable?.let { containerView.removeCallbacks(it) }
-        pendingFrameRunnable = null
-        pendingFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
-        pendingFallbackRunnable = null
-        pendingHideRunnable?.let { mainHandler.removeCallbacks(it) }
-        pendingHideRunnable = null
-    }
-
-    private fun scheduleDeferredPause(logPauseTransition: Boolean) {
-        if (deferredPauseScheduled) return
-        deferredPauseScheduled = true
-        val token = ++deferredPauseToken
-
-        fun runReleaseAndScheduleHide() {
-            if (destroyed || !paused || token != deferredPauseToken) return
-            pendingFrameRunnable?.let { containerView.removeCallbacks(it) }
-            pendingFrameRunnable = null
-            pendingFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
-            pendingFallbackRunnable = null
-
-            val hadPlayer = videoPlayer != null
-            if (hadPlayer) {
-                if (logPauseTransition) {
-                    Log.d(TAG, "Smart pause (SurfaceView) -> releasing video decoder at pos=${lastPositionMs}ms")
-                }
-                releasePlayer(savePosition = true, awaitRelease = false)
-            }
-
-            if (surfaceView.visibility == View.INVISIBLE) {
-                deferredPauseScheduled = false
-                return
-            }
-
-            val hideRunnable = Runnable {
-                if (destroyed || !paused || token != deferredPauseToken) return@Runnable
-                pendingHideRunnable = null
-                deferredPauseScheduled = false
-                if (surfaceView.visibility != View.INVISIBLE) {
-                    surfaceView.visibility = View.INVISIBLE
-                }
-            }
-            if (hadPlayer) {
-                pendingHideRunnable = hideRunnable
-                mainHandler.postDelayed(hideRunnable, SURFACE_VIEW_HIDE_AFTER_RELEASE_DELAY_MS)
-            } else {
-                hideRunnable.run()
-            }
-        }
-
-        if (!containerView.isAttachedToWindow) {
-            runReleaseAndScheduleHide()
-            return
-        }
-
-        fun awaitCoverFrames(remainingFrames: Int) {
-            if (destroyed || !paused || token != deferredPauseToken) return
-            if (remainingFrames <= 0) {
-                runReleaseAndScheduleHide()
-                return
-            }
-            val frameRunnable = Runnable {
-                awaitCoverFrames(remainingFrames - 1)
-            }
-            pendingFrameRunnable = frameRunnable
-            containerView.postOnAnimation(frameRunnable)
-        }
-
-        val fallbackRunnable = Runnable {
-            runReleaseAndScheduleHide()
-        }
-        pendingFallbackRunnable = fallbackRunnable
-        mainHandler.postDelayed(fallbackRunnable, SURFACE_VIEW_PAUSE_FALLBACK_TIMEOUT_MS)
-        awaitCoverFrames(SURFACE_VIEW_PAUSE_COVER_FRAMES)
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -1205,6 +1124,7 @@ private class LiveVideoSurfaceWallpaperController(
         if (player != null) {
             if (savePosition && wasPrepared) {
                 lastPositionMs = player.currentPositionMs
+                onPositionSaved(lastPositionMs)
             }
             vad.dashing.tbox.DclLogRecorder.log(
                 "LiveWallpaper",
@@ -1666,6 +1586,8 @@ internal fun LauncherDesktopWallpaperLayer(
                 isDarkTheme = isDarkTheme,
                 scaleMode = scaleMode,
                 paused = shouldPause,
+                isFirstDrawComplete = animState.isFirstDrawComplete,
+                isWindowFocused = animState.isWindowFocused,
                 hasVisibleVirtualDisplays = animState.hasVisibleVirtualDisplays,
                 isActivityStarted = animState.isActivityStarted,
                 hiddenForExternalApp = animState.hiddenForExternalApp,
@@ -1719,6 +1641,8 @@ private fun LiveVideoWallpaperLayer(
     isDarkTheme: Boolean,
     scaleMode: WallpaperScaleMode,
     paused: Boolean,
+    isFirstDrawComplete: Boolean,
+    isWindowFocused: Boolean,
     hasVisibleVirtualDisplays: Boolean,
     isActivityStarted: Boolean,
     hiddenForExternalApp: Boolean,
@@ -1780,9 +1704,44 @@ private fun LiveVideoWallpaperLayer(
         posterLoadCompleted = true
     }
 
+    val liveWallpaperSurfaceViewRevision by LauncherAppConfigStore.experimentalLiveWallpaperSurfaceViewRevisionFlow
+        .collectAsStateWithLifecycle()
+    val useSurfaceView = remember(context, liveWallpaperSurfaceViewRevision) {
+        LauncherAppConfigStore.experimentalLiveWallpaperSurfaceView(context)
+    }
+
+    val savedSurfacePositionHolder = remember(filePath, wallpaperRevision) { intArrayOf(0) }
+    var surfaceViewMountReady by remember(filePath, wallpaperRevision, useSurfaceView) {
+        mutableStateOf(
+            useSurfaceView && nextLiveVideoSurfaceViewMountReady(
+                currentlyMounted = false,
+                isFirstDrawComplete = isFirstDrawComplete,
+                isWindowFocused = isWindowFocused,
+                effectivePaused = effectivePaused,
+            ),
+        )
+    }
+    LaunchedEffect(useSurfaceView, isFirstDrawComplete, isWindowFocused, effectivePaused) {
+        surfaceViewMountReady = if (useSurfaceView) {
+            nextLiveVideoSurfaceViewMountReady(
+                currentlyMounted = surfaceViewMountReady,
+                isFirstDrawComplete = isFirstDrawComplete,
+                isWindowFocused = isWindowFocused,
+                effectivePaused = effectivePaused,
+            )
+        } else {
+            false
+        }
+    }
+    val shouldMountSurfaceView = shouldMountLiveVideoSurfaceView(
+        playbackFailed = playbackFailed,
+        mountReady = surfaceViewMountReady,
+        effectivePaused = effectivePaused,
+    )
+
     val videoWallpaperReady = posterBitmap != null ||
         isVideoFrameVisible ||
-        (posterLoadCompleted && (playbackFailed || effectivePaused))
+        (posterLoadCompleted && (playbackFailed || effectivePaused || (useSurfaceView && !shouldMountSurfaceView)))
     LaunchedEffect(videoWallpaperReady, filePath, wallpaperRevision, isDarkTheme, scaleMode) {
         if (!videoWallpaperReady) {
             LauncherDesktopWallpaperReadiness.markNotReady()
@@ -1809,12 +1768,6 @@ private fun LiveVideoWallpaperLayer(
     val textureViewHolder = remember { arrayOfNulls<TextureView>(1) }
     val surfaceControllerHolder = remember { arrayOfNulls<LiveVideoSurfaceWallpaperController>(1) }
     val surfaceContainerHolder = remember { arrayOfNulls<LiveVideoSurfaceContainerView>(1) }
-
-    val liveWallpaperSurfaceViewRevision by LauncherAppConfigStore.experimentalLiveWallpaperSurfaceViewRevisionFlow
-        .collectAsStateWithLifecycle()
-    val useSurfaceView = remember(context, liveWallpaperSurfaceViewRevision) {
-        LauncherAppConfigStore.experimentalLiveWallpaperSurfaceView(context)
-    }
 
     LaunchedEffect(useSurfaceView) {
         isVideoFrameVisible = false
@@ -2115,7 +2068,7 @@ private fun LiveVideoWallpaperLayer(
         }
 
         fun currentPlaybackPositionMs(): Long = if (useSurfaceView) {
-            surfaceControllerHolder[0]?.currentPlaybackPositionMs() ?: 0L
+            surfaceControllerHolder[0]?.currentPlaybackPositionMs() ?: savedSurfacePositionHolder[0].toLong()
         } else {
             controllerHolder[0]?.currentPlaybackPositionMs() ?: 0L
         }
@@ -2287,15 +2240,17 @@ private fun LiveVideoWallpaperLayer(
 
         if (useSurfaceView) {
             key(true) {
-                if (!playbackFailed) {
+                if (shouldMountSurfaceView) {
                     AndroidView(
                         factory = { ctx ->
                             surfaceControllerHolder[0]?.destroy()
                             LiveVideoSurfaceContainerView(ctx).apply {
-                                surfaceView.visibility = resolveLiveVideoTextureVisibility(effectivePaused)
+                                surfaceView.visibility = View.VISIBLE
                                 surfaceContainerHolder[0] = this
                                 val ctrl = LiveVideoSurfaceWallpaperController(
                                     containerView = this,
+                                    initialPositionMs = savedSurfacePositionHolder[0],
+                                    onPositionSaved = { pos -> savedSurfacePositionHolder[0] = pos },
                                     onFirstFrameRendered = { visible -> isVideoFrameVisible = visible },
                                     onPlaybackError = {
                                         isVideoFrameVisible = false
@@ -2313,13 +2268,14 @@ private fun LiveVideoWallpaperLayer(
                             surfaceControllerHolder[0]?.destroy()
                             surfaceControllerHolder[0] = null
                             surfaceContainerHolder[0] = null
+                            isVideoFrameVisible = false
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
 
-            if (backingBitmap != null && (effectivePaused || !isVideoFrameVisible || playbackFailed)) {
+            if (backingBitmap != null && (!shouldMountSurfaceView || !isVideoFrameVisible)) {
                 Image(
                     bitmap = backingBitmap,
                     contentDescription = null,

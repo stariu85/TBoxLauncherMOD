@@ -227,6 +227,16 @@ internal class SeatAdjustOverlayHost(
             LauncherOverlayBar.bringToFront()
             LauncherEdgeGestureOverlay.bringToFront()
             LauncherVirtualDisplayFocusController.syncHostWindowFocus(activity, reason = spec.showFocusReason)
+            if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                val overlayId = if (spec === DriverSeatAdjustSpec) {
+                    vad.dashing.tbox.assistant.LearnedAction.OVERLAY_DRIVER_SEAT
+                } else {
+                    vad.dashing.tbox.assistant.LearnedAction.OVERLAY_PASSENGER_SEAT
+                }
+                vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                    vad.dashing.tbox.assistant.LearnedAction.OpenOverlay(overlayId),
+                )
+            }
             Log.w(spec.logTag, "seat overlay shown")
             true
         }.onFailure {
@@ -368,12 +378,32 @@ internal fun SeatAdjustmentControl(
 
     LaunchedEffect(backrestCommand, spec.backrestPropertyId) {
         if (backrestCommand != 0) {
-            while (isActive) {
-                MbCanEngineFacade.canSetVehicleParam(
-                    spec.backrestPropertyId,
-                    backrestCommand,
-                )
-                delay(120)
+            val startedAtMs = android.os.SystemClock.elapsedRealtime()
+            var sentPulse = false
+            try {
+                while (isActive) {
+                    MbCanEngineFacade.canSetVehicleParam(
+                        spec.backrestPropertyId,
+                        backrestCommand,
+                    )
+                    sentPulse = true
+                    delay(vad.dashing.tbox.assistant.LearnedAction.SEAT_ADJUST_PULSE_INTERVAL_MS)
+                }
+            } finally {
+                if (sentPulse && vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                    val elapsed = (android.os.SystemClock.elapsedRealtime() - startedAtMs)
+                        .coerceIn(
+                            vad.dashing.tbox.assistant.LearnedAction.SEAT_ADJUST_PULSE_INTERVAL_MS,
+                            vad.dashing.tbox.assistant.LearnedAction.MAX_SEAT_ADJUST_DURATION_MS,
+                        )
+                    vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                        vad.dashing.tbox.assistant.LearnedAction.SeatAdjustPulse(
+                            propertyId = spec.backrestPropertyId,
+                            direction = backrestCommand,
+                            durationMs = elapsed,
+                        ),
+                    )
+                }
             }
         } else {
             MbCanEngineFacade.canSetVehicleParam(
@@ -385,12 +415,32 @@ internal fun SeatAdjustmentControl(
 
     LaunchedEffect(positionCommand, spec.positionPropertyId) {
         if (positionCommand != 0) {
-            while (isActive) {
-                MbCanEngineFacade.canSetVehicleParam(
-                    spec.positionPropertyId,
-                    positionCommand,
-                )
-                delay(120)
+            val startedAtMs = android.os.SystemClock.elapsedRealtime()
+            var sentPulse = false
+            try {
+                while (isActive) {
+                    MbCanEngineFacade.canSetVehicleParam(
+                        spec.positionPropertyId,
+                        positionCommand,
+                    )
+                    sentPulse = true
+                    delay(vad.dashing.tbox.assistant.LearnedAction.SEAT_ADJUST_PULSE_INTERVAL_MS)
+                }
+            } finally {
+                if (sentPulse && vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                    val elapsed = (android.os.SystemClock.elapsedRealtime() - startedAtMs)
+                        .coerceIn(
+                            vad.dashing.tbox.assistant.LearnedAction.SEAT_ADJUST_PULSE_INTERVAL_MS,
+                            vad.dashing.tbox.assistant.LearnedAction.MAX_SEAT_ADJUST_DURATION_MS,
+                        )
+                    vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                        vad.dashing.tbox.assistant.LearnedAction.SeatAdjustPulse(
+                            propertyId = spec.positionPropertyId,
+                            direction = positionCommand,
+                            durationMs = elapsed,
+                        ),
+                    )
+                }
             }
         } else {
             MbCanEngineFacade.canSetVehicleParam(
@@ -403,12 +453,32 @@ internal fun SeatAdjustmentControl(
     LaunchedEffect(heightCommand, spec.heightPropertyId) {
         val propertyId = spec.heightPropertyId ?: return@LaunchedEffect
         if (heightCommand != 0) {
-            while (isActive) {
-                MbCanEngineFacade.canSetVehicleParam(
-                    propertyId,
-                    heightCommand,
-                )
-                delay(120)
+            val startedAtMs = android.os.SystemClock.elapsedRealtime()
+            var sentPulse = false
+            try {
+                while (isActive) {
+                    MbCanEngineFacade.canSetVehicleParam(
+                        propertyId,
+                        heightCommand,
+                    )
+                    sentPulse = true
+                    delay(vad.dashing.tbox.assistant.LearnedAction.SEAT_ADJUST_PULSE_INTERVAL_MS)
+                }
+            } finally {
+                if (sentPulse && vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                    val elapsed = (android.os.SystemClock.elapsedRealtime() - startedAtMs)
+                        .coerceIn(
+                            vad.dashing.tbox.assistant.LearnedAction.SEAT_ADJUST_PULSE_INTERVAL_MS,
+                            vad.dashing.tbox.assistant.LearnedAction.MAX_SEAT_ADJUST_DURATION_MS,
+                        )
+                    vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                        vad.dashing.tbox.assistant.LearnedAction.SeatAdjustPulse(
+                            propertyId = propertyId,
+                            direction = heightCommand,
+                            durationMs = elapsed,
+                        ),
+                    )
+                }
             }
         } else {
             MbCanEngineFacade.canSetVehicleParam(propertyId, 0)

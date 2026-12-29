@@ -177,6 +177,13 @@ internal object LauncherAppDrawerWindow {
         }
 
         overlayWindow.composeView?.requestFocus()
+        if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.OpenOverlay(
+                    vad.dashing.tbox.assistant.LearnedAction.OVERLAY_APP_DRAWER,
+                ),
+            )
+        }
         LauncherOverlayBar.bringToFront()
         LauncherEdgeGestureOverlay.bringToFront()
         LauncherVirtualDisplayFocusController.syncHostWindowFocus(activity, reason = "app_drawer_shown")

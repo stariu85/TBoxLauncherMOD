@@ -1,6 +1,7 @@
 package vad.dashing.tbox.assistant
 
 import android.content.Context
+import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
 import java.util.Collections
@@ -221,17 +222,22 @@ internal class AssistantLlmEngine {
                     .setThreadsBatch(AssistantConfig.LLM_THREADS_BATCH)
                     .setGpuLayers(0)
                     .setParallel(1)
+                    .setCacheRamMib(0)
+                    .setClearIdle(false)
                     .setLoadMode(LoadMode.MMAP)
                     .setLogVerbosity(4)
                     .enableSlotsEndpoint()
 
+                val heapBeforeMb = Debug.getNativeHeapAllocatedSize() / 1_048_576
                 val loadedModel = LlamaModel(params)
+                val heapAfterMb = Debug.getNativeHeapAllocatedSize() / 1_048_576
                 model = loadedModel
                 systemPrefixWarmed = false
                 val buildInfo = runCatching { LlamaModel.getLlamaCppBuildInfo() }.getOrDefault("unknown")
                 val msg = "${modelFile.name} loaded (llama-android, ctx=${AssistantConfig.LLM_CONTEXT_SIZE}, " +
-                    "batch=${AssistantConfig.LLM_BATCH_SIZE}, threads=${AssistantConfig.LLM_THREADS}/" +
-                    "${AssistantConfig.LLM_THREADS_BATCH}, stateless=true, build=$buildInfo)"
+                    "batch=${AssistantConfig.LLM_BATCH_SIZE}, ubatch=${AssistantConfig.LLM_UBATCH_SIZE}, " +
+                    "cacheRam=0, threads=${AssistantConfig.LLM_THREADS}/${AssistantConfig.LLM_THREADS_BATCH}, " +
+                    "stateless=true, nativeHeap=$heapBeforeMb->$heapAfterMb MB, build=$buildInfo)"
                 loadedModelSummary = msg
                 Log.i(TAG, msg)
                 DclLogRecorder.log("Assistant", msg)

@@ -283,6 +283,11 @@ object LauncherThemeState {
         if (darkTheme == enabled) return
         darkTheme = enabled
         persistDarkTheme(context, enabled)
+        if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.DarkTheme(enabled),
+            )
+        }
         if (!HeadUnitDayNightRepository.setSystemDark(context, enabled)) {
             Log.w("LauncherThemeState", "Failed to apply dark=$enabled to the head unit")
         }

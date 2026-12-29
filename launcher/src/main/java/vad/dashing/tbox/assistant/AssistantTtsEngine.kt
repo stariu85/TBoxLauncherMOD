@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import vad.dashing.tbox.DclLogRecorder
 
 internal class AssistantTtsSynthesizedAudio(
@@ -169,17 +171,21 @@ internal object AssistantTtsEngine {
         }
     }
 
+    private fun releaseBackendLocked(reason: String) {
+        activeBackend?.let { backend ->
+            runCatching { backend.close() }
+                .onFailure { Log.w(TAG, "Failed to close TTS backend ${backend.model.id}", it) }
+            DclLogRecorder.log("Assistant", "TTS backend released ($reason): ${backend.model.id}")
+        }
+        activeBackend = null
+        _state.update { it.copy(loadedModel = null) }
+    }
+
     fun release() {
         stop()
         scope.launch {
             backendMutex.withLock {
-                activeBackend?.let { backend ->
-                    runCatching { backend.close() }
-                        .onFailure { Log.w(TAG, "Failed to close TTS backend ${backend.model.id}", it) }
-                    DclLogRecorder.log("Assistant", "TTS backend released: ${backend.model.id}")
-                }
-                activeBackend = null
-                _state.update { it.copy(loadedModel = null) }
+                releaseBackendLocked(reason = "explicit")
             }
         }
     }
@@ -332,6 +338,19 @@ internal object AssistantTtsEngine {
                         )
                     } else {
                         it
+                    }
+                }
+                val selfJob = currentCoroutineContext()[Job]
+                if (selfJob != null &&
+                    activeJob === selfJob &&
+                    AssistantConfig.isAutoUnloadEnabled(context)
+                ) {
+                    withContext(NonCancellable) {
+                        backendMutex.withLock {
+                            if (activeJob === selfJob && AssistantConfig.isAutoUnloadEnabled(context)) {
+                                releaseBackendLocked(reason = "auto-unload")
+                            }
+                        }
                     }
                 }
             }

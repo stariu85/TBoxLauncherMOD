@@ -139,8 +139,12 @@ internal object RootSvcDclwmBridge {
 }
 
 internal fun parseRootSvcDclwmHello(raw: String?): RootSvcDclwmProbe {
-    val json = runCatching { JSONObject(raw.orEmpty()) }.getOrElse {
-        return RootSvcDclwmProbe(false, false, "invalid hello response")
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty() || !trimmed.startsWith("{")) {
+        return RootSvcDclwmProbe(false, true, "invalid hello response")
+    }
+    val json = runCatching { JSONObject(trimmed) }.getOrElse {
+        return RootSvcDclwmProbe(false, true, "invalid hello response")
     }
     val server = json.optString("server")
     val protocolVersion = json.optInt(RootSvcProtocol.HELLO_DCLWM_PROTOCOL_VERSION, -1)

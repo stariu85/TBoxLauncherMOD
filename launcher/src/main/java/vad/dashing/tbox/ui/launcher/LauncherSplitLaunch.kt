@@ -7,6 +7,8 @@ import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import vad.dashing.tbox.R
+import vad.dashing.tbox.assistant.AssistantTrainingRecorder
+import vad.dashing.tbox.assistant.LearnedAction
 import vad.dashing.tbox.ui.LaunchableAppEntry
 
 private const val TAG = "LauncherSplit"
@@ -71,6 +73,16 @@ internal fun launchSplitApps(
         LauncherDialerOverlayWindow.hide(restoreHiddenApps = false)
     }
     val ratio = leftRatio.coerceIn(0.2f, 0.8f)
+    if (AssistantTrainingRecorder.isRecording) {
+        AssistantTrainingRecorder.record(
+            LearnedAction.LaunchSplit(
+                leftPackage = left.packageName,
+                rightPackage = right.packageName,
+                leftRatio = ratio,
+                label = "${left.label} + ${right.label}",
+            ),
+        )
+    }
 
     if (LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
         val leftIntent = resolveLaunchIntent(context, left.packageName)

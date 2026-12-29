@@ -168,6 +168,11 @@ class LauncherSystemSettingsController(private val appContext: Context) {
 
     fun applyWifiEnabled(enabled: Boolean) {
         if (wifiToggling || wifiBusy) return
+        if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.WifiEnabled(enabled),
+            )
+        }
         val targetScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also {
             scope = it
         }
@@ -188,6 +193,11 @@ class LauncherSystemSettingsController(private val appContext: Context) {
 
     fun applyBluetoothEnabled(enabled: Boolean) {
         if (bluetoothToggling || bluetoothBusy) return
+        if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.BluetoothEnabled(enabled),
+            )
+        }
         val targetScope = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also {
             scope = it
         }
@@ -206,6 +216,12 @@ class LauncherSystemSettingsController(private val appContext: Context) {
             val direction = if (delta > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
             repeat(kotlin.math.abs(delta)) {
                 audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0)
+            }
+            if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+                val target = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                    vad.dashing.tbox.assistant.LearnedAction.MediaVolume(target),
+                )
             }
         }
         refreshLocalSettings()

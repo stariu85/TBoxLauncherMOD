@@ -26,6 +26,8 @@ import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherWindowState
 import vad.dashing.tbox.LastAppTracker
 import vad.dashing.tbox.ShellExecutor
+import vad.dashing.tbox.assistant.AssistantTrainingRecorder
+import vad.dashing.tbox.assistant.LearnedAction
 import vad.dashing.dclwm.Client as DclwmClient
 import vad.dashing.dclwm.Protocol as DclwmProtocol
 import vad.dashing.dclwm.Starter as DclwmStarter
@@ -1072,6 +1074,7 @@ private val dclwmWatcherScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private const val MAX_DCLWM_ATTEMPTS = 15
 private const val MAX_DCLWM_ENSURE_ATTEMPTS = 2
 private const val MAX_DCLWM_RECOVERY_ENSURE_ATTEMPTS = 3
+private const val DCLWM_RECOVERY_ENSURE_RESET_CYCLES = 2
 private const val DCLWM_ENSURE_FAILURE_COOLDOWN_MS = 5_000L
 private const val DCLWM_RECOVERY_INITIAL_DELAY_MS = 10_000L
 private const val DCLWM_RECOVERY_MAX_DELAY_MS = 30_000L
@@ -1151,6 +1154,7 @@ internal fun startDclwmStorageWatcher(context: Context) {
         var attempt = 0
         var ensureAttempts = 0
         var recoveryEnsureAttempts = 0
+        var recoveryIdleCycles = 0
         var recoveryAttempt = 0
         var inRecoveryMode = false
         var lastLoggedProbeStatus: String? = null
@@ -1212,7 +1216,7 @@ internal fun startDclwmStorageWatcher(context: Context) {
                 delay(delayMs)
                 continue
             }
-            RootSvcClient.kick(appCtx)
+            RootSvcClient.kick(appCtx, inRecoveryMode)
 
             if (DclwmStarter.isCurrentVersionRunning()) {
                 val msg = if (inRecoveryMode) {
@@ -1228,6 +1232,13 @@ internal fun startDclwmStorageWatcher(context: Context) {
                 break
             }
 
+            if (inRecoveryMode && recoveryEnsureAttempts >= MAX_DCLWM_RECOVERY_ENSURE_ATTEMPTS) {
+                recoveryIdleCycles++
+                if (recoveryIdleCycles >= DCLWM_RECOVERY_ENSURE_RESET_CYCLES) {
+                    recoveryIdleCycles = 0
+                    recoveryEnsureAttempts = 0
+                }
+            }
             val canAttemptEnsure = if (!inRecoveryMode) {
                 ensureAttempts < MAX_DCLWM_ENSURE_ATTEMPTS
             } else {
@@ -1791,6 +1802,11 @@ internal fun dismissForeignFreeformTasks(
     onComplete: () -> Unit = {},
     source: String = "unknown",
 ) {
+    if (AssistantTrainingRecorder.isRecording) {
+        AssistantTrainingRecorder.record(
+            LearnedAction.NavAction(LearnedAction.NAV_CLOSE_APPS),
+        )
+    }
     cancelPendingSplitRightLaunch()
     val appCtx = context.applicationContext
     val useRootSvc = RootSvcWmBridge.isEnabled(appCtx)

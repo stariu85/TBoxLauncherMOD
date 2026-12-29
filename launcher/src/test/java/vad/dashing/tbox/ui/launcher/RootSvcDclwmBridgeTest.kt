@@ -63,4 +63,31 @@ class RootSvcDclwmBridgeTest {
         assertFalse(shouldLogRootSvcProbeStatus("allowFallback=true detail=unavailable", "allowFallback=true detail=unavailable"))
         assertTrue(shouldLogRootSvcProbeStatus("allowFallback=true detail=unavailable", "allowFallback=false detail=forbidden"))
     }
+
+    @Test
+    fun readOnlyRootSvcCommandsAllowFallbackOnUnknownOutcome() {
+        assertTrue(
+            FallbackContract.shouldFallback(
+                RootSvcResult.unknownOutcome("1", "result_timeout"),
+                RootSvcProtocol.CMD_WM_LIST,
+            ),
+        )
+        assertTrue(
+            FallbackContract.shouldFallback(
+                RootSvcResult.unknownOutcome("1", "result_timeout"),
+                RootSvcProtocol.CMD_HELLO,
+            ),
+        )
+    }
+
+    @Test
+    fun invalidHelloResponseAllowsLegacyFallback() {
+        val nonJson = parseRootSvcDclwmHello("not-json")
+        assertFalse(nonJson.compatible)
+        assertTrue(nonJson.allowFallback)
+
+        val empty = parseRootSvcDclwmHello("")
+        assertFalse(empty.compatible)
+        assertTrue(empty.allowFallback)
+    }
 }

@@ -45,7 +45,9 @@ internal object RootSvcVdBridge {
             }
             Log.w(TAG, "vd.launch fallback to dclwm: kind=${result.kind} err=${result.err} msg=${result.msg}")
         }
-        DclwmClient().launchOnDisplay(displayId, packageName, componentValue)
+        RootSvcWmBridge.callLegacyDclwmWithEnsure(appCtx, "vd.launch") {
+            it.launchOnDisplay(displayId, packageName, componentValue)
+        }
     }
 
     fun launchSplitOnDisplays(
@@ -83,14 +85,16 @@ internal object RootSvcVdBridge {
             }
             Log.w(TAG, "vd.launch_split fallback to dclwm: kind=${result.kind} err=${result.err} msg=${result.msg}")
         }
-        DclwmClient().launchSplitOnDisplays(
-            leftDisplayId,
-            leftPackage,
-            leftComponentValue,
-            rightDisplayId,
-            rightPackage,
-            rightComponentValue,
-        )
+        RootSvcWmBridge.callLegacyDclwmWithEnsure(appCtx, "vd.launch_split") {
+            it.launchSplitOnDisplays(
+                leftDisplayId,
+                leftPackage,
+                leftComponentValue,
+                rightDisplayId,
+                rightPackage,
+                rightComponentValue,
+            )
+        }
     }
 
     fun focusDisplay(context: Context, displayId: Int) {
@@ -112,6 +116,8 @@ internal object RootSvcVdBridge {
             }
             Log.w(TAG, "vd.focus fallback to dclwm: kind=${result.kind} err=${result.err} msg=${result.msg}")
         }
-        DclwmClient().focusDisplay(displayId)
+        RootSvcWmBridge.callLegacyDclwmWithEnsure(appCtx, "vd.focus") {
+            it.focusDisplay(displayId)
+        }
     }
 }

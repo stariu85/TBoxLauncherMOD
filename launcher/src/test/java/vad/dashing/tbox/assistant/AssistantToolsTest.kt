@@ -101,9 +101,9 @@ class AssistantToolsTest {
                 AssistantLlmEngine.TOOL_CALL_GBNF.contains("\\\"$toolName\\\""),
             )
         }
-        assertEquals(2048, AssistantConfig.LLM_CONTEXT_SIZE)
-        assertEquals(512, AssistantConfig.LLM_BATCH_SIZE)
-        assertEquals(512, AssistantConfig.LLM_UBATCH_SIZE)
+        assertEquals(1024, AssistantConfig.LLM_CONTEXT_SIZE)
+        assertEquals(256, AssistantConfig.LLM_BATCH_SIZE)
+        assertEquals(256, AssistantConfig.LLM_UBATCH_SIZE)
     }
 
     @Test
@@ -126,7 +126,7 @@ class AssistantToolsTest {
                 "silero_vad.onnx",
                 "model.int8.onnx",
                 "tokens.txt",
-                "Qwen3-0.6B-Dashing-Q8_0.gguf",
+                "Qwen3-0.6B-Dashing-Q4_K_M.gguf",
             ),
             names,
         )

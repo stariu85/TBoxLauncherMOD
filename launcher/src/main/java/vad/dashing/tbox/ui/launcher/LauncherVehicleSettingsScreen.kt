@@ -34,6 +34,8 @@ import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherVehicleSettingsActivity
 import vad.dashing.tbox.R
 import vad.dashing.tbox.TboxViewModel
+import vad.dashing.tbox.assistant.AssistantTrainingRecorder
+import vad.dashing.tbox.assistant.LearnedAction
 import vad.dashing.tbox.ui.LaunchableAppEntry
 import vad.dashing.tbox.ui.theme.tboxCaption
 
@@ -162,6 +164,11 @@ internal fun launchVehicleSettingsWindow(context: Context) {
     ) {
         return
     }
+    if (AssistantTrainingRecorder.isRecording) {
+        AssistantTrainingRecorder.record(
+            LearnedAction.OpenOverlay(LearnedAction.OVERLAY_VEHICLE_SETTINGS),
+        )
+    }
     LauncherVehicleSettingsWindow.hide()
     LauncherVehicleSettingsActivity.finishIfOpen()
     if (LauncherAppConfigStore.useNewSettingsView(context)) {
@@ -174,7 +181,8 @@ internal fun launchVehicleSettingsWindow(context: Context) {
         val hadVisibleVirtualDisplays = LauncherVirtualDisplayManager.hasVisibleDisplays()
         val useVdOverlay = shouldOpenNewSettingsInOverlay(
             useNewSettingsView = true,
-            virtualDisplayModeEffective = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context),
+            virtualDisplayModeEffective = LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context) ||
+                LauncherAppConfigStore.experimentalVirtualDisplayMode(context),
             hasVisibleVirtualDisplays = hadVisibleVirtualDisplays ||
                 LauncherVirtualDisplayManager.hasSavedStateForSettings(),
         )

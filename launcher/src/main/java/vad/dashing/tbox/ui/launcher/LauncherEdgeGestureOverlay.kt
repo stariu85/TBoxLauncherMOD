@@ -3,6 +3,7 @@ package vad.dashing.tbox.ui.launcher
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
@@ -66,6 +67,7 @@ internal object LauncherEdgeGestureOverlay {
     private var windowManager: WindowManager? = null
     private var revisionJob: Job? = null
     internal val overlayScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val homeSwipeRestartTracker = EdgeHomeSwipeRestartTracker()
 
     fun isShowing(): Boolean = leftView != null || rightView != null || bottomView != null || topView != null
 
@@ -267,6 +269,7 @@ internal object LauncherEdgeGestureOverlay {
         leftView = null
         leftOwner?.destroyAndClear()
         leftOwner = null
+        homeSwipeRestartTracker.reset(EDGE_GESTURE_SIDE_LEFT)
     }
 
     private fun removeRightStrip() {
@@ -276,6 +279,7 @@ internal object LauncherEdgeGestureOverlay {
         rightView = null
         rightOwner?.destroyAndClear()
         rightOwner = null
+        homeSwipeRestartTracker.reset(EDGE_GESTURE_SIDE_RIGHT)
     }
 
     private fun removeBottomStrip() {
@@ -285,6 +289,7 @@ internal object LauncherEdgeGestureOverlay {
         bottomView = null
         bottomOwner?.destroyAndClear()
         bottomOwner = null
+        homeSwipeRestartTracker.reset(EDGE_GESTURE_SIDE_BOTTOM)
     }
 
     private fun removeTopStrip() {
@@ -336,6 +341,7 @@ internal object LauncherEdgeGestureOverlay {
         removeRightStrip()
         removeBottomStrip()
         removeTopStrip()
+        homeSwipeRestartTracker.reset()
         windowManager = null
         Log.w(TAG, "Edge gesture overlays hidden")
     }
@@ -344,10 +350,13 @@ internal object LauncherEdgeGestureOverlay {
 internal fun isActionActive(actionKey: String?): Boolean =
     !actionKey.isNullOrBlank() && actionKey != EDGE_GESTURE_ACTION_NONE
 
-private const val EDGE_GESTURE_SIDE_LEFT = 1
-private const val EDGE_GESTURE_SIDE_RIGHT = 2
-private const val EDGE_GESTURE_SIDE_BOTTOM = 3
-private const val EDGE_GESTURE_SIDE_TOP = 4
+private fun edgeSideName(side: Int): String = when (side) {
+    EDGE_GESTURE_SIDE_LEFT -> "left"
+    EDGE_GESTURE_SIDE_RIGHT -> "right"
+    EDGE_GESTURE_SIDE_BOTTOM -> "bottom"
+    EDGE_GESTURE_SIDE_TOP -> "top"
+    else -> "unknown_$side"
+}
 
 @Composable
 private fun EdgeStripContent(context: Context, side: Int) {
@@ -370,6 +379,23 @@ private fun EdgeStripContent(context: Context, side: Int) {
 
     fun trigger() {
         playSound()
+        if (actionKey == EDGE_GESTURE_ACTION_HOME && isEdgeHomeRestartSide(side)) {
+            val shouldRestart = LauncherEdgeGestureOverlay.homeSwipeRestartTracker.recordSwipe(
+                side = side,
+                nowMs = SystemClock.elapsedRealtime(),
+            )
+            if (shouldRestart) {
+                Log.w(
+                    "LauncherEdgeOverlay",
+                    "Emergency restart triggered by 3 Home swipes side=${edgeSideName(side)}",
+                )
+                triggerEmergencyLauncherRestart(
+                    context = context.applicationContext,
+                    source = "EdgeGesture:triple_home_${edgeSideName(side)}",
+                )
+                return
+            }
+        }
         Log.w("LauncherEdgeOverlay", "Gesture triggered side=$side actionKey=$actionKey")
         executeEdgeGesture(context, actionKey)
     }

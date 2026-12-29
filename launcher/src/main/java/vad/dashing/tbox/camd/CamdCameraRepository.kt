@@ -2317,7 +2317,7 @@ object CamdCameraRepository {
             startSideCamerasMonitor(appCtx)
         }
 
-        // Do not process turn signal cameras during cold startup before initial draw is finished
+        // Defer turn-signal side cameras until first frame is drawn.
         if (!vad.dashing.tbox.LauncherHomeActivityHolder.isFirstDrawComplete) {
             return
         }

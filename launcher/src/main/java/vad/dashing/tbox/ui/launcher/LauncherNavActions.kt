@@ -16,6 +16,8 @@ import vad.dashing.tbox.LauncherForegroundHandoff
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherVehicleSettingsActivity
 import vad.dashing.tbox.LauncherWindowState
+import vad.dashing.tbox.assistant.AssistantTrainingRecorder
+import vad.dashing.tbox.assistant.LearnedAction
 import vad.dashing.tbox.camd.CamdCameraRepository
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +59,11 @@ internal fun goLauncherHome(
         return
     }
     lastHomeAtMs = now
+    if (!fromHomeIntent && source != "onNewIntent" && AssistantTrainingRecorder.isRecording) {
+        AssistantTrainingRecorder.record(
+            LearnedAction.NavAction(LearnedAction.NAV_HOME),
+        )
+    }
     Log.w(TAG, "goLauncherHome fromHomeIntent=$fromHomeIntent source=$source")
     LauncherCar3DModelTrigger.notifyHomePressed()
 
@@ -314,6 +321,12 @@ internal fun goLauncherBack(
             decision = "Skipped re-entrant BACK loop",
         )
         return
+    }
+
+    if (AssistantTrainingRecorder.isRecording) {
+        AssistantTrainingRecorder.record(
+            LearnedAction.NavAction(LearnedAction.NAV_BACK),
+        )
     }
 
     when {

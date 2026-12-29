@@ -61,6 +61,8 @@ import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.MIRROR_FOLD_SWITCH_VALUE_FOLD
 import vad.dashing.tbox.MirrorFoldLastCommandStore
 import vad.dashing.tbox.R
+import vad.dashing.tbox.assistant.AssistantTrainingRecorder
+import vad.dashing.tbox.assistant.LearnedAction
 import vad.dashing.tbox.camd.CamdCameraRepository
 import vad.dashing.tbox.camd.CamdConnectionStatus
 import vad.dashing.tbox.camd.CamdRecIndicatorState
@@ -312,12 +314,28 @@ private fun AdasContactButtonView(
                     if (previewMode) {
                         onPreviewClick?.invoke()
                     } else if (destPreset != null) {
+                        if (AssistantTrainingRecorder.isRecording) {
+                            AssistantTrainingRecorder.record(
+                                LearnedAction.QuickControl(
+                                    destinationPresetActionKey(destPreset.id),
+                                    destPreset.title,
+                                ),
+                            )
+                        }
                         launchDestinationShortcut(
                             context = context,
                             rawUrl = destPreset.url,
                             openInProgramWindow = destPreset.openInProgramWindow,
                         )
                     } else if (phonePreset != null) {
+                        if (AssistantTrainingRecorder.isRecording) {
+                            AssistantTrainingRecorder.record(
+                                LearnedAction.QuickControl(
+                                    phonePresetActionKey(phonePreset.id),
+                                    phonePreset.name,
+                                ),
+                            )
+                        }
                         dialPhoneNumberOrRequestPermission(context, phonePreset.number)
                     }
                 },
@@ -474,7 +492,12 @@ internal fun AdasAtomicButtonView(
                 label = accLabel,
                 iconRes = if (compact4) null else R.drawable.ic_launcher_cruise,
                 state = accState,
-                onClick = wrapAction { LauncherCruisePresetController.launchStatusSingleTap(context) },
+                onClick = wrapAction {
+                    if (AssistantTrainingRecorder.isRecording) {
+                        AssistantTrainingRecorder.record(LearnedAction.QuickControl("acc", accLabel))
+                    }
+                    LauncherCruisePresetController.launchStatusSingleTap(context)
+                },
                 iconSize = chipIconSize,
                 fontSize = if (compact4) 16.sp else 19.sp,
                 modifier = modifier,
@@ -492,12 +515,18 @@ internal fun AdasAtomicButtonView(
                 tjaIcaState is MbCanBinaryState.On || adas.tja == LauncherAdasAssistIcon.Dark -> AssistChipState.Standby
                 else -> AssistChipState.Off
             }
+            val ngpLabel = stringResource(R.string.launcher_cruise_ngp_title)
             AssistButtonChip(
-                label = stringResource(R.string.launcher_cruise_ngp_title),
+                label = ngpLabel,
                 iconRes = if (compact4) null else R.drawable.ic_adas_steering_wheel,
                 state = ngpState,
                 onClick = wrapAction {
                     if (ngpState != AssistChipState.Unavailable) {
+                        if (AssistantTrainingRecorder.isRecording) {
+                            AssistantTrainingRecorder.record(
+                                LearnedAction.QuickControl("ngp", ngpLabel),
+                            )
+                        }
                         LauncherCruisePresetController.launchNgpWithSetMinus(context)
                     }
                 },
@@ -529,6 +558,9 @@ internal fun AdasAtomicButtonView(
                     label = label,
                     activeColor = if (isActive) activeGreen else null,
                     onClick = wrapAction {
+                        if (AssistantTrainingRecorder.isRecording) {
+                            AssistantTrainingRecorder.record(LearnedAction.QuickControl("smart_acc", label))
+                        }
                         if (isSmartActive) {
                             LauncherCruisePresetController.setSmartSpeedLimitActive(false)
                         } else if (limit != null) {
@@ -550,6 +582,9 @@ internal fun AdasAtomicButtonView(
                 else -> 3 - rawGap.coerceIn(0, 2)
             }
             val onDistClick = wrapAction {
+                if (AssistantTrainingRecorder.isRecording) {
+                    AssistantTrainingRecorder.record(LearnedAction.QuickControl("adas_dist", "DIST"))
+                }
                 val nextRaw = when (rawGap) {
                     0 -> 1
                     1 -> 2

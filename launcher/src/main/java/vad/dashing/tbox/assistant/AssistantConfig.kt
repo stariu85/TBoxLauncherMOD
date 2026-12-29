@@ -72,9 +72,9 @@ internal object AssistantConfig {
     // big.LITTLE layer-barrier stalls and UI starvation while allowing wider batch prefill.
     const val LLM_THREADS = 2
     const val LLM_THREADS_BATCH = 4
-    const val LLM_CONTEXT_SIZE = 2048
-    const val LLM_BATCH_SIZE = 512
-    const val LLM_UBATCH_SIZE = 512
+    const val LLM_CONTEXT_SIZE = 1024
+    const val LLM_BATCH_SIZE = 256
+    const val LLM_UBATCH_SIZE = 256
     const val LLM_MAX_OUTPUT_TOKENS = 96
     const val LLM_MAX_PREDICT_MS = 15_000
     const val MAX_HISTORY_TURNS = 2
@@ -111,11 +111,15 @@ internal object AssistantConfig {
         ),
         AssistantModelSpec(
             kind = AssistantModelKind.LLM,
-            fileName = "Qwen3-0.6B-Dashing-Q8_0.gguf",
-            approxSizeBytes = 610L * 1024L * 1024L,
-            descriptionRu = "Qwen3-0.6B Q8_0 (fine-tuned) — локальная LLM для команд",
-            descriptionEn = "Qwen3-0.6B Q8_0 (fine-tuned) — local command LLM",
+            fileName = "Qwen3-0.6B-Dashing-Q4_K_M.gguf",
+            approxSizeBytes = 379L * 1024L * 1024L,
+            descriptionRu = "Qwen3-0.6B Q4_K_M (fine-tuned) — локальная LLM для команд",
+            descriptionEn = "Qwen3-0.6B Q4_K_M (fine-tuned) — local command LLM",
         ),
+    )
+
+    val LEGACY_LLM_FILE_NAMES: List<String> = listOf(
+        "Qwen3-0.6B-Dashing-Q8_0.gguf",
     )
 
     fun modelsDir(context: Context): File = File(context.filesDir, MODELS_DIR_NAME)

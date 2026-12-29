@@ -44,6 +44,13 @@ internal object LauncherVehicleStatusDialogState {
         private set
 
     fun show(context: android.content.Context? = vad.dashing.tbox.LauncherHomeActivityHolder.instance) {
+        if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.OpenOverlay(
+                    vad.dashing.tbox.assistant.LearnedAction.OVERLAY_VEHICLE_STATUS,
+                ),
+            )
+        }
         if (context == null || !LauncherVehicleStatusOverlayWindow.show(context)) {
             isVisible = true
         }

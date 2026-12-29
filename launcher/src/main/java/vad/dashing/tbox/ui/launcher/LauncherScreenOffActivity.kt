@@ -58,6 +58,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import vad.dashing.tbox.R
+import vad.dashing.tbox.assistant.AssistantTrainingRecorder
+import vad.dashing.tbox.assistant.LearnedAction
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -181,6 +183,11 @@ class LauncherScreenOffActivity : ComponentActivity() {
 
         fun show(context: Context) {
             val appCtx = context.applicationContext
+            if (AssistantTrainingRecorder.isRecording) {
+                AssistantTrainingRecorder.record(
+                    LearnedAction.OpenOverlay(LearnedAction.OVERLAY_SCREEN_OFF),
+                )
+            }
             val startAction = Runnable {
                 shouldBeShowing = true
                 _isShowingFlow.value = true

@@ -9,6 +9,7 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
+import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
 import com.k2fsa.sherpa.onnx.FeatureConfig
@@ -253,11 +254,13 @@ internal class AssistantAudioEngine {
 
                 AssistantNativeLoader.ensureSherpaLoaded(context).getOrThrow()
 
+                val heapBeforeVadMb = Debug.getNativeHeapAllocatedSize() / 1_048_576
                 val createdVad = createVadLocked(
                     modelPath = vadFile.absolutePath,
                     minSilenceMs = targetSilenceMs,
                     thresholdPercent = targetThresholdPercent,
                 )
+                val heapAfterVadMb = Debug.getNativeHeapAllocatedSize() / 1_048_576
 
                 val sttConfig = OfflineRecognizerConfig(
                     featConfig = FeatureConfig(
@@ -282,12 +285,14 @@ internal class AssistantAudioEngine {
                     createdVad.release()
                     throw error
                 }
+                val heapAfterSttMb = Debug.getNativeHeapAllocatedSize() / 1_048_576
 
                 vad = createdVad
                 loadedVadMinSilenceMs = targetSilenceMs
                 loadedVadThresholdPercent = targetThresholdPercent
                 recognizer = createdRecognizer
-                val msg = "Silero VAD (silence=${targetSilenceMs}ms, threshold=${targetThresholdPercent / 100f}) + GigaAM-v4 CTC loaded"
+                val msg = "Silero VAD (silence=${targetSilenceMs}ms, threshold=${targetThresholdPercent / 100f}) + " +
+                    "GigaAM-v4 CTC loaded (nativeHeap=$heapBeforeVadMb->$heapAfterVadMb->$heapAfterSttMb MB)"
                 Log.i(TAG, msg)
                 DclLogRecorder.log("Assistant", msg)
                 Unit

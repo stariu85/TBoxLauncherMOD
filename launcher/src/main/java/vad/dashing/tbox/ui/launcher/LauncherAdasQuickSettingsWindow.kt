@@ -316,6 +316,13 @@ internal object LauncherAdasQuickSettingsWindow {
 
         _isShowingFlow.value = true
         LauncherVehicleControlRepository.refreshNow()
+        if (vad.dashing.tbox.assistant.AssistantTrainingRecorder.isRecording) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.OpenOverlay(
+                    vad.dashing.tbox.assistant.LearnedAction.OVERLAY_ADAS_QUICK,
+                ),
+            )
+        }
         overlayWindow.composeView?.requestFocus()
         LauncherOverlayBar.bringToFront()
         LauncherEdgeGestureOverlay.bringToFront()

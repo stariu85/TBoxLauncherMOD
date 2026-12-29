@@ -14,7 +14,9 @@ public final class FallbackContract {
                 || RootSvcProtocol.CMD_PKG_APPOPS.equals(cmd)
                 || RootSvcProtocol.CMD_HELPER_ENSURE.equals(cmd)
                 || RootSvcProtocol.CMD_SETTINGS_A11Y_ADD.equals(cmd)
-                || RootSvcProtocol.CMD_SETTINGS_A11Y_REMOVE.equals(cmd);
+                || RootSvcProtocol.CMD_SETTINGS_A11Y_REMOVE.equals(cmd)
+                || RootSvcProtocol.CMD_WM_LIST.equals(cmd)
+                || RootSvcProtocol.CMD_HELLO.equals(cmd);
     }
 
     public static boolean shouldFallback(RootSvcResult result, String cmd) {

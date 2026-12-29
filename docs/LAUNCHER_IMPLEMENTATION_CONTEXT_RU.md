@@ -1711,7 +1711,7 @@
 
 - Пайплайн: `Silero VAD` + `GigaAM-v4 CTC int8` (`sherpa-onnx:2.0.1`) →
   быстрый детерминированный роутер `AssistantFastPathRouter` → дообученная
-  `Qwen3-0.6B-Dashing Q8_0` (`net.ladenthin:llama-android:6.0.0`, prebuilt
+  `Qwen3-0.6B-Dashing Q4_K_M` (`net.ladenthin:llama-android:6.0.0`, prebuilt
   `llama.cpp` server-core AAR для `arm64-v8a` с `minSdk = 28`, модульными
   CPU-бэкендами `armv8.0`–`armv9` включая `armv8.2` `dotprod` для
   SM6150/`arm64-v8a`, без NDK/CMake на хосте; все нативные `.so` библиотеки
@@ -1737,11 +1737,11 @@
     в `AssistantNativeLoader.loadSherpaLibrary`.
   - `AssistantConfig` — хранение URL папки Облака Mail.ru, автовыгрузки, пути к
     файлам моделей (`filesDir/assistant_models`), параметров LLM (`threads=2`,
-    `threadsBatch=4`, `ctx=2048`, `batch=512`, `ubatch=512`,
+    `threadsBatch=4`, `ctx=1024`, `batch=256`, `ubatch=256`,
     `maxOutputTokens=96`, `tMaxPredictMs=15000`, `minFreeSpace=1000 МБ`) и
     спецификаций 5 файлов: `assistant_libs_arm64.zip` (~22 МиБ),
     `silero_vad.onnx`, `model.int8.onnx`, `tokens.txt`,
-    `Qwen3-0.6B-Dashing-Q8_0.gguf` (~610 МБ).
+    `Qwen3-0.6B-Dashing-Q4_K_M.gguf` (~379 МБ).
   - `AssistantModelStore` — загрузка недостающих файлов через существующий
     `YandexDiskClient` (поддерживает публичные ссылки Облака Mail.ru), проверка
     свободного места, прогресс, отмена и удаление (для `NATIVE_LIBS` после
@@ -1788,9 +1788,12 @@
     свободные фразы уходят в Qwen3. В `AssistantOrchestrator.runTextCommand`
     роутер проверяется ещё до загрузки моделей.
   - `AssistantLlmEngine` — обёртка над `net.ladenthin.llama.LlamaModel`
-    (`LoadMode.MMAP`, `offline=true`, `fit=false`, `cache_prompt=true` на слоте
+    (`LoadMode.MMAP`, `offline=true`, `fit=false`, `cacheRamMib=0`,
+    `clearIdle=false`, `cache_prompt=true` на слоте
     0, `setThreads(2)` / `setThreadsBatch(4)` для SM6150 `6×little + 2×big` и
-    корректной буферизацией многобайтового UTF-8 для кириллицы), короткий
+    корректной буферизацией многобайтового UTF-8 для кириллицы), логирует
+    `nativeHeap` до/после загрузки (как и `AssistantAudioEngine` и
+    `AssistantTtsEngine`), короткий
     `SYSTEM_PROMPT` 1:1 с `tools/voice_sft` (`data/system_prompt.txt`, 254
     символа), прогрев постоянного system-префикса в KV-кэше при `load()`
     (`nPredict=0`), stateless single-turn инференс (без `vehicleStateSnapshot` и
@@ -1826,7 +1829,7 @@
     через `CanCommandPacer` с задержкой `300 мс`
     (`SEQUENTIAL_CAN_DELAY_MS`).
     Расширенное покрытие команд внутри существующих 13 инструментов (с сохранением
-    `SYSTEM_PROMPT`/`TOOL_CALL_GBNF` для `Qwen3-0.6B-Dashing-Q8_0.gguf`):
+    `SYSTEM_PROMPT`/`TOOL_CALL_GBNF` для `Qwen3-0.6B-Dashing-Q4_K_M.gguf`):
     климат (`ac_max`, `custom_mode`, `auto_ventilation`, `aqs`/`anion`,
     `first_blowing`, `bt_reduce_fan`), кузов/свет/замки/дворники
     (`light_control` 135: 1=auto/2=park/3=low/4=off, `low_beam_height`,
@@ -1926,7 +1929,14 @@
     не меняя компактный текст в UI-бабле.
   - `AssistantOrchestrator` останавливает TTS перед началом записи с микрофона и при отмене,
     озвучивает финальные ответы при включённом `ttsEnabled`, ждёт завершения озвучки перед
-    автовыгрузкой моделей и освобождает TTS в `unloadModels()`.
+    автовыгрузкой моделей и освобождает TTS в `unloadModels()`. При включённой автовыгрузке
+    (`autoUnload`) модели выгружаются после голосовой сессии, `runTextCommand`,
+    `queryLlmExternally` (если LLM была загружена этим вызовом), входящего звонка
+    (VAD/STT и TTS при незагруженной LLM) и по завершении воспроизведения в
+    `AssistantTtsEngine`. Кроме того, `LauncherHomeActivity.onTrimMemory` передаёт уровень в
+    `AssistantOrchestrator.onTrimMemory`, который выгружает все загруженные модели при
+    критической нехватке памяти (`TRIM_MEMORY_RUNNING_CRITICAL`, `TRIM_MEMORY_MODERATE`,
+    `TRIM_MEMORY_COMPLETE`), если ассистент не занят.
 
 ## Задний ход на МКПП и экспериментальный индикатор передачи в статус-баре
 
