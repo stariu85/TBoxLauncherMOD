@@ -30,7 +30,7 @@ import vad.dashing.tbox.mbcan.MbCanKnownAudioPropertyId
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.phone.PhoneBookContact
-import vad.dashing.tbox.phone.PhoneBookStore
+import vad.dashing.tbox.phone.PhoneBookSyncManager
 import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 import vad.dashing.tbox.ui.launcher.AccCruiseState
 import vad.dashing.tbox.ui.launcher.HeadUnitBrightnessRepository
@@ -1607,7 +1607,7 @@ internal object AssistantTools {
             return AssistantToolExecutionResult.Failed("call_contact", "Не указан контакт")
         }
         val presets = LauncherPhonePresetStore.loadPresets(context)
-        val phoneBook = PhoneBookStore.ensureLoaded(context)?.contacts.orEmpty()
+        val phoneBook = PhoneBookSyncManager.loadFreshContactsForAssistant(context)
         return when (val decision = resolveContactCallDecision(rawQuery, presets, phoneBook)) {
             is ContactCallDecision.Dial -> {
                 dialPhoneNumberOrRequestPermission(context, decision.number)

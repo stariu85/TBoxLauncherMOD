@@ -4,90 +4,63 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 /**
- * Pure JVM logic for parsing `WtBluetoothDumpHelper` JSON output, grouping multi-number
- * contacts, normalizing call log entries, searching, and persisting [PhoneBookSnapshot].
+ * Pure JVM logic for A9 `wt.bluetooth` phone book readiness checks, reload tracking,
+ * grouping multi-number contacts, normalizing call log entries, searching, and cache JSON.
  */
 internal object PhoneBookLogic {
-    const val DUMP_BEGIN_MARKER = "TBOX_BT_DUMP_BEGIN"
-    const val DUMP_END_MARKER = "TBOX_BT_DUMP_END"
-
+    const val A9_SYNC_STATE_DONE = 2
     private const val CACHE_VERSION = 1
 
-    sealed interface DumpParseResult {
-        data class Success(
-            val rawContacts: List<RawBtContactRow>,
-            val rawCallLogs: List<RawBtCallLogRow>,
-            val callLogError: String?,
-        ) : DumpParseResult
+    fun a9BookReady(downloaded: Boolean?, syncState: Int?): Boolean =
+        downloaded == true && syncState == A9_SYNC_STATE_DONE
 
-        data class Failure(
-            val error: PhoneBookSyncError,
-            val detail: String?,
-        ) : DumpParseResult
-    }
+    fun a9CallLogsReady(syncState: Int?): Boolean =
+        syncState == null || syncState == A9_SYNC_STATE_DONE
 
-    fun extractPayload(rawOutput: String): String? {
-        val start = rawOutput.indexOf(DUMP_BEGIN_MARKER)
-        if (start < 0) return null
-        val contentStart = start + DUMP_BEGIN_MARKER.length
-        val end = rawOutput.indexOf(DUMP_END_MARKER, contentStart)
-        if (end < 0) return null
-        return rawOutput.substring(contentStart, end).trim().takeIf { it.isNotEmpty() }
-    }
+    fun a9SawReload(
+        beforeSize: Int,
+        currentSize: Int,
+        downloaded: Boolean?,
+        syncState: Int?,
+    ): Boolean =
+        currentSize == 0 ||
+            currentSize != beforeSize ||
+            downloaded == false ||
+            (syncState != null && syncState != A9_SYNC_STATE_DONE)
 
-    fun parseHelperOutput(rawOutput: String): DumpParseResult {
-        val jsonText = extractPayload(rawOutput)
-            ?: return DumpParseResult.Failure(
-                PhoneBookSyncError.PARSE_ERROR,
-                "Missing dump markers",
-            )
-        val root = runCatching { MiniJson.parse(jsonText) as? Map<*, *> }.getOrNull()
-            ?: return DumpParseResult.Failure(
-                PhoneBookSyncError.PARSE_ERROR,
-                "Invalid dump JSON",
-            )
+    fun a9ReloadComplete(
+        sawReload: Boolean,
+        downloaded: Boolean?,
+        syncState: Int?,
+    ): Boolean = sawReload && a9BookReady(downloaded, syncState)
 
-        val ok = root["ok"] as? Boolean ?: false
-        if (!ok) {
-            val code = (root["error"] as? String).orEmpty()
-            val detail = (root["detail"] as? String)?.takeIf { it.isNotBlank() }
-            val mapped = when (code) {
-                "no_phone" -> PhoneBookSyncError.NO_PHONE
-                "not_downloaded" -> PhoneBookSyncError.NOT_DOWNLOADED
-                "no_bt_service" -> PhoneBookSyncError.SERVICE_UNAVAILABLE
-                else -> PhoneBookSyncError.UNKNOWN
-            }
-            return DumpParseResult.Failure(mapped, detail ?: code.ifBlank { null })
+    fun a9SnapshotConsistent(
+        hfpAfter: Boolean,
+        downloadedAfter: Boolean?,
+        syncStateAfter: Int?,
+        sizeBefore: Int,
+        sizeAfter: Int,
+        rowCount: Int,
+    ): Boolean {
+        if (!hfpAfter) return false
+        if (!a9BookReady(downloadedAfter, syncStateAfter)) return false
+        if (sizeBefore >= 0 && sizeAfter >= 0) {
+            return sizeAfter == sizeBefore && rowCount == sizeAfter
         }
+        return true
+    }
 
-        val contactsRaw = (root["contacts"] as? List<*>)?.mapNotNull { entry ->
-            val map = entry as? Map<*, *> ?: return@mapNotNull null
-            RawBtContactRow(
-                contactName = (map["n"] as? String).orEmpty(),
-                phoneNumber = (map["p"] as? String).orEmpty(),
-                stripSeparatorsNumber = (map["s"] as? String).orEmpty(),
-                nameLetter = (map["l"] as? String).orEmpty(),
-                firstLetter = (map["f"] as? String).orEmpty(),
-            )
-        }.orEmpty()
-
-        val callLogsRaw = (root["callLogs"] as? List<*>)?.mapNotNull { entry ->
-            val map = entry as? Map<*, *> ?: return@mapNotNull null
-            val rawType = (map["t"] as? Number)?.toInt() ?: 0
-            RawBtCallLogRow(
-                callLogName = (map["n"] as? String).orEmpty(),
-                phoneNumber = (map["p"] as? String).orEmpty(),
-                callLogType = rawType,
-                phoneTime = (map["d"] as? String).orEmpty(),
-            )
-        }.orEmpty()
-
-        val callLogError = (root["callLogError"] as? String)?.takeIf { it.isNotBlank() }
-        return DumpParseResult.Success(
-            rawContacts = contactsRaw,
-            rawCallLogs = callLogsRaw,
-            callLogError = callLogError,
-        )
+    fun a9CallLogsConsistent(
+        syncStateAfter: Int?,
+        sizeBefore: Int,
+        sizeAfter: Int,
+        rowCount: Int,
+    ): Boolean {
+        if (!a9CallLogsReady(syncStateAfter)) return false
+        if (sizeBefore >= 0 && sizeAfter >= 0) {
+            return sizeAfter == sizeBefore && rowCount == sizeAfter
+        }
+        return true
     }
 
     /**
@@ -177,15 +150,16 @@ internal object PhoneBookLogic {
 
     fun mapCallLogs(rows: List<RawBtCallLogRow>): List<PhoneBookCallLogEntry> {
         return rows.mapIndexedNotNull { index, row ->
-            val number = row.phoneNumber.trim()
+            val number = row.phoneNumber.trim().ifBlank { row.stripSeparatorsNumber.trim() }
             val name = row.callLogName.trim()
             if (number.isEmpty() && name.isEmpty()) return@mapIndexedNotNull null
             val dial = normalizeDialPhoneNumber(number)
+                .ifBlank { normalizeDialPhoneNumber(row.stripSeparatorsNumber) }
             val displayName = name.ifBlank { number }
             val rawTime = row.phoneTime.trim()
-            val timeMillis = parseCallLogTimeMillis(rawTime)
+            val timeMillis = row.phoneTimeMillis?.takeIf { it > 0L } ?: parseCallLogTimeMillis(rawTime)
             PhoneBookCallLogEntry(
-                id = "${index}_${dial.ifBlank { number }}_${rawTime}",
+                id = "${index}_${dial.ifBlank { number }}_${timeMillis ?: rawTime}",
                 name = name,
                 displayName = displayName,
                 phoneNumber = number,

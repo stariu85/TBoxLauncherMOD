@@ -1,48 +1,126 @@
 package vad.dashing.tbox.phone
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PhoneBookLogicTest {
 
     @Test
-    fun parseHelperOutputDecodesAsciiEscapedCyrillicAndCallLogs() {
-        val raw = """
-            WARNING: linker warning noise
-            TBOX_BT_DUMP_BEGIN
-            {"ok":true,"reportedContactSize":3,"reportedCallLogSize":2,"contacts":[{"n":"\u0410\u043b\u0435\u043a\u0441\u0435\u0439","p":"+7 999 111-22-33","s":"79991112233","l":"A","f":"\u0410"},{"n":"\u0430\u043b\u0435\u043a\u0441\u0435\u0439","p":"+7 (999) 444-55-66","s":"79994445566","l":"A","f":"\u0410"},{"n":"","p":"8-800-555-35-35","s":"88005553535","l":"","f":""}],"callLogs":[{"n":"\u041c\u0430\u043c\u0430","p":"+79001234567","t":1,"d":"2026-12-28 10:15:00"},{"n":"","p":"+79009876543","t":3,"d":"1766917000"}]}
-            TBOX_BT_DUMP_END
-        """.trimIndent()
+    fun a9ReadinessChecksRequireDownloadedAndDoneState() {
+        assertTrue(PhoneBookLogic.a9BookReady(downloaded = true, syncState = 2))
+        assertFalse(PhoneBookLogic.a9BookReady(downloaded = false, syncState = 2))
+        assertFalse(PhoneBookLogic.a9BookReady(downloaded = true, syncState = 1))
+        assertFalse(PhoneBookLogic.a9BookReady(downloaded = true, syncState = -1))
+        assertFalse(PhoneBookLogic.a9BookReady(downloaded = null, syncState = 2))
+        assertFalse(PhoneBookLogic.a9BookReady(downloaded = true, syncState = null))
 
-        val result = PhoneBookLogic.parseHelperOutput(raw)
-        assertTrue(result is PhoneBookLogic.DumpParseResult.Success)
-        val ok = result as PhoneBookLogic.DumpParseResult.Success
-        assertEquals(3, ok.rawContacts.size)
-        assertEquals("Алексей", ok.rawContacts[0].contactName)
-        assertEquals(2, ok.rawCallLogs.size)
-        assertEquals(1, ok.rawCallLogs[0].callLogType)
-        assertEquals(3, ok.rawCallLogs[1].callLogType)
-        assertNull(ok.callLogError)
+        assertTrue(PhoneBookLogic.a9CallLogsReady(syncState = 2))
+        assertTrue(PhoneBookLogic.a9CallLogsReady(syncState = null))
+        assertFalse(PhoneBookLogic.a9CallLogsReady(syncState = 1))
+        assertFalse(PhoneBookLogic.a9CallLogsReady(syncState = -1))
     }
 
     @Test
-    fun parseHelperOutputMapsKnownErrorCodesAndMissingMarkers() {
-        val noPhone = PhoneBookLogic.parseHelperOutput(
-            "TBOX_BT_DUMP_BEGIN\n{\"ok\":false,\"error\":\"no_phone\"}\nTBOX_BT_DUMP_END",
-        ) as PhoneBookLogic.DumpParseResult.Failure
-        assertEquals(PhoneBookSyncError.NO_PHONE, noPhone.error)
+    fun a9ReloadTrackingRequiresObservedReloadCycleBeforeCompletion() {
+        // Still showing previous ready state -> reload not observed and not complete
+        assertFalse(PhoneBookLogic.a9SawReload(beforeSize = 529, currentSize = 529, downloaded = true, syncState = 2))
+        assertFalse(PhoneBookLogic.a9ReloadComplete(sawReload = false, downloaded = true, syncState = 2))
 
-        val notDownloaded = PhoneBookLogic.parseHelperOutput(
-            "TBOX_BT_DUMP_BEGIN\n{\"ok\":false,\"error\":\"not_downloaded\"}\nTBOX_BT_DUMP_END",
-        ) as PhoneBookLogic.DumpParseResult.Failure
-        assertEquals(PhoneBookSyncError.NOT_DOWNLOADED, notDownloaded.error)
+        // Saw transition: syncState -> -1 / 1, downloaded -> false, size -> 0 or different
+        assertTrue(PhoneBookLogic.a9SawReload(beforeSize = 529, currentSize = 529, downloaded = true, syncState = -1))
+        assertTrue(PhoneBookLogic.a9SawReload(beforeSize = 529, currentSize = 529, downloaded = true, syncState = 1))
+        assertTrue(PhoneBookLogic.a9SawReload(beforeSize = 529, currentSize = 529, downloaded = false, syncState = 2))
+        assertTrue(PhoneBookLogic.a9SawReload(beforeSize = 529, currentSize = 0, downloaded = true, syncState = 2))
+        assertTrue(PhoneBookLogic.a9SawReload(beforeSize = 529, currentSize = 530, downloaded = true, syncState = 2))
 
-        val noMarkers = PhoneBookLogic.parseHelperOutput("garbage output")
-            as PhoneBookLogic.DumpParseResult.Failure
-        assertEquals(PhoneBookSyncError.PARSE_ERROR, noMarkers.error)
+        // Reload in progress is not yet complete
+        assertFalse(PhoneBookLogic.a9ReloadComplete(sawReload = true, downloaded = true, syncState = 1))
+        assertFalse(PhoneBookLogic.a9ReloadComplete(sawReload = true, downloaded = false, syncState = 2))
+
+        // Returned to downloaded=true and syncState=2 after observing reload
+        assertTrue(PhoneBookLogic.a9ReloadComplete(sawReload = true, downloaded = true, syncState = 2))
+    }
+
+    @Test
+    fun a9ConsistencyChecksRejectMidSyncSnapshotsAndDisconnects() {
+        assertTrue(
+            PhoneBookLogic.a9SnapshotConsistent(
+                hfpAfter = true,
+                downloadedAfter = true,
+                syncStateAfter = 2,
+                sizeBefore = 529,
+                sizeAfter = 529,
+                rowCount = 529,
+            ),
+        )
+        assertFalse(
+            PhoneBookLogic.a9SnapshotConsistent(
+                hfpAfter = false,
+                downloadedAfter = true,
+                syncStateAfter = 2,
+                sizeBefore = 529,
+                sizeAfter = 529,
+                rowCount = 529,
+            ),
+        )
+        assertFalse(
+            PhoneBookLogic.a9SnapshotConsistent(
+                hfpAfter = true,
+                downloadedAfter = true,
+                syncStateAfter = 1,
+                sizeBefore = 529,
+                sizeAfter = 529,
+                rowCount = 529,
+            ),
+        )
+        assertFalse(
+            PhoneBookLogic.a9SnapshotConsistent(
+                hfpAfter = true,
+                downloadedAfter = true,
+                syncStateAfter = 2,
+                sizeBefore = 529,
+                sizeAfter = 530,
+                rowCount = 529,
+            ),
+        )
+        assertFalse(
+            PhoneBookLogic.a9SnapshotConsistent(
+                hfpAfter = true,
+                downloadedAfter = true,
+                syncStateAfter = 2,
+                sizeBefore = 529,
+                sizeAfter = 529,
+                rowCount = 500,
+            ),
+        )
+
+        assertTrue(
+            PhoneBookLogic.a9CallLogsConsistent(
+                syncStateAfter = 2,
+                sizeBefore = 12,
+                sizeAfter = 12,
+                rowCount = 12,
+            ),
+        )
+        assertFalse(
+            PhoneBookLogic.a9CallLogsConsistent(
+                syncStateAfter = 1,
+                sizeBefore = 12,
+                sizeAfter = 12,
+                rowCount = 12,
+            ),
+        )
+        assertFalse(
+            PhoneBookLogic.a9CallLogsConsistent(
+                syncStateAfter = 2,
+                sizeBefore = 12,
+                sizeAfter = 13,
+                rowCount = 12,
+            ),
+        )
     }
 
     @Test
@@ -66,6 +144,45 @@ class PhoneBookLogicTest {
         assertEquals("", grouped[2].name)
         assertEquals("8-800-555-35-35", grouped[2].displayName)
         assertEquals("#", grouped[2].sortLetter)
+    }
+
+    @Test
+    fun mapCallLogsUsesEpochMillisAndStripSeparatorsFallback() {
+        val logs = PhoneBookLogic.mapCallLogs(
+            listOf(
+                RawBtCallLogRow(
+                    callLogName = "Сергей",
+                    phoneNumber = "+7 916 123-45-67",
+                    callLogType = 2,
+                    phoneTime = "1766910000000",
+                    stripSeparatorsNumber = "79161234567",
+                    phoneTimeMillis = 1766910000000L,
+                ),
+                RawBtCallLogRow(
+                    callLogName = "",
+                    phoneNumber = "",
+                    callLogType = 3,
+                    phoneTime = "1766913600000",
+                    stripSeparatorsNumber = "+79037778899",
+                    phoneTimeMillis = 1766913600000L,
+                ),
+                RawBtCallLogRow(
+                    callLogName = "Мама",
+                    phoneNumber = "+7 900 111-22-33",
+                    callLogType = 1,
+                    phoneTime = "2025-12-28 08:00:00",
+                ),
+            ),
+        )
+        assertEquals(3, logs.size)
+        assertEquals(1766913600000L, logs[0].timeMillis)
+        assertEquals("+79037778899", logs[0].phoneNumber)
+        assertEquals("+79037778899", logs[0].displayName)
+        assertEquals(PhoneCallLogType.MISSED, logs[0].type)
+        assertEquals(1766910000000L, logs[1].timeMillis)
+        assertEquals(PhoneCallLogType.OUTGOING, logs[1].type)
+        assertEquals(PhoneCallLogType.INCOMING, logs[2].type)
+        assertNotNull(logs[2].timeMillis)
     }
 
     @Test
@@ -104,7 +221,14 @@ class PhoneBookLogicTest {
             ),
             callLogs = PhoneBookLogic.mapCallLogs(
                 listOf(
-                    RawBtCallLogRow("Дмитрий", "+7 900 111-22-33", 1, "2026-12-28 12:30:00"),
+                    RawBtCallLogRow(
+                        callLogName = "Дмитрий",
+                        phoneNumber = "+7 900 111-22-33",
+                        callLogType = 1,
+                        phoneTime = "1766917200000",
+                        stripSeparatorsNumber = "79001112233",
+                        phoneTimeMillis = 1766917200000L,
+                    ),
                 ),
             ),
             syncedAtMs = 1766917200000L,

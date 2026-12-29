@@ -7,8 +7,8 @@ internal data class RawBtContactRow(
     val contactName: String,
     val phoneNumber: String,
     val stripSeparatorsNumber: String,
-    val nameLetter: String,
-    val firstLetter: String,
+    val nameLetter: String = "",
+    val firstLetter: String = "",
 )
 
 /**
@@ -19,6 +19,8 @@ internal data class RawBtCallLogRow(
     val phoneNumber: String,
     val callLogType: Int,
     val phoneTime: String,
+    val stripSeparatorsNumber: String = "",
+    val phoneTimeMillis: Long? = null,
 )
 
 /**
@@ -82,19 +84,18 @@ internal data class PhoneBookSnapshot(
 )
 
 internal enum class PhoneBookSyncError {
-    ADB_UNAVAILABLE,
-    ADB_AUTH_REQUIRED,
-    ADB_FAILED,
     NO_PHONE,
     NOT_DOWNLOADED,
     SERVICE_UNAVAILABLE,
-    PARSE_ERROR,
+    SYNC_REJECTED,
+    SYNC_TIMEOUT,
     UNKNOWN,
 }
 
 internal sealed interface PhoneBookSyncState {
     data object Idle : PhoneBookSyncState
-    data object Syncing : PhoneBookSyncState
+    data object Reading : PhoneBookSyncState
+    data object Reloading : PhoneBookSyncState
     data class Error(
         val kind: PhoneBookSyncError,
         val detail: String? = null,

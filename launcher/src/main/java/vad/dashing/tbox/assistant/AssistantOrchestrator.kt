@@ -436,7 +436,7 @@ internal object AssistantOrchestrator {
         val appContext = context.applicationContext
         autoHideJob?.cancel()
         dialPhoneNumberOrRequestPermission(appContext, choice.dialNumber)
-        DclLogRecorder.log("Assistant", "Phone choice selected: ${choice.label} -> ${choice.dialNumber}")
+        DclLogRecorder.log("Assistant", "Phone choice selected")
         _state.update {
             it.copy(
                 stage = AssistantStage.RESULT,

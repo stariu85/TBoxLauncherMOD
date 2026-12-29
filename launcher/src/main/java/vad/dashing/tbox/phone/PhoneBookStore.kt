@@ -70,6 +70,23 @@ internal object PhoneBookStore {
         }
     }
 
+    suspend fun clear(context: Context) {
+        withContext(Dispatchers.IO) {
+            synchronized(lock) {
+                val file = cacheFile(context)
+                runCatching {
+                    if (file.exists()) {
+                        file.delete()
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed to clear phone book cache", err)
+                }
+                _snapshot.value = null
+                loaded = true
+            }
+        }
+    }
+
     private fun cacheFile(context: Context): File =
         File(context.applicationContext.filesDir, CACHE_FILE_NAME)
 }

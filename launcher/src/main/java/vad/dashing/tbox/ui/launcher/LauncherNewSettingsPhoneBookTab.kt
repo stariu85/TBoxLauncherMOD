@@ -86,9 +86,12 @@ internal fun NewSettingsPhoneBookTab(
 
     LaunchedEffect(context) {
         PhoneBookStore.ensureLoaded(context)
+        PhoneBookSyncManager.ensureFreshOnOpen(context)
     }
 
-    val isSyncing = syncState is PhoneBookSyncState.Syncing
+    val isReading = syncState is PhoneBookSyncState.Reading
+    val isReloading = syncState is PhoneBookSyncState.Reloading
+    val isBusy = isReading || isReloading
     val errorState = syncState as? PhoneBookSyncState.Error
 
     val contacts = snapshot?.contacts.orEmpty()
@@ -108,53 +111,38 @@ internal fun NewSettingsPhoneBookTab(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val syncClick = rememberWrappedOnClick {
-                if (!isSyncing) {
+            val refreshClick = rememberWrappedOnClick {
+                if (!isBusy) {
                     scope.launch { PhoneBookSyncManager.sync(context) }
                 }
             }
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(NewSettingsDesign.ActionButtonCornerRadius))
-                    .background(
-                        NewSettingsDesign.AccentColor.copy(alpha = if (isSyncing) 0.10f else 0.18f),
-                    )
-                    .border(
-                        1.dp,
-                        NewSettingsDesign.AccentColor.copy(alpha = if (isSyncing) 0.30f else 0.55f),
-                        RoundedCornerShape(NewSettingsDesign.ActionButtonCornerRadius),
-                    )
-                    .clickable(enabled = !isSyncing, onClick = syncClick)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (isSyncing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        color = NewSettingsDesign.AccentColor,
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = null,
-                        tint = NewSettingsDesign.AccentColor,
-                        modifier = Modifier.size(20.dp),
-                    )
+            val reloadClick = rememberWrappedOnClick {
+                if (!isBusy) {
+                    scope.launch { PhoneBookSyncManager.reloadFromPhone(context) }
                 }
-                Text(
-                    text = stringResource(
-                        if (isSyncing) R.string.contacts_phone_book_syncing
-                        else R.string.contacts_phone_book_sync_action,
-                    ),
-                    color = NewSettingsDesign.TextPrimaryColor,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
             }
+            PhoneBookActionButton(
+                label = stringResource(
+                    if (isReading) R.string.contacts_phone_book_reading
+                    else R.string.contacts_phone_book_sync_action,
+                ),
+                loading = isReading,
+                enabled = !isBusy,
+                accent = NewSettingsDesign.AccentColor,
+                onClick = refreshClick,
+            )
+            PhoneBookActionButton(
+                label = stringResource(
+                    if (isReloading) R.string.contacts_phone_book_reloading
+                    else R.string.contacts_phone_book_reload_action,
+                ),
+                loading = isReloading,
+                enabled = !isBusy,
+                accent = NewSettingsDesign.TextSecondaryColor,
+                onClick = reloadClick,
+            )
 
             Column(
                 modifier = Modifier.weight(1f),
@@ -671,21 +659,64 @@ private fun PhoneBookErrorBanner(
     }
 }
 
+@Composable
+private fun PhoneBookActionButton(
+    label: String,
+    loading: Boolean,
+    enabled: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(NewSettingsDesign.ActionButtonCornerRadius))
+            .background(accent.copy(alpha = if (enabled) 0.18f else 0.10f))
+            .border(
+                1.dp,
+                accent.copy(alpha = if (enabled) 0.55f else 0.30f),
+                RoundedCornerShape(NewSettingsDesign.ActionButtonCornerRadius),
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = accent,
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Filled.Refresh,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+        Text(
+            text = label,
+            color = NewSettingsDesign.TextPrimaryColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 private fun syncErrorMessage(context: Context, error: PhoneBookSyncError): String = when (error) {
-    PhoneBookSyncError.ADB_UNAVAILABLE ->
-        context.getString(R.string.contacts_phone_book_err_adb_unavailable)
-    PhoneBookSyncError.ADB_AUTH_REQUIRED ->
-        context.getString(R.string.contacts_phone_book_err_adb_auth)
-    PhoneBookSyncError.ADB_FAILED ->
-        context.getString(R.string.contacts_phone_book_err_adb_failed)
     PhoneBookSyncError.NO_PHONE ->
         context.getString(R.string.contacts_phone_book_err_no_phone)
     PhoneBookSyncError.NOT_DOWNLOADED ->
         context.getString(R.string.contacts_phone_book_err_not_downloaded)
     PhoneBookSyncError.SERVICE_UNAVAILABLE ->
         context.getString(R.string.contacts_phone_book_err_service_unavailable)
-    PhoneBookSyncError.PARSE_ERROR ->
-        context.getString(R.string.contacts_phone_book_err_parse)
+    PhoneBookSyncError.SYNC_REJECTED ->
+        context.getString(R.string.contacts_phone_book_err_sync_rejected)
+    PhoneBookSyncError.SYNC_TIMEOUT ->
+        context.getString(R.string.contacts_phone_book_err_sync_timeout)
     PhoneBookSyncError.UNKNOWN ->
         context.getString(R.string.contacts_phone_book_err_unknown)
 }
