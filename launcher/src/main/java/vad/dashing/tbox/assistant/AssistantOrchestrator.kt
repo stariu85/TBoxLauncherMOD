@@ -126,6 +126,7 @@ internal object AssistantOrchestrator {
     private const val RESULT_AUTO_HIDE_MS = 4_500L
     private const val MULTILINE_RESULT_AUTO_HIDE_MS = 12_000L
     private const val PHONE_CHOICES_AUTO_HIDE_MS = 20_000L
+    private const val POST_TTS_HIDE_GRACE_MS = 1_200L
     private const val STARTUP_AUTO_LOAD_DELAY_MS = 2_000L
     private const val COMPOUND_COMMAND_GAP_MS = AssistantTools.SEQUENTIAL_CAN_DELAY_MS
 
@@ -136,10 +137,14 @@ internal object AssistantOrchestrator {
     private val startupAutoLoadAttempted = AtomicBoolean(false)
 
     /**
-     * Future cloud LLM provider hook. Currently unconfigured stub (local-only mode).
+     * Cloud LLM provider hook. Defaults to [DeepSeekCloudFallback] created lazily with app context
+     * when [cloudFallback] remains [UnconfiguredAssistantCloudFallback].
      */
     @Volatile
     var cloudFallback: AssistantCloudFallback = UnconfiguredAssistantCloudFallback
+
+    @Volatile
+    private var defaultDeepSeekFallback: DeepSeekCloudFallback? = null
 
     private var activeJob: Job? = null
     private var incomingCallJob: Job? = null
@@ -1481,7 +1486,15 @@ internal object AssistantOrchestrator {
                     val query = execution.query.ifBlank { userText }
                     val effectiveSnapshot = AssistantTools.buildVehicleStateSnapshot()
                     DclLogRecorder.log("Assistant", "CloudDelegation (compound): \"$query\"")
+                    _state.update {
+                        it.copy(
+                            stage = AssistantStage.THINKING,
+                            statusText = "Спрашиваю DeepSeek…",
+                            errorMessage = null,
+                        )
+                    }
                     val (cloudReply, _) = resolveCloudDelegation(
+                        context = context,
                         query = query,
                         fallbackReply = execution.fallbackReply,
                         snapshot = effectiveSnapshot,
@@ -1610,7 +1623,16 @@ internal object AssistantOrchestrator {
                 val query = execution.query.ifBlank { userText }
                 val effectiveSnapshot = snapshot.ifBlank { AssistantTools.buildVehicleStateSnapshot() }
                 DclLogRecorder.log("Assistant", "CloudDelegation: \"$query\"")
+                _state.update {
+                    it.copy(
+                        stage = AssistantStage.THINKING,
+                        statusText = "Спрашиваю DeepSeek…",
+                        errorMessage = null,
+                        phoneChoices = emptyList(),
+                    )
+                }
                 val (cloudReply, triggeredCloud) = resolveCloudDelegation(
+                    context = context,
                     query = query,
                     fallbackReply = execution.fallbackReply,
                     snapshot = effectiveSnapshot,
@@ -1640,12 +1662,29 @@ internal object AssistantOrchestrator {
         scheduleOverlayHide(hideDelay)
     }
 
+    private fun resolveActiveCloudFallback(context: Context): AssistantCloudFallback {
+        val current = cloudFallback
+        if (current !== UnconfiguredAssistantCloudFallback) {
+            return current
+        }
+        return defaultDeepSeekFallback ?: synchronized(this) {
+            defaultDeepSeekFallback ?: DeepSeekCloudFallback(context.applicationContext).also {
+                defaultDeepSeekFallback = it
+            }
+        }
+    }
+
     private suspend fun resolveCloudDelegation(
+        context: Context,
         query: String,
         fallbackReply: String,
         snapshot: String,
     ): Pair<String, Boolean> {
-        return when (val res = cloudFallback.ask(query, snapshot, history.toList())) {
+        val provider = resolveActiveCloudFallback(context)
+        val enrichedContext = runCatching {
+            AssistantLocationWeatherProvider.buildCloudContext(context, query, snapshot)
+        }.getOrDefault(snapshot)
+        return when (val res = provider.ask(query, enrichedContext, history.toList())) {
             is AssistantCloudResult.Answer -> res.text to true
             is AssistantCloudResult.NotConfigured -> {
                 val trimmedFallback = fallbackReply.trim()
@@ -1789,7 +1828,18 @@ internal object AssistantOrchestrator {
         autoHideJob?.cancel()
         autoHideJob = scope.launch {
             delay(delayMs)
-            if (!_state.value.isBusy) {
+            var waitedForTts = false
+            while (AssistantTtsEngine.isAssistantSpeechActive()) {
+                waitedForTts = true
+                AssistantTtsEngine.awaitActivePlayback()
+            }
+            if (waitedForTts) {
+                delay(POST_TTS_HIDE_GRACE_MS)
+                while (AssistantTtsEngine.isAssistantSpeechActive()) {
+                    AssistantTtsEngine.awaitActivePlayback()
+                }
+            }
+            if (!_state.value.isBusy && !AssistantTtsEngine.isAssistantSpeechActive()) {
                 AssistantStatusOverlayWindow.hide()
                 _state.update { it.copy(stage = AssistantStage.IDLE, phoneChoices = emptyList()) }
             }

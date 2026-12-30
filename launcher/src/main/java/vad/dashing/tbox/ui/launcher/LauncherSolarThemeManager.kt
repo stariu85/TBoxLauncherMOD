@@ -182,6 +182,23 @@ internal fun resolveBestGpsCoordinates(context: Context): Pair<Double, Double>? 
     return null
 }
 
+/**
+ * Returns live GPS coordinates or the last genuinely saved fix without falling back
+ * to hardcoded default coordinates.
+ */
+internal fun resolveLastKnownGpsCoordinates(context: Context): Pair<Double, Double>? {
+    val live = resolveLiveGpsCoordinates(context)
+    if (live != null) return live
+
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    if (!prefs.contains(KEY_LAST_LAT) || !prefs.contains(KEY_LAST_LON)) return null
+    val savedLat = prefs.getFloat(KEY_LAST_LAT, Float.NaN).toDouble()
+    val savedLon = prefs.getFloat(KEY_LAST_LON, Float.NaN).toDouble()
+    if (!savedLat.isFinite() || !savedLon.isFinite()) return null
+    if (abs(savedLat) <= 0.001 && abs(savedLon) <= 0.001) return null
+    return Pair(savedLat, savedLon)
+}
+
 private fun saveLastKnownCoordinates(
     prefs: SharedPreferences,
     lat: Double,

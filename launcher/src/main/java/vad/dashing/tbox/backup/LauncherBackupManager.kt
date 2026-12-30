@@ -44,6 +44,7 @@ object LauncherBackupManager {
     private val EXCLUDED_PREF_NAMES = setOf(
         "tbox_launcher_wifi_ap",
         "tbox_launcher_safe_mode",
+        "tbox_assistant_cloud_keys",
     )
 
     private val ALLOWED_PREF_PREFIXES = listOf(

@@ -11,12 +11,15 @@ import vad.dashing.tbox.assistant.LearnedAction
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,13 +27,16 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -42,8 +48,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -58,10 +62,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,6 +105,7 @@ import vad.dashing.tbox.phone.PhoneCallStateRepository
 import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 import vad.dashing.tbox.phone.normalizeDialPhoneNumber
 import vad.dashing.tbox.ui.ProvideUiClickSounds
+import vad.dashing.tbox.ui.combinedClickableWithSound
 import vad.dashing.tbox.ui.rememberWrappedOnClick
 import vad.dashing.tbox.ui.theme.TboxAppTheme
 
@@ -220,7 +232,7 @@ internal object LauncherDialerOverlayWindow {
 
             LauncherDevScaleProvider {
                 ProvideUiClickSounds {
-                    TboxAppTheme(theme = 2) {
+                    TboxAppTheme(theme = if (LauncherThemeState.darkTheme) 2 else 1) {
                         CompositionLocalProvider(LocalLauncherAmbilightState provides ambilightState) {
                             BackHandler {
                                 hide()
@@ -244,6 +256,10 @@ internal object LauncherDialerOverlayWindow {
                             ) {
                                 LauncherDialerScreen(
                                     onClose = { hide() },
+                                    onOpenBluetoothSettings = {
+                                        hide(restoreHiddenApps = false, clearSavedApps = true)
+                                        openBluetoothSettingsOnDesktop(activity)
+                                    },
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -322,17 +338,56 @@ internal object LauncherDialerOverlayWindow {
     }
 }
 
+internal fun openBluetoothSettingsOnDesktop(context: Context) {
+    val intent = android.content.Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+    val resolved = intent.resolveActivity(context.packageManager)
+    if (resolved != null && LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
+        val launchedInVd = runCatching {
+            LauncherVirtualDisplayManager.launchSingleApp(
+                context = context,
+                packageName = resolved.packageName,
+                componentName = resolved.flattenToString(),
+                fullWidth = false,
+            )
+        }.getOrDefault(false)
+        if (launchedInVd) return
+    }
+    launchSystemSettingsInFreeform(context, intent)
+}
+
 private enum class DialerTab {
     RECENTS,
     QUICK_DIAL,
     CONTACTS,
 }
 
+private data class DialerKeySpec(
+    val value: String,
+    val letters: String = "",
+    val longPressValue: String? = null,
+)
+
 private val DIALER_KEYPAD_ROWS = listOf(
-    listOf("1", "2", "3"),
-    listOf("4", "5", "6"),
-    listOf("7", "8", "9"),
-    listOf("*", "0", "#"),
+    listOf(
+        DialerKeySpec("1"),
+        DialerKeySpec("2", "ABC"),
+        DialerKeySpec("3", "DEF"),
+    ),
+    listOf(
+        DialerKeySpec("4", "GHI"),
+        DialerKeySpec("5", "JKL"),
+        DialerKeySpec("6", "MNO"),
+    ),
+    listOf(
+        DialerKeySpec("7", "PQRS"),
+        DialerKeySpec("8", "TUV"),
+        DialerKeySpec("9", "WXYZ"),
+    ),
+    listOf(
+        DialerKeySpec("*"),
+        DialerKeySpec("0", "+", longPressValue = "+"),
+        DialerKeySpec("#"),
+    ),
 )
 
 private fun isCallInProgress(state: PhoneCallState): Boolean =
@@ -344,6 +399,7 @@ private fun isCallInProgress(state: PhoneCallState): Boolean =
 @Composable
 private fun LauncherDialerScreen(
     onClose: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -418,52 +474,64 @@ private fun LauncherDialerScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(
+                horizontal = NewSettingsDesign.ScreenPaddingHorizontal,
+                vertical = NewSettingsDesign.ScreenPaddingVertical,
+            ),
+        verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.HeaderSpacing),
     ) {
-        // Header bar
+        // Header bar matching LauncherNewSettingsScreen
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.HeaderSpacing),
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(NewSettingsDesign.AccentColor.copy(alpha = 0.16f)),
+                    .size(NewSettingsDesign.CloseButtonSize)
+                    .clip(CircleShape)
+                    .background(NewSettingsDesign.resolvedSurfaceColor())
+                    .clickable(onClick = rememberWrappedOnClick(onClose)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_dialer_call),
-                    contentDescription = null,
-                    tint = NewSettingsDesign.AccentColor,
-                    modifier = Modifier.size(22.dp),
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.dialer_close_cd),
+                    tint = NewSettingsDesign.TextPrimaryColor,
+                    modifier = Modifier.size(NewSettingsDesign.CloseIconSize),
                 )
             }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Text(
+                text = stringResource(R.string.new_settings_contacts_phone_book_title),
+                color = NewSettingsDesign.TextPrimaryColor,
+                fontSize = NewSettingsDesign.ScreenTitleSize,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.TabsSpacing),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                val subtitle = when {
-                    !callSnapshot.hfpConnected -> stringResource(R.string.dialer_phone_disconnected)
-                    !phoneBookSnapshot?.deviceName.isNullOrBlank() -> phoneBookSnapshot?.deviceName.orEmpty()
-                    else -> null
-                }
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        color = if (!callSnapshot.hfpConnected) {
-                            NewSettingsDesign.WarningColor
-                        } else {
-                            NewSettingsDesign.TextSecondaryColor
-                        },
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                DialerTabButton(
+                    label = stringResource(R.string.dialer_tab_recents),
+                    selected = activeTab == DialerTab.RECENTS,
+                    onClick = { activeTab = DialerTab.RECENTS },
+                )
+                DialerTabButton(
+                    label = stringResource(R.string.dialer_tab_quick_dial),
+                    selected = activeTab == DialerTab.QUICK_DIAL,
+                    onClick = { activeTab = DialerTab.QUICK_DIAL },
+                )
+                DialerTabButton(
+                    label = stringResource(R.string.dialer_tab_contacts),
+                    selected = activeTab == DialerTab.CONTACTS,
+                    onClick = { activeTab = DialerTab.CONTACTS },
+                )
             }
             val syncClick = rememberWrappedOnClick {
                 if (!isBusy) {
@@ -472,9 +540,9 @@ private fun LauncherDialerScreen(
             }
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(NewSettingsDesign.resolvedCardColor())
+                    .size(NewSettingsDesign.CloseButtonSize)
+                    .clip(CircleShape)
+                    .background(NewSettingsDesign.resolvedSurfaceColor())
                     .clickable(enabled = !isBusy, onClick = syncClick),
                 contentAlignment = Alignment.Center,
             ) {
@@ -489,24 +557,48 @@ private fun LauncherDialerScreen(
                         imageVector = Icons.Filled.Refresh,
                         contentDescription = stringResource(R.string.dialer_sync_cd),
                         tint = NewSettingsDesign.TextPrimaryColor,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(NewSettingsDesign.CloseIconSize),
                     )
                 }
             }
-            val closeClick = rememberWrappedOnClick(onClose)
-            Box(
+            val deviceLabel = when {
+                !callSnapshot.hfpConnected -> stringResource(R.string.dialer_phone_disconnected)
+                !phoneBookSnapshot?.deviceName.isNullOrBlank() -> phoneBookSnapshot?.deviceName.orEmpty()
+                else -> stringResource(R.string.new_settings_contacts_phone_book_title)
+            }
+            val statusColor = if (!callSnapshot.hfpConnected) {
+                NewSettingsDesign.WarningColor
+            } else {
+                NewSettingsDesign.SuccessColor
+            }
+            Row(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(NewSettingsDesign.resolvedCardColor())
-                    .clickable(onClick = closeClick),
-                contentAlignment = Alignment.Center,
+                    .heightIn(min = NewSettingsDesign.CloseButtonSize)
+                    .clip(RoundedCornerShape(NewSettingsDesign.TabCornerRadius))
+                    .background(NewSettingsDesign.resolvedSurfaceColor())
+                    .clickable(onClick = rememberWrappedOnClick(onOpenBluetoothSettings))
+                    .padding(horizontal = NewSettingsDesign.TabPaddingHorizontal, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = stringResource(R.string.dialer_close_cd),
-                    tint = NewSettingsDesign.TextPrimaryColor,
-                    modifier = Modifier.size(22.dp),
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(statusColor),
+                )
+                Text(
+                    text = deviceLabel,
+                    color = if (!callSnapshot.hfpConnected) {
+                        NewSettingsDesign.WarningColor
+                    } else {
+                        NewSettingsDesign.TextPrimaryColor
+                    },
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = 2.dp),
                 )
             }
         }
@@ -515,12 +607,12 @@ private fun LauncherDialerScreen(
             Text(
                 text = actionError.orEmpty(),
                 color = NewSettingsDesign.DangerColor,
-                fontSize = 13.sp,
+                fontSize = NewSettingsDesign.HelperTextSize,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(NewSettingsDesign.CardCornerRadius))
                     .background(NewSettingsDesign.DangerColor.copy(alpha = 0.14f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = NewSettingsDesign.CardPadding, vertical = 9.dp),
             )
         }
 
@@ -531,21 +623,153 @@ private fun LauncherDialerScreen(
             )
         }
 
-        // Main 2-column content
+        // Main 2-column workspace: Contacts/Recents/Quick Dial on the left, Keypad/Active Call on the right
         Row(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                .fillMaxWidth()
+                .padding(top = NewSettingsDesign.WorkspaceTopPadding),
+            horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.WorkspaceColumnGap),
         ) {
-            // Left column: Active Call or Keypad
+            // Left column: Recents / Quick Dial / Contacts
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.CardContentSpacing + 3.dp),
+            ) {
+                if (activeTab == DialerTab.CONTACTS || activeTab == DialerTab.RECENTS) {
+                    DialerSearchField(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        placeholder = stringResource(R.string.contacts_phone_book_search_hint),
+                        clearContentDescription = stringResource(R.string.contacts_phone_book_clear_search),
+                    )
+                }
+
+                when (activeTab) {
+                    DialerTab.RECENTS -> {
+                        if (callLogs.isEmpty()) {
+                            EmptyTabMessage(stringResource(R.string.contacts_phone_book_calls_empty))
+                        } else if (filteredCallLogs.isEmpty()) {
+                            EmptyTabMessage(stringResource(R.string.contacts_phone_book_search_empty))
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(filteredCallLogs, key = { it.id }) { entry ->
+                                    DialerCallLogRow(
+                                        entry = entry,
+                                        quickDialNumbers = quickDialNumbers,
+                                        onCall = placeCall,
+                                        onAddQuickDial = { name, number ->
+                                            editingPreset = LauncherPhonePreset(
+                                                id = LauncherPhonePresetStore.newId(),
+                                                name = name,
+                                                number = number,
+                                            )
+                                            showPresetDialog = true
+                                        },
+                                    )
+                                }
+                                item { Spacer(modifier = Modifier.height(6.dp)) }
+                            }
+                        }
+                    }
+
+                    DialerTab.QUICK_DIAL -> {
+                        if (presets.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                            ) {
+                                EmptyTabMessage(stringResource(R.string.contacts_phones_empty))
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(presets, key = { it.id }) { preset ->
+                                    DialerQuickDialRow(
+                                        preset = preset,
+                                        isDark = isDark,
+                                        onCall = { placeCall(preset.number) },
+                                        onEdit = {
+                                            editingPreset = preset
+                                            showPresetDialog = true
+                                        },
+                                        onDelete = {
+                                            deletePhonePresetAndCleanup(context, preset.id)
+                                        },
+                                    )
+                                }
+                                item { Spacer(modifier = Modifier.height(6.dp)) }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Start,
+                        ) {
+                            ContactsActionChip(
+                                label = stringResource(R.string.contacts_add_phone),
+                                icon = Icons.Filled.Add,
+                                accent = NewSettingsDesign.AccentColor,
+                                onClick = {
+                                    editingPreset = null
+                                    showPresetDialog = true
+                                },
+                            )
+                        }
+                    }
+
+                    DialerTab.CONTACTS -> {
+                        if (contacts.isEmpty()) {
+                            EmptyTabMessage(stringResource(R.string.contacts_phone_book_empty))
+                        } else if (filteredContacts.isEmpty()) {
+                            EmptyTabMessage(stringResource(R.string.contacts_phone_book_search_empty))
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(filteredContacts, key = { it.id }) { contact ->
+                                    DialerContactRow(
+                                        contact = contact,
+                                        onCall = placeCall,
+                                        onAddQuickDial = { name, number ->
+                                            editingPreset = LauncherPhonePreset(
+                                                id = LauncherPhonePresetStore.newId(),
+                                                name = name,
+                                                number = number,
+                                            )
+                                            showPresetDialog = true
+                                        },
+                                    )
+                                }
+                                item { Spacer(modifier = Modifier.height(6.dp)) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Right column: Active Call or Keypad
             Box(
                 modifier = Modifier
-                    .width(340.dp)
+                    .width(510.dp)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(NewSettingsDesign.CardCornerRadius))
-                    .background(NewSettingsDesign.resolvedCardColor())
-                    .padding(16.dp),
+                    .clip(RoundedCornerShape(NewSettingsDesign.PanelCornerRadius))
+                    .background(NewSettingsDesign.resolvedSurfaceColor())
+                    .padding(NewSettingsDesign.CardPadding),
             ) {
                 if (callActive && !showKeypadDuringCall) {
                     ActiveCallPanel(
@@ -594,196 +818,21 @@ private fun LauncherDialerScreen(
                             }
                         },
                         onClear = { dialInput = "" },
+                        onAddQuickDial = {
+                            val clean = dialInput.trim()
+                            if (clean.isNotEmpty()) {
+                                editingPreset = LauncherPhonePreset(
+                                    id = LauncherPhonePresetStore.newId(),
+                                    name = "",
+                                    number = clean,
+                                )
+                                showPresetDialog = true
+                            }
+                        },
                         onCall = { placeCall(dialInput) },
                         onBackToCall = { showKeypadDuringCall = false },
                         modifier = Modifier.fillMaxSize(),
                     )
-                }
-            }
-
-            // Right column: Recents / Quick Dial / Contacts
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    DialerTabButton(
-                        label = stringResource(R.string.dialer_tab_recents),
-                        selected = activeTab == DialerTab.RECENTS,
-                        onClick = { activeTab = DialerTab.RECENTS },
-                        modifier = Modifier.weight(1f),
-                    )
-                    DialerTabButton(
-                        label = stringResource(R.string.dialer_tab_quick_dial),
-                        selected = activeTab == DialerTab.QUICK_DIAL,
-                        onClick = { activeTab = DialerTab.QUICK_DIAL },
-                        modifier = Modifier.weight(1f),
-                    )
-                    DialerTabButton(
-                        label = stringResource(R.string.dialer_tab_contacts),
-                        selected = activeTab == DialerTab.CONTACTS,
-                        onClick = { activeTab = DialerTab.CONTACTS },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                if (activeTab == DialerTab.CONTACTS || activeTab == DialerTab.RECENTS) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.contacts_phone_book_search_hint),
-                                color = NewSettingsDesign.TextSecondaryColor,
-                                fontSize = 14.sp,
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = null,
-                                tint = NewSettingsDesign.TextSecondaryColor,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
-                        trailingIcon = if (searchQuery.isNotEmpty()) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = stringResource(R.string.contacts_phone_book_clear_search),
-                                    tint = NewSettingsDesign.TextSecondaryColor,
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clickable { searchQuery = "" },
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = NewSettingsDesign.TextPrimaryColor,
-                            unfocusedTextColor = NewSettingsDesign.TextPrimaryColor,
-                            focusedBorderColor = NewSettingsDesign.AccentColor,
-                            unfocusedBorderColor = NewSettingsDesign.TextSecondaryColor.copy(alpha = 0.35f),
-                        ),
-                    )
-                }
-
-                when (activeTab) {
-                    DialerTab.RECENTS -> {
-                        if (callLogs.isEmpty()) {
-                            EmptyTabMessage(stringResource(R.string.contacts_phone_book_calls_empty))
-                        } else if (filteredCallLogs.isEmpty()) {
-                            EmptyTabMessage(stringResource(R.string.contacts_phone_book_search_empty))
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                items(filteredCallLogs, key = { it.id }) { entry ->
-                                    DialerCallLogRow(
-                                        entry = entry,
-                                        quickDialNumbers = quickDialNumbers,
-                                        onCall = placeCall,
-                                        onAddQuickDial = { name, number ->
-                                            editingPreset = LauncherPhonePreset(
-                                                id = LauncherPhonePresetStore.newId(),
-                                                name = name,
-                                                number = number,
-                                            )
-                                            showPresetDialog = true
-                                        },
-                                    )
-                                }
-                                item { Spacer(modifier = Modifier.height(6.dp)) }
-                            }
-                        }
-                    }
-
-                    DialerTab.QUICK_DIAL -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            ContactsActionChip(
-                                label = stringResource(R.string.contacts_add_phone),
-                                icon = Icons.Filled.Add,
-                                accent = NewSettingsDesign.AccentColor,
-                                onClick = {
-                                    editingPreset = null
-                                    showPresetDialog = true
-                                },
-                            )
-                        }
-                        if (presets.isEmpty()) {
-                            EmptyTabMessage(stringResource(R.string.contacts_phones_empty))
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                items(presets, key = { it.id }) { preset ->
-                                    DialerQuickDialRow(
-                                        preset = preset,
-                                        isDark = isDark,
-                                        onCall = { placeCall(preset.number) },
-                                        onEdit = {
-                                            editingPreset = preset
-                                            showPresetDialog = true
-                                        },
-                                        onDelete = {
-                                            deletePhonePresetAndCleanup(context, preset.id)
-                                        },
-                                    )
-                                }
-                                item { Spacer(modifier = Modifier.height(6.dp)) }
-                            }
-                        }
-                    }
-
-                    DialerTab.CONTACTS -> {
-                        if (contacts.isEmpty()) {
-                            EmptyTabMessage(stringResource(R.string.contacts_phone_book_empty))
-                        } else if (filteredContacts.isEmpty()) {
-                            EmptyTabMessage(stringResource(R.string.contacts_phone_book_search_empty))
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                items(filteredContacts, key = { it.id }) { contact ->
-                                    DialerContactRow(
-                                        contact = contact,
-                                        onCall = placeCall,
-                                        onAddQuickDial = { name, number ->
-                                            editingPreset = LauncherPhonePreset(
-                                                id = LauncherPhonePresetStore.newId(),
-                                                name = name,
-                                                number = number,
-                                            )
-                                            showPresetDialog = true
-                                        },
-                                    )
-                                }
-                                item { Spacer(modifier = Modifier.height(6.dp)) }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -977,7 +1026,11 @@ private fun ActiveCallPanel(
                     ) {
                         IncomingCallOverlayWindow.MicIcon(
                             muted = snapshot.micMuted,
-                            tint = if (snapshot.micMuted) Color.White else NewSettingsDesign.TextPrimaryColor,
+                            tint = if (snapshot.micMuted) {
+                                NewSettingsDesign.OnAccentColor
+                            } else {
+                                NewSettingsDesign.TextPrimaryColor
+                            },
                             modifier = Modifier.size(22.dp),
                         )
                     }
@@ -993,7 +1046,11 @@ private fun ActiveCallPanel(
                         Icon(
                             painter = painterResource(R.drawable.ic_dialer_call),
                             contentDescription = null,
-                            tint = if (snapshot.audioInHost) Color.White else NewSettingsDesign.TextPrimaryColor,
+                            tint = if (snapshot.audioInHost) {
+                                NewSettingsDesign.OnAccentColor
+                            } else {
+                                NewSettingsDesign.TextPrimaryColor
+                            },
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -1003,11 +1060,9 @@ private fun ActiveCallPanel(
                         onClick = onOpenKeypad,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text(
-                            text = "###",
-                            color = NewSettingsDesign.TextPrimaryColor,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
+                        DialerKeypadIcon(
+                            tint = NewSettingsDesign.TextPrimaryColor,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
@@ -1037,162 +1092,223 @@ private fun KeypadPanel(
     onAppend: (String) -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
+    onAddQuickDial: () -> Unit,
     onCall: () -> Unit,
     onBackToCall: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isDark = LauncherThemeState.darkTheme
+    val keyRingColor = if (isDark) {
+        Color(0xFFB8746C).copy(alpha = 0.72f)
+    } else {
+        Color(0xFFA85C54).copy(alpha = 0.82f)
+    }
+
     Column(
-        modifier = modifier,
+        modifier = modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Number display
+        // Minimalist centered number display with outlined + (left) and backspace (right)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(NewSettingsDesign.resolvedCardElevatedColor())
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = input.ifEmpty { stringResource(R.string.dialer_number_hint) },
-                color = if (input.isEmpty()) {
-                    NewSettingsDesign.TextSecondaryColor
-                } else {
-                    NewSettingsDesign.TextPrimaryColor
-                },
-                fontSize = if (input.isEmpty()) 16.sp else 24.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (input.isNotEmpty()) {
-                val backspaceClick = rememberWrappedOnClick(onBackspace)
+            if (input.isNotEmpty() && !callActive) {
+                val addClick = rememberWrappedOnClick(onAddQuickDial)
                 Box(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = backspaceClick),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "⌫",
-                        color = NewSettingsDesign.TextPrimaryColor,
-                        fontSize = 20.sp,
-                    )
-                }
-            }
-        }
-
-        // Digits grid
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            DIALER_KEYPAD_ROWS.forEach { row ->
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    row.forEach { digit ->
-                        val keyClick = rememberWrappedOnClick { onAppend(digit) }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(NewSettingsDesign.resolvedCardElevatedColor())
-                                .clickable(onClick = keyClick),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = digit,
-                                color = NewSettingsDesign.TextPrimaryColor,
-                                fontSize = 28.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Bottom actions
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(60.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (callActive) {
-                val backClick = rememberWrappedOnClick(onBackToCall)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(NewSettingsDesign.AccentColor.copy(alpha = 0.2f))
-                        .border(
-                            1.dp,
-                            NewSettingsDesign.AccentColor.copy(alpha = 0.6f),
-                            RoundedCornerShape(16.dp),
-                        )
-                        .clickable(onClick = backClick),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.dialer_back_to_call_label),
-                        color = NewSettingsDesign.TextPrimaryColor,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            } else {
-                if (input.isNotEmpty()) {
-                    val clearClick = rememberWrappedOnClick(onClear)
-                    Box(
-                        modifier = Modifier
-                            .width(64.dp)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(NewSettingsDesign.resolvedCardElevatedColor())
-                            .clickable(onClick = clearClick),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.dialer_backspace_cd),
-                            tint = NewSettingsDesign.TextSecondaryColor,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-                val callClick = rememberWrappedOnClick(onCall)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            if (input.isNotBlank()) NewSettingsDesign.SuccessColor
-                            else NewSettingsDesign.SuccessColor.copy(alpha = 0.35f),
-                        )
-                        .clickable(enabled = input.isNotBlank(), onClick = callClick),
+                        .border(1.4.dp, NewSettingsDesign.AccentColor, CircleShape)
+                        .clickable(
+                            onClickLabel = stringResource(R.string.contacts_phone_book_add_quick_dial),
+                            onClick = addClick,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Phone,
-                        contentDescription = stringResource(R.string.dialer_call_cd),
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp),
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = stringResource(R.string.contacts_phone_book_add_quick_dial),
+                        tint = NewSettingsDesign.AccentColor,
+                        modifier = Modifier.size(20.dp),
                     )
+                }
+            } else {
+                Spacer(modifier = Modifier.size(36.dp))
+            }
+
+            Text(
+                text = input.ifEmpty { stringResource(R.string.dialer_number_hint) },
+                color = if (input.isEmpty()) {
+                    NewSettingsDesign.TextMutedColor.copy(alpha = 0.7f)
+                } else {
+                    NewSettingsDesign.TextPrimaryColor
+                },
+                fontSize = when {
+                    input.isEmpty() -> 20.sp
+                    input.length > 16 -> 24.sp
+                    input.length > 13 -> 28.sp
+                    else -> 34.sp
+                },
+                fontWeight = FontWeight.Light,
+                letterSpacing = if (input.isEmpty()) 0.sp else 0.8.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+
+            if (input.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .combinedClickableWithSound(
+                            onClickLabel = stringResource(R.string.dialer_backspace_cd),
+                            onClick = onBackspace,
+                            onLongClick = onClear,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DialerBackspaceIcon(
+                        tint = NewSettingsDesign.AccentColor,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.size(36.dp))
+            }
+        }
+
+        // Circular outline keypad + centered green call button scaled proportionally
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            val horizontalGap = 24.dp
+            val verticalGap = 14.dp
+            val maxByWidth = (maxWidth - horizontalGap * 2) / 3f
+            val maxByHeight = (maxHeight - verticalGap * 4) / 5f
+            val keySize = minOf(maxByWidth, maxByHeight).coerceIn(58.dp, 120.dp)
+            val digitFontSize = (keySize.value * 0.40f).sp
+            val digitLineHeight = (keySize.value * 0.41f).sp
+            val lettersFontSize = (keySize.value * 0.112f).coerceAtLeast(9.5f).sp
+            val plusSubFontSize = (keySize.value * 0.175f).coerceAtLeast(13f).sp
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(verticalGap),
+            ) {
+                DIALER_KEYPAD_ROWS.forEach { row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(horizontalGap),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        row.forEach { key ->
+                            val isSymbolOnly = key.value == "*" || key.value == "#"
+                            Box(
+                                modifier = Modifier
+                                    .size(keySize)
+                                    .clip(CircleShape)
+                                    .border(1.5.dp, keyRingColor, CircleShape)
+                                    .combinedClickableWithSound(
+                                        onClickLabel = key.value,
+                                        onClick = { onAppend(key.value) },
+                                        onLongClick = key.longPressValue?.let { longVal ->
+                                            { onAppend(longVal) }
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isSymbolOnly) {
+                                    Text(
+                                        text = key.value,
+                                        color = NewSettingsDesign.TextPrimaryColor,
+                                        fontSize = (keySize.value * 0.42f).sp,
+                                        fontWeight = FontWeight.Light,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                } else {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center,
+                                    ) {
+                                        Text(
+                                            text = key.value,
+                                            color = NewSettingsDesign.TextPrimaryColor,
+                                            fontSize = digitFontSize,
+                                            lineHeight = digitLineHeight,
+                                            fontWeight = FontWeight.Light,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                        Text(
+                                            text = key.letters,
+                                            color = NewSettingsDesign.TextPrimaryColor.copy(alpha = 0.80f),
+                                            fontSize = if (key.value == "0") plusSubFontSize else lettersFontSize,
+                                            lineHeight = if (key.value == "0") plusSubFontSize else lettersFontSize,
+                                            fontWeight = if (key.value == "0") FontWeight.Light else FontWeight.Medium,
+                                            letterSpacing = if (key.value == "0") 0.sp else 1.4.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom action: green circular call button or back-to-call button
+                if (callActive) {
+                    val backClick = rememberWrappedOnClick(onBackToCall)
+                    Box(
+                        modifier = Modifier
+                            .width(keySize * 3 + horizontalGap * 2)
+                            .height(keySize.coerceIn(50.dp, 62.dp))
+                            .clip(RoundedCornerShape(NewSettingsDesign.ActionButtonCornerRadius))
+                            .background(NewSettingsDesign.SelectedTintColor)
+                            .clickable(onClick = backClick),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.dialer_back_to_call_label),
+                            color = NewSettingsDesign.AccentColor,
+                            fontSize = NewSettingsDesign.ControlLabelSize,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                } else {
+                    val callClick = rememberWrappedOnClick(onCall)
+                    val callEnabled = input.isNotBlank()
+                    Box(
+                        modifier = Modifier
+                            .size(keySize)
+                            .clip(CircleShape)
+                            .background(
+                                if (callEnabled) NewSettingsDesign.SuccessColor
+                                else NewSettingsDesign.SuccessColor.copy(alpha = 0.55f),
+                            )
+                            .clickable(
+                                enabled = callEnabled,
+                                onClickLabel = stringResource(R.string.dialer_call_cd),
+                                onClick = callClick,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Phone,
+                            contentDescription = stringResource(R.string.dialer_call_cd),
+                            tint = Color.White,
+                            modifier = Modifier.size((keySize.value * 0.42f).dp),
+                        )
+                    }
                 }
             }
         }
@@ -1220,6 +1336,138 @@ private fun CallCircleButton(
 }
 
 @Composable
+private fun DialerSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    clearContentDescription: String,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = NewSettingsDesign.ActionButtonMinHeight)
+            .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+            .background(NewSettingsDesign.resolvedSurfaceColor())
+            .padding(
+                horizontal = NewSettingsDesign.ControlRowPaddingHorizontal,
+                vertical = NewSettingsDesign.ControlRowPaddingVertical,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Search,
+            contentDescription = null,
+            tint = NewSettingsDesign.TextMutedColor,
+            modifier = Modifier.size(20.dp),
+        )
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (query.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    color = NewSettingsDesign.TextMutedColor,
+                    fontSize = NewSettingsDesign.OptionChipTextSize,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = NewSettingsDesign.TextPrimaryColor,
+                    fontSize = NewSettingsDesign.OptionChipTextSize,
+                    fontWeight = FontWeight.Normal,
+                ),
+                cursorBrush = SolidColor(NewSettingsDesign.AccentColor),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = rememberWrappedOnClick { onQueryChange("") }),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = clearContentDescription,
+                    tint = NewSettingsDesign.TextSecondaryColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialerBackspaceIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(
+            width = 1.8.dp.toPx(),
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+        )
+        val path = Path().apply {
+            moveTo(w * 0.34f, h * 0.22f)
+            lineTo(w * 0.90f, h * 0.22f)
+            lineTo(w * 0.90f, h * 0.78f)
+            lineTo(w * 0.34f, h * 0.78f)
+            lineTo(w * 0.10f, h * 0.50f)
+            close()
+        }
+        drawPath(path = path, color = tint, style = stroke)
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.48f, h * 0.38f),
+            end = Offset(w * 0.72f, h * 0.62f),
+            strokeWidth = stroke.width,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.72f, h * 0.38f),
+            end = Offset(w * 0.48f, h * 0.62f),
+            strokeWidth = stroke.width,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+@Composable
+private fun DialerKeypadIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val r = size.minDimension * 0.10f
+        val cols = listOf(0.22f, 0.50f, 0.78f)
+        val rows = listOf(0.22f, 0.50f, 0.78f)
+        rows.forEach { ry ->
+            cols.forEach { cx ->
+                drawCircle(
+                    color = tint,
+                    radius = r,
+                    center = Offset(size.width * cx, size.height * ry),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun CallUtilityButton(
     label: String,
     active: Boolean,
@@ -1230,10 +1478,10 @@ private fun CallUtilityButton(
     val wrappedClick = rememberWrappedOnClick(onClick)
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
             .background(
                 if (active) NewSettingsDesign.AccentColor
-                else NewSettingsDesign.resolvedCardElevatedColor(),
+                else NewSettingsDesign.resolvedCardColor(),
             )
             .clickable(onClick = wrappedClick)
             .padding(vertical = 10.dp, horizontal = 4.dp),
@@ -1243,8 +1491,8 @@ private fun CallUtilityButton(
         icon()
         Text(
             text = label,
-            color = if (active) Color.White else NewSettingsDesign.TextPrimaryColor,
-            fontSize = 12.sp,
+            color = if (active) NewSettingsDesign.OnAccentColor else NewSettingsDesign.TextPrimaryColor,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1262,28 +1510,25 @@ private fun DialerTabButton(
     val wrappedClick = rememberWrappedOnClick(onClick)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(NewSettingsDesign.TabCornerRadius))
             .background(
-                if (selected) NewSettingsDesign.AccentColor.copy(alpha = 0.22f)
-                else NewSettingsDesign.resolvedCardColor(),
-            )
-            .border(
-                width = 1.dp,
-                color = if (selected) NewSettingsDesign.AccentColor.copy(alpha = 0.65f)
-                else NewSettingsDesign.TextSecondaryColor.copy(alpha = 0.2f),
-                shape = RoundedCornerShape(10.dp),
+                if (selected) NewSettingsDesign.SelectedTintColor
+                else NewSettingsDesign.resolvedSurfaceColor(),
             )
             .clickable(onClick = wrappedClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(
+                horizontal = NewSettingsDesign.TabPaddingHorizontal,
+                vertical = NewSettingsDesign.TabPaddingVertical,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             color = if (selected) NewSettingsDesign.TextPrimaryColor else NewSettingsDesign.TextSecondaryColor,
-            fontSize = 14.sp,
+            fontSize = NewSettingsDesign.TabTitleSize,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            softWrap = false,
         )
     }
 }
@@ -1311,14 +1556,14 @@ private fun DialerCallLogRow(
             .clip(RoundedCornerShape(NewSettingsDesign.CardCornerRadius))
             .background(NewSettingsDesign.resolvedCardColor())
             .clickable(enabled = dialTarget.isNotBlank(), onClick = wrappedCall)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = NewSettingsDesign.CardPadding, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
                 .background(typeAccent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center,
         ) {
@@ -1336,8 +1581,8 @@ private fun DialerCallLogRow(
             Text(
                 text = entry.displayName,
                 color = NewSettingsDesign.TextPrimaryColor,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1359,7 +1604,7 @@ private fun DialerCallLogRow(
                 } else {
                     NewSettingsDesign.TextSecondaryColor
                 },
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1392,14 +1637,14 @@ private fun DialerQuickDialRow(
             .clip(RoundedCornerShape(NewSettingsDesign.CardCornerRadius))
             .background(NewSettingsDesign.resolvedCardColor())
             .clickable(onClick = wrappedCall)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = NewSettingsDesign.CardPadding, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
                 .background(NewSettingsDesign.resolvedCardElevatedColor()),
             contentAlignment = Alignment.Center,
         ) {
@@ -1417,15 +1662,15 @@ private fun DialerQuickDialRow(
             Text(
                 text = preset.name,
                 color = NewSettingsDesign.TextPrimaryColor,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = preset.number,
                 color = NewSettingsDesign.TextSecondaryColor,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1456,7 +1701,7 @@ private fun DialerContactRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(NewSettingsDesign.CardCornerRadius))
             .background(NewSettingsDesign.resolvedCardColor())
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = NewSettingsDesign.CardPadding, vertical = 11.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
@@ -1467,22 +1712,22 @@ private fun DialerContactRow(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
                     .background(NewSettingsDesign.AccentColor.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = contact.sortLetter.ifBlank { "#" },
                     color = NewSettingsDesign.AccentColor,
-                    fontSize = 17.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
             Text(
                 text = contact.displayName,
                 color = NewSettingsDesign.TextPrimaryColor,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -1508,7 +1753,7 @@ private fun DialerContactRow(
                 Text(
                     text = num.rawNumber,
                     color = NewSettingsDesign.TextSecondaryColor,
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -1543,7 +1788,7 @@ private fun EmptyTabMessage(text: String) {
         Text(
             text = text,
             color = NewSettingsDesign.TextSecondaryColor,
-            fontSize = 15.sp,
+            fontSize = NewSettingsDesign.HelperTextSize,
             textAlign = TextAlign.Center,
         )
     }

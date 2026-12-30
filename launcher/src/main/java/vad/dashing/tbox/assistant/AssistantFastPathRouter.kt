@@ -88,6 +88,8 @@ internal object AssistantFastPathRouter {
 
         routeStatusQuery(text)?.let { return it }
         routeSmallTalk(text)?.let { return it }
+        routeWeatherOrCityQuery(rawText, text)?.let { return it }
+        routeGeneralKnowledgeToCloud(rawText, text)?.let { return it }
 
         if (rawText.contains('?')) return null
         if (MULTI_CLAUSE_MARKERS.any { " $text ".contains(it) }) return null
@@ -296,6 +298,151 @@ internal object AssistantFastPathRouter {
             stringArgs = mapOf("metric" to metric),
             reply = "Проверяю датчики",
         )
+
+    private val WEATHER_OTHER_CITY_REGEX = Regex(
+        "(?:^|\\s)(?:в|во|in)\\s+(?!этом|нашем|моем|текущем|городе|машине|салоне|улице|этой|здесь|сейчас|нашей|округе|районе)[а-яa-zё]{3,}",
+    )
+
+    private val CLOUD_EXTRA_BLOCKERS = listOf(
+        "машин", "авто", "двер", "капот", "радио", "музык", "трек", "песн",
+        "навигат", "маршрут", "позвон", "звон", "камер", "видеорегистр", "чек",
+        "колес", "аккум", "антифриз", "мотор", "двиг", "коробк", "кпп", "вариат",
+        "масл", "салон", "подвеск", "тормоз", "бампер", "багаж",
+    )
+
+    private val CLOUD_ACTION_PREFIX_BLOCKERS = listOf(
+        "включи", "включить", "выключи", "выключить", "отключи", "отключить",
+        "открой", "открыть", "закрой", "закрыть", "приоткрой", "приоткрыть",
+        "запусти", "запустить", "поставь", "установи", "сделай", "убавь", "прибавь",
+        "подними", "опусти", "сложи", "разложи", "позвони", "набери", "проложи", "построй",
+        "turn on", "turn off", "open", "close", "start", "launch", "call", "navigate",
+    )
+
+    private val CITY_EXACT_PHRASES = setOf(
+        "где мы", "где мы сейчас", "где я", "где я сейчас",
+        "какой город", "какой это город", "что за город", "наш город",
+        "мое местоположение", "наше местоположение", "где находимся", "где мы находимся",
+        "what city", "which city", "where are we", "where am i", "my location", "current city",
+    )
+
+    private val CITY_SUBSTR_CUES = listOf(
+        "в каком городе", "в каком мы городе", "какой это город", "какой сейчас город",
+        "что за город", "как называется этот город", "как называется город",
+        "мое местоположение", "наше местоположение", "текущее местоположение",
+        "what city are we", "what city am i", "which city are we", "which city am i",
+        "what is this city", "what's this city", "current location",
+    )
+
+    private val WEATHER_EXACT_PHRASES = setOf(
+        "погода", "какая погода", "погода сейчас", "погода сегодня", "погода на улице",
+        "какая сейчас погода", "какая сегодня погода", "прогноз", "прогноз погоды",
+        "weather", "forecast", "current weather", "today's weather", "todays weather",
+        "what is the weather", "whats the weather", "what's the weather",
+    )
+
+    private val WEATHER_SUBSTR_CUES = listOf(
+        "погода", "прогноз погод", "будет ли дождь", "будет ли снег",
+        "пойдет ли дождь", "пойдет ли снег", "ожидается ли дождь", "ожидается ли снег",
+        "weather", "forecast", "will it rain", "will it snow",
+    )
+
+    private val GENERAL_KNOWLEDGE_PREFIXES = listOf(
+        "расскажи о ", "расскажи про ", "расскажи мне ", "расскажи ",
+        "кто такой ", "кто такая ", "кто такие ", "кто был ",
+        "что такое ", "что означает ", "что значит ",
+        "почему ", "зачем ", "объясни ", "переведи ",
+        "подскажи рецепт", "рецепт ", "какая столица", "столица ",
+        "посоветуй ", "придумай ", "сочини ", "посчитай ", "сколько будет ",
+        "сколько времени", "который час", "какое сегодня число",
+        "какой сегодня день", "какая сегодня дата", "какой день недели", "какой сейчас год",
+        "tell me about ", "tell me a ", "tell me ",
+        "who is ", "who was ", "who are ",
+        "what is ", "what are ", "what does ",
+        "why is ", "why are ", "why do ",
+        "explain ", "translate ", "capital of ",
+        "what time is it", "what date is", "what day is",
+    )
+
+    private val GENERAL_KNOWLEDGE_SUBSTRINGS = listOf(
+        "анекдот", "шутк", "интересный факт", "расскажи факт", "стих", "сказк",
+        "tell a joke", "joke", "fun fact",
+    )
+
+    private fun cleanForRouting(text: String): String = text
+        .replace(SMALL_TALK_PUNCT_REGEX, " ")
+        .replace(MULTI_SPACE_REGEX, " ")
+        .trim()
+
+    private fun routeWeatherOrCityQuery(rawText: String, text: String): AssistantFastPathMatch? {
+        val cleaned = cleanForRouting(text)
+        if (cleaned.isBlank()) return null
+
+        val isCityQuery = cleaned in CITY_EXACT_PHRASES ||
+            CITY_SUBSTR_CUES.any { cleaned.contains(it) }
+        if (isCityQuery) {
+            return AssistantFastPathMatch(
+                tool = "get_status",
+                stringArgs = mapOf("metric" to "city"),
+                reply = "Определяю город",
+            )
+        }
+
+        val isWeatherQuery = cleaned in WEATHER_EXACT_PHRASES ||
+            WEATHER_SUBSTR_CUES.any { cleaned.contains(it) }
+        if (isWeatherQuery && !cleaned.contains("за бортом") && !cleaned.contains("в салоне")) {
+            if (WEATHER_OTHER_CITY_REGEX.containsMatchIn(cleaned)) {
+                return AssistantFastPathMatch(
+                    tool = "delegate_to_cloud",
+                    stringArgs = mapOf("query" to rawText.trim()),
+                    reply = "",
+                )
+            }
+            val isTomorrow = cleaned.contains("завтра") || cleaned.contains("tomorrow")
+            return AssistantFastPathMatch(
+                tool = "get_status",
+                stringArgs = mapOf("metric" to if (isTomorrow) "weather_tomorrow" else "weather"),
+                reply = "Проверяю погоду",
+            )
+        }
+        return null
+    }
+
+    private fun hasCloudVehicleBlocker(cleaned: String): Boolean {
+        val words = cleaned.split(' ')
+        for (marker in VEHICLE_NOUN_BLACKLIST) {
+            if (marker.length <= 3) {
+                if (words.any { it.startsWith(marker) }) return true
+            } else if (cleaned.contains(marker)) {
+                return true
+            }
+        }
+        return CLOUD_EXTRA_BLOCKERS.any { marker ->
+            if (marker.length <= 3) {
+                words.any { it.startsWith(marker) }
+            } else {
+                cleaned.contains(marker)
+            }
+        }
+    }
+
+    private fun routeGeneralKnowledgeToCloud(rawText: String, text: String): AssistantFastPathMatch? {
+        val cleaned = cleanForRouting(text)
+        if (cleaned.isBlank()) return null
+        if (CLOUD_ACTION_PREFIX_BLOCKERS.any { cleaned.startsWith("$it ") || cleaned == it }) {
+            return null
+        }
+        if (hasCloudVehicleBlocker(cleaned)) {
+            return null
+        }
+        val matchesPrefix = GENERAL_KNOWLEDGE_PREFIXES.any { cleaned.startsWith(it) || cleaned == it.trim() }
+        val matchesSubstring = GENERAL_KNOWLEDGE_SUBSTRINGS.any { cleaned.contains(it) }
+        if (!matchesPrefix && !matchesSubstring) return null
+        return AssistantFastPathMatch(
+            tool = "delegate_to_cloud",
+            stringArgs = mapOf("query" to rawText.trim()),
+            reply = "",
+        )
+    }
 
     private fun routeStatusQuery(text: String): AssistantFastPathMatch? {
         val cleaned = text

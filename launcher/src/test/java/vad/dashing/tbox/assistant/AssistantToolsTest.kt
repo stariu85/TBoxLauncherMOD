@@ -385,9 +385,10 @@ class AssistantToolsTest {
         assertEquals("reply_only", AssistantFastPathRouter.route("отмена")?.tool)
         assertEquals("reply_only", AssistantFastPathRouter.route("ты здесь?")?.tool)
 
-        // General world questions must still fall through to LLM/cloud.
-        assertEquals(null, AssistantFastPathRouter.route("какая погода завтра?"))
-        assertEquals(null, AssistantFastPathRouter.route("расскажи анекдот"))
+        // Weather and general world questions are routed directly without Qwen3 misrouting.
+        assertEquals("get_status", AssistantFastPathRouter.route("какая погода завтра?")?.tool)
+        assertEquals("weather_tomorrow", AssistantFastPathRouter.route("какая погода завтра?")?.stringArgs?.get("metric"))
+        assertEquals("delegate_to_cloud", AssistantFastPathRouter.route("расскажи анекдот")?.tool)
     }
 
     @Test
@@ -736,7 +737,7 @@ class AssistantToolsTest {
 
         // Action commands must not be captured as status queries.
         assertEquals("set_climate", AssistantFastPathRouter.route("поставь температуру 22")?.tool)
-        assertEquals(null, AssistantFastPathRouter.route("какая завтра погода"))
+        assertEquals("weather_tomorrow", AssistantFastPathRouter.route("какая завтра погода")?.stringArgs?.get("metric"))
 
         val snapshot = VehicleStatusSnapshot(
             alerts = listOf("Низкое давление в шинах"),

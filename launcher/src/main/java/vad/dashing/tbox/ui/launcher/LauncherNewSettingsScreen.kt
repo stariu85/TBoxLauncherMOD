@@ -641,6 +641,15 @@ internal fun LauncherNewSettingsCardContainer(
         LauncherAppConfigStore.floatingUiCornerRadiusDp(context)
     }
     val cornerRadius = if (floatingUiEnabled) floatingCornerRadiusDp.dp else 0.dp
+    val innerCornerRadiusOffsetDp = remember(
+        floatingUiEnabled,
+        floatingCornerRadiusDp,
+    ) {
+        resolveFloatingInnerCornerRadiusOffsetDp(
+            floatingUiEnabled = floatingUiEnabled,
+            windowCornerRadiusDp = floatingCornerRadiusDp,
+        )
+    }
     var cardBounds by remember { mutableStateOf<Rect?>(null) }
 
     Box(
@@ -691,7 +700,12 @@ internal fun LauncherNewSettingsCardContainer(
         }
 
         Box(modifier = innerModifier) {
-            content()
+            CompositionLocalProvider(
+                LocalNewSettingsBackdropTokens provides backdropTokens,
+                LocalFloatingInnerCornerRadiusOffsetDp provides innerCornerRadiusOffsetDp,
+            ) {
+                content()
+            }
         }
     }
 }

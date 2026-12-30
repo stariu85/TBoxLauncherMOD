@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -35,14 +36,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -63,9 +68,11 @@ import vad.dashing.tbox.assistant.AssistantStage
 import vad.dashing.tbox.assistant.AssistantTrainingMode
 import vad.dashing.tbox.assistant.AssistantTtsEngine
 import vad.dashing.tbox.assistant.AssistantTtsModel
+import vad.dashing.tbox.assistant.AssistantCloudKeys
 import vad.dashing.tbox.assistant.AssistantTtsStore
 import vad.dashing.tbox.assistant.AssistantWheelButtonMode
 import vad.dashing.tbox.assistant.LearnedCommand
+import vad.dashing.tbox.assistant.YandexSpeechKitVoice
 
 @Composable
 internal fun NewSettingsAssistantSection(
@@ -78,6 +85,8 @@ internal fun NewSettingsAssistantSection(
     val modelsState by AssistantModelStore.state.collectAsStateWithLifecycle()
     val ttsStoreState by AssistantTtsStore.state.collectAsStateWithLifecycle()
     val ttsEngineState by AssistantTtsEngine.state.collectAsStateWithLifecycle()
+    val cloudKeysStatus by AssistantCloudKeys.status.collectAsStateWithLifecycle()
+    val coroutineScope = rememberCoroutineScope()
 
     var hasMicPermission by remember(context) {
         mutableStateOf(AssistantOrchestrator.hasRecordAudioPermission(context))
@@ -115,6 +124,18 @@ internal fun NewSettingsAssistantSection(
     var selectedTtsVoiceId by remember(context, selectedTtsModel) {
         mutableStateOf(AssistantConfig.getSelectedTtsVoiceId(context, selectedTtsModel))
     }
+    var yandexTtsEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isYandexTtsEnabled(context))
+    }
+    var selectedYandexVoice by remember(context) {
+        mutableStateOf(AssistantConfig.getYandexTtsVoice(context))
+    }
+    var manualDeepSeekKey by remember(context) {
+        mutableStateOf(AssistantCloudKeys.getManualDeepSeekKey(context))
+    }
+    var manualYandexKey by remember(context) {
+        mutableStateOf(AssistantCloudKeys.getManualYandexKey(context))
+    }
     var testCommandText by remember { mutableStateOf("") }
 
     val isRussian = remember {
@@ -124,6 +145,7 @@ internal fun NewSettingsAssistantSection(
     LaunchedEffect(context) {
         AssistantModelStore.refresh(context)
         AssistantTtsStore.refresh(context)
+        AssistantCloudKeys.refreshStatusFromCache(context)
         hasMicPermission = AssistantOrchestrator.hasRecordAudioPermission(context)
     }
 
@@ -523,7 +545,7 @@ internal fun NewSettingsAssistantSection(
             )
 
             val selectedTtsReady = ttsStoreState.statusOf(selectedTtsModel).isInstalled
-            val canEnableAnnounce = modelsState.isReady && selectedTtsReady
+            val canEnableAnnounce = modelsState.isReady && (selectedTtsReady || yandexTtsEnabled)
             NewSettingsToggleRow(
                 label = stringResource(R.string.assistant_announce_call_title),
                 description = stringResource(
@@ -551,6 +573,189 @@ internal fun NewSettingsAssistantSection(
                         .padding(top = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
                 ) {
+                    NewSettingsToggleRow(
+                        label = stringResource(R.string.assistant_yandex_tts_enable_title),
+                        description = stringResource(R.string.assistant_yandex_tts_enable_desc),
+                        active = yandexTtsEnabled,
+                        onClick = {
+                            val next = !yandexTtsEnabled
+                            yandexTtsEnabled = next
+                            AssistantConfig.setYandexTtsEnabled(context, next)
+                            if (next) {
+                                coroutineScope.launch {
+                                    AssistantCloudKeys.refresh(context)
+                                }
+                            } else {
+                                AssistantTtsEngine.stop()
+                            }
+                            DclLogRecorder.log("Assistant", "Config changed: yandexTtsEnabled=$next")
+                        },
+                    )
+
+                    AnimatedVisibility(visible = yandexTtsEnabled) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+                        ) {
+                            val keysStatusText = when {
+                                cloudKeysStatus.isLoading -> stringResource(R.string.assistant_cloud_keys_status_loading)
+                                cloudKeysStatus.hasDeepSeekKey || cloudKeysStatus.hasYandexKey -> stringResource(
+                                    R.string.assistant_cloud_keys_status_ok,
+                                    if (cloudKeysStatus.hasDeepSeekKey) "✓" else "—",
+                                    if (cloudKeysStatus.hasYandexKey) "✓" else "—",
+                                )
+                                else -> stringResource(R.string.assistant_cloud_keys_status_missing)
+                            }
+                            NewSettingsHelperText(
+                                text = keysStatusText,
+                                color = if (cloudKeysStatus.hasYandexKey) {
+                                    NewSettingsDesign.SuccessColor
+                                } else {
+                                    NewSettingsDesign.TextMutedColor
+                                },
+                            )
+                            if (!cloudKeysStatus.lastError.isNullOrBlank()) {
+                                NewSettingsHelperText(
+                                    text = cloudKeysStatus.lastError.orEmpty(),
+                                    color = NewSettingsDesign.DangerColor,
+                                )
+                            }
+                            NewSettingsActionButton(
+                                label = stringResource(R.string.assistant_cloud_keys_refresh_button),
+                                onClick = {
+                                    coroutineScope.launch {
+                                        AssistantCloudKeys.refresh(context)
+                                    }
+                                },
+                                style = NewSettingsButtonStyle.Secondary,
+                                enabled = !cloudKeysStatus.isLoading,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            NewSettingsGroupTitle(title = stringResource(R.string.assistant_yandex_tts_voices_label))
+                            YandexSpeechKitVoice.entries.forEach { voice ->
+                                val isVoiceSelected = voice == selectedYandexVoice
+                                val voiceKey = AssistantTtsEngine.yandexVoiceKey(voice)
+                                val isVoiceActive = ttsEngineState.activeVoiceKey == voiceKey
+                                val isVoiceBusy = isVoiceActive && (ttsEngineState.isLoading || ttsEngineState.isSynthesizing)
+                                val isVoicePlaying = isVoiceActive && ttsEngineState.isPlaying
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+                                        .background(
+                                            if (isVoiceSelected) {
+                                                NewSettingsDesign.AccentColor.copy(alpha = 0.14f)
+                                            } else {
+                                                NewSettingsDesign.resolvedSurfaceColor()
+                                            },
+                                        )
+                                        .border(
+                                            width = if (isVoiceSelected) 1.dp else 0.dp,
+                                            color = if (isVoiceSelected) {
+                                                NewSettingsDesign.AccentColor
+                                            } else {
+                                                NewSettingsDesign.resolvedSurfaceColor()
+                                            },
+                                            shape = RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius),
+                                        )
+                                        .clickable {
+                                            selectedYandexVoice = voice
+                                            AssistantConfig.setYandexTtsVoice(context, voice)
+                                            DclLogRecorder.log("Assistant", "Config changed: yandexVoice=${voice.id}")
+                                        }
+                                        .padding(
+                                            start = NewSettingsDesign.ControlRowPaddingHorizontal,
+                                            end = 8.dp,
+                                            top = 8.dp,
+                                            bottom = 8.dp,
+                                        ),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clip(CircleShape)
+                                                .border(
+                                                    width = if (isVoiceSelected) 5.dp else 1.5.dp,
+                                                    color = if (isVoiceSelected) {
+                                                        NewSettingsDesign.AccentColor
+                                                    } else {
+                                                        NewSettingsDesign.TextMutedColor
+                                                    },
+                                                    shape = CircleShape,
+                                                ),
+                                        )
+                                        Text(
+                                            text = if (isRussian) voice.labelRu else voice.labelEn,
+                                            color = if (isVoiceSelected) {
+                                                NewSettingsDesign.TextPrimaryColor
+                                            } else {
+                                                NewSettingsDesign.TextSecondaryColor
+                                            },
+                                            fontSize = NewSettingsDesign.ControlLabelSize,
+                                            fontWeight = if (isVoiceSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isVoiceActive) {
+                                                    NewSettingsDesign.DangerColor.copy(alpha = 0.2f)
+                                                } else {
+                                                    NewSettingsDesign.AccentColor.copy(alpha = 0.18f)
+                                                },
+                                            )
+                                            .clickable {
+                                                AssistantTtsEngine.previewYandexVoice(context, voice)
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        when {
+                                            isVoiceBusy -> {
+                                                CircularProgressIndicator(
+                                                    color = NewSettingsDesign.AccentColor,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            isVoicePlaying -> {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(12.dp)
+                                                        .clip(RoundedCornerShape(2.dp))
+                                                        .background(NewSettingsDesign.DangerColor),
+                                                )
+                                            }
+                                            else -> {
+                                                Icon(
+                                                    imageVector = Icons.Filled.PlayArrow,
+                                                    contentDescription = stringResource(R.string.assistant_tts_play_cd),
+                                                    tint = NewSettingsDesign.AccentColor,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     NewSettingsGroupTitle(title = stringResource(R.string.assistant_tts_model_label))
 
                     Row(
@@ -946,9 +1151,145 @@ internal fun NewSettingsAssistantSection(
             )
         }
 
+        @Suppress("DEPRECATION")
+        val clipboardManager = LocalClipboardManager.current
+        NewSettingsSectionCard(
+            title = stringResource(R.string.assistant_cloud_keys_card_title),
+            description = stringResource(R.string.assistant_cloud_keys_card_desc),
+        ) {
+            ApiKeyInputRow(
+                label = stringResource(R.string.assistant_cloud_key_deepseek_label),
+                placeholder = stringResource(R.string.assistant_cloud_key_deepseek_placeholder),
+                value = manualDeepSeekKey,
+                onValueChange = { next ->
+                    manualDeepSeekKey = next
+                    AssistantCloudKeys.setManualDeepSeekKey(context, next)
+                },
+                onPasteClick = {
+                    val clip = clipboardManager.getText()?.text?.trim().orEmpty()
+                    if (clip.isNotEmpty()) {
+                        manualDeepSeekKey = clip
+                        AssistantCloudKeys.setManualDeepSeekKey(context, clip)
+                    }
+                },
+                isManualActive = cloudKeysStatus.hasManualDeepSeekKey,
+                hasAnyKey = cloudKeysStatus.hasDeepSeekKey,
+            )
+
+            ApiKeyInputRow(
+                label = stringResource(R.string.assistant_cloud_key_yandex_label),
+                placeholder = stringResource(R.string.assistant_cloud_key_yandex_placeholder),
+                value = manualYandexKey,
+                onValueChange = { next ->
+                    manualYandexKey = next
+                    AssistantCloudKeys.setManualYandexKey(context, next)
+                },
+                onPasteClick = {
+                    val clip = clipboardManager.getText()?.text?.trim().orEmpty()
+                    if (clip.isNotEmpty()) {
+                        manualYandexKey = clip
+                        AssistantCloudKeys.setManualYandexKey(context, clip)
+                    }
+                },
+                isManualActive = cloudKeysStatus.hasManualYandexKey,
+                hasAnyKey = cloudKeysStatus.hasYandexKey,
+            )
+        }
+
+        val cloudFallbackMessage = when {
+            cloudKeysStatus.hasManualDeepSeekKey -> stringResource(R.string.assistant_cloud_fallback_desc_manual)
+            cloudKeysStatus.isLoading -> stringResource(R.string.assistant_cloud_keys_status_loading)
+            cloudKeysStatus.hasDeepSeekKey -> stringResource(R.string.assistant_cloud_fallback_desc_ready)
+            !cloudKeysStatus.lastError.isNullOrBlank() -> stringResource(
+                R.string.assistant_cloud_fallback_desc_error,
+                cloudKeysStatus.lastError.orEmpty(),
+            )
+            else -> stringResource(R.string.assistant_cloud_fallback_desc)
+        }
         NewSettingsInfoBanner(
             title = stringResource(R.string.assistant_cloud_fallback_title),
-            message = stringResource(R.string.assistant_cloud_fallback_desc),
+            message = cloudFallbackMessage,
+        )
+    }
+}
+
+@Composable
+private fun ApiKeyInputRow(
+    label: String,
+    placeholder: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onPasteClick: () -> Unit,
+    isManualActive: Boolean,
+    hasAnyKey: Boolean,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        NewSettingsGroupTitle(title = label)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+        ) {
+            Box(
+                modifier = Modifier
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(NewSettingsDesign.ActionButtonCornerRadius))
+                    .background(NewSettingsDesign.resolvedSurfaceColor())
+                    .border(
+                        width = 1.dp,
+                        color = NewSettingsDesign.BorderColor.copy(alpha = 0.6f),
+                        shape = RoundedCornerShape(NewSettingsDesign.ActionButtonCornerRadius),
+                    )
+                    .clickable(onClick = onPasteClick)
+                    .padding(horizontal = NewSettingsDesign.ActionButtonPaddingHorizontal),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.assistant_cloud_key_paste),
+                    color = NewSettingsDesign.TextPrimaryColor,
+                    fontSize = NewSettingsDesign.ControlLabelSize,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                placeholder = { Text(placeholder) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                trailingIcon = if (value.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { onValueChange("") }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.assistant_cloud_key_clear_cd),
+                                tint = NewSettingsDesign.TextMutedColor,
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+                colors = assistantTextFieldColors(),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        val sourceText = when {
+            isManualActive -> stringResource(R.string.assistant_cloud_key_source_manual)
+            hasAnyKey -> stringResource(R.string.assistant_cloud_key_source_cloud)
+            else -> stringResource(R.string.assistant_cloud_key_source_none)
+        }
+        NewSettingsHelperText(
+            text = sourceText,
+            color = if (isManualActive || hasAnyKey) {
+                NewSettingsDesign.SuccessColor
+            } else {
+                NewSettingsDesign.TextMutedColor
+            },
         )
     }
 }

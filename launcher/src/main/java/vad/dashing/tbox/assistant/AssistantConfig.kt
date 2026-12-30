@@ -43,6 +43,8 @@ internal object AssistantConfig {
     private const val KEY_ANNOUNCE_INCOMING_CALL = "assistant_announce_incoming_call"
     private const val KEY_TTS_MODEL_ID = "assistant_tts_model_id"
     private const val KEY_TTS_VOICE_PREFIX = "assistant_tts_voice_"
+    private const val KEY_YANDEX_TTS_ENABLED = "assistant_yandex_tts_enabled"
+    private const val KEY_YANDEX_TTS_VOICE = "assistant_yandex_tts_voice"
 
     const val WHEEL_BUTTON_LONG_PRESS_MS = 500L
 
@@ -202,6 +204,20 @@ internal object AssistantConfig {
     fun setSelectedTtsVoiceId(context: Context, model: AssistantTtsModel, voiceId: String) {
         val valid = model.voices.firstOrNull { it.id == voiceId }?.id ?: model.defaultVoiceId
         prefs(context).edit().putString(KEY_TTS_VOICE_PREFIX + model.id, valid).apply()
+    }
+
+    fun isYandexTtsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_YANDEX_TTS_ENABLED, false)
+
+    fun setYandexTtsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_YANDEX_TTS_ENABLED, enabled).apply()
+    }
+
+    fun getYandexTtsVoice(context: Context): YandexSpeechKitVoice =
+        YandexSpeechKitVoice.fromId(prefs(context).getString(KEY_YANDEX_TTS_VOICE, null))
+
+    fun setYandexTtsVoice(context: Context, voice: YandexSpeechKitVoice) {
+        prefs(context).edit().putString(KEY_YANDEX_TTS_VOICE, voice.id).apply()
     }
 
     fun normalizeVadMinSilenceMs(ms: Int): Int {

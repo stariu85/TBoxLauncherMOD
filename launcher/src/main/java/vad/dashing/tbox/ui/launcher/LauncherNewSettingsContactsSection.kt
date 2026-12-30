@@ -456,11 +456,12 @@ internal fun ContactsActionChip(
     onClick: () -> Unit,
 ) {
     val wrappedClick = rememberWrappedOnClick(onClick)
+    val shape = RoundedCornerShape(rememberFloatingScaledCornerRadius(9.dp))
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
+            .clip(shape)
             .background(accent.copy(alpha = 0.16f))
-            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
+            .border(1.dp, accent.copy(alpha = 0.45f), shape)
             .clickable(onClick = wrappedClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -491,10 +492,11 @@ internal fun ContactsActionIconButton(
     onClick: () -> Unit,
 ) {
     val wrappedClick = rememberWrappedOnClick(onClick)
+    val shape = RoundedCornerShape(rememberFloatingScaledCornerRadius(9.dp))
     Box(
         modifier = Modifier
             .size(38.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .clip(shape)
             .background(NewSettingsDesign.resolvedCardElevatedColor())
             .clickable(onClick = wrappedClick),
         contentAlignment = Alignment.Center,

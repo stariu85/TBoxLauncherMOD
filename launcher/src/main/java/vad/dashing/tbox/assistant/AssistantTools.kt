@@ -293,7 +293,16 @@ internal object AssistantToolSafety {
         else -> null
     }
 
-    fun resolveStatusMetric(raw: String): String = when (raw.trim().lowercase().replace('-', '_').replace(' ', '_')) {
+    val WEATHER_STATUS_METRICS = setOf(
+        "weather", "weather_tomorrow", "forecast", "meteo", "rain", "snow", "погода", "прогноз",
+    )
+
+    val CITY_STATUS_METRICS = setOf(
+        "city", "location", "town", "place", "address", "where", "where_am_i", "where_are_we",
+        "город", "местоположение", "адрес", "где_мы", "где_я",
+    )
+
+    fun resolveKnownStatusMetric(raw: String): String? = when (raw.trim().lowercase().replace('-', '_').replace(' ', '_')) {
         "", "summary", "all", "status", "full", "health", "diagnostics", "report", "car", "vehicle", "overview" -> "summary"
         "alerts", "alert", "errors", "error", "faults", "fault", "warnings", "warning", "dtc", "problems" -> "alerts"
         "outside_temp", "outside_temperature", "outdoor_temp", "exterior_temp", "street_temp", "ambient_temp" -> "outside_temp"
@@ -312,8 +321,10 @@ internal object AssistantToolSafety {
         "maintenance", "service", "to", "next_service" -> "maintenance"
         "air_quality", "air", "pm25", "pm2_5", "aqi" -> "air_quality"
         "trip", "trip_summary", "current_trip", "drive_summary" -> "trip"
-        else -> "summary"
+        else -> null
     }
+
+    fun resolveStatusMetric(raw: String): String = resolveKnownStatusMetric(raw) ?: "summary"
 
     fun resolveMirrorFoldValue(state: String): Int? = when (state.trim().lowercase()) {
         "fold", "on" -> MIRROR_FOLD_SWITCH_VALUE_FOLD
@@ -1678,14 +1689,30 @@ internal object AssistantTools {
         else -> null
     }
 
-    private fun executeGetStatus(context: Context, args: JSONObject): AssistantToolExecutionResult {
+    private suspend fun executeGetStatus(context: Context, args: JSONObject): AssistantToolExecutionResult {
         val rawMetric = args.optString("metric")
             .ifBlank { args.optString("target") }
             .ifBlank { args.optString("sensor") }
             .ifBlank { "summary" }
-        val metric = AssistantToolSafety.resolveStatusMetric(rawMetric)
+        val normalizedRaw = rawMetric.trim().lowercase().replace('-', '_').replace(' ', '_')
+        if (normalizedRaw in AssistantToolSafety.WEATHER_STATUS_METRICS) {
+            val message = AssistantLocationWeatherProvider.answerWeather(
+                context = context,
+                tomorrow = normalizedRaw == "weather_tomorrow",
+            )
+            return AssistantToolExecutionResult.Executed("get_status", message)
+        }
+        if (normalizedRaw in AssistantToolSafety.CITY_STATUS_METRICS) {
+            val message = AssistantLocationWeatherProvider.answerCity(context)
+            return AssistantToolExecutionResult.Executed("get_status", message)
+        }
+        val knownMetric = AssistantToolSafety.resolveKnownStatusMetric(rawMetric)
+        if (knownMetric == null) {
+            DclLogRecorder.log("Assistant", "Unknown get_status metric='$rawMetric', delegating to cloud")
+            return AssistantToolExecutionResult.CloudDelegation(query = "", fallbackReply = "")
+        }
         val snapshot = captureVehicleStatusSnapshot(context)
-        val message = AssistantVehicleStatusFormatter.format(metric, snapshot)
+        val message = AssistantVehicleStatusFormatter.format(knownMetric, snapshot)
         return AssistantToolExecutionResult.Executed("get_status", message)
     }
 

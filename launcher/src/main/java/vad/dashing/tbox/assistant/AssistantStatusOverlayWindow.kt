@@ -78,6 +78,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.R
 import vad.dashing.tbox.ui.MyLifecycleOwner
 import vad.dashing.tbox.ui.launcher.LauncherActiveAmbilightState
@@ -531,13 +532,20 @@ internal object AssistantStatusOverlayWindow {
                         // In training mode only explicit buttons/chips inside the bubble act.
                         return@setOnClickListener
                     }
-                    if (externalState.value != null && !internal.isBusy) {
+                    val ttsActive = AssistantTtsEngine.isAssistantSpeechActive()
+                    DclLogRecorder.log(
+                        "Assistant",
+                        "Overlay tapped: stage=${internal.stage} ttsActive=$ttsActive",
+                    )
+                    if (externalState.value != null) {
                         cancelExternalAutoHide()
                         externalState.value = null
-                        hideWindowOnMain()
-                    } else {
-                        AssistantOrchestrator.cancel()
+                        if (!internal.isBusy && !ttsActive) {
+                            hideWindowOnMain()
+                            return@setOnClickListener
+                        }
                     }
+                    AssistantOrchestrator.cancel()
                 }
             }
             val tapParams = WindowManager.LayoutParams(

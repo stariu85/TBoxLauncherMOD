@@ -1862,8 +1862,30 @@
     со знаком `?`) до LLM; `AssistantStatusOverlayWindow` и
     `AssistantOrchestrator` поддерживают многострочную сводку (до 12 строк,
     автоскрытие `12 с`).
+    Неизвестные метрики `get_status` (которые Qwen3-0.6B может вернуть на
+    общие вопросы) больше не подменяются сводкой авто — они делегируются в
+    `DeepSeekCloudFallback` (кроме `city`/`location` и `weather`/`forecast`,
+    которые обрабатываются напрямую).
+  - `AssistantLocationWeatherProvider` — определение города по GPS автомобиля
+    (`resolveLastKnownGpsCoordinates` без подстановки координат Москвы по
+    умолчанию; `Geocoder` с fallback на OpenStreetMap Nominatim для ГУ без
+    Google Play Services) и live-погода через Open-Meteo (без API-ключа, с
+    кэшированием и fallback на `CanDataRepository.outsideTemperature`).
+    `AssistantFastPathRouter` маршрутизирует вопросы о городе и погоде (кроме
+    «погода за бортом», остающейся датчиком авто) напрямую, а явные общие
+    вопросы не про автомобиль — сразу в `delegate_to_cloud`.
+    `AssistantOrchestrator.resolveCloudDelegation` обогащает контекст DeepSeek
+    текущей датой/временем, городом и погодой.
   - `AssistantCloudFallback` — интерфейс и заглушка
-    `UnconfiguredAssistantCloudFallback` для будущего облачного фоллбэка.
+    `UnconfiguredAssistantCloudFallback`; по умолчанию в `AssistantOrchestrator`
+    лениво подключается `DeepSeekCloudFallback` (`deepseek-chat`, OpenAI-совместимый
+    endpoint через `SharedHttpClient`).
+  - `AssistantCloudKeys` — приоритетное использование вручную введённых ключей
+    пользователя (поля в настройках ассистента с кнопкой вставки из буфера слева)
+    и загрузка тестовых API-ключей (1-я строка DeepSeek, 2-я строка Yandex
+    SpeechKit) из `keys.txt` в публичной папке Облака Mail.ru как запасного
+    варианта; приватное кэширование в `tbox_assistant_cloud_keys` (исключено из
+    резервных копий `LauncherBackupManager`, значения ключей не логируются).
   - `AssistantOrchestrator`, `AssistantStatusOverlayWindow` (увеличенная в 2×
     плашка статуса в верхней части экрана по центру, на `16dp` ниже нижней
     границы статус-бара через `LauncherEmbeddedBoundsState.topHeaderBottomPx` с
@@ -1872,7 +1894,10 @@
     `LauncherThemeState.darkTheme`, `LauncherColors.LeftPanelBg` и системной
     прозрачности панелей `LauncherAppConfigStore.floatingUiPanelTransparency`,
     анимированная обводка `SweepGradient` в системных цветах
-    бирюзовый/синий/зелёный на `LauncherSynced30FpsClock`) и
+    бирюзовый/синий/зелёный на `LauncherSynced30FpsClock`; бабл не скрывается,
+    пока активна озвучка ответа `AssistantTtsEngine.isAssistantSpeechActive()`,
+    плюс пауза `1.2 с` после окончания речи; нажатие на бабл вне режима обучения
+    закрывает его и останавливает озвучку через `AssistantOrchestrator.cancel()`) и
     `AssistantPermissionActivity` (запрос `RECORD_AUDIO` из overlay/дока).
 - UI:
   - Категория **«Ассистент»** (`NEW_SETTINGS_CATEGORY_ASSISTANT_ID = "assistant"`)
@@ -1905,8 +1930,11 @@
 - **Опциональная офлайн-озвучка ответов (TTS)**:
   - В `LauncherNewSettingsAssistantSection` добавлена карточка **«Озвучка ответов (TTS)»**
     с общим выключателем **«Озвучивать ответы»** (`assistant_tts_enabled`, по умолчанию
-    `false`). Когда выключатель выключен, модель, загрузка архива и список голосов
-    скрыты.
+    `false`) и опциональным переключателем **«Yandex SpeechKit (онлайн)»**
+    (`assistant_yandex_tts_enabled`, по умолчанию `false`). Когда онлайн-режим включён
+    и есть интернет, `AssistantTtsEngine` синтезирует речь через
+    `YandexSpeechKitTtsClient` (REST API v1, `lpcm` 16 кГц, очистка markdown), а при
+    отсутствии сети или ошибке автоматически переключается на локальный TTS.
   - В `AssistantTtsModel` используется `Supertonic 3 (mobile)` (`tts_supertonic3_mobile.zip`,
     ~127 МиБ, 24 кГц, 10 голосов `F1–F5` / `M1–M5`). Модель не входит в
     `AssistantConfig.REQUIRED_MODELS`, скачивается опционально из той же публичной папки

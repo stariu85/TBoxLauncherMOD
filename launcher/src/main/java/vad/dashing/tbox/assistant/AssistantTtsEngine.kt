@@ -14,6 +14,7 @@ import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -67,10 +68,18 @@ private interface TtsBackend : Closeable {
 internal object AssistantTtsEngine {
     private const val TAG = "AssistantTtsEngine"
     private const val MAX_SPEAK_CHARS = 400
+    private const val MAX_YANDEX_SPEAK_CHARS = 600
     internal const val MAX_CHUNK_CHARS = 120
+    private const val YANDEX_VOICE_KEY_PREFIX = "yandex:"
     private val HAS_ALNUM_REGEX = Regex("[\\p{L}\\d]")
     private val SENTENCE_SPLIT_REGEX = Regex("""(?<=[.!?;])\s+|\n+""")
     private val CLAUSE_SPLIT_REGEX = Regex("""(?<=[,:—–])\s+""")
+    private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)]\([^)]+\)""")
+    private val RAW_URL_REGEX = Regex("""https?://\S+""")
+    private val MARKDOWN_CODE_FENCE_REGEX = Regex("""```[\s\S]*?```""")
+    private val MARKDOWN_HEADER_REGEX = Regex("""(?m)^\s{0,3}#{1,6}\s+""")
+    private val MARKDOWN_BULLET_REGEX = Regex("""(?m)^\s*(?:[-*•]+|\d+[.)])\s+""")
+    private val MARKDOWN_INLINE_STYLE_REGEX = Regex("""(\*\*|__|~~|\*|`+)""")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val backendMutex = Mutex()
@@ -82,12 +91,17 @@ internal object AssistantTtsEngine {
     private var activeJob: Job? = null
 
     @Volatile
+    private var activeJobIsPreview: Boolean = false
+
+    @Volatile
     private var idleUnloadJob: Job? = null
 
     private val _state = MutableStateFlow(AssistantTtsEngineState())
     val state: StateFlow<AssistantTtsEngineState> = _state.asStateFlow()
 
     fun voiceKey(model: AssistantTtsModel, voiceId: String): String = "${model.id}:$voiceId"
+
+    fun yandexVoiceKey(voice: YandexSpeechKitVoice): String = "$YANDEX_VOICE_KEY_PREFIX${voice.id}"
 
     fun speakAsync(
         context: Context,
@@ -97,27 +111,74 @@ internal object AssistantTtsEngine {
     ): Job? {
         val appContext = context.applicationContext
         if (!ignoreTtsSetting && !AssistantConfig.isTtsEnabled(appContext)) return null
-        val cleaned = sanitizeSpeechText(text)
+
+        val yandexEnabled = AssistantConfig.isYandexTtsEnabled(appContext)
+        val cleaned = sanitizeSpeechText(
+            text,
+            maxChars = if (yandexEnabled) MAX_YANDEX_SPEAK_CHARS else MAX_SPEAK_CHARS,
+        )
         if (cleaned.isEmpty()) return null
 
         val model = AssistantConfig.getSelectedTtsModel(appContext)
         val voice = model.findVoice(AssistantConfig.getSelectedTtsVoiceId(appContext, model))
-        if (!AssistantTtsStore.isModelInstalled(appContext, model)) {
+        val localInstalled = AssistantTtsStore.isModelInstalled(appContext, model)
+
+        if (!yandexEnabled && !localInstalled) {
             DclLogRecorder.log("Assistant", "TTS skipped: ${model.id} is not downloaded")
             return null
         }
+
         val lang = AssistantSpeechNormalizer.detectLanguage(
             cleaned,
             defaultLang = if (voice.primaryLang == "en") "en" else "ru",
         )
-        return launchPlayback(
+        return if (yandexEnabled) {
+            val yandexVoice = AssistantConfig.getYandexTtsVoice(appContext)
+            launchYandexPlayback(
+                context = appContext,
+                text = cleaned,
+                yandexVoice = yandexVoice,
+                lang = lang,
+                voiceKey = null,
+                duckAudio = duckAudio,
+                fallbackLocalModel = model.takeIf { localInstalled },
+                fallbackLocalVoice = voice,
+            )
+        } else {
+            launchPlayback(
+                context = appContext,
+                model = model,
+                voice = voice,
+                text = cleaned,
+                lang = lang,
+                voiceKey = null,
+                duckAudio = duckAudio,
+            )
+        }
+    }
+
+    fun previewYandexVoice(
+        context: Context,
+        voice: YandexSpeechKitVoice,
+    ) {
+        val appContext = context.applicationContext
+        val key = yandexVoiceKey(voice)
+        if (_state.value.activeVoiceKey == key && _state.value.isBusy) {
+            stop()
+            return
+        }
+        val isRussianLocale = Locale.getDefault().language.equals("ru", ignoreCase = true)
+        val phrase = voice.previewPhrase(isRussianLocale)
+        val lang = if (isRussianLocale) "ru" else "en"
+        launchYandexPlayback(
             context = appContext,
-            model = model,
-            voice = voice,
-            text = cleaned,
+            text = phrase,
+            yandexVoice = voice,
             lang = lang,
-            voiceKey = null,
-            duckAudio = duckAudio,
+            voiceKey = key,
+            duckAudio = false,
+            fallbackLocalModel = null,
+            fallbackLocalVoice = null,
         )
     }
 
@@ -159,6 +220,7 @@ internal object AssistantTtsEngine {
         AssistantTtsPlayer.stop()
         activeJob?.cancel()
         activeJob = null
+        activeJobIsPreview = false
         _state.update {
             it.copy(
                 isLoading = false,
@@ -216,139 +278,127 @@ internal object AssistantTtsEngine {
         }
     }
 
+    /**
+     * Returns true while an assistant utterance (excluding Settings voice previews)
+     * is synthesizing or actively playing.
+     */
+    fun isAssistantSpeechActive(): Boolean {
+        val job = activeJob
+        return !activeJobIsPreview && job != null && job.isActive
+    }
+
     suspend fun awaitActivePlayback() {
         activeJob?.join()
     }
 
-    private fun launchPlayback(
+    private fun launchYandexPlayback(
         context: Context,
-        model: AssistantTtsModel,
-        voice: AssistantTtsVoice,
         text: String,
+        yandexVoice: YandexSpeechKitVoice,
         lang: String,
         voiceKey: String?,
         duckAudio: Boolean,
+        fallbackLocalModel: AssistantTtsModel?,
+        fallbackLocalVoice: AssistantTtsVoice?,
     ): Job {
         cancelIdleUnload()
         stop()
-        val job = scope.launch {
+        activeJobIsPreview = voiceKey != null
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             var ducked = false
             var stream: AssistantTtsPlayer.StreamSession? = null
+            var usedLocalBackend = false
             try {
-                if (!AssistantNativeLoader.areLibrariesReady(context)) {
-                    throw IllegalStateException(
-                        "Нативные библиотеки ассистента не скачаны. Скачайте основные файлы выше.",
-                    )
-                }
-
-                val speechText = AssistantSpeechNormalizer.normalizeForSpeech(text, lang)
-                val chunks = splitIntoSpeechChunks(speechText)
-                if (chunks.isEmpty()) {
-                    return@launch
-                }
-
-                val playbackStart = SystemClock.elapsedRealtime()
-                var firstChunkMs = -1L
-                var totalSynthMs = 0L
-                var totalAudioMs = 0L
-                var streamSampleRate = 0
-
-                coroutineScope {
-                    val audioChannel = Channel<AssistantTtsSynthesizedAudio>(capacity = 1)
-                    val producer = launch {
-                        try {
-                            for ((index, chunk) in chunks.withIndex()) {
-                                currentCoroutineContext().ensureActive()
-                                val chunkSynthStart = SystemClock.elapsedRealtime()
-                                val audio = backendMutex.withLock {
-                                    currentCoroutineContext().ensureActive()
-                                    val backend = ensureBackendLocked(context, model, voiceKey)
-                                    if (index == 0) {
-                                        _state.update {
-                                            it.copy(
-                                                loadedModel = model,
-                                                isLoading = false,
-                                                isSynthesizing = true,
-                                                isPlaying = false,
-                                                activeVoiceKey = voiceKey,
-                                                errorMessage = null,
-                                            )
-                                        }
-                                    }
-                                    backend.synthesize(chunk, voice, lang)
-                                }
-                                totalSynthMs += SystemClock.elapsedRealtime() - chunkSynthStart
-                                currentCoroutineContext().ensureActive()
-
-                                if (audio.samples.isNotEmpty() && audio.sampleRate > 0) {
-                                    if (firstChunkMs < 0L) {
-                                        firstChunkMs = SystemClock.elapsedRealtime() - playbackStart
-                                    }
-                                    totalAudioMs += (audio.samples.size.toLong() * 1000L) / audio.sampleRate.toLong()
-                                    audioChannel.send(audio)
-                                }
-                            }
-                        } finally {
-                            audioChannel.close()
-                        }
-                    }
-
-                    try {
-                        for (audio in audioChannel) {
-                            currentCoroutineContext().ensureActive()
-                            if (stream == null || streamSampleRate != audio.sampleRate) {
-                                stream?.drainAndClose()
-                                stream = null
-                                if (duckAudio && !ducked) {
-                                    runCatching {
-                                        AssistantAudioDucker.duck(context)
-                                        ducked = true
-                                    }
-                                }
-                                stream = AssistantTtsPlayer.openStream(audio.sampleRate)
-                                streamSampleRate = audio.sampleRate
-                                if (stream == null) {
-                                    producer.cancel()
-                                    break
-                                }
-                                _state.update {
-                                    it.copy(
-                                        isSynthesizing = false,
-                                        isPlaying = true,
-                                        activeVoiceKey = voiceKey,
-                                    )
-                                }
-                            }
-                            if (!stream.write(audio.samples)) {
-                                producer.cancel()
-                                break
-                            }
-                        }
-                        stream?.drainAndClose()
-                        stream = null
-                    } finally {
-                        producer.cancel()
-                    }
-                }
-
-                DclLogRecorder.log(
-                    "Assistant",
-                    "TTS synthesized: model=${model.id} voice=${voice.id} lang=$lang " +
-                        "chunks=${chunks.size} firstChunk=${firstChunkMs}ms synth=${totalSynthMs}ms " +
-                        "audio=${totalAudioMs}ms sr=$streamSampleRate",
-                )
-            } catch (_: CancellationException) {
-                Log.i(TAG, "TTS playback canceled")
-            } catch (error: Throwable) {
-                Log.e(TAG, "TTS failed (${model.id}/${voice.id})", error)
-                DclLogRecorder.log(
-                    "Assistant",
-                    "TTS error (${model.id}/${voice.id}): ${error.message ?: error.javaClass.simpleName}",
-                )
                 _state.update {
                     it.copy(
-                        errorMessage = error.message ?: error.javaClass.simpleName,
+                        isLoading = false,
+                        isSynthesizing = true,
+                        isPlaying = false,
+                        activeVoiceKey = voiceKey,
+                        errorMessage = null,
                     )
+                }
+
+                val synthStart = SystemClock.elapsedRealtime()
+                val speechText = if (lang == "ru") {
+                    AssistantSpeechNormalizer.normalizeForSpeech(text, "ru")
+                } else {
+                    text
+                }
+                val result = YandexSpeechKitTtsClient.synthesize(
+                    context = context,
+                    text = speechText,
+                    voice = yandexVoice,
+                    lang = lang,
+                )
+                currentCoroutineContext().ensureActive()
+
+                when (result) {
+                    is YandexSpeechKitTtsClient.SynthesisResult.Success -> {
+                        val audio = result.audio
+                        val synthMs = SystemClock.elapsedRealtime() - synthStart
+                        val audioMs = (audio.samples.size.toLong() * 1000L) / audio.sampleRate.toLong()
+                        if (duckAudio) {
+                            runCatching {
+                                AssistantAudioDucker.duck(context)
+                                ducked = true
+                            }
+                        }
+                        stream = AssistantTtsPlayer.openStream(audio.sampleRate)
+                        if (stream != null) {
+                            _state.update {
+                                it.copy(
+                                    isSynthesizing = false,
+                                    isPlaying = true,
+                                    activeVoiceKey = voiceKey,
+                                )
+                            }
+                            if (stream.write(audio.samples)) {
+                                stream.drainAndClose()
+                            }
+                            stream = null
+                        }
+                        DclLogRecorder.log(
+                            "Assistant",
+                            "TTS synthesized: provider=yandex voice=${yandexVoice.id} lang=$lang " +
+                                "synth=${synthMs}ms audio=${audioMs}ms sr=${audio.sampleRate}",
+                        )
+                    }
+                    is YandexSpeechKitTtsClient.SynthesisResult.Failure -> {
+                        DclLogRecorder.log(
+                            "Assistant",
+                            "Yandex TTS unavailable (${result.reason}); fallbackLocal=${fallbackLocalModel != null}",
+                        )
+                        if (fallbackLocalModel != null && fallbackLocalVoice != null) {
+                            usedLocalBackend = true
+                            val localText = sanitizeSpeechText(text, maxChars = MAX_SPEAK_CHARS)
+                            ducked = synthesizeAndPlayLocal(
+                                context = context,
+                                model = fallbackLocalModel,
+                                voice = fallbackLocalVoice,
+                                text = localText,
+                                lang = lang,
+                                voiceKey = voiceKey,
+                                duckAudio = duckAudio,
+                                alreadyDucked = ducked,
+                            )
+                        } else {
+                            _state.update {
+                                it.copy(errorMessage = "Yandex SpeechKit: ${result.reason}")
+                            }
+                        }
+                    }
+                }
+            } catch (_: CancellationException) {
+                Log.i(TAG, "Yandex TTS playback canceled")
+            } catch (error: Throwable) {
+                Log.e(TAG, "Yandex TTS failed (${yandexVoice.id})", error)
+                DclLogRecorder.log(
+                    "Assistant",
+                    "Yandex TTS error (${yandexVoice.id}): ${error.message ?: error.javaClass.simpleName}",
+                )
+                _state.update {
+                    it.copy(errorMessage = error.message ?: error.javaClass.simpleName)
                 }
             } finally {
                 stream?.close()
@@ -367,24 +417,213 @@ internal object AssistantTtsEngine {
                         it
                     }
                 }
-                val selfJob = currentCoroutineContext()[Job]
-                if (selfJob != null && activeJob === selfJob) {
-                    if (AssistantConfig.isAutoUnloadEnabled(context)) {
-                        withContext(NonCancellable) {
-                            backendMutex.withLock {
-                                if (activeJob === selfJob && AssistantConfig.isAutoUnloadEnabled(context)) {
-                                    releaseBackendLocked(reason = "auto-unload")
-                                }
-                            }
-                        }
-                    } else if (activeBackend != null) {
-                        scheduleIdleUnload(selfJob)
-                    }
+                if (usedLocalBackend) {
+                    handlePostLocalPlaybackUnload(context, currentCoroutineContext()[Job])
                 }
             }
         }
         activeJob = job
+        job.start()
         return job
+    }
+
+    private fun launchPlayback(
+        context: Context,
+        model: AssistantTtsModel,
+        voice: AssistantTtsVoice,
+        text: String,
+        lang: String,
+        voiceKey: String?,
+        duckAudio: Boolean,
+    ): Job {
+        cancelIdleUnload()
+        stop()
+        activeJobIsPreview = voiceKey != null
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            var ducked = false
+            try {
+                ducked = synthesizeAndPlayLocal(
+                    context = context,
+                    model = model,
+                    voice = voice,
+                    text = text,
+                    lang = lang,
+                    voiceKey = voiceKey,
+                    duckAudio = duckAudio,
+                    alreadyDucked = false,
+                )
+            } catch (_: CancellationException) {
+                Log.i(TAG, "TTS playback canceled")
+            } catch (error: Throwable) {
+                Log.e(TAG, "TTS failed (${model.id}/${voice.id})", error)
+                DclLogRecorder.log(
+                    "Assistant",
+                    "TTS error (${model.id}/${voice.id}): ${error.message ?: error.javaClass.simpleName}",
+                )
+                _state.update {
+                    it.copy(
+                        errorMessage = error.message ?: error.javaClass.simpleName,
+                    )
+                }
+            } finally {
+                if (ducked) {
+                    runCatching { AssistantAudioDucker.restore(context) }
+                }
+                _state.update {
+                    if (it.activeVoiceKey == voiceKey) {
+                        it.copy(
+                            isLoading = false,
+                            isSynthesizing = false,
+                            isPlaying = false,
+                            activeVoiceKey = null,
+                        )
+                    } else {
+                        it
+                    }
+                }
+                handlePostLocalPlaybackUnload(context, currentCoroutineContext()[Job])
+            }
+        }
+        activeJob = job
+        job.start()
+        return job
+    }
+
+    private suspend fun synthesizeAndPlayLocal(
+        context: Context,
+        model: AssistantTtsModel,
+        voice: AssistantTtsVoice,
+        text: String,
+        lang: String,
+        voiceKey: String?,
+        duckAudio: Boolean,
+        alreadyDucked: Boolean,
+    ): Boolean {
+        var ducked = alreadyDucked
+        var stream: AssistantTtsPlayer.StreamSession? = null
+        try {
+            if (!AssistantNativeLoader.areLibrariesReady(context)) {
+                throw IllegalStateException(
+                    "Нативные библиотеки ассистента не скачаны. Скачайте основные файлы выше.",
+                )
+            }
+
+            val speechText = AssistantSpeechNormalizer.normalizeForSpeech(text, lang)
+            val chunks = splitIntoSpeechChunks(speechText)
+            if (chunks.isEmpty()) {
+                return ducked
+            }
+
+            val playbackStart = SystemClock.elapsedRealtime()
+            var firstChunkMs = -1L
+            var totalSynthMs = 0L
+            var totalAudioMs = 0L
+            var streamSampleRate = 0
+
+            coroutineScope {
+                val audioChannel = Channel<AssistantTtsSynthesizedAudio>(capacity = 1)
+                val producer = launch {
+                    try {
+                        for ((index, chunk) in chunks.withIndex()) {
+                            currentCoroutineContext().ensureActive()
+                            val chunkSynthStart = SystemClock.elapsedRealtime()
+                            val audio = backendMutex.withLock {
+                                currentCoroutineContext().ensureActive()
+                                val backend = ensureBackendLocked(context, model, voiceKey)
+                                if (index == 0) {
+                                    _state.update {
+                                        it.copy(
+                                            loadedModel = model,
+                                            isLoading = false,
+                                            isSynthesizing = true,
+                                            isPlaying = false,
+                                            activeVoiceKey = voiceKey,
+                                            errorMessage = null,
+                                        )
+                                    }
+                                }
+                                backend.synthesize(chunk, voice, lang)
+                            }
+                            totalSynthMs += SystemClock.elapsedRealtime() - chunkSynthStart
+                            currentCoroutineContext().ensureActive()
+
+                            if (audio.samples.isNotEmpty() && audio.sampleRate > 0) {
+                                if (firstChunkMs < 0L) {
+                                    firstChunkMs = SystemClock.elapsedRealtime() - playbackStart
+                                }
+                                totalAudioMs += (audio.samples.size.toLong() * 1000L) / audio.sampleRate.toLong()
+                                audioChannel.send(audio)
+                            }
+                        }
+                    } finally {
+                        audioChannel.close()
+                    }
+                }
+
+                try {
+                    for (audio in audioChannel) {
+                        currentCoroutineContext().ensureActive()
+                        if (stream == null || streamSampleRate != audio.sampleRate) {
+                            stream?.drainAndClose()
+                            stream = null
+                            if (duckAudio && !ducked) {
+                                runCatching {
+                                    AssistantAudioDucker.duck(context)
+                                    ducked = true
+                                }
+                            }
+                            stream = AssistantTtsPlayer.openStream(audio.sampleRate)
+                            streamSampleRate = audio.sampleRate
+                            if (stream == null) {
+                                producer.cancel()
+                                break
+                            }
+                            _state.update {
+                                it.copy(
+                                    isSynthesizing = false,
+                                    isPlaying = true,
+                                    activeVoiceKey = voiceKey,
+                                )
+                            }
+                        }
+                        if (!stream.write(audio.samples)) {
+                            producer.cancel()
+                            break
+                        }
+                    }
+                    stream?.drainAndClose()
+                    stream = null
+                } finally {
+                    producer.cancel()
+                }
+            }
+
+            DclLogRecorder.log(
+                "Assistant",
+                "TTS synthesized: model=${model.id} voice=${voice.id} lang=$lang " +
+                    "chunks=${chunks.size} firstChunk=${firstChunkMs}ms synth=${totalSynthMs}ms " +
+                    "audio=${totalAudioMs}ms sr=$streamSampleRate",
+            )
+        } finally {
+            stream?.close()
+        }
+        return ducked
+    }
+
+    private suspend fun handlePostLocalPlaybackUnload(context: Context, selfJob: Job?) {
+        if (selfJob != null && activeJob === selfJob) {
+            if (AssistantConfig.isAutoUnloadEnabled(context)) {
+                withContext(NonCancellable) {
+                    backendMutex.withLock {
+                        if (activeJob === selfJob && AssistantConfig.isAutoUnloadEnabled(context)) {
+                            releaseBackendLocked(reason = "auto-unload")
+                        }
+                    }
+                }
+            } else if (activeBackend != null) {
+                scheduleIdleUnload(selfJob)
+            }
+        }
     }
 
     private fun ensureBackendLocked(
@@ -511,15 +750,25 @@ internal object AssistantTtsEngine {
         }
     }
 
-    private fun sanitizeSpeechText(raw: String): String {
-        val trimmed = raw
+    internal fun stripMarkdownForSpeech(raw: String): String {
+        return raw
             .replace('\r', '\n')
+            .replace(MARKDOWN_CODE_FENCE_REGEX, " ")
+            .replace(MARKDOWN_LINK_REGEX, "$1")
+            .replace(RAW_URL_REGEX, " ")
+            .replace(MARKDOWN_HEADER_REGEX, "")
+            .replace(MARKDOWN_BULLET_REGEX, "")
+            .replace(MARKDOWN_INLINE_STYLE_REGEX, "")
             .replace(Regex("[ \\t]+"), " ")
             .replace(Regex("\\n+"), "\n")
             .trim()
-        if (trimmed.length <= MAX_SPEAK_CHARS) return trimmed
-        val cut = trimmed.lastIndexOfAny(charArrayOf('\n', '.', '!', '?', ';'), startIndex = MAX_SPEAK_CHARS)
-        return if (cut >= 80) trimmed.substring(0, cut + 1).trim() else trimmed.substring(0, MAX_SPEAK_CHARS).trim()
+    }
+
+    private fun sanitizeSpeechText(raw: String, maxChars: Int = MAX_SPEAK_CHARS): String {
+        val trimmed = stripMarkdownForSpeech(raw)
+        if (trimmed.length <= maxChars) return trimmed
+        val cut = trimmed.lastIndexOfAny(charArrayOf('\n', '.', '!', '?', ';'), startIndex = maxChars)
+        return if (cut >= 80) trimmed.substring(0, cut + 1).trim() else trimmed.substring(0, maxChars).trim()
     }
 }
 
