@@ -1268,4 +1268,52 @@ class LauncherCar3DAndSurfaceRecoveryTest {
         assertEquals(1500, resolveCar3dPtoDTransitionDurationMs(CAR_TRANSITION_ANIM_FORWARD_FLIP))
         assertEquals(2000, resolveCar3dPtoDTransitionDurationMs(CAR_TRANSITION_ANIM_DRIVE_AWAY))
     }
+
+    @Test
+    fun surfaceRecovery_stallUsesExponentialBackoffAndPausesAtLimit() {
+        // Attempt 1 executes immediately.
+        LauncherCarSurfaceRecovery.onFramesStalled(neverStarted = false, stallDurationMs = 5_100L)
+        assertEquals(1, LauncherCarSurfaceRecovery.epoch.value)
+
+        // Attempt 2 requires 5s backoff.
+        fakeClockMs += 4_900L
+        LauncherCarSurfaceRecovery.onFramesStalled(neverStarted = false, stallDurationMs = 5_100L)
+        assertEquals(1, LauncherCarSurfaceRecovery.epoch.value)
+        fakeClockMs += 200L
+        LauncherCarSurfaceRecovery.onFramesStalled(neverStarted = false, stallDurationMs = 5_100L)
+        assertEquals(2, LauncherCarSurfaceRecovery.epoch.value)
+
+        // Single stray frame does not reset backoff.
+        LauncherCarSurfaceRecovery.onFrameObserved()
+        fakeClockMs += 10_000L
+        LauncherCarSurfaceRecovery.onFramesStalled(neverStarted = false, stallDurationMs = 5_100L)
+        assertEquals(2, LauncherCarSurfaceRecovery.epoch.value)
+
+        // Attempt 3 requires 15s.
+        fakeClockMs += 5_100L
+        LauncherCarSurfaceRecovery.onFramesStalled(neverStarted = false, stallDurationMs = 5_100L)
+        assertEquals(3, LauncherCarSurfaceRecovery.epoch.value)
+
+        // Attempt 4 requires 30s.
+        fakeClockMs += 30_000L
+        LauncherCarSurfaceRecovery.onFramesStalled(neverStarted = false, stallDurationMs = 5_100L)
+        assertEquals(4, LauncherCarSurfaceRecovery.epoch.value)
+
+        // Attempt 5 requires 60s.
+        fakeClockMs += 60_000L
+        LauncherCarSurfaceRecovery.onFramesStalled(neverStarted = false, stallDurationMs = 5_100L)
+        assertEquals(5, LauncherCarSurfaceRecovery.epoch.value)
+
+        // Past limit: paused even after a long wait.
+        fakeClockMs += 300_000L
+        LauncherCarSurfaceRecovery.onFramesStalled(neverStarted = false, stallDurationMs = 5_100L)
+        assertEquals(5, LauncherCarSurfaceRecovery.epoch.value)
+
+        // Stable frames reset backoff and allow recovery again.
+        repeat(LauncherCarSurfaceRecovery.STALL_RESET_STABLE_FRAMES) {
+            LauncherCarSurfaceRecovery.onFrameObserved()
+        }
+        LauncherCarSurfaceRecovery.onFramesStalled(neverStarted = false, stallDurationMs = 5_100L)
+        assertEquals(6, LauncherCarSurfaceRecovery.epoch.value)
+    }
 }

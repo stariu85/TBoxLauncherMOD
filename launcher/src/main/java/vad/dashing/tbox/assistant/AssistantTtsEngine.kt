@@ -800,7 +800,7 @@ private class SupertonicTtsBackend(
     }
 
     companion object {
-        const val SUPERTONIC_SPEED = 0.92f
+        const val SUPERTONIC_SPEED = 0.85f
         fun create(context: Context, modelDir: File): SupertonicTtsBackend {
             AssistantNativeLoader.ensureSherpaLoaded(context).getOrThrow()
             val supertonic = OfflineTtsSupertonicModelConfig(

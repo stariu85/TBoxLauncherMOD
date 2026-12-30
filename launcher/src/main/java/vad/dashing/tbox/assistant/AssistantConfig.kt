@@ -45,6 +45,17 @@ internal object AssistantConfig {
     private const val KEY_TTS_VOICE_PREFIX = "assistant_tts_voice_"
     private const val KEY_YANDEX_TTS_ENABLED = "assistant_yandex_tts_enabled"
     private const val KEY_YANDEX_TTS_VOICE = "assistant_yandex_tts_voice"
+    private const val KEY_SYSTEM_NOTIFICATIONS_ENABLED = "assistant_system_notifications_enabled"
+    private const val KEY_SYSTEM_WARNINGS_NOTIFY_ENABLED = "assistant_system_warnings_notify_enabled"
+    private const val KEY_SPEED_LIMIT_NOTIFY_ENABLED = "assistant_speed_limit_notify_enabled"
+    private const val KEY_SPEED_LIMIT_NOTIFY_ON_CHANGE = "assistant_speed_limit_notify_on_change"
+    private const val KEY_SPEED_LIMIT_NOTIFY_ON_EXCEED = "assistant_speed_limit_notify_on_exceed"
+    private const val KEY_SPEED_LIMIT_EXCEED_OFFSET_KMH = "assistant_speed_limit_exceed_offset_kmh"
+    private const val KEY_TRIP_END_SUMMARY_ENABLED = "assistant_trip_end_summary_enabled"
+
+    const val DEFAULT_SPEED_LIMIT_EXCEED_OFFSET_KMH = 20
+    const val MIN_SPEED_LIMIT_EXCEED_OFFSET_KMH = 0
+    const val MAX_SPEED_LIMIT_EXCEED_OFFSET_KMH = 30
 
     const val WHEEL_BUTTON_LONG_PRESS_MS = 500L
 
@@ -219,6 +230,77 @@ internal object AssistantConfig {
     fun setYandexTtsVoice(context: Context, voice: YandexSpeechKitVoice) {
         prefs(context).edit().putString(KEY_YANDEX_TTS_VOICE, voice.id).apply()
     }
+
+    fun isSystemNotificationsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SYSTEM_NOTIFICATIONS_ENABLED, false)
+
+    fun setSystemNotificationsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SYSTEM_NOTIFICATIONS_ENABLED, enabled).apply()
+    }
+
+    fun isSystemWarningsNotifyEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SYSTEM_WARNINGS_NOTIFY_ENABLED, false)
+
+    fun setSystemWarningsNotifyEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SYSTEM_WARNINGS_NOTIFY_ENABLED, enabled).apply()
+    }
+
+    fun shouldAnnounceSystemWarnings(context: Context): Boolean =
+        isSystemNotificationsEnabled(context) && isSystemWarningsNotifyEnabled(context)
+
+    fun isSpeedLimitNotifyEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SPEED_LIMIT_NOTIFY_ENABLED, false)
+
+    fun setSpeedLimitNotifyEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SPEED_LIMIT_NOTIFY_ENABLED, enabled).apply()
+    }
+
+    fun isSpeedLimitNotifyOnChangeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SPEED_LIMIT_NOTIFY_ON_CHANGE, true)
+
+    fun setSpeedLimitNotifyOnChangeEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SPEED_LIMIT_NOTIFY_ON_CHANGE, enabled).apply()
+    }
+
+    fun isSpeedLimitNotifyOnExceedEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SPEED_LIMIT_NOTIFY_ON_EXCEED, true)
+
+    fun setSpeedLimitNotifyOnExceedEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SPEED_LIMIT_NOTIFY_ON_EXCEED, enabled).apply()
+    }
+
+    fun normalizeSpeedLimitExceedOffsetKmh(offsetKmh: Int): Int =
+        offsetKmh.coerceIn(MIN_SPEED_LIMIT_EXCEED_OFFSET_KMH, MAX_SPEED_LIMIT_EXCEED_OFFSET_KMH)
+
+    fun getSpeedLimitExceedOffsetKmh(context: Context): Int =
+        normalizeSpeedLimitExceedOffsetKmh(
+            prefs(context).getInt(KEY_SPEED_LIMIT_EXCEED_OFFSET_KMH, DEFAULT_SPEED_LIMIT_EXCEED_OFFSET_KMH),
+        )
+
+    fun setSpeedLimitExceedOffsetKmh(context: Context, offsetKmh: Int) {
+        val next = normalizeSpeedLimitExceedOffsetKmh(offsetKmh)
+        prefs(context).edit().putInt(KEY_SPEED_LIMIT_EXCEED_OFFSET_KMH, next).apply()
+    }
+
+    fun shouldAnnounceSpeedLimitChange(context: Context): Boolean =
+        isSystemNotificationsEnabled(context) &&
+            isSpeedLimitNotifyEnabled(context) &&
+            isSpeedLimitNotifyOnChangeEnabled(context)
+
+    fun shouldAnnounceSpeedLimitExceed(context: Context): Boolean =
+        isSystemNotificationsEnabled(context) &&
+            isSpeedLimitNotifyEnabled(context) &&
+            isSpeedLimitNotifyOnExceedEnabled(context)
+
+    fun isTripEndSummaryEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_TRIP_END_SUMMARY_ENABLED, false)
+
+    fun setTripEndSummaryEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_TRIP_END_SUMMARY_ENABLED, enabled).apply()
+    }
+
+    fun shouldAnnounceTripEndSummary(context: Context): Boolean =
+        isSystemNotificationsEnabled(context) && isTripEndSummaryEnabled(context)
 
     fun normalizeVadMinSilenceMs(ms: Int): Int {
         val clamped = ms.coerceIn(MIN_VAD_MIN_SILENCE_MS, MAX_VAD_MIN_SILENCE_MS)

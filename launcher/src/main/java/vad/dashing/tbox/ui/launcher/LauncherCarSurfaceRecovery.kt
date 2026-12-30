@@ -20,6 +20,16 @@ internal object LauncherCarSurfaceRecovery {
     private const val TAG = "LauncherCar3D"
     private const val MIN_RECOVER_INTERVAL_MS = 2_500L
     internal const val AVM_CLOSE_TRAILING_WINDOW_GRACE_MS = 1_500L
+    internal const val STALL_RESET_STABLE_FRAMES = 3
+    internal val STALL_RECOVER_BACKOFF_MS = longArrayOf(5_000L, 15_000L, 30_000L, 60_000L)
+    internal const val MAX_CONSECUTIVE_STALL_RECOVERIES = 5
+
+    internal fun resolveStallRecoverBackoffMs(consecutiveStallRecoveries: Int): Long? = when {
+        consecutiveStallRecoveries <= 0 -> 0L
+        consecutiveStallRecoveries <= STALL_RECOVER_BACKOFF_MS.size ->
+            STALL_RECOVER_BACKOFF_MS[consecutiveStallRecoveries - 1]
+        else -> null
+    }
 
     private val coveringPackages = setOf(
         "com.mengbo.avm",
@@ -47,11 +57,26 @@ internal object LauncherCarSurfaceRecovery {
     private var lastAvmClosedAtMs = 0L
     @Volatile
     private var pendingRecoverOnHomeResume = false
+    @Volatile
+    private var consecutiveStallRecoveries = 0
+    @Volatile
+    private var stableFramesSinceStallRecover = 0
+    @Volatile
+    private var stallLimitLogged = false
+    @Volatile
+    private var lastStallThrottleLogAtMs = 0L
 
     private fun logWarn(message: String) {
         runCatching { Log.w(TAG, message) }
         runCatching { DiagFileLog.w(TAG, message) }
         runCatching { DclLogRecorder.log(TAG, message) }
+    }
+
+    private fun resetStallBackoff() {
+        consecutiveStallRecoveries = 0
+        stableFramesSinceStallRecover = 0
+        stallLimitLogged = false
+        lastStallThrottleLogAtMs = 0L
     }
 
     fun isCoveringPackage(packageName: String): Boolean {
@@ -96,6 +121,7 @@ internal object LauncherCarSurfaceRecovery {
             _coveredBy.value = null
             pendingRecoverOnHomeResume = false
             if (!hiddenForExternalApp) {
+                resetStallBackoff()
                 recover("window $packageName after ${previous ?: "avm_close"}")
             } else {
                 logWarn("3D surface cover cleared by $packageName (was=$previous, pending=$hadPendingRecover, hiddenForExternalApp=true)")
@@ -127,6 +153,7 @@ internal object LauncherCarSurfaceRecovery {
             return
         }
         pendingRecoverOnHomeResume = false
+        resetStallBackoff()
         recover("avm closed (was=$previous)")
     }
 
@@ -147,6 +174,7 @@ internal object LauncherCarSurfaceRecovery {
         if (hadPendingRecover) {
             pendingRecoverOnHomeResume = false
         }
+        resetStallBackoff()
         recover("resume after ${cover ?: "avm_close"}")
     }
 
@@ -160,11 +188,22 @@ internal object LauncherCarSurfaceRecovery {
         if (cover == null && !hadPendingRecover) return
         _coveredBy.value = null
         pendingRecoverOnHomeResume = false
+        resetStallBackoff()
         recover("home window focused after ${cover ?: "avm_close"}")
     }
 
     fun onFrameObserved() {
         awaitFirstFrame = false
+        if (consecutiveStallRecoveries > 0 || stallLimitLogged) {
+            stableFramesSinceStallRecover += 1
+            if (stableFramesSinceStallRecover >= STALL_RESET_STABLE_FRAMES) {
+                logWarn(
+                    "3D surface stall backoff reset after $stableFramesSinceStallRecover stable frames " +
+                        "(prevAttempts=$consecutiveStallRecoveries)",
+                )
+                resetStallBackoff()
+            }
+        }
     }
 
     fun requestRecovery(
@@ -175,6 +214,7 @@ internal object LauncherCarSurfaceRecovery {
         awaitFirstFrame = false
         _coveredBy.value = null
         pendingRecoverOnHomeResume = false
+        resetStallBackoff()
         val now = elapsedRealtimeProvider()
         if (lastRecoverAtMs != 0L && now - lastRecoverAtMs < MIN_RECOVER_INTERVAL_MS) return
         lastRecoverAtMs = now
@@ -188,11 +228,45 @@ internal object LauncherCarSurfaceRecovery {
     fun onFramesStalled(
         neverStarted: Boolean = false,
         hiddenForExternalApp: Boolean = LauncherWindowState.hiddenForExternalApp,
+        stallDurationMs: Long? = null,
+        diagnostics: String = "",
     ) {
         if (_coveredBy.value != null || hiddenForExternalApp) return
         awaitFirstFrame = false
         pendingRecoverOnHomeResume = false
-        recover(if (neverStarted) "frames never started" else "frames stalled")
+        val baseReason = if (neverStarted) "frames never started" else "frames stalled"
+        val detailSuffix = buildString {
+            if (stallDurationMs != null) append(" deltaMs=").append(stallDurationMs)
+            if (diagnostics.isNotBlank()) append(' ').append(diagnostics)
+        }
+        val backoffMs = resolveStallRecoverBackoffMs(consecutiveStallRecoveries)
+        if (backoffMs == null) {
+            if (!stallLimitLogged) {
+                stallLimitLogged = true
+                logWarn(
+                    "recover paused (stall limit=$MAX_CONSECUTIVE_STALL_RECOVERIES reached) " +
+                        "reason=$baseReason$detailSuffix",
+                )
+            }
+            return
+        }
+        val now = elapsedRealtimeProvider()
+        val requiredIntervalMs = maxOf(MIN_RECOVER_INTERVAL_MS, backoffMs)
+        if (lastRecoverAtMs != 0L && now - lastRecoverAtMs < requiredIntervalMs) {
+            if (lastStallThrottleLogAtMs == 0L || now - lastStallThrottleLogAtMs >= 5_000L) {
+                lastStallThrottleLogAtMs = now
+                logWarn(
+                    "recover skipped (backoff=${requiredIntervalMs}ms attempt=${consecutiveStallRecoveries + 1}/$MAX_CONSECUTIVE_STALL_RECOVERIES " +
+                        "elapsed=${now - lastRecoverAtMs}ms) reason=$baseReason$detailSuffix",
+                )
+            }
+            return
+        }
+        val attempt = consecutiveStallRecoveries + 1
+        consecutiveStallRecoveries = attempt
+        stableFramesSinceStallRecover = 0
+        lastStallThrottleLogAtMs = 0L
+        recover("$baseReason (attempt=$attempt/$MAX_CONSECUTIVE_STALL_RECOVERIES)$detailSuffix")
     }
 
     private fun recover(reason: String) {
@@ -221,6 +295,7 @@ internal object LauncherCarSurfaceRecovery {
         lastRecoverAtMs = 0L
         lastAvmClosedAtMs = 0L
         pendingRecoverOnHomeResume = false
+        resetStallBackoff()
         LauncherCarRenderTracker.resetForTesting(clock = clock)
         LauncherCar3DModelTrigger.resetStartupTopView()
     }

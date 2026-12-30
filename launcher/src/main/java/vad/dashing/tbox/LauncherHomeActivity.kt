@@ -391,6 +391,14 @@ class LauncherHomeActivity : ComponentActivity() {
             )
             LauncherVirtualDisplayManager.onLauncherStartupStage3(appCtx)
             vad.dashing.tbox.assistant.AssistantOrchestrator.scheduleStartupAutoLoadIfEnabled(appCtx)
+            if (isHolderOwner()) {
+                LauncherHomeActivityHolder.isStartupComplete = true
+                vad.dashing.tbox.DclLogRecorder.log(
+                    "WARMUP",
+                    "Launcher startup complete (timedOut=${!ready}) -> enabling side cameras",
+                )
+                vad.dashing.tbox.camd.CamdCameraRepository.onLauncherStartupComplete(appCtx)
+            }
         }
     }
 
@@ -657,6 +665,7 @@ class LauncherHomeActivity : ComponentActivity() {
         if (safeModeActive) {
             if (ownsHolder) {
                 LauncherHomeActivityHolder.isFirstDrawComplete = false
+                LauncherHomeActivityHolder.isStartupComplete = false
                 LauncherHomeActivityHolder.isStarted = false
                 LauncherHomeActivityHolder.isWindowFocused = false
                 LauncherHomeActivityHolder.isResumed = false
@@ -670,6 +679,7 @@ class LauncherHomeActivity : ComponentActivity() {
         }
         if (ownsHolder) {
             LauncherHomeActivityHolder.isFirstDrawComplete = false
+            LauncherHomeActivityHolder.isStartupComplete = false
             LauncherHomeActivityHolder.isStarted = false
             LauncherHomeActivityHolder.isResumed = false
             LauncherHomeActivityHolder.isWindowFocused = false

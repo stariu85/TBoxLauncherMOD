@@ -1857,9 +1857,24 @@
     (включая фразы «как дела?», «как у нас дела?», «как дела у машины?»),
     `alerts`, `outside_temp`, `inside_temp`, `engine_temp`, `gearbox_temp`,
     `temperatures`, `tire_pressure`, `tire_temp`, `tires`, `fuel`, `range`,
-    `consumption`, `battery`, `odometer`, `maintenance`, `air_quality`, `trip`.
+    `consumption`, `current_consumption`, `trip_consumption`,
+    `overall_consumption`, `battery`, `odometer`, `total_stats`,
+    `maintenance`, `air_quality`, `trip_time`, `trip`.
+    В `get_status` разделены данные текущей поездки и общие счётчики за всё
+    время: текущая поездка берётся из `TbmRepository.activeTrip*` или
+    размещённого виджета «Отчёт по поездке»
+    (`TripReportWidgetsRepository.preferredReportSnapshot`, с приоритетом
+    `END_OF_DAY` → `MANUAL` → `END_OF_MONTH`, fallback —
+    `CanDataRepository.tripReportData`; время поездки — `activeTripDurationSeconds`,
+    иначе `movingDurationSeconds` / `engineRunningDurationSeconds` /
+    `totalDurationSeconds`), текущий расход — напрямую из
+    `CanDataRepository.currentFuelConsumption` (как `instant_fuel` в статус-баре),
+    а общие данные за всё время — из `CanDataRepository.odometer`,
+    `CanDataRepository.averageFuelConsumption` (как `avg_fuel` в статус-баре) и
+    `TbmRepository.motorHours`.
     `AssistantFastPathRouter.routeStatusQuery` обрабатывает запросы (в том числе
-    со знаком `?`) до LLM; `AssistantStatusOverlayWindow` и
+    со знаком `?`) до LLM, различая текущий расход, расход/время/пробег за
+    текущую поездку и общие данные за всё время; `AssistantStatusOverlayWindow` и
     `AssistantOrchestrator` поддерживают многострочную сводку (до 12 строк,
     автоскрытие `12 с`).
     Неизвестные метрики `get_status` (которые Qwen3-0.6B может вернуть на
@@ -1928,10 +1943,55 @@
   `net.ladenthin:llama-android` используются встроенные consumer-правила
   R8/ProGuard из самого AAR.
 - **Опциональная офлайн-озвучка ответов (TTS)**:
-  - В `LauncherNewSettingsAssistantSection` добавлена карточка **«Озвучка ответов (TTS)»**
-    с общим выключателем **«Озвучивать ответы»** (`assistant_tts_enabled`, по умолчанию
-    `false`) и опциональным переключателем **«Yandex SpeechKit (онлайн)»**
-    (`assistant_yandex_tts_enabled`, по умолчанию `false`). Когда онлайн-режим включён
+  - В разделе настроек **«Ассистент»** вкладки разделены на **«Локальный»** (`general`),
+    **«Онлайн»** (`online`), **«Уведомления»** (`notifications`) и **«Обучение»** (`training`).
+    Во вкладке **«Локальный»** находится карточка **«Озвучка ответов (TTS)»** с общим
+    выключателем **«Озвучивать ответы»** (`assistant_tts_enabled`, по умолчанию `false`),
+    настройкой озвучки входящих звонков и сворачиваемым блоком выбора локальной модели/голосов `Supertonic 3`.
+    Блок **«Файлы моделей»** также свёрнут по умолчанию и отображает статус загрузки в заголовке.
+    Во вкладку **«Онлайн»** вынесены переключатель **«Yandex SpeechKit (онлайн)»**
+    (`assistant_yandex_tts_enabled`, по умолчанию `false`), список голосов Yandex SpeechKit,
+    статус/обновление ключей, поля ручного ввода API-ключей DeepSeek и Yandex и баннер
+    состояния облачной модели DeepSeek.
+    Во вкладке **«Уведомления»** добавлен глобальный переключатель **«Озвучивать уведомления системы»**
+    (`assistant_system_notifications_enabled`, по умолчанию `false`), при включении которого
+    появляется список групп уведомлений; первая группа — **«Системные предупреждения»**
+    (`assistant_system_warnings_notify_enabled`, по умолчанию `false`).
+    Второй группой добавлен пункт **«Озвучивать ограничения скорости»**
+    (`assistant_speed_limit_notify_enabled`, по умолчанию `false`) с раскрывающимися
+    подпунктами **«При смене ограничения»** (`assistant_speed_limit_notify_on_change`,
+    по умолчанию `true`), **«При превышении»** (`assistant_speed_limit_notify_on_exceed`,
+    по умолчанию `true`) и ползунком оффсета превышения скорости `0–30 км/ч`
+    (`assistant_speed_limit_exceed_offset_kmh`, по умолчанию `20`).
+    `AssistantSystemAlertsCoordinator` (запускается в `BackgroundService`) отслеживает те же
+    источники предупреждений и ошибок, что и меню `LauncherVehicleStatusDialog`
+    (исключая `isBodyOpenAlert`, с дедупликацией общих и поколёсных алертов шин); непристёгнутые
+    ремни безопасности озвучиваются только при переходе автомобиля к движению (`>= 2.0 км/ч`)
+    и сбрасываются после остановки (`<= 0.5 км/ч`).
+    Для ограничений скорости (`SpeedLimitAnnouncementTracker`) источник берётся из виджета
+    навигатора (`YandexNavRepository.state` при открытом окне `YandexNavWindowTracker`) или
+    с камер автомобиля (`LauncherAdasRepository.state`: `speedLimitKmh` / `tsr.speedLimitKmh`).
+    Смена ограничения озвучивается только если предыдущее ограничение существовало и отличалось
+    от текущего (краткие `null`-пропуски не сбрасывают предыдущее значение), а превышение —
+    при `speed > limit + offset` с гистерезисом `2 км/ч` и cooldown `30 с`.
+    При всех уведомлениях (системных предупреждениях и ограничениях скорости)
+    также показывается бабл `AssistantStatusOverlayWindow.showExternal`
+    (автоскрытие `5 с`): при уровне `ERROR` (`LauncherAlertSeverity.Critical` и
+    превышение скорости) фон бабла красный (`#DC2626`, белый текст), при `WARNING`
+    (`LauncherAlertSeverity.Warning`) — жёлтый (`#EAB308`, тёмный текст), при смене
+    знака без превышения — обычный фон темы; для ограничений скорости слева
+    выводится знак из зоны ADAS (`drawSpeedLimitSign` из `LauncherVirtualRoad.kt`).
+    Третьей группой добавлен пункт **«Сводка в конце поездки»**
+    (`assistant_trip_end_summary_enabled`, по умолчанию `false`): при переходе
+    двигателя в остановленное состояние (`CanDataRepository.updateEngineRPM` →
+    `AssistantSystemAlertsCoordinator.onEngineStopped`) с cooldown `10 с`
+    показывается многострочный бабл (`12 с`) и озвучивается краткая сводка по
+    данным `TbmRepository.activeTrip*` / `TripReportWidgetsRepository.preferredReportSnapshot`
+    (fallback — `CanDataRepository.tripReportData`): расстояние, израсходованное
+    топливо и его стоимость (`fuelPriceRub`), время, средняя скорость, температура
+    на улице и пожелание по времени суток (`6..11` утро, `12..17` день, `18..22`
+    вечер, `23..5` ночь).
+    Когда онлайн-режим включён
     и есть интернет, `AssistantTtsEngine` синтезирует речь через
     `YandexSpeechKitTtsClient` (REST API v1, `lpcm` 16 кГц, очистка markdown), а при
     отсутствии сети или ошибке автоматически переключается на локальный TTS.
@@ -1965,6 +2025,15 @@
     `AssistantOrchestrator.onTrimMemory`, который выгружает все загруженные модели при
     критической нехватке памяти (`TRIM_MEMORY_RUNNING_CRITICAL`, `TRIM_MEMORY_MODERATE`,
     `TRIM_MEMORY_COMPLETE`), если ассистент не занят.
+  - Для входящего звонка (`announceIncomingCallAndListen` + `IncomingCallCoordinator`)
+    поддерживаются оба ответа — «Да» (`answerCall`) и «Нет» (`rejectCall`), а список фраз
+    отклонения в `CallerIdResolver` расширен разговорными вариантами. VAD/STT загружается
+    параллельно с озвучкой вопроса, `AssistantAudioDucker` удерживается непрерывно до конца
+    прослушивания, для коротких односложных ответов снижен порог `minUtteranceSamples`
+    (`SHORT_REPLY_MIN_UTTERANCE_SAMPLES = 0.125 s`) и предусмотрена повторная попытка в окне
+    10 с; результат захвата, транскрипт, классификация и итог `answerCall`/`rejectCall`
+    логируются в `DclLogRecorder`. При включённом Yandex TTS локальная TTS-модель больше не
+    требуется для запуска озвучки входящего звонка.
 
 ## Задний ход на МКПП и экспериментальный индикатор передачи в статус-баре
 

@@ -89,6 +89,8 @@ import vad.dashing.tbox.LauncherHomeActivity
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.R
 import vad.dashing.tbox.api.DclUiStateNotifier
+import vad.dashing.tbox.connectivity.BluetoothBondedDevice
+import vad.dashing.tbox.connectivity.BluetoothController
 import vad.dashing.tbox.phone.CallerIdResolver
 import vad.dashing.tbox.phone.IncomingCallOverlayWindow
 import vad.dashing.tbox.phone.PhoneBookCallLogEntry
@@ -339,20 +341,7 @@ internal object LauncherDialerOverlayWindow {
 }
 
 internal fun openBluetoothSettingsOnDesktop(context: Context) {
-    val intent = android.content.Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-    val resolved = intent.resolveActivity(context.packageManager)
-    if (resolved != null && LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
-        val launchedInVd = runCatching {
-            LauncherVirtualDisplayManager.launchSingleApp(
-                context = context,
-                packageName = resolved.packageName,
-                componentName = resolved.flattenToString(),
-                fullWidth = false,
-            )
-        }.getOrDefault(false)
-        if (launchedInVd) return
-    }
-    launchSystemSettingsInFreeform(context, intent)
+    openSystemSettingsActionOnDesktop(context, Settings.ACTION_BLUETOOTH_SETTINGS)
 }
 
 private enum class DialerTab {
@@ -390,6 +379,26 @@ private val DIALER_KEYPAD_ROWS = listOf(
     ),
 )
 
+internal fun resolveConnectedBluetoothDeviceLabel(
+    connectedDevices: List<BluetoothBondedDevice>,
+    headsetClientDeviceName: String?,
+    cachedPhoneBookDeviceName: String?,
+): String? {
+    val liveHumanName = connectedDevices
+        .firstOrNull { it.name.isNotBlank() && !it.name.equals(it.address, ignoreCase = true) }
+        ?.name
+        ?.trim()
+    if (!liveHumanName.isNullOrEmpty()) return liveHumanName
+
+    val proxyName = headsetClientDeviceName?.trim()?.takeIf { it.isNotEmpty() }
+    if (proxyName != null) return proxyName
+
+    val cachedName = cachedPhoneBookDeviceName?.trim()?.takeIf { it.isNotEmpty() }
+    if (cachedName != null) return cachedName
+
+    return connectedDevices.firstOrNull { it.name.isNotBlank() }?.name?.trim()
+}
+
 private fun isCallInProgress(state: PhoneCallState): Boolean =
     state == PhoneCallState.INCOMING ||
         state == PhoneCallState.DIALING ||
@@ -407,6 +416,7 @@ private fun LauncherDialerScreen(
     val isDark = LauncherThemeState.darkTheme
 
     val callSnapshot by PhoneCallStateRepository.snapshot.collectAsStateWithLifecycle()
+    val btSnapshot by BluetoothController.snapshot.collectAsStateWithLifecycle()
     val phoneBookSnapshot by PhoneBookStore.snapshotFlow.collectAsStateWithLifecycle()
     val syncState by PhoneBookSyncManager.stateFlow.collectAsStateWithLifecycle()
     val presetRevision by LauncherPhonePresetStore.revisionFlow.collectAsStateWithLifecycle()
@@ -432,6 +442,7 @@ private fun LauncherDialerScreen(
     val callActive = isCallInProgress(callSnapshot.callState)
 
     LaunchedEffect(context) {
+        BluetoothController.start(context)
         PhoneBookStore.ensureLoaded(context)
         PhoneBookSyncManager.ensureFreshOnOpen(context)
         PhoneCallStateRepository.refreshAudioFlags(context)
@@ -561,9 +572,24 @@ private fun LauncherDialerScreen(
                     )
                 }
             }
+            val resolvedDeviceName = remember(
+                callSnapshot.hfpConnected,
+                btSnapshot.connected,
+                phoneBookSnapshot?.deviceName,
+            ) {
+                if (!callSnapshot.hfpConnected) {
+                    null
+                } else {
+                    resolveConnectedBluetoothDeviceLabel(
+                        connectedDevices = btSnapshot.connected,
+                        headsetClientDeviceName = PhoneCallStateRepository.connectedHeadsetClientDeviceName(),
+                        cachedPhoneBookDeviceName = phoneBookSnapshot?.deviceName,
+                    )
+                }
+            }
             val deviceLabel = when {
                 !callSnapshot.hfpConnected -> stringResource(R.string.dialer_phone_disconnected)
-                !phoneBookSnapshot?.deviceName.isNullOrBlank() -> phoneBookSnapshot?.deviceName.orEmpty()
+                !resolvedDeviceName.isNullOrBlank() -> resolvedDeviceName
                 else -> stringResource(R.string.new_settings_contacts_phone_book_title)
             }
             val statusColor = if (!callSnapshot.hfpConnected) {

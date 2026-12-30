@@ -85,8 +85,6 @@ internal fun NewSettingsAssistantSection(
     val modelsState by AssistantModelStore.state.collectAsStateWithLifecycle()
     val ttsStoreState by AssistantTtsStore.state.collectAsStateWithLifecycle()
     val ttsEngineState by AssistantTtsEngine.state.collectAsStateWithLifecycle()
-    val cloudKeysStatus by AssistantCloudKeys.status.collectAsStateWithLifecycle()
-    val coroutineScope = rememberCoroutineScope()
 
     var hasMicPermission by remember(context) {
         mutableStateOf(AssistantOrchestrator.hasRecordAudioPermission(context))
@@ -127,15 +125,8 @@ internal fun NewSettingsAssistantSection(
     var yandexTtsEnabled by remember(context) {
         mutableStateOf(AssistantConfig.isYandexTtsEnabled(context))
     }
-    var selectedYandexVoice by remember(context) {
-        mutableStateOf(AssistantConfig.getYandexTtsVoice(context))
-    }
-    var manualDeepSeekKey by remember(context) {
-        mutableStateOf(AssistantCloudKeys.getManualDeepSeekKey(context))
-    }
-    var manualYandexKey by remember(context) {
-        mutableStateOf(AssistantCloudKeys.getManualYandexKey(context))
-    }
+    var modelsSectionExpanded by remember { mutableStateOf(false) }
+    var ttsModelSectionExpanded by remember { mutableStateOf(false) }
     var testCommandText by remember { mutableStateOf("") }
 
     val isRussian = remember {
@@ -145,7 +136,7 @@ internal fun NewSettingsAssistantSection(
     LaunchedEffect(context) {
         AssistantModelStore.refresh(context)
         AssistantTtsStore.refresh(context)
-        AssistantCloudKeys.refreshStatusFromCache(context)
+        yandexTtsEnabled = AssistantConfig.isYandexTtsEnabled(context)
         hasMicPermission = AssistantOrchestrator.hasRecordAudioPermission(context)
     }
 
@@ -153,6 +144,7 @@ internal fun NewSettingsAssistantSection(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasMicPermission = AssistantOrchestrator.hasRecordAudioPermission(context)
+                yandexTtsEnabled = AssistantConfig.isYandexTtsEnabled(context)
                 AssistantModelStore.refresh(context)
                 AssistantTtsStore.refresh(context)
             }
@@ -357,19 +349,44 @@ internal fun NewSettingsAssistantSection(
             )
         }
 
-        NewSettingsSectionCard(
-            title = stringResource(R.string.assistant_models_title),
-            description = stringResource(R.string.assistant_models_desc),
-        ) {
-            NewSettingsHelperText(
-                text = stringResource(
-                    R.string.assistant_models_ready_summary,
+        NewSettingsSectionCard {
+            val modelsStatusText = when {
+                modelsState.isDownloading -> stringResource(R.string.assistant_download_status_downloading)
+                modelsState.isReady -> stringResource(R.string.assistant_download_status_downloaded)
+                modelsState.completedCount > 0 -> stringResource(
+                    R.string.assistant_download_status_partial,
                     modelsState.completedCount,
                     modelsState.totalCount,
-                    AssistantModelStore.formatBytes(modelsState.totalDownloadedBytes),
-                ),
-                color = NewSettingsDesign.TextSecondaryColor,
+                )
+                else -> stringResource(R.string.assistant_download_status_not_downloaded)
+            }
+            val modelsStatusColor = when {
+                modelsState.isDownloading -> NewSettingsDesign.AccentColor
+                modelsState.isReady -> NewSettingsDesign.SuccessColor
+                else -> NewSettingsDesign.TextMutedColor
+            }
+            ExpandableStatusHeader(
+                title = stringResource(R.string.assistant_models_title),
+                description = stringResource(R.string.assistant_models_desc),
+                statusText = modelsStatusText,
+                statusColor = modelsStatusColor,
+                expanded = modelsSectionExpanded,
+                onClick = { modelsSectionExpanded = !modelsSectionExpanded },
             )
+            AnimatedVisibility(visible = modelsSectionExpanded) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.CardRowListSpacing),
+                ) {
+                    NewSettingsHelperText(
+                        text = stringResource(
+                            R.string.assistant_models_ready_summary,
+                            modelsState.completedCount,
+                            modelsState.totalCount,
+                            AssistantModelStore.formatBytes(modelsState.totalDownloadedBytes),
+                        ),
+                        color = NewSettingsDesign.TextSecondaryColor,
+                    )
             NewSettingsHelperText(
                 text = stringResource(
                     R.string.assistant_models_free_space,
@@ -522,7 +539,9 @@ internal fun NewSettingsAssistantSection(
                         style = NewSettingsButtonStyle.Danger,
                         modifier = Modifier.weight(1f),
                     )
+                    }
                 }
+            }
             }
         }
 
@@ -573,195 +592,44 @@ internal fun NewSettingsAssistantSection(
                         .padding(top = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
                 ) {
-                    NewSettingsToggleRow(
-                        label = stringResource(R.string.assistant_yandex_tts_enable_title),
-                        description = stringResource(R.string.assistant_yandex_tts_enable_desc),
-                        active = yandexTtsEnabled,
-                        onClick = {
-                            val next = !yandexTtsEnabled
-                            yandexTtsEnabled = next
-                            AssistantConfig.setYandexTtsEnabled(context, next)
-                            if (next) {
-                                coroutineScope.launch {
-                                    AssistantCloudKeys.refresh(context)
-                                }
-                            } else {
-                                AssistantTtsEngine.stop()
-                            }
-                            DclLogRecorder.log("Assistant", "Config changed: yandexTtsEnabled=$next")
-                        },
+                    val ttsStatusText = when {
+                        modelStatus.isDownloading -> stringResource(R.string.assistant_download_status_downloading)
+                        modelStatus.isInstalled -> stringResource(R.string.assistant_download_status_downloaded)
+                        else -> stringResource(R.string.assistant_download_status_not_downloaded)
+                    }
+                    val ttsStatusColor = when {
+                        modelStatus.isDownloading -> NewSettingsDesign.AccentColor
+                        modelStatus.isInstalled -> NewSettingsDesign.SuccessColor
+                        else -> NewSettingsDesign.TextMutedColor
+                    }
+                    val selectedVoiceLabel = selectedTtsModel.voices
+                        .firstOrNull { it.id == selectedTtsVoiceId }
+                        ?.let { if (isRussian) it.labelRu else it.labelEn }
+                    val selectedModelTitle = if (isRussian) selectedTtsModel.titleRu else selectedTtsModel.titleEn
+                    val ttsSummary = if (selectedVoiceLabel != null) {
+                        "$selectedModelTitle · $selectedVoiceLabel"
+                    } else {
+                        selectedModelTitle
+                    }
+                    ExpandableStatusHeader(
+                        title = stringResource(R.string.assistant_tts_model_label),
+                        description = ttsSummary,
+                        statusText = ttsStatusText,
+                        statusColor = ttsStatusColor,
+                        expanded = ttsModelSectionExpanded,
+                        useSurfaceContainer = true,
+                        onClick = { ttsModelSectionExpanded = !ttsModelSectionExpanded },
                     )
 
-                    AnimatedVisibility(visible = yandexTtsEnabled) {
+                    AnimatedVisibility(visible = ttsModelSectionExpanded) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
                         ) {
-                            val keysStatusText = when {
-                                cloudKeysStatus.isLoading -> stringResource(R.string.assistant_cloud_keys_status_loading)
-                                cloudKeysStatus.hasDeepSeekKey || cloudKeysStatus.hasYandexKey -> stringResource(
-                                    R.string.assistant_cloud_keys_status_ok,
-                                    if (cloudKeysStatus.hasDeepSeekKey) "✓" else "—",
-                                    if (cloudKeysStatus.hasYandexKey) "✓" else "—",
-                                )
-                                else -> stringResource(R.string.assistant_cloud_keys_status_missing)
-                            }
-                            NewSettingsHelperText(
-                                text = keysStatusText,
-                                color = if (cloudKeysStatus.hasYandexKey) {
-                                    NewSettingsDesign.SuccessColor
-                                } else {
-                                    NewSettingsDesign.TextMutedColor
-                                },
-                            )
-                            if (!cloudKeysStatus.lastError.isNullOrBlank()) {
-                                NewSettingsHelperText(
-                                    text = cloudKeysStatus.lastError.orEmpty(),
-                                    color = NewSettingsDesign.DangerColor,
-                                )
-                            }
-                            NewSettingsActionButton(
-                                label = stringResource(R.string.assistant_cloud_keys_refresh_button),
-                                onClick = {
-                                    coroutineScope.launch {
-                                        AssistantCloudKeys.refresh(context)
-                                    }
-                                },
-                                style = NewSettingsButtonStyle.Secondary,
-                                enabled = !cloudKeysStatus.isLoading,
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
-                            )
-
-                            NewSettingsGroupTitle(title = stringResource(R.string.assistant_yandex_tts_voices_label))
-                            YandexSpeechKitVoice.entries.forEach { voice ->
-                                val isVoiceSelected = voice == selectedYandexVoice
-                                val voiceKey = AssistantTtsEngine.yandexVoiceKey(voice)
-                                val isVoiceActive = ttsEngineState.activeVoiceKey == voiceKey
-                                val isVoiceBusy = isVoiceActive && (ttsEngineState.isLoading || ttsEngineState.isSynthesizing)
-                                val isVoicePlaying = isVoiceActive && ttsEngineState.isPlaying
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
-                                        .background(
-                                            if (isVoiceSelected) {
-                                                NewSettingsDesign.AccentColor.copy(alpha = 0.14f)
-                                            } else {
-                                                NewSettingsDesign.resolvedSurfaceColor()
-                                            },
-                                        )
-                                        .border(
-                                            width = if (isVoiceSelected) 1.dp else 0.dp,
-                                            color = if (isVoiceSelected) {
-                                                NewSettingsDesign.AccentColor
-                                            } else {
-                                                NewSettingsDesign.resolvedSurfaceColor()
-                                            },
-                                            shape = RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius),
-                                        )
-                                        .clickable {
-                                            selectedYandexVoice = voice
-                                            AssistantConfig.setYandexTtsVoice(context, voice)
-                                            DclLogRecorder.log("Assistant", "Config changed: yandexVoice=${voice.id}")
-                                        }
-                                        .padding(
-                                            start = NewSettingsDesign.ControlRowPaddingHorizontal,
-                                            end = 8.dp,
-                                            top = 8.dp,
-                                            bottom = 8.dp,
-                                        ),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(end = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(16.dp)
-                                                .clip(CircleShape)
-                                                .border(
-                                                    width = if (isVoiceSelected) 5.dp else 1.5.dp,
-                                                    color = if (isVoiceSelected) {
-                                                        NewSettingsDesign.AccentColor
-                                                    } else {
-                                                        NewSettingsDesign.TextMutedColor
-                                                    },
-                                                    shape = CircleShape,
-                                                ),
-                                        )
-                                        Text(
-                                            text = if (isRussian) voice.labelRu else voice.labelEn,
-                                            color = if (isVoiceSelected) {
-                                                NewSettingsDesign.TextPrimaryColor
-                                            } else {
-                                                NewSettingsDesign.TextSecondaryColor
-                                            },
-                                            fontSize = NewSettingsDesign.ControlLabelSize,
-                                            fontWeight = if (isVoiceSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (isVoiceActive) {
-                                                    NewSettingsDesign.DangerColor.copy(alpha = 0.2f)
-                                                } else {
-                                                    NewSettingsDesign.AccentColor.copy(alpha = 0.18f)
-                                                },
-                                            )
-                                            .clickable {
-                                                AssistantTtsEngine.previewYandexVoice(context, voice)
-                                            },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        when {
-                                            isVoiceBusy -> {
-                                                CircularProgressIndicator(
-                                                    color = NewSettingsDesign.AccentColor,
-                                                    strokeWidth = 2.dp,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                            isVoicePlaying -> {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(12.dp)
-                                                        .clip(RoundedCornerShape(2.dp))
-                                                        .background(NewSettingsDesign.DangerColor),
-                                                )
-                                            }
-                                            else -> {
-                                                Icon(
-                                                    imageVector = Icons.Filled.PlayArrow,
-                                                    contentDescription = stringResource(R.string.assistant_tts_play_cd),
-                                                    tint = NewSettingsDesign.AccentColor,
-                                                    modifier = Modifier.size(22.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    NewSettingsGroupTitle(title = stringResource(R.string.assistant_tts_model_label))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
-                    ) {
+                                horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+                            ) {
                         AssistantTtsModel.entries.forEach { model ->
                             val isSelected = model == selectedTtsModel
                             val status = ttsStoreState.statusOf(model)
@@ -1090,6 +958,8 @@ internal fun NewSettingsAssistantSection(
                 }
             }
         }
+        }
+        }
 
         NewSettingsSectionCard(
             title = stringResource(R.string.assistant_memory_title),
@@ -1150,9 +1020,243 @@ internal fun NewSettingsAssistantSection(
                 enabled = testCommandText.isNotBlank() && modelsState.isReady && !assistantState.isBusy,
             )
         }
+    }
+}
 
-        @Suppress("DEPRECATION")
-        val clipboardManager = LocalClipboardManager.current
+@Composable
+internal fun NewSettingsAssistantOnlineSection(
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val ttsEngineState by AssistantTtsEngine.state.collectAsStateWithLifecycle()
+    val cloudKeysStatus by AssistantCloudKeys.status.collectAsStateWithLifecycle()
+    val coroutineScope = rememberCoroutineScope()
+
+    var yandexTtsEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isYandexTtsEnabled(context))
+    }
+    var selectedYandexVoice by remember(context) {
+        mutableStateOf(AssistantConfig.getYandexTtsVoice(context))
+    }
+    var manualDeepSeekKey by remember(context) {
+        mutableStateOf(AssistantCloudKeys.getManualDeepSeekKey(context))
+    }
+    var manualYandexKey by remember(context) {
+        mutableStateOf(AssistantCloudKeys.getManualYandexKey(context))
+    }
+
+    val isRussian = remember {
+        Locale.getDefault().language.equals("ru", ignoreCase = true)
+    }
+
+    LaunchedEffect(context) {
+        AssistantCloudKeys.refreshStatusFromCache(context)
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                yandexTtsEnabled = AssistantConfig.isYandexTtsEnabled(context)
+                AssistantCloudKeys.refreshStatusFromCache(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.ContentSectionSpacing),
+    ) {
+        NewSettingsSectionCard {
+            NewSettingsToggleRow(
+                label = stringResource(R.string.assistant_yandex_tts_enable_title),
+                description = stringResource(R.string.assistant_yandex_tts_enable_desc),
+                active = yandexTtsEnabled,
+                onClick = {
+                    val next = !yandexTtsEnabled
+                    yandexTtsEnabled = next
+                    AssistantConfig.setYandexTtsEnabled(context, next)
+                    if (next) {
+                        coroutineScope.launch {
+                            AssistantCloudKeys.refresh(context)
+                        }
+                    } else {
+                        AssistantTtsEngine.stop()
+                    }
+                    DclLogRecorder.log("Assistant", "Config changed: yandexTtsEnabled=$next")
+                },
+            )
+
+            val keysStatusText = when {
+                cloudKeysStatus.isLoading -> stringResource(R.string.assistant_cloud_keys_status_loading)
+                cloudKeysStatus.hasDeepSeekKey || cloudKeysStatus.hasYandexKey -> stringResource(
+                    R.string.assistant_cloud_keys_status_ok,
+                    if (cloudKeysStatus.hasDeepSeekKey) "✓" else "—",
+                    if (cloudKeysStatus.hasYandexKey) "✓" else "—",
+                )
+                else -> stringResource(R.string.assistant_cloud_keys_status_missing)
+            }
+            NewSettingsHelperText(
+                text = keysStatusText,
+                color = if (cloudKeysStatus.hasYandexKey) {
+                    NewSettingsDesign.SuccessColor
+                } else {
+                    NewSettingsDesign.TextMutedColor
+                },
+            )
+            if (!cloudKeysStatus.lastError.isNullOrBlank()) {
+                NewSettingsHelperText(
+                    text = cloudKeysStatus.lastError.orEmpty(),
+                    color = NewSettingsDesign.DangerColor,
+                )
+            }
+            NewSettingsActionButton(
+                label = stringResource(R.string.assistant_cloud_keys_refresh_button),
+                onClick = {
+                    coroutineScope.launch {
+                        AssistantCloudKeys.refresh(context)
+                    }
+                },
+                style = NewSettingsButtonStyle.Secondary,
+                enabled = !cloudKeysStatus.isLoading,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            AnimatedVisibility(visible = yandexTtsEnabled) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.OptionGroupSpacing),
+                ) {
+                    NewSettingsGroupTitle(title = stringResource(R.string.assistant_yandex_tts_voices_label))
+                    YandexSpeechKitVoice.entries.forEach { voice ->
+                        val isVoiceSelected = voice == selectedYandexVoice
+                        val voiceKey = AssistantTtsEngine.yandexVoiceKey(voice)
+                        val isVoiceActive = ttsEngineState.activeVoiceKey == voiceKey
+                        val isVoiceBusy = isVoiceActive && (ttsEngineState.isLoading || ttsEngineState.isSynthesizing)
+                        val isVoicePlaying = isVoiceActive && ttsEngineState.isPlaying
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+                                .background(
+                                    if (isVoiceSelected) {
+                                        NewSettingsDesign.AccentColor.copy(alpha = 0.14f)
+                                    } else {
+                                        NewSettingsDesign.resolvedSurfaceColor()
+                                    },
+                                )
+                                .border(
+                                    width = if (isVoiceSelected) 1.dp else 0.dp,
+                                    color = if (isVoiceSelected) {
+                                        NewSettingsDesign.AccentColor
+                                    } else {
+                                        NewSettingsDesign.resolvedSurfaceColor()
+                                    },
+                                    shape = RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius),
+                                )
+                                .clickable {
+                                    selectedYandexVoice = voice
+                                    AssistantConfig.setYandexTtsVoice(context, voice)
+                                    DclLogRecorder.log("Assistant", "Config changed: yandexVoice=${voice.id}")
+                                }
+                                .padding(
+                                    start = NewSettingsDesign.ControlRowPaddingHorizontal,
+                                    end = 8.dp,
+                                    top = 8.dp,
+                                    bottom = 8.dp,
+                                ),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .border(
+                                            width = if (isVoiceSelected) 5.dp else 1.5.dp,
+                                            color = if (isVoiceSelected) {
+                                                NewSettingsDesign.AccentColor
+                                            } else {
+                                                NewSettingsDesign.TextMutedColor
+                                            },
+                                            shape = CircleShape,
+                                        ),
+                                )
+                                Text(
+                                    text = if (isRussian) voice.labelRu else voice.labelEn,
+                                    color = if (isVoiceSelected) {
+                                        NewSettingsDesign.TextPrimaryColor
+                                    } else {
+                                        NewSettingsDesign.TextSecondaryColor
+                                    },
+                                    fontSize = NewSettingsDesign.ControlLabelSize,
+                                    fontWeight = if (isVoiceSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isVoiceActive) {
+                                            NewSettingsDesign.DangerColor.copy(alpha = 0.2f)
+                                        } else {
+                                            NewSettingsDesign.AccentColor.copy(alpha = 0.18f)
+                                        },
+                                    )
+                                    .clickable {
+                                        AssistantTtsEngine.previewYandexVoice(context, voice)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                when {
+                                    isVoiceBusy -> {
+                                        CircularProgressIndicator(
+                                            color = NewSettingsDesign.AccentColor,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    isVoicePlaying -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(NewSettingsDesign.DangerColor),
+                                        )
+                                    }
+                                    else -> {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = stringResource(R.string.assistant_tts_play_cd),
+                                            tint = NewSettingsDesign.AccentColor,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         NewSettingsSectionCard(
             title = stringResource(R.string.assistant_cloud_keys_card_title),
             description = stringResource(R.string.assistant_cloud_keys_card_desc),
@@ -1210,6 +1314,284 @@ internal fun NewSettingsAssistantSection(
             title = stringResource(R.string.assistant_cloud_fallback_title),
             message = cloudFallbackMessage,
         )
+    }
+}
+
+@Composable
+internal fun NewSettingsAssistantNotificationsSection(
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val ttsStoreState by AssistantTtsStore.state.collectAsStateWithLifecycle()
+
+    var systemNotificationsEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isSystemNotificationsEnabled(context))
+    }
+    var systemWarningsEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isSystemWarningsNotifyEnabled(context))
+    }
+    var speedLimitNotifyEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isSpeedLimitNotifyEnabled(context))
+    }
+    var speedLimitOnChangeEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isSpeedLimitNotifyOnChangeEnabled(context))
+    }
+    var speedLimitOnExceedEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isSpeedLimitNotifyOnExceedEnabled(context))
+    }
+    var speedLimitOffsetSliderKmh by remember(context) {
+        mutableFloatStateOf(AssistantConfig.getSpeedLimitExceedOffsetKmh(context).toFloat())
+    }
+    var tripEndSummaryEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isTripEndSummaryEnabled(context))
+    }
+    var selectedTtsModel by remember(context) {
+        mutableStateOf(AssistantConfig.getSelectedTtsModel(context))
+    }
+    var yandexTtsEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isYandexTtsEnabled(context))
+    }
+
+    LaunchedEffect(context) {
+        AssistantTtsStore.refresh(context)
+        selectedTtsModel = AssistantConfig.getSelectedTtsModel(context)
+        yandexTtsEnabled = AssistantConfig.isYandexTtsEnabled(context)
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                AssistantTtsStore.refresh(context)
+                selectedTtsModel = AssistantConfig.getSelectedTtsModel(context)
+                yandexTtsEnabled = AssistantConfig.isYandexTtsEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val ttsReady = ttsStoreState.statusOf(selectedTtsModel).isInstalled || yandexTtsEnabled
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.ContentSectionSpacing),
+    ) {
+        NewSettingsSectionCard {
+            NewSettingsToggleRow(
+                label = stringResource(R.string.assistant_notifications_global_title),
+                description = stringResource(R.string.assistant_notifications_global_desc),
+                active = systemNotificationsEnabled,
+                onClick = {
+                    val next = !systemNotificationsEnabled
+                    systemNotificationsEnabled = next
+                    AssistantConfig.setSystemNotificationsEnabled(context, next)
+                    DclLogRecorder.log("Assistant", "Config changed: systemNotificationsEnabled=$next")
+                },
+            )
+
+            if (!ttsReady) {
+                NewSettingsHelperText(
+                    text = stringResource(R.string.assistant_notifications_tts_missing_hint),
+                    color = NewSettingsDesign.DangerColor,
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = systemNotificationsEnabled) {
+            NewSettingsSectionCard(
+                title = stringResource(R.string.assistant_notifications_groups_title),
+            ) {
+                NewSettingsToggleRow(
+                    label = stringResource(R.string.assistant_notifications_warnings_title),
+                    description = stringResource(R.string.assistant_notifications_warnings_desc),
+                    active = systemWarningsEnabled,
+                    onClick = {
+                        val next = !systemWarningsEnabled
+                        systemWarningsEnabled = next
+                        AssistantConfig.setSystemWarningsNotifyEnabled(context, next)
+                        DclLogRecorder.log("Assistant", "Config changed: systemWarningsNotifyEnabled=$next")
+                    },
+                )
+
+                NewSettingsToggleRow(
+                    label = stringResource(R.string.assistant_notifications_speed_limit_title),
+                    description = stringResource(R.string.assistant_notifications_speed_limit_desc),
+                    active = speedLimitNotifyEnabled,
+                    onClick = {
+                        val next = !speedLimitNotifyEnabled
+                        speedLimitNotifyEnabled = next
+                        AssistantConfig.setSpeedLimitNotifyEnabled(context, next)
+                        DclLogRecorder.log("Assistant", "Config changed: speedLimitNotifyEnabled=$next")
+                    },
+                )
+
+                AnimatedVisibility(visible = speedLimitNotifyEnabled) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+                            .background(NewSettingsDesign.resolvedSurfaceColor())
+                            .padding(
+                                horizontal = NewSettingsDesign.ControlRowPaddingHorizontal,
+                                vertical = NewSettingsDesign.ControlRowPaddingVertical,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.CardRowListSpacing),
+                    ) {
+                        NewSettingsToggleRow(
+                            label = stringResource(R.string.assistant_notifications_speed_limit_on_change_title),
+                            description = stringResource(R.string.assistant_notifications_speed_limit_on_change_desc),
+                            active = speedLimitOnChangeEnabled,
+                            onClick = {
+                                val next = !speedLimitOnChangeEnabled
+                                speedLimitOnChangeEnabled = next
+                                AssistantConfig.setSpeedLimitNotifyOnChangeEnabled(context, next)
+                                DclLogRecorder.log("Assistant", "Config changed: speedLimitNotifyOnChange=$next")
+                            },
+                        )
+
+                        NewSettingsToggleRow(
+                            label = stringResource(R.string.assistant_notifications_speed_limit_on_exceed_title),
+                            description = stringResource(R.string.assistant_notifications_speed_limit_on_exceed_desc),
+                            active = speedLimitOnExceedEnabled,
+                            onClick = {
+                                val next = !speedLimitOnExceedEnabled
+                                speedLimitOnExceedEnabled = next
+                                AssistantConfig.setSpeedLimitNotifyOnExceedEnabled(context, next)
+                                DclLogRecorder.log("Assistant", "Config changed: speedLimitNotifyOnExceed=$next")
+                            },
+                        )
+
+                        val snappedOffset = AssistantConfig.normalizeSpeedLimitExceedOffsetKmh(
+                            speedLimitOffsetSliderKmh.roundToInt(),
+                        )
+                        NewSettingsSliderRow(
+                            label = stringResource(R.string.assistant_notifications_speed_limit_offset_title),
+                            value = speedLimitOffsetSliderKmh,
+                            valueText = "+${stringResource(R.string.launcher_cruise_preset_value, snappedOffset)}",
+                            valueRange = AssistantConfig.MIN_SPEED_LIMIT_EXCEED_OFFSET_KMH.toFloat()..
+                                AssistantConfig.MAX_SPEED_LIMIT_EXCEED_OFFSET_KMH.toFloat(),
+                            steps = AssistantConfig.MAX_SPEED_LIMIT_EXCEED_OFFSET_KMH -
+                                AssistantConfig.MIN_SPEED_LIMIT_EXCEED_OFFSET_KMH - 1,
+                            description = stringResource(R.string.assistant_notifications_speed_limit_offset_desc),
+                            onValueChange = { next ->
+                                val normalized = AssistantConfig.normalizeSpeedLimitExceedOffsetKmh(
+                                    next.roundToInt(),
+                                )
+                                speedLimitOffsetSliderKmh = normalized.toFloat()
+                                AssistantConfig.setSpeedLimitExceedOffsetKmh(context, normalized)
+                            },
+                            onValueChangeFinished = {
+                                val normalized = AssistantConfig.normalizeSpeedLimitExceedOffsetKmh(
+                                    speedLimitOffsetSliderKmh.roundToInt(),
+                                )
+                                AssistantConfig.setSpeedLimitExceedOffsetKmh(context, normalized)
+                                DclLogRecorder.log(
+                                    "Assistant",
+                                    "Config changed: speedLimitExceedOffsetKmh=$normalized",
+                                )
+                            },
+                        )
+                    }
+                }
+
+                NewSettingsToggleRow(
+                    label = stringResource(R.string.assistant_notifications_trip_end_title),
+                    description = stringResource(R.string.assistant_notifications_trip_end_desc),
+                    active = tripEndSummaryEnabled,
+                    onClick = {
+                        val next = !tripEndSummaryEnabled
+                        tripEndSummaryEnabled = next
+                        AssistantConfig.setTripEndSummaryEnabled(context, next)
+                        DclLogRecorder.log("Assistant", "Config changed: tripEndSummaryEnabled=$next")
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandableStatusHeader(
+    title: String,
+    description: String?,
+    statusText: String,
+    statusColor: androidx.compose.ui.graphics.Color,
+    expanded: Boolean,
+    useSurfaceContainer: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val containerModifier = if (useSurfaceContainer) {
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+            .background(NewSettingsDesign.resolvedSurfaceColor())
+            .clickable(onClick = onClick)
+            .padding(
+                horizontal = NewSettingsDesign.ControlRowPaddingHorizontal,
+                vertical = NewSettingsDesign.ControlRowPaddingVertical,
+            )
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp)
+    }
+    Row(
+        modifier = containerModifier,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = NewSettingsDesign.ControlLabelEndPadding),
+            verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.SubcategoryDescriptionTopPadding),
+        ) {
+            Text(
+                text = title,
+                color = NewSettingsDesign.TextPrimaryColor,
+                fontSize = if (useSurfaceContainer) {
+                    NewSettingsDesign.ControlLabelSize
+                } else {
+                    NewSettingsDesign.SubsectionTitleSize
+                },
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!description.isNullOrBlank()) {
+                Text(
+                    text = description,
+                    color = NewSettingsDesign.TextMutedColor,
+                    fontSize = NewSettingsDesign.HelperTextSize,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(NewSettingsDesign.FavoriteStarLabelSpacing),
+        ) {
+            Text(
+                text = statusText,
+                color = statusColor,
+                fontSize = NewSettingsDesign.HelperTextSize,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Icon(
+                imageVector = if (expanded) {
+                    Icons.Filled.KeyboardArrowUp
+                } else {
+                    Icons.Filled.KeyboardArrowDown
+                },
+                contentDescription = null,
+                tint = NewSettingsDesign.TextMutedColor,
+            )
+        }
     }
 }
 

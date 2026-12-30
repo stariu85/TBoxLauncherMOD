@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -129,6 +130,12 @@ internal object AssistantOrchestrator {
     private const val POST_TTS_HIDE_GRACE_MS = 1_200L
     private const val STARTUP_AUTO_LOAD_DELAY_MS = 2_000L
     private const val COMPOUND_COMMAND_GAP_MS = AssistantTools.SEQUENTIAL_CAN_DELAY_MS
+    private const val INCOMING_CALL_TTS_GUARD_MS = 200L
+    private const val INCOMING_CALL_MAX_LISTEN_ATTEMPTS = 2
+    private const val INCOMING_CALL_TOTAL_LISTEN_MS = 10_000L
+    private const val INCOMING_CALL_ATTEMPT_MAX_MS = 5_000L
+    private const val INCOMING_CALL_ATTEMPT_NO_SPEECH_MS = 4_500L
+    private const val INCOMING_CALL_MIN_RETRY_REMAINING_MS = 1_500L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val audioEngine = AssistantAudioEngine()
@@ -530,20 +537,32 @@ internal object AssistantOrchestrator {
     }
 
     /**
-     * Announces an incoming call via TTS and listens for a brief affirmative reply ("да" / "yes")
+     * Announces an incoming call via TTS and listens for a brief reply ("да"/"нет", "yes"/"no")
      * using VAD + GigaAM-v4 STT only (without loading Qwen3 LLM).
      */
     fun announceIncomingCallAndListen(
         context: Context,
         callerName: String?,
         onAnswer: () -> Unit,
+        onDecline: () -> Unit = {},
         onStatusChanged: (String?) -> Unit,
     ) {
         val appContext = context.applicationContext
         if (!AssistantConfig.isAnnounceIncomingCallEnabled(appContext)) return
-        if (!AssistantModelStore.areAllModelsPresent(appContext)) return
+        if (!AssistantModelStore.areAllModelsPresent(appContext)) {
+            DclLogRecorder.log("Assistant", "Incoming call announce skipped: assistant models missing")
+            return
+        }
+        val yandexEnabled = AssistantConfig.isYandexTtsEnabled(appContext)
         val ttsModel = AssistantConfig.getSelectedTtsModel(appContext)
-        if (!AssistantTtsStore.isModelInstalled(appContext, ttsModel)) return
+        val localTtsInstalled = AssistantTtsStore.isModelInstalled(appContext, ttsModel)
+        if (!yandexEnabled && !localTtsInstalled) {
+            DclLogRecorder.log(
+                "Assistant",
+                "Incoming call announce skipped: TTS unavailable (model=${ttsModel.id}, yandex=false)",
+            )
+            return
+        }
         if (!hasRecordAudioPermission(appContext)) {
             DclLogRecorder.log("Assistant", "Incoming call announce skipped: RECORD_AUDIO missing")
             return
@@ -558,7 +577,23 @@ internal object AssistantOrchestrator {
             }
         }
         selfJob = scope.launch(start = CoroutineStart.LAZY) {
+            var ducked = false
+            var loadDeferred: kotlinx.coroutines.Deferred<Result<Unit>>? = null
             try {
+                // Keep ringtone/media ducked continuously across TTS, STT load, and listening
+                // so the volume never jumps back up between the question and the user's reply.
+                runCatching {
+                    AssistantAudioDucker.duck(appContext)
+                    ducked = true
+                }
+
+                // Preload VAD + STT in parallel with the TTS prompt so the microphone opens
+                // right after the question ends instead of missing an immediate "да"/"нет".
+                loadDeferred = async {
+                    unloadJob?.join()
+                    audioEngine.load(appContext)
+                }
+
                 val isRussian = Locale.getDefault().language.equals("ru", ignoreCase = true)
                 val phrase = CallerIdResolver.formatIncomingCallAnnouncement(callerName, isRussian)
                 notifyStatus(appContext.getString(R.string.assistant_announce_speaking))
@@ -572,8 +607,7 @@ internal object AssistantOrchestrator {
                 ttsJob?.join()
                 currentCoroutineContext().ensureActive()
 
-                unloadJob?.join()
-                val loadResult = audioEngine.load(appContext)
+                val loadResult = loadDeferred.await()
                 if (loadResult.isFailure) {
                     DclLogRecorder.log(
                         "Assistant",
@@ -583,26 +617,96 @@ internal object AssistantOrchestrator {
                 }
                 currentCoroutineContext().ensureActive()
 
-                notifyStatus(appContext.getString(R.string.assistant_announce_listening))
-                val capture = audioEngine.captureUtterance(
-                    context = appContext,
-                    cueGuardMs = 150L,
-                ).getOrNull() ?: return@launch
-                currentCoroutineContext().ensureActive()
+                val listenDeadlineMs = SystemClock.elapsedRealtime() + INCOMING_CALL_TOTAL_LISTEN_MS
+                for (attempt in 1..INCOMING_CALL_MAX_LISTEN_ATTEMPTS) {
+                    val remainingMs = listenDeadlineMs - SystemClock.elapsedRealtime()
+                    if (remainingMs < INCOMING_CALL_MIN_RETRY_REMAINING_MS) break
 
-                if (capture.samples.isEmpty()) return@launch
-                val transcript = audioEngine.transcribe(capture.samples).getOrNull()?.trim().orEmpty()
-                DclLogRecorder.log("Assistant", "Incoming call reply transcript: '$transcript'")
-                currentCoroutineContext().ensureActive()
+                    val captureResult = audioEngine.captureUtterance(
+                        context = appContext,
+                        cueGuardMs = if (attempt == 1) INCOMING_CALL_TTS_GUARD_MS else 0L,
+                        maxListenDurationMs = minOf(INCOMING_CALL_ATTEMPT_MAX_MS, remainingMs),
+                        noSpeechTimeoutMs = minOf(INCOMING_CALL_ATTEMPT_NO_SPEECH_MS, remainingMs),
+                        minUtteranceSamples = AssistantAudioEngine.SHORT_REPLY_MIN_UTTERANCE_SAMPLES,
+                        onRecorderReady = {
+                            notifyStatus(appContext.getString(R.string.assistant_announce_listening))
+                        },
+                    )
+                    currentCoroutineContext().ensureActive()
 
-                if (CallerIdResolver.classifyIncomingCallAnswer(transcript) == IncomingCallVoiceAnswer.ANSWER) {
-                    onAnswer()
+                    val capture = captureResult.getOrElse { error ->
+                        DclLogRecorder.log(
+                            "Assistant",
+                            "Incoming call capture error (attempt=$attempt): ${error.message ?: error.javaClass.simpleName}",
+                        )
+                        return@launch
+                    }
+                    DclLogRecorder.log(
+                        "Assistant",
+                        "Incoming call capture (attempt=$attempt): duration=${capture.captureDurationMs}ms " +
+                            "samples=${capture.samples.size} timedOut=${capture.timedOut} " +
+                            "preRoll=${capture.preRollMs}ms postCue=${capture.postCueMs}ms " +
+                            "source=${capture.audioSource} recState=${capture.recordingState} " +
+                            "minRms=${String.format(Locale.US, "%.4f", capture.minRms)} " +
+                            "avgRms=${String.format(Locale.US, "%.4f", capture.avgRms)} " +
+                            "maxRms=${String.format(Locale.US, "%.4f", capture.maxRms)} " +
+                            "zeroChunks=${capture.zeroChunks}/${capture.totalChunks} " +
+                            "speechDetected=${capture.speechDetected} " +
+                            "vadThresh=${String.format(Locale.US, "%.2f", capture.vadThreshold)} " +
+                            "ns=${capture.nsEnabled} aec=${capture.aecEnabled} agc=${capture.agcEnabled} " +
+                            "readErr=${capture.readErrors}",
+                    )
+                    if (capture.totalChunks > 0 && capture.zeroChunks == capture.totalChunks) {
+                        DclLogRecorder.log(
+                            "Assistant",
+                            "Incoming call capture warning: all-zero audio from ${capture.audioSource}",
+                        )
+                    }
+                    if (capture.samples.isEmpty()) {
+                        if (capture.timedOut) return@launch
+                        continue
+                    }
+
+                    val sttResult = audioEngine.transcribe(capture.samples)
+                    val transcript = sttResult.getOrElse { error ->
+                        DclLogRecorder.log(
+                            "Assistant",
+                            "Incoming call STT error (attempt=$attempt): ${error.message ?: error.javaClass.simpleName}",
+                        )
+                        return@launch
+                    }.trim()
+                    currentCoroutineContext().ensureActive()
+
+                    val classification = CallerIdResolver.classifyIncomingCallAnswer(transcript)
+                    DclLogRecorder.log(
+                        "Assistant",
+                        "Incoming call reply (attempt=$attempt): transcript='$transcript' action=$classification",
+                    )
+                    when (classification) {
+                        IncomingCallVoiceAnswer.ANSWER -> {
+                            onAnswer()
+                            return@launch
+                        }
+                        IncomingCallVoiceAnswer.DECLINE -> {
+                            onDecline()
+                            return@launch
+                        }
+                        IncomingCallVoiceAnswer.UNKNOWN -> Unit
+                    }
                 }
             } catch (_: CancellationException) {
                 // Call was answered, declined, or ended while announcing/listening.
             } catch (e: Throwable) {
                 Log.w(TAG, "announceIncomingCallAndListen failed", e)
+                DclLogRecorder.log(
+                    "Assistant",
+                    "Incoming call announce error: ${e.message ?: e.javaClass.simpleName}",
+                )
             } finally {
+                loadDeferred?.cancel()
+                if (ducked) {
+                    runCatching { AssistantAudioDucker.restore(appContext) }
+                }
                 if (incomingCallJob === selfJob) {
                     incomingCallJob = null
                     incomingCallStatusCallback = null

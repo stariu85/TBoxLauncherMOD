@@ -1157,11 +1157,26 @@ private fun LauncherCarFilamentContent(
                 val last = frameState.lastFrameNs
                 if (last == 0L) {
                     val neverStartedTimeoutMs = resolveCar3dNeverStartedStallTimeoutMs(modelReady)
-                    if (SystemClock.elapsedRealtime() - frameState.lastResumedElapsedMs > neverStartedTimeoutMs) {
-                        LauncherCarSurfaceRecovery.onFramesStalled(neverStarted = true)
+                    val deltaMs = SystemClock.elapsedRealtime() - frameState.lastResumedElapsedMs
+                    if (deltaMs > neverStartedTimeoutMs) {
+                        LauncherCarSurfaceRecovery.onFramesStalled(
+                            neverStarted = true,
+                            stallDurationMs = deltaMs,
+                            diagnostics = "modelReady=$modelReady ime=${LauncherNavAccessibilityService.isImeVisible()} " +
+                                "host=${lifecycleOwner.lifecycle.currentState} " +
+                                "scene=${customSceneLifecycleOwner.lifecycle.currentState}",
+                        )
                     }
-                } else if (System.nanoTime() - last > CAR_3D_FRAME_STALL_TIMEOUT_NS) {
-                    LauncherCarSurfaceRecovery.onFramesStalled()
+                } else {
+                    val deltaNs = System.nanoTime() - last
+                    if (deltaNs > CAR_3D_FRAME_STALL_TIMEOUT_NS) {
+                        LauncherCarSurfaceRecovery.onFramesStalled(
+                            stallDurationMs = deltaNs / 1_000_000L,
+                            diagnostics = "modelReady=$modelReady ime=${LauncherNavAccessibilityService.isImeVisible()} " +
+                                "host=${lifecycleOwner.lifecycle.currentState} " +
+                                "scene=${customSceneLifecycleOwner.lifecycle.currentState}",
+                        )
+                    }
                 }
             }
         }

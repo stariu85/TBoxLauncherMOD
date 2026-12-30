@@ -509,9 +509,35 @@ internal object AssistantFastPathRouter {
         if (cleaned.contains("за бортом") && (hasQueryCue || cleaned.contains("холодно") || cleaned.contains("тепло") || cleaned.contains("градус"))) {
             return statusMatch("outside_temp")
         }
-        // Fuel consumption
-        if (cleaned.contains("расход") && (hasQueryCue || isShortMetricPhrase)) {
-            return statusMatch("consumption")
+        val isCurrentTripCue = cleaned.contains("поездк") ||
+            cleaned.contains("в пути") ||
+            cleaned.contains("еду") ||
+            cleaned.contains("едем") ||
+            cleaned.contains("за рулем")
+        val isOverallCue = cleaned.contains("общ") ||
+            cleaned.contains("за все время") ||
+            cleaned.contains("за всё время") ||
+            cleaned.contains("всего") ||
+            cleaned.contains("за всю историю")
+        val isCurrentConsumptionCue = cleaned.contains("текущ") ||
+            cleaned.contains("мгновенн") ||
+            cleaned.contains("моментальн") ||
+            cleaned.contains("сейчас")
+
+        // Fuel consumption (split current / trip / overall)
+        if (cleaned.contains("расход")) {
+            if (isCurrentConsumptionCue) {
+                return statusMatch("current_consumption")
+            }
+            if (isOverallCue) {
+                return statusMatch("overall_consumption")
+            }
+            if (isCurrentTripCue) {
+                return statusMatch("trip_consumption")
+            }
+            if (hasQueryCue || isShortMetricPhrase) {
+                return statusMatch("consumption")
+            }
         }
         // Cruising range
         if (cleaned.contains("запас хода") || cleaned.contains("на сколько хватит") || cleaned.contains("сколько осталось проехать") || cleaned.contains("до заправки")) {
@@ -529,18 +555,52 @@ internal object AssistantFastPathRouter {
         if (cleaned.contains("до то") || cleaned.contains("до следующего то") || cleaned.contains("когда то") || cleaned.contains("обслуживан") || cleaned.contains("техобслуживан")) {
             return statusMatch("maintenance")
         }
-        // Odometer
+        // Lifetime / overall stats and motor hours
+        if (cleaned.contains("моточас") ||
+            cleaned.contains("общие данные") ||
+            cleaned.contains("общая статистика") ||
+            ((cleaned.contains("общее время") || cleaned.contains("время работы")) && !isCurrentTripCue)
+        ) {
+            return statusMatch("total_stats")
+        }
+        // Current trip duration (separate from lifetime time/odometer)
+        if (cleaned.contains("время поездк") ||
+            cleaned.contains("длительность поездк") ||
+            cleaned.contains("сколько едем") ||
+            cleaned.contains("сколько еду") ||
+            cleaned.contains("сколько я еду") ||
+            cleaned.contains("время в пути") ||
+            cleaned.contains("сколько в пути")
+        ) {
+            return statusMatch("trip_time")
+        }
+        // Trip distance vs lifetime odometer
+        if ((cleaned.contains("пробег") || cleaned.contains("проехал") || cleaned.contains("километраж")) && isCurrentTripCue) {
+            return statusMatch("trip")
+        }
         if (cleaned.contains("пробег") || cleaned.contains("одометр") || cleaned.contains("километраж")) {
-            if (hasQueryCue || isShortMetricPhrase) {
+            if (isOverallCue || hasQueryCue || isShortMetricPhrase) {
                 return statusMatch("odometer")
             }
+        }
+        // General lifetime cue
+        if (cleaned.contains("за все время") || cleaned.contains("за всё время")) {
+            return statusMatch("total_stats")
         }
         // Air quality
         if (cleaned.contains("качество воздуха") || cleaned.contains("pm25") || cleaned.contains("pm 2 5") || cleaned.contains("pm2 5") || cleaned.contains("пм25") || cleaned.contains("загазован") || cleaned.contains("воздух в салоне")) {
             return statusMatch("air_quality")
         }
         // Trip summary
-        if (cleaned.contains("сводка поездк") || cleaned.contains("итоги поездк") || cleaned.contains("статистика поездк") || cleaned.contains("сколько проехал") || cleaned.contains("сколько едем") || cleaned.contains("средняя скорость") || cleaned.contains("время поездк") || cleaned.contains("текущая поездк")) {
+        if (cleaned.contains("сводка поездк") ||
+            cleaned.contains("итоги поездк") ||
+            cleaned.contains("статистика поездк") ||
+            cleaned.contains("сколько проехал") ||
+            cleaned.contains("средняя скорость") ||
+            cleaned.contains("текущая поездк") ||
+            cleaned.contains("эта поездк") ||
+            cleaned.contains("данная поездк")
+        ) {
             return statusMatch("trip")
         }
         return null

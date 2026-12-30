@@ -132,6 +132,26 @@ internal object TripReportWidgetsRepository {
         }
     }
 
+    /**
+     * Returns the current [TripReportData] snapshot from a placed "Trip report" widget,
+     * preferring [TripReportResetMode.END_OF_DAY], then [TripReportResetMode.MANUAL],
+     * then [TripReportResetMode.END_OF_MONTH]. Returns null when no trip-report widget
+     * is placed on the desktop or in the top shade.
+     */
+    fun preferredReportSnapshot(context: Context): TripReportData? {
+        val ctx = context.applicationContext
+        val activeWidgets = LauncherTripReportExport.activeTripReportWidgets(ctx)
+        if (activeWidgets.isEmpty()) return null
+        val selected = activeWidgets.minByOrNull { spec ->
+            when (spec.tripReportResetMode) {
+                TripReportResetMode.END_OF_DAY -> 0
+                TripReportResetMode.MANUAL -> 1
+                TripReportResetMode.END_OF_MONTH -> 2
+            }
+        } ?: return null
+        return reportFlow(ctx, selected.id).value
+    }
+
     fun initNewWidget(context: Context, spec: CustomWidgetSpec) {
         if (!LauncherTripReportExport.isTripReportWidget(spec)) return
         val ctx = context.applicationContext

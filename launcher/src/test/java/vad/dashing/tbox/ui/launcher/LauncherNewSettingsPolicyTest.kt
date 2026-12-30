@@ -1275,4 +1275,18 @@ class LauncherNewSettingsPolicyTest {
         val speedChanged = initial.copy(playbackSpeed = 1.5f)
         assertTrue(vad.dashing.tbox.shouldPublishPlaybackStateImmediately(initial, speedChanged))
     }
+
+    @Test
+    fun assistantCategory_ordersLocalOnlineNotificationsTrainingSubcategories() {
+        val assistant = NEW_SETTINGS_CATEGORIES.first { it.id == NEW_SETTINGS_CATEGORY_ASSISTANT_ID }
+        assertEquals(
+            listOf(
+                NEW_SETTINGS_SUBCATEGORY_ASSISTANT_GENERAL_ID,
+                NEW_SETTINGS_SUBCATEGORY_ASSISTANT_ONLINE_ID,
+                NEW_SETTINGS_SUBCATEGORY_ASSISTANT_NOTIFICATIONS_ID,
+                NEW_SETTINGS_SUBCATEGORY_ASSISTANT_TRAINING_ID,
+            ),
+            assistant.subcategories.map { it.id },
+        )
+    }
 }

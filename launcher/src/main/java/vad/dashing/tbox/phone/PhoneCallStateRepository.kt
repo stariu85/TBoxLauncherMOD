@@ -1,5 +1,6 @@
 package vad.dashing.tbox.phone
 
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothProfile
@@ -95,6 +96,16 @@ object PhoneCallStateRepository {
         runCatching {
             (headsetClientProxy as? BluetoothProfile)?.connectedDevices?.size ?: 0
         }.getOrDefault(0)
+
+    /** Name of the first device reported by the bound `BluetoothHeadsetClient` proxy, if available. */
+    @SuppressLint("MissingPermission")
+    fun connectedHeadsetClientDeviceName(): String? =
+        runCatching {
+            val device = (headsetClientProxy as? BluetoothProfile)?.connectedDevices?.firstOrNull()
+                ?: activeCallDevice
+                ?: return@runCatching null
+            device.name?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
 
     /** Last HEADSET_CLIENT connection broadcast: `true` / `false` / `null` if never seen. */
     fun lastHeadsetClientConnectionBroadcast(): Boolean? = lastHeadsetClientBroadcastConnected

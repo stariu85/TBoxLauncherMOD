@@ -129,6 +129,7 @@ internal class AssistantAudioEngine {
         private const val VAD_MAX_SPEECH_S = 12.0f
         internal const val VAD_HPF_CUTOFF_HZ = 300.0
         private const val MIN_UTTERANCE_SAMPLES = AssistantConfig.SAMPLE_RATE / 4 // 0.25s
+        internal const val SHORT_REPLY_MIN_UTTERANCE_SAMPLES = AssistantConfig.SAMPLE_RATE / 8 // 0.125s
         private const val EXTRA_PRE_ROLL_MS = 300
         private const val EXTRA_PRE_ROLL_SAMPLES = AssistantConfig.SAMPLE_RATE * EXTRA_PRE_ROLL_MS / 1000
         private const val RAW_FALLBACK_MAX_SECONDS = 13
@@ -350,6 +351,9 @@ internal class AssistantAudioEngine {
     suspend fun captureUtterance(
         context: Context,
         cueGuardMs: Long = 0L,
+        maxListenDurationMs: Long = MAX_LISTEN_DURATION_MS,
+        noSpeechTimeoutMs: Long = NO_SPEECH_TIMEOUT_MS,
+        minUtteranceSamples: Int = MIN_UTTERANCE_SAMPLES,
         onRecorderReady: (() -> Unit)? = null,
     ): Result<AssistantSpeechCapture> =
         withContext(Dispatchers.IO) {
@@ -445,11 +449,11 @@ internal class AssistantAudioEngine {
                             vadHpf.reset()
                         }
                         val elapsedMs = nowMs - listenStartMs
-                        if (elapsedMs >= MAX_LISTEN_DURATION_MS) {
+                        if (elapsedMs >= maxListenDurationMs) {
                             timedOut = true
                             break
                         }
-                        if (!speechDetected && elapsedMs >= NO_SPEECH_TIMEOUT_MS) {
+                        if (!speechDetected && elapsedMs >= noSpeechTimeoutMs) {
                             timedOut = true
                             break
                         }
@@ -544,9 +548,10 @@ internal class AssistantAudioEngine {
                 } else {
                     merged to 0
                 }
-                val finalSamples = if (withPreRoll.size >= MIN_UTTERANCE_SAMPLES) {
+                val effectiveMinSamples = minUtteranceSamples.coerceAtLeast(1)
+                val finalSamples = if (withPreRoll.size >= effectiveMinSamples) {
                     withPreRoll
-                } else if (cancelCaptureRequested.get() && postCueBytes.size >= MIN_UTTERANCE_SAMPLES * 2) {
+                } else if (cancelCaptureRequested.get() && postCueBytes.size >= effectiveMinSamples * 2) {
                     pcm16ToFloat(postCueBytes)
                 } else {
                     FloatArray(0)

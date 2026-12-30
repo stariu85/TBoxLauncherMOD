@@ -275,4 +275,62 @@ class LauncherVirtualDisplayFocusPolicyTest {
             ) == PostVdPauseFocusTarget.NONE,
         )
     }
+
+    @Test
+    fun shouldRestoreLauncherWindowOnFocusSync_preservesHiddenForExternalAppDuringImeEvents() {
+        assertFalse(
+            shouldRestoreLauncherWindowOnFocusSync(
+                reason = "ime_shown",
+                hiddenForExternalApp = true,
+                isTrackedFullscreen = false,
+                overlayOpen = false,
+                splitPickerVisible = false,
+            ),
+        )
+        assertFalse(
+            shouldRestoreLauncherWindowOnFocusSync(
+                reason = "ime_shown",
+                hiddenForExternalApp = false,
+                isTrackedFullscreen = true,
+                overlayOpen = false,
+                splitPickerVisible = false,
+            ),
+        )
+        assertFalse(
+            shouldRestoreLauncherWindowOnFocusSync(
+                reason = "ime_hidden",
+                hiddenForExternalApp = true,
+                isTrackedFullscreen = false,
+                overlayOpen = false,
+                splitPickerVisible = false,
+            ),
+        )
+        assertTrue(
+            shouldRestoreLauncherWindowOnFocusSync(
+                reason = "ime_shown",
+                hiddenForExternalApp = true,
+                isTrackedFullscreen = true,
+                overlayOpen = true,
+                splitPickerVisible = false,
+            ),
+        )
+        assertTrue(
+            shouldRestoreLauncherWindowOnFocusSync(
+                reason = "ime_shown",
+                hiddenForExternalApp = false,
+                isTrackedFullscreen = false,
+                overlayOpen = false,
+                splitPickerVisible = false,
+            ),
+        )
+        assertTrue(
+            shouldRestoreLauncherWindowOnFocusSync(
+                reason = "home_on_resume",
+                hiddenForExternalApp = true,
+                isTrackedFullscreen = true,
+                overlayOpen = false,
+                splitPickerVisible = false,
+            ),
+        )
+    }
 }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.assistant.AssistantOrchestrator
 import vad.dashing.tbox.ui.launcher.LauncherDialerOverlayWindow
 import vad.dashing.tbox.ui.launcher.LauncherPhonePresetStore
@@ -212,7 +213,22 @@ internal object IncomingCallCoordinator {
             callerName = callerName,
             onAnswer = {
                 scope.launch(Dispatchers.IO) {
-                    PhoneCallStateRepository.answerCall(context)
+                    val res = PhoneCallStateRepository.answerCall(context)
+                    DclLogRecorder.log(
+                        "Assistant",
+                        "Incoming call voice answer result: ${res::class.java.simpleName}" +
+                            if (res is PhoneCallControlResult.Failure) " (${res.message})" else "",
+                    )
+                }
+            },
+            onDecline = {
+                scope.launch(Dispatchers.IO) {
+                    val res = PhoneCallStateRepository.rejectCall(context)
+                    DclLogRecorder.log(
+                        "Assistant",
+                        "Incoming call voice decline result: ${res::class.java.simpleName}" +
+                            if (res is PhoneCallControlResult.Failure) " (${res.message})" else "",
+                    )
                 }
             },
         ) { status ->

@@ -532,6 +532,13 @@ fun LauncherMediaMiniPlayer(
                         onAppLaunched()
                         launchLauncherApp(context, STOCK_RADIO_APP_PACKAGE)
                     } else {
+                        vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                            vad.dashing.tbox.assistant.LearnedAction.MediaControl(
+                                action = vad.dashing.tbox.assistant.LearnedAction.MEDIA_SWITCH_RADIO,
+                                targetPackage = STOCK_RADIO_MEDIA_PACKAGE,
+                                targetLabel = mediaPackageLabels[STOCK_RADIO_MEDIA_PACKAGE],
+                            ),
+                        )
                         switchMbCanAudioSourceToRadio(context)
                     }
                     BLUETOOTH_MEDIA_PACKAGE -> Unit
@@ -689,8 +696,22 @@ fun LauncherMediaMiniPlayer(
     val expandedItemSpacing = (10.dp * ((mediaHeightScale - 0.5f) / 0.5f)).coerceAtLeast(0.dp)
     val activePlayerHeight = expandedVerticalPadding * 2 + 52.dp + expandedItemSpacing + 50.6.dp
 
+    val recordedTargetPackage = if (stockRadioSelected) {
+        STOCK_RADIO_MEDIA_PACKAGE
+    } else {
+        activePkg.takeIf { it.isNotBlank() }
+    }
+    val recordedTargetLabel = activePkgLabel.takeIf { it.isNotBlank() && it != fallbackLabel }
+
     val onLikeAction: () -> Unit = {
         if (interactionEnabled && !stockRadioSelected) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.MediaControl(
+                    action = vad.dashing.tbox.assistant.LearnedAction.MEDIA_LIKE,
+                    targetPackage = recordedTargetPackage,
+                    targetLabel = recordedTargetLabel,
+                ),
+            )
             SharedMediaControlService.toggleLike(
                 selectedPackages = monitorPackages,
                 preferredPackage = activePkg,
@@ -699,6 +720,13 @@ fun LauncherMediaMiniPlayer(
     }
     val onPrevAction: () -> Unit = {
         if (interactionEnabled) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.MediaControl(
+                    action = vad.dashing.tbox.assistant.LearnedAction.MEDIA_PREV,
+                    targetPackage = recordedTargetPackage,
+                    targetLabel = recordedTargetLabel,
+                ),
+            )
             if (stockRadioSelected) {
                 view.playSoundEffect(SoundEffectConstants.CLICK)
                 seekMbCanRadioStation(forward = false)
@@ -712,6 +740,13 @@ fun LauncherMediaMiniPlayer(
     }
     val onPlayPauseAction: () -> Unit = {
         if (interactionEnabled) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.MediaControl(
+                    action = vad.dashing.tbox.assistant.LearnedAction.MEDIA_PLAY_PAUSE,
+                    targetPackage = recordedTargetPackage,
+                    targetLabel = recordedTargetLabel,
+                ),
+            )
             if (stockRadioSelected) {
                 view.playSoundEffect(SoundEffectConstants.CLICK)
                 toggleMbCanRadioPlayback(currentlyPlaying = radioPlaying, context = context)
@@ -728,6 +763,13 @@ fun LauncherMediaMiniPlayer(
     }
     val onNextAction: () -> Unit = {
         if (interactionEnabled) {
+            vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                vad.dashing.tbox.assistant.LearnedAction.MediaControl(
+                    action = vad.dashing.tbox.assistant.LearnedAction.MEDIA_NEXT,
+                    targetPackage = recordedTargetPackage,
+                    targetLabel = recordedTargetLabel,
+                ),
+            )
             if (stockRadioSelected) {
                 view.playSoundEffect(SoundEffectConstants.CLICK)
                 seekMbCanRadioStation(forward = true)
@@ -870,14 +912,32 @@ fun LauncherMediaMiniPlayer(
                         onAppLaunched()
                         launchLauncherApp(context, STOCK_RADIO_APP_PACKAGE)
                     }
-                    MiniPlayerClickAction.SWITCH_TO_RADIO -> switchMbCanAudioSourceToRadio(context)
-                    MiniPlayerClickAction.PLAY_PAUSE -> SharedMediaControlService.playPause(
-                        context = context,
-                        selectedPackages = monitorPackages.ifEmpty { setOf(activePkg) },
-                        preferredPackage = activePkg,
-                        keepPlayerForeground = false,
-                        launchAppIfNeeded = true,
-                    )
+                    MiniPlayerClickAction.SWITCH_TO_RADIO -> {
+                        vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                            vad.dashing.tbox.assistant.LearnedAction.MediaControl(
+                                action = vad.dashing.tbox.assistant.LearnedAction.MEDIA_SWITCH_RADIO,
+                                targetPackage = STOCK_RADIO_MEDIA_PACKAGE,
+                                targetLabel = recordedTargetLabel,
+                            ),
+                        )
+                        switchMbCanAudioSourceToRadio(context)
+                    }
+                    MiniPlayerClickAction.PLAY_PAUSE -> {
+                        vad.dashing.tbox.assistant.AssistantTrainingRecorder.record(
+                            vad.dashing.tbox.assistant.LearnedAction.MediaControl(
+                                action = vad.dashing.tbox.assistant.LearnedAction.MEDIA_PLAY_PAUSE,
+                                targetPackage = recordedTargetPackage,
+                                targetLabel = recordedTargetLabel,
+                            ),
+                        )
+                        SharedMediaControlService.playPause(
+                            context = context,
+                            selectedPackages = monitorPackages.ifEmpty { setOf(activePkg) },
+                            preferredPackage = activePkg,
+                            keepPlayerForeground = false,
+                            launchAppIfNeeded = true,
+                        )
+                    }
                 }
             }
         }

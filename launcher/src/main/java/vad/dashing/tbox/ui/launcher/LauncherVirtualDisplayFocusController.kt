@@ -38,6 +38,20 @@ internal fun shouldLauncherWindowBeNotFocusable(input: LauncherWindowFocusInput)
     return true
 }
 
+internal fun shouldRestoreLauncherWindowOnFocusSync(
+    reason: String,
+    hiddenForExternalApp: Boolean,
+    isTrackedFullscreen: Boolean,
+    overlayOpen: Boolean,
+    splitPickerVisible: Boolean,
+): Boolean {
+    val isImeReason = reason == "ime_shown" || reason == "ime_hidden"
+    if (isImeReason && !overlayOpen && !splitPickerVisible && (hiddenForExternalApp || isTrackedFullscreen)) {
+        return false
+    }
+    return true
+}
+
 internal fun shouldPreserveVdFocusOnHostFocusGain(
     unfocusInVdModeEnabled: Boolean,
     hasVisibleVirtualDisplays: Boolean,
@@ -305,7 +319,15 @@ internal object LauncherVirtualDisplayFocusController {
             if (wasNotFocusable) {
                 home.window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
             }
-            if (!inAppView) {
+            if (!inAppView &&
+                shouldRestoreLauncherWindowOnFocusSync(
+                    reason = reason,
+                    hiddenForExternalApp = LauncherWindowState.hiddenForExternalApp,
+                    isTrackedFullscreen = LauncherActiveAppTracker.isFullscreen(),
+                    overlayOpen = overlayOpen,
+                    splitPickerVisible = splitPickerVisible,
+                )
+            ) {
                 restoreHomeWindow(
                     home = home,
                     requestDecorFocus = !vdVisible || overlayOpen || splitPickerVisible,

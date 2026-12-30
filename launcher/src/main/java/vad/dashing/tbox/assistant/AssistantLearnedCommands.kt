@@ -50,6 +50,11 @@ internal sealed interface LearnedAction {
     data class OpenOverlay(val overlayId: String) : LearnedAction
     data class NavAction(val action: String) : LearnedAction
     data class QuickControl(val actionKey: String, val label: String) : LearnedAction
+    data class MediaControl(
+        val action: String,
+        val targetPackage: String? = null,
+        val targetLabel: String? = null,
+    ) : LearnedAction
 
     fun dedupKey(): String? = when (this) {
         is CanSetProperty -> "can_set:$propertyId"
@@ -81,6 +86,7 @@ internal sealed interface LearnedAction {
         is OpenOverlay -> "open_overlay:$overlayId"
         is NavAction -> null
         is QuickControl -> "quick_control:$actionKey"
+        is MediaControl -> null
     }
 
     companion object {
@@ -109,6 +115,12 @@ internal sealed interface LearnedAction {
         const val NAV_BACK = "back"
         const val NAV_UNDO_APP = "undo_app"
         const val NAV_CLOSE_APPS = "close_apps"
+
+        const val MEDIA_PLAY_PAUSE = "play_pause"
+        const val MEDIA_NEXT = "next"
+        const val MEDIA_PREV = "prev"
+        const val MEDIA_LIKE = "like"
+        const val MEDIA_SWITCH_RADIO = "switch_radio"
 
         const val SEAT_ADJUST_PULSE_INTERVAL_MS = 120L
         const val MAX_SEAT_ADJUST_DURATION_MS = 20_000L
@@ -229,6 +241,14 @@ internal data class LearnedCommand(
             "nav_action" -> {
                 val act = obj.optString("action").trim()
                 if (act.isEmpty()) null else LearnedAction.NavAction(act)
+            }
+            "media_control" -> {
+                val act = obj.optString("action").trim()
+                if (act.isEmpty()) null else {
+                    val pkg = obj.optString("targetPackage").trim().ifEmpty { null }
+                    val label = obj.optString("targetLabel").trim().ifEmpty { null }
+                    LearnedAction.MediaControl(act, pkg, label)
+                }
             }
             "quick_control" -> {
                 val key = obj.optString("actionKey").trim()
@@ -372,6 +392,16 @@ internal data class LearnedCommand(
                 obj.put("actionKey", action.actionKey)
                 obj.put("label", action.label)
             }
+            is LearnedAction.MediaControl -> {
+                obj.put("type", "media_control")
+                obj.put("action", action.action)
+                if (!action.targetPackage.isNullOrBlank()) {
+                    obj.put("targetPackage", action.targetPackage)
+                }
+                if (!action.targetLabel.isNullOrBlank()) {
+                    obj.put("targetLabel", action.targetLabel)
+                }
+            }
         }
         return obj
     }
@@ -419,6 +449,9 @@ internal object AssistantTrainingRecorder {
             if (!isRecording || suppressionDepth.get() > 0) return
             val current = _steps.value.toMutableList()
             if (action is LearnedAction.SeatAdjustPulse) {
+                if (action.direction != 1 && action.direction != 2) {
+                    return
+                }
                 val normalized = action.copy(
                     durationMs = action.durationMs.coerceIn(
                         LearnedAction.SEAT_ADJUST_PULSE_INTERVAL_MS,
@@ -735,6 +768,7 @@ internal object AssistantLearnedActionFormatter {
         is LearnedAction.OpenOverlay -> formatOverlayAction(action.overlayId, isRussian)
         is LearnedAction.NavAction -> formatNavAction(action.action, isRussian)
         is LearnedAction.QuickControl -> action.label
+        is LearnedAction.MediaControl -> formatMediaControlAction(action, isRussian)
     }
 
     private fun formatOverlayAction(overlayId: String, isRussian: Boolean): String = when (overlayId) {
@@ -776,6 +810,13 @@ internal object AssistantLearnedActionFormatter {
         action: LearnedAction.SeatAdjustPulse,
         isRussian: Boolean,
     ): String {
+        if (action.direction != 1 && action.direction != 2) {
+            return if (isRussian) {
+                "Сиденье #${action.propertyId}: неверное направление (перезапишите)"
+            } else {
+                "Seat #${action.propertyId}: invalid direction (re-record)"
+            }
+        }
         val durationMs = action.durationMs.coerceIn(
             LearnedAction.SEAT_ADJUST_PULSE_INTERVAL_MS,
             LearnedAction.MAX_SEAT_ADJUST_DURATION_MS,
@@ -806,5 +847,25 @@ internal object AssistantLearnedActionFormatter {
                 if (isRussian) "Сиденье #${action.propertyId} ($dirForwardUp)" else "Seat #${action.propertyId} ($dirForwardUp)"
         }
         return if (isRussian) "$target, ${sec} с ($pulses имп.)" else "$target, ${sec} s ($pulses pulses)"
+    }
+
+    private fun formatMediaControlAction(
+        action: LearnedAction.MediaControl,
+        isRussian: Boolean,
+    ): String {
+        val label = when (action.action) {
+            LearnedAction.MEDIA_PLAY_PAUSE -> if (isRussian) "Плей/пауза" else "Play/pause"
+            LearnedAction.MEDIA_NEXT -> if (isRussian) "Следующий трек" else "Next track"
+            LearnedAction.MEDIA_PREV -> if (isRussian) "Предыдущий трек" else "Previous track"
+            LearnedAction.MEDIA_LIKE -> if (isRussian) "Нравится (лайк)" else "Toggle like"
+            LearnedAction.MEDIA_SWITCH_RADIO -> if (isRussian) "Включить радио" else "Switch to radio"
+            else -> if (isRussian) "Медиа: ${action.action}" else "Media: ${action.action}"
+        }
+        val target = action.targetLabel?.takeIf { it.isNotBlank() }
+        return if (target != null && action.action != LearnedAction.MEDIA_SWITCH_RADIO) {
+            "$label ($target)"
+        } else {
+            label
+        }
     }
 }

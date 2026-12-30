@@ -32,6 +32,8 @@ import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.phone.PhoneBookContact
 import vad.dashing.tbox.phone.PhoneBookSyncManager
 import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
+import vad.dashing.tbox.tbm.TbmRepositoryProvider
+import vad.dashing.tbox.trip.TripReportData
 import vad.dashing.tbox.ui.launcher.AccCruiseState
 import vad.dashing.tbox.ui.launcher.HeadUnitBrightnessRepository
 import vad.dashing.tbox.ui.launcher.HeadUnitDayNightRepository
@@ -42,6 +44,7 @@ import vad.dashing.tbox.ui.launcher.LauncherGasPedalSportAutomation
 import vad.dashing.tbox.ui.launcher.LauncherPhonePreset
 import vad.dashing.tbox.ui.launcher.LauncherPhonePresetStore
 import vad.dashing.tbox.ui.launcher.LauncherRecirculationAutomation
+import vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository
 import vad.dashing.tbox.ui.launcher.computeSmartCruiseTargetSpeed
 import vad.dashing.tbox.ui.launcher.isNgpAvailableForCruise
 import java.util.Locale
@@ -315,11 +318,16 @@ internal object AssistantToolSafety {
         "tires", "tyres", "wheels" -> "tires"
         "fuel", "fuel_level", "gas", "petrol", "tank" -> "fuel"
         "range", "cruising_range", "distance_to_empty", "dte" -> "range"
-        "consumption", "fuel_consumption", "avg_consumption", "current_consumption", "mpg" -> "consumption"
+        "consumption", "fuel_consumption", "avg_consumption", "mpg" -> "consumption"
+        "current_consumption", "instant_consumption", "instant_fuel", "current_fuel_consumption" -> "current_consumption"
+        "trip_consumption", "trip_fuel_consumption", "trip_avg_consumption" -> "trip_consumption"
+        "overall_consumption", "total_consumption", "lifetime_consumption", "overall_avg_consumption" -> "overall_consumption"
         "battery", "voltage", "battery_voltage", "akb", "volt" -> "battery"
         "odometer", "mileage", "total_distance" -> "odometer"
+        "total_stats", "lifetime", "overall_stats", "motor_hours", "total_time" -> "total_stats"
         "maintenance", "service", "to", "next_service" -> "maintenance"
         "air_quality", "air", "pm25", "pm2_5", "aqi" -> "air_quality"
+        "trip_time", "trip_duration", "current_trip_time" -> "trip_time"
         "trip", "trip_summary", "current_trip", "drive_summary" -> "trip"
         else -> null
     }
@@ -1717,6 +1725,7 @@ internal object AssistantTools {
     }
 
     private fun captureVehicleStatusSnapshot(context: Context): VehicleStatusSnapshot {
+        runCatching { CanDataRepository.updateTripDuration() }
         val alertLabels = LauncherVehicleAlertsRepository.state.value.alerts.map { alert ->
             runCatching { context.getString(alert.id.assistantLabelRes()) }.getOrDefault(alert.id.name)
         }
@@ -1729,8 +1738,20 @@ internal object AssistantTools {
             ?: CanDataRepository.fuelLevelPercentage.value
         val fuelLiters = CanDataRepository.fuelLevelCalibratedLitersActual.value
             ?: CanDataRepository.fuelLevelCalibratedLiters.value
-        val avgCons = CanDataRepository.tripAverageFuelConsumption.value
-            ?: CanDataRepository.averageFuelConsumption.value
+        val tbmRepo = runCatching { TbmRepositoryProvider.get(context) }.getOrNull()
+        val tripReport: TripReportData = runCatching {
+            TripReportWidgetsRepository.preferredReportSnapshot(context)
+        }.getOrNull() ?: CanDataRepository.tripReportData.value
+        val tripDistanceKm = tbmRepo?.activeTripDistanceKm?.value
+            ?: tripReport.distanceKm.takeIf { it > 0f || tripReport.startTimeMs > 0L }
+        val tripDurationSec = tbmRepo?.activeTripDurationSeconds?.value
+            ?: tripReport.movingDurationSeconds.takeIf { it > 0L }
+            ?: tripReport.engineRunningDurationSeconds.takeIf { it > 0L }
+            ?: tripReport.totalDurationSeconds.takeIf { it > 0L }
+        val tripAvgSpeedKmh = tripReport.movingAverageSpeedKmh?.takeIf { it > 0f }
+            ?: tripReport.averageSpeedKmh?.takeIf { it > 0f }
+        val tripAvgConsumption = tbmRepo?.activeTripAvgFuelL100km?.value
+            ?: tripReport.fuelConsumptionL100Km
         return VehicleStatusSnapshot(
             alerts = alertLabels,
             outsideTempC = CanDataRepository.outsideTemperature.value,
@@ -1749,16 +1770,18 @@ internal object AssistantTools {
             fuelLiters = fuelLiters,
             rangeKm = CanDataRepository.distanceToFuelEmpty.value?.toInt(),
             currentConsumption = CanDataRepository.currentFuelConsumption.value,
-            avgConsumption = avgCons,
+            tripAvgConsumption = tripAvgConsumption,
+            overallAvgConsumption = CanDataRepository.averageFuelConsumption.value,
             voltageV = CanDataRepository.voltage.value,
             odometerKm = CanDataRepository.odometer.value?.toInt(),
+            totalMotorHours = tbmRepo?.motorHours?.value,
             maintenanceKm = CanDataRepository.distanceToNextMaintenance.value?.toInt(),
             outsidePm25 = CanDataRepository.outsideAirQuality.value?.toInt(),
             insidePm25 = CanDataRepository.insideAirQuality.value?.toInt(),
-            tripDistanceKm = CanDataRepository.localTripDistanceKm.value,
-            tripDurationSec = CanDataRepository.localTripDurationSeconds.value,
-            tripAvgSpeedKmh = CanDataRepository.tripAverageSpeedKmh.value,
-            tripFuelLiters = CanDataRepository.tripFuelConsumedLiters.value,
+            tripDistanceKm = tripDistanceKm,
+            tripDurationSec = tripDurationSec,
+            tripAvgSpeedKmh = tripAvgSpeedKmh,
+            tripFuelLiters = tripReport.fuelConsumedLiters?.takeIf { it > 0f },
         )
     }
 }
@@ -1781,9 +1804,11 @@ internal data class VehicleStatusSnapshot(
     val fuelLiters: Float? = null,
     val rangeKm: Int? = null,
     val currentConsumption: Float? = null,
-    val avgConsumption: Float? = null,
+    val tripAvgConsumption: Float? = null,
+    val overallAvgConsumption: Float? = null,
     val voltageV: Float? = null,
     val odometerKm: Int? = null,
+    val totalMotorHours: Float? = null,
     val maintenanceKm: Int? = null,
     val outsidePm25: Int? = null,
     val insidePm25: Int? = null,
@@ -1809,10 +1834,15 @@ internal object AssistantVehicleStatusFormatter {
         "fuel" -> formatFuel(s)
         "range" -> s.rangeKm?.let { "Запас хода: $it км" } ?: "Запас хода: $NO_DATA"
         "consumption" -> formatConsumption(s)
+        "current_consumption" -> formatCurrentConsumption(s)
+        "trip_consumption" -> formatTripConsumption(s)
+        "overall_consumption" -> formatOverallConsumption(s)
         "battery" -> s.voltageV?.let { "Напряжение АКБ: ${fmt1(it)} В" } ?: "Напряжение АКБ: $NO_DATA"
         "odometer" -> formatOdometer(s)
+        "total_stats" -> formatTotalStats(s)
         "maintenance" -> s.maintenanceKm?.let { "До ТО: $it км" } ?: "До ТО: $NO_DATA"
         "air_quality" -> formatAirQuality(s)
+        "trip_time" -> formatTripTime(s)
         "trip" -> formatTrip(s)
         else -> formatSummary(s)
     }
@@ -1828,14 +1858,11 @@ internal object AssistantVehicleStatusFormatter {
         lines += formatTiresCompact(s)
         val fuelParts = mutableListOf<String>()
         formatFuelCore(s)?.let { fuelParts += it }
-        s.avgConsumption?.let { fuelParts += "расход ${fmt1(it)} л/100" }
+        s.currentConsumption?.let { fuelParts += "текущий расход ${fmt1(it)} л/100" }
+        s.voltageV?.let { fuelParts += "АКБ ${fmt1(it)} В" }
         lines += if (fuelParts.isNotEmpty()) "Топливо: ${fuelParts.joinToString(" · ")}" else "Топливо: $NO_DATA"
 
-        val serviceParts = mutableListOf<String>()
-        s.voltageV?.let { serviceParts += "АКБ ${fmt1(it)} В" }
-        s.odometerKm?.let { serviceParts += "пробег $it км" }
-        s.maintenanceKm?.let { serviceParts += "до ТО $it км" }
-        if (serviceParts.isNotEmpty()) lines += serviceParts.joinToString(" · ")
+        formatTotalStatsLine(s)?.let { lines += it }
 
         if (s.insidePm25 != null || s.outsidePm25 != null) {
             lines += "Воздух PM2.5: салон ${s.insidePm25 ?: "—"} / улица ${s.outsidePm25 ?: "—"}"
@@ -1905,8 +1932,8 @@ internal object AssistantVehicleStatusFormatter {
 
     private fun formatConsumption(s: VehicleStatusSnapshot): String {
         val parts = mutableListOf<String>()
-        s.avgConsumption?.let { parts += "средний ${fmt1(it)}" }
-        s.currentConsumption?.let { parts += "мгновенный ${fmt1(it)}" }
+        s.currentConsumption?.let { parts += "текущий ${fmt1(it)}" }
+        s.tripAvgConsumption?.let { parts += "за поездку ${fmt1(it)}" }
         return if (parts.isNotEmpty()) {
             "Расход (л/100 км): ${parts.joinToString(", ")}"
         } else {
@@ -1914,12 +1941,43 @@ internal object AssistantVehicleStatusFormatter {
         }
     }
 
+    private fun formatCurrentConsumption(s: VehicleStatusSnapshot): String =
+        s.currentConsumption?.let { "Текущий расход: ${fmt1(it)} л/100 км" }
+            ?: "Текущий расход: $NO_DATA"
+
+    private fun formatTripConsumption(s: VehicleStatusSnapshot): String {
+        val parts = mutableListOf<String>()
+        s.tripAvgConsumption?.let { parts += "${fmt1(it)} л/100 км" }
+        s.tripFuelLiters?.takeIf { it > 0f }?.let { parts += "потрачено ${fmt1(it)} л" }
+        return if (parts.isNotEmpty()) {
+            "Расход за поездку: ${parts.joinToString(" · ")}"
+        } else {
+            "Расход за поездку: $NO_DATA"
+        }
+    }
+
+    private fun formatOverallConsumption(s: VehicleStatusSnapshot): String =
+        s.overallAvgConsumption?.let { "Общий средний расход: ${fmt1(it)} л/100 км" }
+            ?: "Общий средний расход: $NO_DATA"
+
     private fun formatOdometer(s: VehicleStatusSnapshot): String {
         val parts = mutableListOf<String>()
-        s.odometerKm?.let { parts += "пробег $it км" }
+        s.odometerKm?.let { parts += "общий пробег $it км" }
         s.maintenanceKm?.let { parts += "до ТО $it км" }
-        return if (parts.isNotEmpty()) parts.joinToString(" · ") else "Пробег: $NO_DATA"
+        return if (parts.isNotEmpty()) parts.joinToString(" · ") else "Общий пробег: $NO_DATA"
     }
+
+    private fun formatTotalStatsLine(s: VehicleStatusSnapshot): String? {
+        val parts = mutableListOf<String>()
+        s.odometerKm?.let { parts += "пробег $it км" }
+        s.overallAvgConsumption?.let { parts += "ср. расход ${fmt1(it)} л/100" }
+        s.totalMotorHours?.takeIf { it > 0f }?.let { parts += "моточасы ${fmt1(it)} ч" }
+        s.maintenanceKm?.let { parts += "до ТО $it км" }
+        return parts.takeIf { it.isNotEmpty() }?.let { "Всего: ${it.joinToString(" · ")}" }
+    }
+
+    private fun formatTotalStats(s: VehicleStatusSnapshot): String =
+        formatTotalStatsLine(s) ?: "Общие данные: $NO_DATA"
 
     private fun formatAirQuality(s: VehicleStatusSnapshot): String =
         if (s.insidePm25 == null && s.outsidePm25 == null) {
@@ -1928,21 +1986,32 @@ internal object AssistantVehicleStatusFormatter {
             "Воздух PM2.5: салон ${s.insidePm25 ?: "—"}, улица ${s.outsidePm25 ?: "—"}"
         }
 
+    private fun formatDuration(sec: Long): String {
+        val h = sec / 3600L
+        val m = (sec % 3600L) / 60L
+        return when {
+            h > 0L -> "$h ч $m мин"
+            m > 0L -> "$m мин"
+            else -> "$sec сек"
+        }
+    }
+
+    private fun formatTripTime(s: VehicleStatusSnapshot): String =
+        s.tripDurationSec?.takeIf { it > 0L }?.let { "Время поездки: ${formatDuration(it)}" }
+            ?: "Время поездки: $NO_DATA"
+
     private fun formatTripCompact(s: VehicleStatusSnapshot): String? {
         val parts = mutableListOf<String>()
         s.tripDistanceKm?.let { parts += "${fmt1(it)} км" }
-        s.tripDurationSec?.takeIf { it > 0L }?.let { sec ->
-            val h = sec / 3600L
-            val m = (sec % 3600L) / 60L
-            parts += if (h > 0L) "$h ч $m мин" else "$m мин"
-        }
+        s.tripDurationSec?.takeIf { it > 0L }?.let { parts += formatDuration(it) }
         s.tripAvgSpeedKmh?.takeIf { it > 0f }?.let { parts += "ср. ${it.roundToInt()} км/ч" }
+        s.tripAvgConsumption?.takeIf { it > 0f }?.let { parts += "${fmt1(it)} л/100" }
         s.tripFuelLiters?.takeIf { it > 0f }?.let { parts += "${fmt1(it)} л" }
-        return parts.takeIf { it.isNotEmpty() }?.let { "Поездка: ${it.joinToString(" · ")}" }
+        return parts.takeIf { it.isNotEmpty() }?.let { "Текущая поездка: ${it.joinToString(" · ")}" }
     }
 
     private fun formatTrip(s: VehicleStatusSnapshot): String =
-        formatTripCompact(s) ?: "Поездка: $NO_DATA"
+        formatTripCompact(s) ?: "Текущая поездка: $NO_DATA"
 
     private fun fmtTemp(value: Float): String =
         if (value % 1f == 0f) "${value.toInt()}°" else "${fmt1(value)}°"

@@ -11,11 +11,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import com.mengbo.mbCan.defines.MBAudioSource
 import vad.dashing.tbox.CanDataViewModel
+import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.SettingsManager
 import vad.dashing.tbox.SettingsViewModel
 import vad.dashing.tbox.SettingsViewModelFactory
+import vad.dashing.tbox.SharedMediaControlService
+import vad.dashing.tbox.STOCK_RADIO_MEDIA_PACKAGE
 import vad.dashing.tbox.TboxViewModel
 import vad.dashing.tbox.camd.CamdCameraRepository
 import vad.dashing.tbox.camd.CamdWidgetCameraMode
@@ -51,6 +55,9 @@ import vad.dashing.tbox.ui.launcher.launchVehicleSettingsWindow
 import vad.dashing.tbox.ui.launcher.openNewSettingsDestination
 import vad.dashing.tbox.ui.launcher.performUndoLaunch
 import vad.dashing.tbox.ui.launcher.resolveProfileFullName
+import vad.dashing.tbox.ui.launcher.seekMbCanRadioStation
+import vad.dashing.tbox.ui.launcher.switchMbCanAudioSourceToRadio
+import vad.dashing.tbox.ui.launcher.toggleMbCanRadioPlayback
 import vad.dashing.tbox.ui.sendOpenCloseTrunk
 import vad.dashing.tbox.ui.sendSetMbCanProperty
 import kotlin.math.abs
@@ -272,6 +279,10 @@ internal object AssistantLearnedActionExecutor {
                         if (action.propertyId !in ALLOWED_SEAT_ADJUST_PROPERTIES ||
                             (action.direction != 1 && action.direction != 2)
                         ) {
+                            DclLogRecorder.log(
+                                "Assistant",
+                                "Skipped invalid SeatAdjustPulse: propId=${action.propertyId} dir=${action.direction}",
+                            )
                             return@forEachIndexed
                         }
                         val durationMs = action.durationMs.coerceIn(
@@ -309,10 +320,63 @@ internal object AssistantLearnedActionExecutor {
                             )
                         }
                     }
+
+                    is LearnedAction.MediaControl -> {
+                        executeMediaControl(appContext, action)
+                    }
                 }
                 executedLabels.add(AssistantLearnedActionFormatter.format(appContext, action))
             }
-            Result.success(executedLabels.joinToString("; "))
+            if (executedLabels.isEmpty()) {
+                Result.failure(
+                    IllegalStateException("Действие не выполнено — перезапишите команду"),
+                )
+            } else {
+                Result.success(executedLabels.joinToString("; "))
+            }
+        }
+    }
+
+    private suspend fun executeMediaControl(context: Context, action: LearnedAction.MediaControl) {
+        val targetPkg = action.targetPackage?.takeIf { it.isNotBlank() }
+        if (targetPkg == STOCK_RADIO_MEDIA_PACKAGE) {
+            when (action.action) {
+                LearnedAction.MEDIA_PLAY_PAUSE -> {
+                    val radioPlaying = UniversalCanRepository.audioSourceState.value ==
+                        MBAudioSource.eAUDIO_SOURCE_RADIO.value
+                    toggleMbCanRadioPlayback(currentlyPlaying = radioPlaying, context = context)
+                }
+                LearnedAction.MEDIA_NEXT -> seekMbCanRadioStation(forward = true)
+                LearnedAction.MEDIA_PREV -> seekMbCanRadioStation(forward = false)
+                LearnedAction.MEDIA_SWITCH_RADIO -> switchMbCanAudioSourceToRadio(context)
+            }
+            return
+        }
+        val selectedPackages = targetPkg?.let(::setOf).orEmpty()
+        val preferred = targetPkg.orEmpty()
+        when (action.action) {
+            LearnedAction.MEDIA_PLAY_PAUSE -> withContext(Dispatchers.Main) {
+                SharedMediaControlService.playPause(
+                    context = context,
+                    selectedPackages = selectedPackages,
+                    preferredPackage = preferred,
+                    keepPlayerForeground = false,
+                    launchAppIfNeeded = preferred.isNotBlank(),
+                )
+            }
+            LearnedAction.MEDIA_NEXT -> SharedMediaControlService.skipToNext(
+                selectedPackages = selectedPackages,
+                preferredPackage = preferred,
+            )
+            LearnedAction.MEDIA_PREV -> SharedMediaControlService.skipToPrevious(
+                selectedPackages = selectedPackages,
+                preferredPackage = preferred,
+            )
+            LearnedAction.MEDIA_LIKE -> SharedMediaControlService.toggleLike(
+                selectedPackages = selectedPackages,
+                preferredPackage = preferred,
+            )
+            LearnedAction.MEDIA_SWITCH_RADIO -> switchMbCanAudioSourceToRadio(context)
         }
     }
 

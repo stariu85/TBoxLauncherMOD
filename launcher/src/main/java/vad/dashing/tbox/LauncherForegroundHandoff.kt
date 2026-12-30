@@ -39,6 +39,14 @@ object LauncherHomeActivityHolder {
             firstDrawFlow.value = value
         }
 
+    val startupCompleteFlow = MutableStateFlow(false)
+
+    var isStartupComplete: Boolean
+        get() = startupCompleteFlow.value
+        set(value) {
+            startupCompleteFlow.value = value
+        }
+
     val windowFocusedFlow = MutableStateFlow(false)
 
     var isWindowFocused: Boolean

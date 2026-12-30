@@ -18,6 +18,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -87,6 +88,7 @@ import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.LauncherColors
 import vad.dashing.tbox.ui.launcher.LauncherEmbeddedBoundsState
 import vad.dashing.tbox.ui.launcher.LauncherThemeState
+import vad.dashing.tbox.ui.launcher.drawSpeedLimitSign
 import vad.dashing.tbox.ui.launcher.drawFloatingFrostedGlassBackground
 import vad.dashing.tbox.ui.launcher.floatingCardDecoration
 import vad.dashing.tbox.ui.launcher.rememberSynced30FpsClock
@@ -297,11 +299,20 @@ internal object AssistantStatusOverlayWindow {
         val onClick: () -> Unit,
     )
 
+    internal enum class ExternalBubbleAlertLevel {
+        NONE,
+        WARNING,
+        ERROR,
+    }
+
     internal data class ExternalBubbleState(
         val ownerPackage: String,
         val stage: AssistantStage,
         val text: String,
         val transcript: String,
+        val speedLimitKmh: Int? = null,
+        val speedLimitWarning: Boolean = false,
+        val alertLevel: ExternalBubbleAlertLevel = ExternalBubbleAlertLevel.NONE,
     )
 
     internal sealed interface ExternalBubbleActionResult {
@@ -373,6 +384,9 @@ internal object AssistantStatusOverlayWindow {
         text: String,
         transcript: String,
         autoHideMs: Int,
+        speedLimitKmh: Int? = null,
+        speedLimitWarning: Boolean = false,
+        alertLevel: ExternalBubbleAlertLevel = ExternalBubbleAlertLevel.NONE,
     ): ExternalBubbleActionResult {
         val appContext = context.applicationContext
         if (!Settings.canDrawOverlays(appContext)) {
@@ -387,6 +401,9 @@ internal object AssistantStatusOverlayWindow {
             stage = stage,
             text = text,
             transcript = transcript,
+            speedLimitKmh = speedLimitKmh,
+            speedLimitWarning = speedLimitWarning,
+            alertLevel = alertLevel,
         )
         mainHandler.post {
             // Re-check internal priority on main thread before showing.
@@ -818,6 +835,9 @@ internal object AssistantStatusOverlayWindow {
         val displayStage = if (useExternal) externalBubble!!.stage else internalState.stage
         val displayText = if (useExternal) externalBubble!!.text else internalState.statusText
         val displayTranscript = if (useExternal) externalBubble!!.transcript else internalState.lastTranscript
+        val displaySpeedLimitKmh = if (useExternal) externalBubble!!.speedLimitKmh else null
+        val displaySpeedLimitWarning = if (useExternal) externalBubble!!.speedLimitWarning else false
+        val displayAlertLevel = if (useExternal) externalBubble!!.alertLevel else ExternalBubbleAlertLevel.NONE
         val displayPhoneChoices = if (useExternal) emptyList() else internalState.phoneChoices
         val displayTrainingSteps = if (useExternal) emptyList() else internalState.trainingSteps
         val isTrainingRecording = !useExternal && displayStage == AssistantStage.TRAINING_RECORDING_ACTIONS
@@ -909,10 +929,42 @@ internal object AssistantStatusOverlayWindow {
         }
         val ambilightState = LauncherActiveAmbilightState.currentState.value
             ?: LauncherAmbilightUiState.Disabled
-        val baseColor = LauncherColors.LeftPanelBg
-        val primaryTextColor = LauncherColors.TextPrimary
-        val secondaryTextColor = LauncherColors.TextSecondary
-        val borderColors = remember(isDark) { resolveAssistantBorderColors(isDark) }
+        val baseColor = when (displayAlertLevel) {
+            ExternalBubbleAlertLevel.ERROR -> Color(0xFFDC2626)
+            ExternalBubbleAlertLevel.WARNING -> Color(0xFFEAB308)
+            ExternalBubbleAlertLevel.NONE -> LauncherColors.LeftPanelBg
+        }
+        val effectiveSurfaceAlpha = when (displayAlertLevel) {
+            ExternalBubbleAlertLevel.ERROR,
+            ExternalBubbleAlertLevel.WARNING,
+            -> maxOf(surfaceAlpha, 0.92f)
+            ExternalBubbleAlertLevel.NONE -> surfaceAlpha
+        }
+        val primaryTextColor = when (displayAlertLevel) {
+            ExternalBubbleAlertLevel.ERROR -> Color.White
+            ExternalBubbleAlertLevel.WARNING -> Color(0xFF18181B)
+            ExternalBubbleAlertLevel.NONE -> LauncherColors.TextPrimary
+        }
+        val secondaryTextColor = when (displayAlertLevel) {
+            ExternalBubbleAlertLevel.ERROR -> Color.White.copy(alpha = 0.85f)
+            ExternalBubbleAlertLevel.WARNING -> Color(0xFF18181B).copy(alpha = 0.78f)
+            ExternalBubbleAlertLevel.NONE -> LauncherColors.TextSecondary
+        }
+        val borderColors = remember(isDark, displayAlertLevel) {
+            when (displayAlertLevel) {
+                ExternalBubbleAlertLevel.ERROR -> listOf(
+                    Color(0xFFEF4444),
+                    Color(0xFFDC2626),
+                    Color(0xFFF87171),
+                )
+                ExternalBubbleAlertLevel.WARNING -> listOf(
+                    Color(0xFFF59E0B),
+                    Color(0xFFEAB308),
+                    Color(0xFFFACC15),
+                )
+                ExternalBubbleAlertLevel.NONE -> resolveAssistantBorderColors(isDark)
+            }
+        }
         val cornerRadius = 36.dp
         val shape = remember { RoundedCornerShape(cornerRadius) }
 
@@ -945,22 +997,26 @@ internal object AssistantStatusOverlayWindow {
             }
         }
 
-        val accent = when (displayStage) {
-            AssistantStage.LISTENING,
-            AssistantStage.TRAINING_RECORDING_PHRASE,
-            -> borderColors[0]
-            AssistantStage.TRAINING_RECORDING_ACTIONS,
-            AssistantStage.TRAINING_SELECT_ACTIONS,
-            -> borderColors[1]
-            AssistantStage.TRAINING_CONFIRM_OVERWRITE,
-            AssistantStage.TRANSCRIBING,
-            AssistantStage.THINKING,
-            AssistantStage.EXECUTING,
-            AssistantStage.LOADING_MODELS,
-            -> Color(0xFFF59E0B)
-            AssistantStage.RESULT -> borderColors[2]
-            AssistantStage.ERROR -> Color(0xFFEF4444)
-            AssistantStage.IDLE -> LauncherColors.TextMuted
+        val accent = when (displayAlertLevel) {
+            ExternalBubbleAlertLevel.ERROR -> Color.White
+            ExternalBubbleAlertLevel.WARNING -> Color(0xFF18181B)
+            ExternalBubbleAlertLevel.NONE -> when (displayStage) {
+                AssistantStage.LISTENING,
+                AssistantStage.TRAINING_RECORDING_PHRASE,
+                -> borderColors[0]
+                AssistantStage.TRAINING_RECORDING_ACTIONS,
+                AssistantStage.TRAINING_SELECT_ACTIONS,
+                -> borderColors[1]
+                AssistantStage.TRAINING_CONFIRM_OVERWRITE,
+                AssistantStage.TRANSCRIBING,
+                AssistantStage.THINKING,
+                AssistantStage.EXECUTING,
+                AssistantStage.LOADING_MODELS,
+                -> Color(0xFFF59E0B)
+                AssistantStage.RESULT -> borderColors[2]
+                AssistantStage.ERROR -> Color(0xFFEF4444)
+                AssistantStage.IDLE -> LauncherColors.TextMuted
+            }
         }
 
         val visibilityProgress = remember { Animatable(0f) }
@@ -1183,7 +1239,7 @@ internal object AssistantStatusOverlayWindow {
                                 isDarkTheme = isDark,
                                 panelBounds = bubbleBoundsHolder.value,
                                 screenBounds = ambilightState.screenBoundsState.value,
-                                targetSurfaceAlpha = surfaceAlpha,
+                                targetSurfaceAlpha = effectiveSurfaceAlpha,
                             )
                         }
                         .animateContentSize(
@@ -1197,7 +1253,23 @@ internal object AssistantStatusOverlayWindow {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Start,
                 ) {
-                    if (displayStage == AssistantStage.LOADING_MODELS ||
+                    if (displaySpeedLimitKmh != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(CircleShape)
+                                .background(Color.White),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Canvas(modifier = Modifier.size(56.dp)) {
+                                drawSpeedLimitSign(
+                                    limitKmh = displaySpeedLimitKmh,
+                                    warning = displaySpeedLimitWarning,
+                                    accent = if (displaySpeedLimitWarning) Color(0xFFEF4444) else Color(0xFFE11D48),
+                                )
+                            }
+                        }
+                    } else if (displayStage == AssistantStage.LOADING_MODELS ||
                         displayStage == AssistantStage.TRANSCRIBING ||
                         displayStage == AssistantStage.THINKING ||
                         displayStage == AssistantStage.EXECUTING

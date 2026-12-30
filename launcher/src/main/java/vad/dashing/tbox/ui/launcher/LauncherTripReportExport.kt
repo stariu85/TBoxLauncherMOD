@@ -62,7 +62,7 @@ internal object LauncherTripReportExport {
         return candidate
     }
 
-    private fun activeTripReportWidgets(context: Context): List<CustomWidgetSpec> {
+    internal fun activeTripReportWidgets(context: Context): List<CustomWidgetSpec> {
         val specs = LauncherCustomWidgetStore.loadWidgets(context).associateBy { it.id }
         val usedWidgetIds = linkedSetOf<String>()
         LauncherHomeStore.loadAllPagesItems(context)

@@ -22,6 +22,21 @@ class LauncherStartupStagingTest {
     }
 
     @Test
+    fun testStartupCompleteState() {
+        LauncherHomeActivityHolder.isStartupComplete = false
+        assertFalse(LauncherHomeActivityHolder.isStartupComplete)
+        assertFalse(LauncherHomeActivityHolder.startupCompleteFlow.value)
+
+        LauncherHomeActivityHolder.isStartupComplete = true
+        assertTrue(LauncherHomeActivityHolder.isStartupComplete)
+        assertTrue(LauncherHomeActivityHolder.startupCompleteFlow.value)
+
+        LauncherHomeActivityHolder.isStartupComplete = false
+        assertFalse(LauncherHomeActivityHolder.isStartupComplete)
+        assertFalse(LauncherHomeActivityHolder.startupCompleteFlow.value)
+    }
+
+    @Test
     fun testLauncherHomeActivityHolderResumedState() {
         LauncherHomeActivityHolder.isResumed = false
         assertFalse(LauncherHomeActivityHolder.isResumed)

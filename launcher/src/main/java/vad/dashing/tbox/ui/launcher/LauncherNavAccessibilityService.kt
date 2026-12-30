@@ -2,6 +2,9 @@ package vad.dashing.tbox.ui.launcher
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +54,9 @@ internal fun isSystemOverlayWindowCoveringDesktop(
 class LauncherNavAccessibilityService : AccessibilityService() {
 
     companion object {
+        private const val WINDOWS_CHANGED_DEBOUNCE_MS = 120L
+        private const val WINDOW_STATE_IME_DEBOUNCE_MS = 40L
+
         @Volatile
         private var instance: LauncherNavAccessibilityService? = null
 
@@ -103,13 +109,59 @@ class LauncherNavAccessibilityService : AccessibilityService() {
         fun isConnected(): Boolean = instance != null
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scanLock = Any()
+    private var scanThread: HandlerThread? = null
+    private var scanHandler: Handler? = null
+    @Volatile
+    private var pendingScanTrigger: String = "windows_changed"
+    private val pendingScanRunnable = Runnable {
+        updateImeWindowState(pendingScanTrigger)
+    }
+
     @Volatile
     private var lastWindowPackage: String? = null
+
+    private fun ensureScanHandler(): Handler {
+        synchronized(scanLock) {
+            val existing = scanHandler
+            val existingThread = scanThread
+            if (existing != null && existingThread != null && existingThread.isAlive) {
+                return existing
+            }
+            val thread = HandlerThread("a11y-ime-scan").apply { start() }
+            val handler = Handler(thread.looper)
+            scanThread = thread
+            scanHandler = handler
+            return handler
+        }
+    }
+
+    private fun stopScanHandler() {
+        synchronized(scanLock) {
+            scanHandler?.removeCallbacks(pendingScanRunnable)
+            scanThread?.quitSafely()
+            scanHandler = null
+            scanThread = null
+        }
+    }
+
+    private fun scheduleImeWindowStateUpdate(trigger: String, delayMs: Long) {
+        if (instance !== this) return
+        val handler = ensureScanHandler()
+        pendingScanTrigger = trigger
+        handler.removeCallbacks(pendingScanRunnable)
+        if (delayMs <= 0L) {
+            handler.post(pendingScanRunnable)
+        } else {
+            handler.postDelayed(pendingScanRunnable, delayMs)
+        }
+    }
 
     override fun onServiceConnected() {
         instance = this
         super.onServiceConnected()
-        updateImeWindowState("service_connected")
+        scheduleImeWindowStateUpdate("service_connected", delayMs = 0L)
         LauncherExternalFullscreenAdoption.onAccessibilityServiceConnected(applicationContext)
     }
 
@@ -118,6 +170,7 @@ class LauncherNavAccessibilityService : AccessibilityService() {
             instance = null
         }
         lastWindowPackage = null
+        stopScanHandler()
         clearImeStateOnDisconnect()
         return super.onUnbind(intent)
     }
@@ -127,6 +180,7 @@ class LauncherNavAccessibilityService : AccessibilityService() {
             instance = null
         }
         lastWindowPackage = null
+        stopScanHandler()
         clearImeStateOnDisconnect()
         super.onDestroy()
     }
@@ -150,75 +204,96 @@ class LauncherNavAccessibilityService : AccessibilityService() {
     }
 
     private fun updateImeWindowState(trigger: String) {
+        if (instance !== this) return
         val ownPackage = applicationContext.packageName
         var systemOverlayVisible = false
         val (visible, details) = runCatching {
             val winList = windows ?: emptyList()
-            val rect = Rect()
-            var imeVisible = false
-            val imeDesc = StringBuilder()
-            for (w in winList) {
-                if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
-                    w.getBoundsInScreen(rect)
-                    val boundsOk = isImeWindowBoundsVisible(
-                        type = w.type,
-                        left = rect.left,
-                        top = rect.top,
-                        right = rect.right,
-                        bottom = rect.bottom,
-                    )
-                    if (boundsOk) {
-                        imeVisible = true
-                    }
-                    if (imeDesc.isNotEmpty()) imeDesc.append("; ")
-                    imeDesc.append("id=").append(w.id)
-                        .append(" bounds=[").append(rect.left).append(',').append(rect.top)
-                        .append(',').append(rect.right).append(',').append(rect.bottom).append(']')
-                        .append(" active=").append(w.isActive)
-                        .append(" focused=").append(w.isFocused)
-                        .append(" title=").append(w.title)
-                } else if (!systemOverlayVisible &&
-                    w.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
-                    (w.isFocused || w.isActive)
-                ) {
-                    w.getBoundsInScreen(rect)
-                    val pkg = runCatching { w.root?.packageName?.toString() }.getOrNull()
-                    if (isSystemOverlayWindowCoveringDesktop(
+            try {
+                val rect = Rect()
+                var imeVisible = false
+                val imeDesc = StringBuilder()
+                for (w in winList) {
+                    if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                        w.getBoundsInScreen(rect)
+                        val boundsOk = isImeWindowBoundsVisible(
                             type = w.type,
-                            isFocused = w.isFocused,
-                            isActive = w.isActive,
-                            packageName = pkg,
-                            ownPackage = ownPackage,
                             left = rect.left,
                             top = rect.top,
                             right = rect.right,
                             bottom = rect.bottom,
                         )
+                        if (boundsOk) {
+                            imeVisible = true
+                        }
+                        if (imeDesc.isNotEmpty()) imeDesc.append("; ")
+                        imeDesc.append("id=").append(w.id)
+                            .append(" bounds=[").append(rect.left).append(',').append(rect.top)
+                            .append(',').append(rect.right).append(',').append(rect.bottom).append(']')
+                            .append(" active=").append(w.isActive)
+                            .append(" focused=").append(w.isFocused)
+                            .append(" title=").append(w.title)
+                    } else if (!systemOverlayVisible &&
+                        w.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
+                        (w.isFocused || w.isActive)
                     ) {
-                        systemOverlayVisible = true
+                        w.getBoundsInScreen(rect)
+                        val rootNode = runCatching { w.root }.getOrNull()
+                        val pkg = try {
+                            rootNode?.packageName?.toString()
+                        } finally {
+                            @Suppress("DEPRECATION")
+                            runCatching { rootNode?.recycle() }
+                        }
+                        if (isSystemOverlayWindowCoveringDesktop(
+                                type = w.type,
+                                isFocused = w.isFocused,
+                                isActive = w.isActive,
+                                packageName = pkg,
+                                ownPackage = ownPackage,
+                                left = rect.left,
+                                top = rect.top,
+                                right = rect.right,
+                                bottom = rect.bottom,
+                            )
+                        ) {
+                            systemOverlayVisible = true
+                        }
                     }
                 }
+                imeVisible to "trigger=$trigger winCount=${winList.size} ime=[$imeDesc]"
+            } finally {
+                for (w in winList) {
+                    @Suppress("DEPRECATION")
+                    runCatching { w.recycle() }
+                }
             }
-            imeVisible to "trigger=$trigger winCount=${winList.size} ime=[$imeDesc]"
         }.getOrElse { err ->
             false to "trigger=$trigger err=${err.javaClass.simpleName}:${err.message}"
         }
-        val previous = _imeVisibleFlow.value
-        if (previous != visible) {
-            _imeVisibleFlow.value = visible
-            LauncherVirtualDisplayFocusController.onImeVisibilityChanged(
-                context = applicationContext,
-                imeVisible = visible,
-                details = details,
-            )
-        }
-        val prevSystemOverlay = _systemOverlayVisibleFlow.value
-        if (prevSystemOverlay != systemOverlayVisible) {
-            _systemOverlayVisibleFlow.value = systemOverlayVisible
-            LauncherVirtualDisplayManager.syncProgramWindowOverlayCoverage(
-                context = applicationContext,
-                source = "a11y_system_overlay:$systemOverlayVisible:$trigger",
-            )
+        if (instance !== this) return
+        val imeChanged = _imeVisibleFlow.value != visible
+        val overlayChanged = _systemOverlayVisibleFlow.value != systemOverlayVisible
+        if (!imeChanged && !overlayChanged) return
+        mainHandler.post {
+            if (instance !== this) return@post
+            val previous = _imeVisibleFlow.value
+            if (previous != visible) {
+                _imeVisibleFlow.value = visible
+                LauncherVirtualDisplayFocusController.onImeVisibilityChanged(
+                    context = applicationContext,
+                    imeVisible = visible,
+                    details = details,
+                )
+            }
+            val prevSystemOverlay = _systemOverlayVisibleFlow.value
+            if (prevSystemOverlay != systemOverlayVisible) {
+                _systemOverlayVisibleFlow.value = systemOverlayVisible
+                LauncherVirtualDisplayManager.syncProgramWindowOverlayCoverage(
+                    context = applicationContext,
+                    source = "a11y_system_overlay:$systemOverlayVisible:$trigger",
+                )
+            }
         }
     }
 
@@ -230,12 +305,14 @@ class LauncherNavAccessibilityService : AccessibilityService() {
         if (eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
             eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         ) {
-            val trigger = if (eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
-                "windows_changed"
+            val isWindowsChanged = eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+            val trigger = if (isWindowsChanged) "windows_changed" else "window_state_changed"
+            val delayMs = if (isWindowsChanged) {
+                WINDOWS_CHANGED_DEBOUNCE_MS
             } else {
-                "window_state_changed"
+                WINDOW_STATE_IME_DEBOUNCE_MS
             }
-            updateImeWindowState(trigger)
+            scheduleImeWindowStateUpdate(trigger, delayMs = delayMs)
         }
         if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString().orEmpty()

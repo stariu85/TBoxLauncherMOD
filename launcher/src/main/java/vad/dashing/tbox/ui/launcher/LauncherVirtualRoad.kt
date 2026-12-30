@@ -2138,7 +2138,7 @@ fun LauncherSpeedLimitOverlay(
     }
 }
 
-private fun DrawScope.drawSpeedLimitSign(
+internal fun DrawScope.drawSpeedLimitSign(
     limitKmh: Int,
     warning: Boolean,
     accent: Color = if (warning) Color(0xFFEF4444) else Color(0xFFE11D48),

@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.R
 import vad.dashing.tbox.connectivity.BluetoothBondedDevice
 import vad.dashing.tbox.connectivity.BluetoothController
@@ -510,12 +511,37 @@ private fun ConnectivityFeedbackText(result: ConnectivityActionResult) {
     NewSettingsHelperText(text = result.message, color = color)
 }
 
+internal fun openSystemSettingsActionOnDesktop(context: Context, action: String) {
+    val intent = Intent(action)
+    val resolved = intent.resolveActivity(context.packageManager)
+    if (resolved != null && LauncherVirtualDisplayManager.isVirtualDisplayModeEffective(context)) {
+        val launchedInVd = runCatching {
+            LauncherVirtualDisplayManager.launchSingleApp(
+                context = context,
+                packageName = resolved.packageName,
+                componentName = resolved.flattenToString(),
+                fullWidth = false,
+            )
+        }.getOrDefault(false)
+        if (launchedInVd) return
+    }
+    launchSystemSettingsInFreeform(context, intent)
+}
+
 internal fun openSystemConnectivitySettings(context: Context, action: String) {
-    runCatching {
-        context.startActivity(
-            Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    val hostContext = LauncherHomeActivityHolder.instance ?: context
+    val settingsOpen = LauncherNewSettingsOverlayWindow.isShowing() ||
+        LauncherVehicleSettingsOverlayWindow.isShowing() ||
+        LauncherVehicleSettingsWindow.isShowing() ||
+        LauncherVehicleSettingsUiState.open
+    if (settingsOpen) {
+        closeVehicleSettingsOverlay(
+            context = hostContext,
+            restoreHiddenApps = false,
+            clearSavedApps = true,
         )
     }
+    openSystemSettingsActionOnDesktop(hostContext, action)
 }
 
 private fun openAppDetailsSettings(context: Context) {

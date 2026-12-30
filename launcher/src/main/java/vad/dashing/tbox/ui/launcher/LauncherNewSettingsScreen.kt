@@ -96,6 +96,8 @@ internal const val NEW_SETTINGS_CATEGORY_LAUNCHER_ID = "launcher"
 internal const val NEW_SETTINGS_CATEGORY_AUTOMATIONS_ID = "automations"
 internal const val NEW_SETTINGS_CATEGORY_ASSISTANT_ID = "assistant"
 internal const val NEW_SETTINGS_SUBCATEGORY_ASSISTANT_GENERAL_ID = "general"
+internal const val NEW_SETTINGS_SUBCATEGORY_ASSISTANT_ONLINE_ID = "online"
+internal const val NEW_SETTINGS_SUBCATEGORY_ASSISTANT_NOTIFICATIONS_ID = "notifications"
 internal const val NEW_SETTINGS_SUBCATEGORY_ASSISTANT_TRAINING_ID = "training"
 internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_GENERAL_ID = "general"
 internal const val NEW_SETTINGS_SUBCATEGORY_LAUNCHER_THEME_ID = "theme"
@@ -339,6 +341,18 @@ internal val NEW_SETTINGS_CATEGORIES = listOf(
                 titleRes = R.string.new_settings_sub_assistant_general,
                 descriptionRes = R.string.new_settings_category_assistant_desc,
                 headerTitleRes = R.string.new_settings_category_assistant,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_ASSISTANT_ONLINE_ID,
+                titleRes = R.string.new_settings_sub_assistant_online,
+                descriptionRes = R.string.assistant_online_tab_desc,
+                headerTitleRes = R.string.new_settings_sub_assistant_online,
+            ),
+            NewSettingsSubcategory(
+                id = NEW_SETTINGS_SUBCATEGORY_ASSISTANT_NOTIFICATIONS_ID,
+                titleRes = R.string.new_settings_sub_assistant_notifications,
+                descriptionRes = R.string.assistant_notifications_tab_desc,
+                headerTitleRes = R.string.new_settings_sub_assistant_notifications,
             ),
             NewSettingsSubcategory(
                 id = NEW_SETTINGS_SUBCATEGORY_ASSISTANT_TRAINING_ID,
@@ -1510,6 +1524,12 @@ fun LauncherNewSettingsScreen(
                                 }
                                 NEW_SETTINGS_CATEGORY_ASSISTANT_ID -> {
                                     when (activeSub?.id) {
+                                        NEW_SETTINGS_SUBCATEGORY_ASSISTANT_ONLINE_ID -> {
+                                            NewSettingsAssistantOnlineSection()
+                                        }
+                                        NEW_SETTINGS_SUBCATEGORY_ASSISTANT_NOTIFICATIONS_ID -> {
+                                            NewSettingsAssistantNotificationsSection()
+                                        }
                                         NEW_SETTINGS_SUBCATEGORY_ASSISTANT_TRAINING_ID -> {
                                             NewSettingsAssistantTrainingSection()
                                         }

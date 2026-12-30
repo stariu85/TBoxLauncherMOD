@@ -722,10 +722,22 @@ class AssistantToolsTest {
             "сколько топлива осталось?" to "fuel",
             "какой запас хода?" to "range",
             "какой расход?" to "consumption",
+            "текущий расход?" to "current_consumption",
+            "мгновенный расход" to "current_consumption",
+            "расход за поездку?" to "trip_consumption",
+            "общий расход?" to "overall_consumption",
+            "средний расход за всё время" to "overall_consumption",
             "напряжение аккумулятора?" to "battery",
             "какой пробег?" to "odometer",
+            "общий пробег" to "odometer",
+            "пробег за поездку" to "trip",
             "сколько до то?" to "maintenance",
             "качество воздуха?" to "air_quality",
+            "время поездки?" to "trip_time",
+            "сколько едем?" to "trip_time",
+            "время в пути?" to "trip_time",
+            "общее время работы" to "total_stats",
+            "моточасы" to "total_stats",
             "сводка поездки" to "trip",
             "есть ли ошибки?" to "alerts",
         )
@@ -757,9 +769,11 @@ class AssistantToolsTest {
             fuelLiters = 31.2f,
             rangeKm = 340,
             currentConsumption = 7.5f,
-            avgConsumption = 8.4f,
+            tripAvgConsumption = 8.4f,
+            overallAvgConsumption = 9.7f,
             voltageV = 14.1f,
             odometerKm = 24500,
+            totalMotorHours = 612.5f,
             maintenanceKm = 5500,
             outsidePm25 = 38,
             insidePm25 = 12,
@@ -777,19 +791,49 @@ class AssistantToolsTest {
         assertTrue(summary.contains("Шины: ПЛ 2.3/12°"))
         assertTrue(summary.contains("54% (31.2 л)"))
         assertTrue(summary.contains("ход 340 км"))
-        assertTrue(summary.contains("расход 8.4 л/100"))
+        assertTrue(summary.contains("текущий расход 7.5 л/100"))
         assertTrue(summary.contains("АКБ 14.1 В"))
-        assertTrue(summary.contains("пробег 24500 км"))
-        assertTrue(summary.contains("до ТО 5500 км"))
+        assertTrue(summary.contains("Всего: пробег 24500 км · ср. расход 9.7 л/100 · моточасы 612.5 ч · до ТО 5500 км"))
         assertTrue(summary.contains("PM2.5: салон 12 / улица 38"))
-        assertTrue(summary.contains("Поездка: 18.4 км · 26 мин · ср. 42 км/ч · 1.6 л"))
+        assertTrue(summary.contains("Текущая поездка: 18.4 км · 26 мин · ср. 42 км/ч · 8.4 л/100 · 1.6 л"))
 
+        assertEquals(
+            "Расход (л/100 км): текущий 7.5, за поездку 8.4",
+            AssistantVehicleStatusFormatter.format("consumption", snapshot),
+        )
+        assertEquals(
+            "Текущий расход: 7.5 л/100 км",
+            AssistantVehicleStatusFormatter.format("current_consumption", snapshot),
+        )
+        assertEquals(
+            "Расход за поездку: 8.4 л/100 км · потрачено 1.6 л",
+            AssistantVehicleStatusFormatter.format("trip_consumption", snapshot),
+        )
+        assertEquals(
+            "Общий средний расход: 9.7 л/100 км",
+            AssistantVehicleStatusFormatter.format("overall_consumption", snapshot),
+        )
+        assertEquals(
+            "Время поездки: 26 мин",
+            AssistantVehicleStatusFormatter.format("trip_time", snapshot),
+        )
+        assertEquals(
+            "Всего: пробег 24500 км · ср. расход 9.7 л/100 · моточасы 612.5 ч · до ТО 5500 км",
+            AssistantVehicleStatusFormatter.format("total_stats", snapshot),
+        )
+        assertEquals(
+            "общий пробег 24500 км · до ТО 5500 км",
+            AssistantVehicleStatusFormatter.format("odometer", snapshot),
+        )
         assertEquals("Ошибок и предупреждений нет", AssistantVehicleStatusFormatter.format("alerts", VehicleStatusSnapshot()))
         assertEquals("За бортом -3°C", AssistantVehicleStatusFormatter.format("outside_temp", snapshot))
         assertEquals("Запас хода: 340 км", AssistantVehicleStatusFormatter.format("range", snapshot))
         assertEquals("Температура за бортом: Нет данных", AssistantVehicleStatusFormatter.format("outside_temp", VehicleStatusSnapshot()))
         assertEquals("battery", AssistantToolSafety.resolveStatusMetric("voltage"))
         assertEquals("gearbox_temp", AssistantToolSafety.resolveStatusMetric("oil_temp"))
+        assertEquals("trip_time", AssistantToolSafety.resolveStatusMetric("trip_duration"))
+        assertEquals("current_consumption", AssistantToolSafety.resolveStatusMetric("instant_fuel"))
+        assertEquals("overall_consumption", AssistantToolSafety.resolveStatusMetric("lifetime_consumption"))
     }
 
     @Test

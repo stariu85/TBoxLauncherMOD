@@ -133,7 +133,7 @@ internal data class LauncherVehicleStatusDetailItem(
     val severity: LauncherAlertSeverity,
 )
 
-private val LauncherAlertId.detailDescriptionRes: Int
+internal val LauncherAlertId.detailDescriptionRes: Int
     get() = when (this) {
         LauncherAlertId.SeatBeltDriver -> R.string.launcher_alert_seatbelt_driver_desc
         LauncherAlertId.SeatBeltPassenger -> R.string.launcher_alert_seatbelt_passenger_desc

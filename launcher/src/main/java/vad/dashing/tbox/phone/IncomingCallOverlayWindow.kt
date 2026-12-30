@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect as AndroidRect
 import android.graphics.RectF
 import android.graphics.SweepGradient
 import android.os.Build
@@ -72,6 +73,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
@@ -102,6 +104,7 @@ import vad.dashing.tbox.ui.launcher.LauncherActiveAmbilightState
 import vad.dashing.tbox.ui.launcher.LauncherAmbilightUiState
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.LauncherColors
+import vad.dashing.tbox.ui.launcher.LauncherEmbeddedBoundsState
 import vad.dashing.tbox.ui.launcher.LauncherThemeState
 import vad.dashing.tbox.ui.launcher.calculateNewSettingsOverlayBounds
 import vad.dashing.tbox.ui.launcher.floatingDesktopCardSurface
@@ -133,6 +136,34 @@ private class BubbleGlowState {
 
 private class BubbleCardBounds {
     var bounds: Rect? = null
+}
+
+internal data class BubbleXRange(
+    val minX: Int,
+    val maxX: Int,
+    val centeredX: Int,
+)
+
+internal fun calculateIncomingCallBubbleXRange(
+    usableLeft: Int,
+    usableRight: Int,
+    screenWidthPx: Int,
+    windowWidthPx: Int,
+    marginHPx: Int,
+): BubbleXRange {
+    val usableWidth = (usableRight - usableLeft).coerceAtLeast(0)
+    val safeScreenWidth = screenWidthPx.coerceAtLeast(usableRight)
+    return if (windowWidthPx <= usableWidth + marginHPx * 2) {
+        val minX = usableLeft - marginHPx
+        val maxX = (usableRight - windowWidthPx + marginHPx).coerceAtLeast(minX)
+        val centered = ((usableLeft + usableRight) / 2 - windowWidthPx / 2).coerceIn(minX, maxX)
+        BubbleXRange(minX = minX, maxX = maxX, centeredX = centered)
+    } else {
+        val minX = -marginHPx
+        val maxX = (safeScreenWidth - windowWidthPx + marginHPx).coerceAtLeast(minX)
+        val centered = (safeScreenWidth / 2 - windowWidthPx / 2).coerceIn(minX, maxX)
+        BubbleXRange(minX = minX, maxX = maxX, centeredX = centered)
+    }
 }
 
 internal object IncomingCallOverlayWindow {
@@ -350,15 +381,21 @@ internal object IncomingCallOverlayWindow {
 
         val density = context.resources.displayMetrics.density
         val bounds = calculateNewSettingsOverlayBounds(context)
+        val screenWidthPx = context.resources.displayMetrics.widthPixels.coerceAtLeast(bounds.right)
         val marginHPx = (MARGIN_H_DP * density).roundToInt()
         val marginTopPx = (MARGIN_TOP_DP * density).roundToInt()
 
-        val minX = bounds.left - marginHPx
-        val maxX = (bounds.right - view.width + marginHPx).coerceAtLeast(minX)
+        val xRange = calculateIncomingCallBubbleXRange(
+            usableLeft = bounds.left,
+            usableRight = bounds.right,
+            screenWidthPx = screenWidthPx,
+            windowWidthPx = view.width,
+            marginHPx = marginHPx,
+        )
         val minY = bounds.top - marginTopPx
         val maxY = (bounds.bottom - view.height + marginHPx).coerceAtLeast(minY)
 
-        val clampedX = targetX.roundToInt().coerceIn(minX, maxX)
+        val clampedX = targetX.roundToInt().coerceIn(xRange.minX, xRange.maxX)
         val clampedY = targetY.roundToInt().coerceIn(minY, maxY)
         if (clampedX == params.x && clampedY == params.y) return
 
@@ -524,14 +561,34 @@ internal object IncomingCallOverlayWindow {
         val buttonGap = (if (isIncoming) 20f else 12f).dp
         val buttonsToTextGap = (if (isIncoming) 28f else 16f).dp
         val localDensity = LocalDensity.current.density.coerceAtLeast(0.1f)
-        val usableMaxWidthDp = remember(context, isIncoming, localDensity) {
-            val bounds = calculateNewSettingsOverlayBounds(context)
-            ((bounds.width() / localDensity) - MARGIN_H_DP * 2f).coerceAtLeast(340f)
+        val contentRowBounds by LauncherEmbeddedBoundsState.contentRowBoundsFlow
+            .collectAsStateWithLifecycle()
+        val leftPanelBounds by LauncherEmbeddedBoundsState.leftPanelBoundsFlow
+            .collectAsStateWithLifecycle()
+        val adasPanelRevision by LauncherAppConfigStore.adasPanelVisibleRevisionFlow
+            .collectAsStateWithLifecycle()
+        val sidebarWidthRevision by LauncherAppConfigStore.sidebarWidthRevisionFlow
+            .collectAsStateWithLifecycle()
+        val usableBounds = remember(
+            context,
+            contentRowBounds,
+            leftPanelBounds,
+            adasPanelRevision,
+            sidebarWidthRevision,
+        ) {
+            calculateNewSettingsOverlayBounds(context)
         }
-        val minWidth = (if (isIncoming) 560f else 340f).coerceAtMost(usableMaxWidthDp).dp
-        val maxWidth = (if (isIncoming) 1080f else 720f).coerceAtMost(usableMaxWidthDp).dp
+        val resources = LocalResources.current
+        val screenMaxWidthDp = remember(resources, localDensity, usableBounds) {
+            val screenWidthPx = resources.displayMetrics.widthPixels
+                .coerceAtLeast(usableBounds.right)
+            ((screenWidthPx / localDensity) - MARGIN_H_DP * 2f).coerceAtLeast(340f)
+        }
+        val minWidth = (if (isIncoming) 560f else 340f).coerceAtMost(screenMaxWidthDp).dp
+        val maxWidth = screenMaxWidthDp.dp
 
         var lastCenteredWidthPx by remember { mutableStateOf(0) }
+        var lastCenteredUsableBounds by remember { mutableStateOf<AndroidRect?>(null) }
 
         Box(
             modifier = Modifier
@@ -566,10 +623,16 @@ internal object IncomingCallOverlayWindow {
                                 coords.size.height.toFloat(),
                             ),
                         )
-                        val totalWidthPx = rootViewRef.width
-                        if (!userDragged && totalWidthPx > 0 && totalWidthPx != lastCenteredWidthPx) {
+                        val marginHPx = (MARGIN_H_DP * localDensity).roundToInt()
+                        val totalWidthPx = coords.size.width + marginHPx * 2
+                        if (
+                            !userDragged &&
+                            totalWidthPx > 0 &&
+                            (totalWidthPx != lastCenteredWidthPx || usableBounds != lastCenteredUsableBounds)
+                        ) {
                             lastCenteredWidthPx = totalWidthPx
-                            centerWindowHorizontally(context, totalWidthPx)
+                            lastCenteredUsableBounds = AndroidRect(usableBounds)
+                            centerWindowHorizontally(context, totalWidthPx, usableBounds)
                         }
                     }
                     .drawBehind {
@@ -765,7 +828,7 @@ internal object IncomingCallOverlayWindow {
                                 color = textPrimary,
                                 fontSize = nameFontSize,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Start,
                                 modifier = Modifier.weight(1f, fill = false),
@@ -811,17 +874,24 @@ internal object IncomingCallOverlayWindow {
         }
     }
 
-    private fun centerWindowHorizontally(context: Context, windowWidthPx: Int) {
+    private fun centerWindowHorizontally(
+        context: Context,
+        windowWidthPx: Int,
+        usableBounds: AndroidRect = calculateNewSettingsOverlayBounds(context),
+    ) {
         val view = rootView ?: return
         val wm = windowManager ?: return
         val params = layoutParams ?: return
         if (!view.isAttachedToWindow) return
-        val usableBounds = calculateNewSettingsOverlayBounds(context)
         val marginHPx = (MARGIN_H_DP * context.resources.displayMetrics.density).roundToInt()
-        val maxX = (usableBounds.right - windowWidthPx + marginHPx)
-            .coerceAtLeast(usableBounds.left - marginHPx)
-        val nextX = (usableBounds.centerX() - windowWidthPx / 2)
-            .coerceIn(usableBounds.left - marginHPx, maxX)
+        val screenWidthPx = context.resources.displayMetrics.widthPixels.coerceAtLeast(usableBounds.right)
+        val nextX = calculateIncomingCallBubbleXRange(
+            usableLeft = usableBounds.left,
+            usableRight = usableBounds.right,
+            screenWidthPx = screenWidthPx,
+            windowWidthPx = windowWidthPx,
+            marginHPx = marginHPx,
+        ).centeredX
         if (params.x == nextX) return
         params.x = nextX
         runCatching { wm.updateViewLayout(view, params) }

@@ -86,4 +86,51 @@ class AssistantLearnedCommandsTest {
             AssistantTrainingRecorder.stopAndClear()
         }
     }
+
+    @Test
+    fun recorder_ignoresInvalidSeatAdjustDirectionAndRecordsMediaControl() {
+        AssistantTrainingRecorder.startSession()
+        try {
+            AssistantTrainingRecorder.record(LearnedAction.SeatAdjustPulse(180, 0, 1_000L))
+            AssistantTrainingRecorder.record(LearnedAction.SeatAdjustPulse(180, 3, 1_000L))
+            AssistantTrainingRecorder.record(
+                LearnedAction.MediaControl(
+                    action = LearnedAction.MEDIA_PLAY_PAUSE,
+                    targetPackage = "ru.yandex.music",
+                    targetLabel = "Яндекс Музыка",
+                ),
+            )
+            AssistantTrainingRecorder.record(
+                LearnedAction.MediaControl(
+                    action = LearnedAction.MEDIA_NEXT,
+                    targetPackage = "ru.yandex.music",
+                    targetLabel = "Яндекс Музыка",
+                ),
+            )
+            AssistantTrainingRecorder.record(
+                LearnedAction.MediaControl(
+                    action = LearnedAction.MEDIA_NEXT,
+                    targetPackage = "ru.yandex.music",
+                    targetLabel = "Яндекс Музыка",
+                ),
+            )
+
+            val recorded = AssistantTrainingRecorder.steps.value.map { it.action }
+            assertEquals(3, recorded.size)
+            assertEquals(
+                LearnedAction.MediaControl(LearnedAction.MEDIA_PLAY_PAUSE, "ru.yandex.music", "Яндекс Музыка"),
+                recorded[0],
+            )
+            assertEquals(
+                LearnedAction.MediaControl(LearnedAction.MEDIA_NEXT, "ru.yandex.music", "Яндекс Музыка"),
+                recorded[1],
+            )
+            assertEquals(
+                LearnedAction.MediaControl(LearnedAction.MEDIA_NEXT, "ru.yandex.music", "Яндекс Музыка"),
+                recorded[2],
+            )
+        } finally {
+            AssistantTrainingRecorder.stopAndClear()
+        }
+    }
 }

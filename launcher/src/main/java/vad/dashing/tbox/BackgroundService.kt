@@ -76,6 +76,7 @@ class BackgroundService : Service() {
         YandexNavRepository.start(applicationContext)
         vad.dashing.tbox.phone.PhoneCallStateRepository.start(applicationContext)
         vad.dashing.tbox.phone.IncomingCallCoordinator.start(applicationContext)
+        vad.dashing.tbox.assistant.AssistantSystemAlertsCoordinator.start(applicationContext)
         scope.launch(Dispatchers.IO) {
             MbCanEngineFacade.ensureInitialized()
             MbCanEngineFacade.setTurnLightCallback { left, right ->

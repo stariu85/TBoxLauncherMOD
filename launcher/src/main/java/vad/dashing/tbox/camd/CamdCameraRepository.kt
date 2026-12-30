@@ -2317,8 +2317,8 @@ object CamdCameraRepository {
             startSideCamerasMonitor(appCtx)
         }
 
-        // Defer turn-signal side cameras until first frame is drawn.
-        if (!vad.dashing.tbox.LauncherHomeActivityHolder.isFirstDrawComplete) {
+        // Defer turn-signal and steering side cameras until launcher startup completes.
+        if (!vad.dashing.tbox.LauncherHomeActivityHolder.isStartupComplete) {
             return
         }
 
@@ -2337,8 +2337,17 @@ object CamdCameraRepository {
         turnSignalsLatch.onRawTurnLights(leftLight.toInt(), rightLight.toInt())
     }
 
+    fun onLauncherStartupComplete(context: Context) {
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        if (sideCamerasMonitorJob?.isActive != true) {
+            startSideCamerasMonitor(appCtx)
+        }
+        evaluateSideCameraState(appCtx)
+    }
+
     fun evaluateSideCameraState(context: Context) {
-        if (!vad.dashing.tbox.LauncherHomeActivityHolder.isFirstDrawComplete) return
+        if (!vad.dashing.tbox.LauncherHomeActivityHolder.isStartupComplete) return
 
         val speed = UniversalCanRepository.carSpeedState.value ?: 0f
         val disableStockAvm = LauncherAppConfigStore.camdDisableStockAvm(context)
@@ -2535,7 +2544,7 @@ object CamdCameraRepository {
     }
 
     private fun canOpenSideCameraNow(context: Context, target: SideCameraTarget): Boolean {
-        if (!vad.dashing.tbox.LauncherHomeActivityHolder.isFirstDrawComplete) return false
+        if (!vad.dashing.tbox.LauncherHomeActivityHolder.isStartupComplete) return false
         if (LauncherAvmRepository.isAvmActive.value) return false
         val isReverseActive = _isReverseCamerasOpen.value || reverseCamerasTriggered || pdcCamerasTriggered
         if (isReverseActive) return false

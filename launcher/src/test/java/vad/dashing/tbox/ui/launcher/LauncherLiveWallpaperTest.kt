@@ -347,6 +347,36 @@ class LauncherLiveWallpaperTest {
                 effectivePaused = false,
             ),
         )
+        // After HOME has focused once, remounting after an overlay closes must succeed even if
+        // a desktop program window reclaimed focus before the resume debounce elapsed.
+        assertTrue(
+            nextLiveVideoSurfaceViewMountReady(
+                currentlyMounted = false,
+                isFirstDrawComplete = true,
+                isWindowFocused = false,
+                effectivePaused = false,
+                allowWithoutFocus = true,
+            ),
+        )
+        // Still waits for first draw and non-paused state even when allowWithoutFocus is true.
+        assertFalse(
+            nextLiveVideoSurfaceViewMountReady(
+                currentlyMounted = false,
+                isFirstDrawComplete = false,
+                isWindowFocused = false,
+                effectivePaused = false,
+                allowWithoutFocus = true,
+            ),
+        )
+        assertFalse(
+            nextLiveVideoSurfaceViewMountReady(
+                currentlyMounted = false,
+                isFirstDrawComplete = true,
+                isWindowFocused = false,
+                effectivePaused = true,
+                allowWithoutFocus = true,
+            ),
+        )
     }
 
     @Test
