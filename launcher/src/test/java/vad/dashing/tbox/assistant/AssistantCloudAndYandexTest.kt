@@ -210,4 +210,18 @@ class AssistantCloudAndYandexTest {
         assertTrue(tomorrowReply.contains("небольшой дождь"))
         assertTrue(tomorrowReply.contains("70%"))
     }
+
+    @Test
+    fun deepSeekToolRouteSystemPrompt_coversAllDirectToolsAndForbidsCloudDelegationLoop() {
+        val prompt = DeepSeekCloudFallback.buildToolRouteSystemPrompt(
+            vehicleContext = "Скорость: 0 км/ч",
+        )
+        for (tool in AssistantToolParser.ALLOWED_TOOLS) {
+            if (tool == "delegate_to_cloud") continue
+            assertTrue("Missing tool '$tool' in DeepSeek prompt", prompt.contains(tool))
+        }
+        assertTrue(prompt.contains("НЕ используй delegate_to_cloud"))
+        assertTrue(prompt.contains("reply_only"))
+        assertTrue(prompt.contains("Скорость: 0 км/ч"))
+    }
 }

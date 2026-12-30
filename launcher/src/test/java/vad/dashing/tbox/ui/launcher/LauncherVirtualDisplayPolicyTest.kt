@@ -573,6 +573,52 @@ class LauncherVirtualDisplayPolicyTest {
     }
 
     @Test
+    fun splitPickerCenterHandle_mirrorsPositionAndDragWhenPickerOnLeft() {
+        val rightPickerState = VirtualDisplayUiState(
+            mode = VirtualDisplayLayoutMode.SPLIT,
+            primaryPackage = "ru.yandex.yandexnavi",
+            splitLeftRatio = 0.6f,
+            splitPickerVisible = true,
+            splitPickerOnLeft = false,
+        )
+        val leftPickerState = rightPickerState.copy(splitPickerOnLeft = true)
+
+        assertEquals(0.6f, resolveSplitHandleVisualLeftRatio(rightPickerState), 0.0001f)
+        assertEquals(0.4f, resolveSplitHandleVisualLeftRatio(leftPickerState), 0.0001f)
+
+        assertEquals(
+            0.7f,
+            computeSplitResizeRatioFromDrag(
+                dragStartRatio = 0.6f,
+                accumulatedDx = 100f,
+                availableWidthPx = 1000f,
+                pickerOnLeft = false,
+            ),
+            0.0001f,
+        )
+        assertEquals(
+            0.5f,
+            computeSplitResizeRatioFromDrag(
+                dragStartRatio = 0.6f,
+                accumulatedDx = 100f,
+                availableWidthPx = 1000f,
+                pickerOnLeft = true,
+            ),
+            0.0001f,
+        )
+        assertEquals(
+            0.85f,
+            computeSplitResizeRatioFromDrag(
+                dragStartRatio = 0.6f,
+                accumulatedDx = -250f,
+                availableWidthPx = 1000f,
+                pickerOnLeft = true,
+            ),
+            0.0001f,
+        )
+    }
+
+    @Test
     fun splitResizeBeyondMinimum_collapsesTheSmallerDisplay() {
         assertEquals(VirtualDisplaySplitCollapse.PRIMARY, resolveVirtualDisplaySplitCollapse(0.19f))
         assertEquals(VirtualDisplaySplitCollapse.NONE, resolveVirtualDisplaySplitCollapse(0.2f))

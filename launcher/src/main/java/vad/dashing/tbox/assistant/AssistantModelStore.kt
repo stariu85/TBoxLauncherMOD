@@ -92,6 +92,20 @@ internal object AssistantModelStore {
         }
     }
 
+    fun areAudioModelsPresent(context: Context): Boolean {
+        val dir = AssistantConfig.modelsDir(context)
+        return AssistantConfig.REQUIRED_MODELS
+            .filter { it.kind != AssistantModelKind.LLM }
+            .all { spec -> inspectSpec(context, dir, spec).first }
+    }
+
+    fun isLlmModelPresent(context: Context): Boolean {
+        val dir = AssistantConfig.modelsDir(context)
+        val spec = AssistantConfig.REQUIRED_MODELS.firstOrNull { it.kind == AssistantModelKind.LLM }
+            ?: return false
+        return inspectSpec(context, dir, spec).first
+    }
+
     private fun inspectSpec(context: Context, dir: File, spec: AssistantModelSpec): Pair<Boolean, Long> {
         if (spec.kind == AssistantModelKind.NATIVE_LIBS) {
             val ready = AssistantNativeLoader.areLibrariesReady(context)

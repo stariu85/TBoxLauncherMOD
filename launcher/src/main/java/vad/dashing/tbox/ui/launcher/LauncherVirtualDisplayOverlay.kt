@@ -1132,7 +1132,8 @@ private class VirtualDisplaySurfaceView(
         val renderer = glRenderer ?: VdRoundedGlRenderer(
             slot = slot,
             onInputSurfaceReady = { inputSurface, readyW, readyH ->
-                if (glRenderer == null) {
+                val activeRenderer = glRenderer
+                if (activeRenderer == null) {
                     runCatching { inputSurface.release() }
                     return@VdRoundedGlRenderer
                 }
@@ -1140,6 +1141,25 @@ private class VirtualDisplaySurfaceView(
                 boundSurface = inputSurface
                 val targetW = bufferWidth.takeIf { it > 0 } ?: readyW
                 val targetH = bufferHeight.takeIf { it > 0 } ?: readyH
+                if (targetW != readyW || targetH != readyH) {
+                    val outSurface = holder.surface
+                    if (outSurface.isValid) {
+                        activeRenderer.attachOrResize(
+                            outputSurface = outSurface,
+                            width = targetW,
+                            height = targetH,
+                            radiusPx = cornerRadiusPx,
+                            onReady = { w2, h2 ->
+                                if (!hostReleased && boundSurface === inputSurface &&
+                                    bufferWidth == w2 && bufferHeight == h2
+                                ) {
+                                    LauncherVirtualDisplayManager.attachSurface(context, slot, inputSurface, w2, h2)
+                                }
+                            },
+                        )
+                        return@VdRoundedGlRenderer
+                    }
+                }
                 LauncherVirtualDisplayManager.attachSurface(context, slot, inputSurface, targetW, targetH)
             },
             onError = { err ->
@@ -1152,15 +1172,24 @@ private class VirtualDisplaySurfaceView(
             glRenderer = it
             createdNewRenderer = true
         }
+        val shouldResizeVd = !createdNewRenderer && sizeChanged && boundSurface != null
         renderer.attachOrResize(
             outputSurface = surface,
             width = w,
             height = h,
             radiusPx = cornerRadiusPx,
+            onReady = if (shouldResizeVd) {
+                { readyW, readyH ->
+                    if (!hostReleased && !resizeSuspended && boundSurface != null &&
+                        bufferWidth == readyW && bufferHeight == readyH
+                    ) {
+                        LauncherVirtualDisplayManager.resizeSurface(context, slot, readyW, readyH)
+                    }
+                }
+            } else {
+                null
+            },
         )
-        if (!createdNewRenderer && sizeChanged && boundSurface != null) {
-            LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)
-        }
     }
 
     @SuppressLint("ClickableViewAccessibility")

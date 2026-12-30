@@ -81,6 +81,23 @@ internal fun Modifier.notifySplitHandleInteraction(): Modifier =
         }
     }
 
+internal fun resolveSplitHandleVisualLeftRatio(state: VirtualDisplayUiState): Float =
+    if (state.splitPickerVisible && state.splitPickerOnLeft) {
+        1f - state.splitLeftRatio
+    } else {
+        state.splitLeftRatio
+    }
+
+internal fun computeSplitResizeRatioFromDrag(
+    dragStartRatio: Float,
+    accumulatedDx: Float,
+    availableWidthPx: Float,
+    pickerOnLeft: Boolean,
+): Float {
+    val delta = accumulatedDx / availableWidthPx.coerceAtLeast(1f)
+    return if (pickerOnLeft) dragStartRatio - delta else dragStartRatio + delta
+}
+
 internal object LauncherVirtualDisplaySplitHandleOverlay {
     private const val DRAG_UPDATE_INTERVAL_MS = 33L
     private const val CHEVRON_FADE_IN_DURATION_MS = 250
@@ -172,9 +189,12 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
         }
 
         val singleVisible = state.mode != VirtualDisplayLayoutMode.SPLIT && !state.primaryPackage.isNullOrBlank()
-        val splitVisible = state.mode == VirtualDisplayLayoutMode.SPLIT &&
+        val splitAppsVisible = state.mode == VirtualDisplayLayoutMode.SPLIT &&
             !state.splitPickerVisible && !state.secondaryPackage.isNullOrBlank()
-        if (!singleVisible && !splitVisible) {
+        val splitPickerVisible = state.mode == VirtualDisplayLayoutMode.SPLIT &&
+            state.splitPickerVisible && !state.primaryPackage.isNullOrBlank()
+        val splitHandlesVisible = splitAppsVisible || splitPickerVisible
+        if (!singleVisible && !splitHandlesVisible) {
             hide()
             return
         }
@@ -185,7 +205,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
             handles.getValue(HandleKind.CENTER_RIGHT).window.isShowing ||
             handles.getValue(HandleKind.CENTER_BAR).window.isShowing ||
             handles.getValue(HandleKind.SWAP).window.isShowing
-        if ((singleVisible && !hadSingle) || (splitVisible && !hadSplit)) {
+        if ((singleVisible && !hadSingle) || (splitHandlesVisible && !hadSplit)) {
             revealAndScheduleHide()
         }
 
@@ -268,12 +288,13 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
         } else {
             hideHandle(HandleKind.LEFT)
             hideHandle(HandleKind.RIGHT)
+            val visualSplitLeftRatio = resolveSplitHandleVisualLeftRatio(state)
             if (floatingUiEnabled) {
                 hideHandle(HandleKind.CENTER_LEFT)
                 hideHandle(HandleKind.CENTER_RIGHT)
                 val pos = computeFloatingCenterHandlePosition(
                     displayBounds = hostBounds,
-                    splitLeftRatio = state.splitLeftRatio,
+                    splitLeftRatio = visualSplitLeftRatio,
                     splitGapPx = splitGapPx,
                     handleWidthPx = widthPx,
                     handleHeightPx = heightPx,
@@ -293,7 +314,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                 hideHandle(HandleKind.CENTER_BAR)
                 val pos = computeSplitHandlePositions(
                     hostBounds = hostBounds,
-                    splitLeftRatio = state.splitLeftRatio,
+                    splitLeftRatio = visualSplitLeftRatio,
                     splitGapPx = splitGapPx,
                     edgeGapPx = gapPx,
                     handleWidthPx = widthPx,
@@ -322,30 +343,34 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                     y = pos.y,
                 )
             }
-            val swapSizePx = (60f * density).roundToInt()
-            val swapTopInsetPx = (8f * density).roundToInt()
-            val swapPos = computeFloatingCenterHandlePosition(
-                displayBounds = hostBounds,
-                splitLeftRatio = state.splitLeftRatio,
-                splitGapPx = splitGapPx,
-                handleWidthPx = swapSizePx,
-                handleHeightPx = swapSizePx,
-            )
-            val swapY = (hostBounds.top + swapTopInsetPx).coerceIn(
-                hostBounds.top,
-                (hostBounds.bottom - swapSizePx).coerceAtLeast(hostBounds.top),
-            )
-            showOrUpdate(
-                activity = activity,
-                kind = HandleKind.SWAP,
-                availableWidthPx = swapPos.availableWidthPx,
-                floatingBarMode = false,
-                barCenterInWindowPx = Float.NaN,
-                widthPx = swapSizePx,
-                heightPx = swapSizePx,
-                x = swapPos.windowX,
-                y = swapY,
-            )
+            if (splitPickerVisible) {
+                hideHandle(HandleKind.SWAP)
+            } else {
+                val swapSizePx = (60f * density).roundToInt()
+                val swapTopInsetPx = (8f * density).roundToInt()
+                val swapPos = computeFloatingCenterHandlePosition(
+                    displayBounds = hostBounds,
+                    splitLeftRatio = visualSplitLeftRatio,
+                    splitGapPx = splitGapPx,
+                    handleWidthPx = swapSizePx,
+                    handleHeightPx = swapSizePx,
+                )
+                val swapY = (hostBounds.top + swapTopInsetPx).coerceIn(
+                    hostBounds.top,
+                    (hostBounds.bottom - swapSizePx).coerceAtLeast(hostBounds.top),
+                )
+                showOrUpdate(
+                    activity = activity,
+                    kind = HandleKind.SWAP,
+                    availableWidthPx = swapPos.availableWidthPx,
+                    floatingBarMode = false,
+                    barCenterInWindowPx = Float.NaN,
+                    widthPx = swapSizePx,
+                    heightPx = swapSizePx,
+                    x = swapPos.windowX,
+                    y = swapY,
+                )
+            }
         }
     }
 
@@ -468,6 +493,7 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                     var accumulatedDx = 0f
                     var ratio = 1f
                     var dragStartRatio = ratio
+                    var dragPickerOnLeft = false
                     var lastUpdateAtMs = 0L
                     detectHorizontalDragGestures(
                         onDragStart = {
@@ -490,12 +516,17 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                             gestureInProgress.value = handle.dragging
                             onUserInteraction(MotionEvent.ACTION_DOWN)
                             accumulatedDx = 0f
-                            dragStartRatio = LauncherVirtualDisplayManager.uiState.value.splitLeftRatio
+                            val currentState = LauncherVirtualDisplayManager.uiState.value
+                            dragStartRatio = currentState.splitLeftRatio
+                            dragPickerOnLeft = currentState.splitPickerVisible && currentState.splitPickerOnLeft
                             ratio = if (kind == HandleKind.LEFT || kind == HandleKind.RIGHT) 1f else dragStartRatio
                             lastUpdateAtMs = 0L
                         },
                         onDragEnd = {
                             if (!handle.dragging) return@detectHorizontalDragGestures
+                            handle.dragging = false
+                            gestureInProgress.value = false
+                            handle.window.hide()
                             if (kind == HandleKind.LEFT || kind == HandleKind.RIGHT) {
                                 applyRatio(kind, ratio)
                                 LauncherVirtualDisplayManager.finishInteractiveSplit(
@@ -504,22 +535,20 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                             } else {
                                 LauncherVirtualDisplayManager.finishVisibleSplitResize(ratio)
                             }
-                            handle.dragging = false
-                            gestureInProgress.value = false
-                            handle.window.hide()
                             onUserInteraction(MotionEvent.ACTION_UP)
                         },
                         onDragCancel = {
-                            if (handle.dragging) {
+                            val wasDragging = handle.dragging
+                            handle.dragging = false
+                            gestureInProgress.value = false
+                            handle.window.hide()
+                            if (wasDragging) {
                                 if (kind == HandleKind.LEFT || kind == HandleKind.RIGHT) {
                                     LauncherVirtualDisplayManager.cancelInteractiveSplit()
                                 } else {
                                     LauncherVirtualDisplayManager.cancelVisibleSplitResize(dragStartRatio)
                                 }
                             }
-                            handle.dragging = false
-                            gestureInProgress.value = false
-                            handle.window.hide()
                             onUserInteraction(MotionEvent.ACTION_UP)
                         },
                         onHorizontalDrag = { change, dragAmount ->
@@ -532,7 +561,12 @@ internal object LauncherVirtualDisplaySplitHandleOverlay {
                                 HandleKind.CENTER_LEFT,
                                 HandleKind.CENTER_RIGHT,
                                 HandleKind.CENTER_BAR,
-                                -> dragStartRatio + accumulatedDx / availableWidthPx
+                                -> computeSplitResizeRatioFromDrag(
+                                    dragStartRatio = dragStartRatio,
+                                    accumulatedDx = accumulatedDx,
+                                    availableWidthPx = availableWidthPx,
+                                    pickerOnLeft = dragPickerOnLeft,
+                                )
                                 HandleKind.SWAP -> dragStartRatio
                             }
                             val now = SystemClock.uptimeMillis()

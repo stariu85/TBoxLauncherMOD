@@ -161,8 +161,20 @@ internal fun NewSettingsAssistantSection(
             modelsState.totalCount,
             AssistantModelStore.formatBytes(modelsState.totalDownloadedBytes),
         )
-        assistantState.modelsLoaded -> "Готов (модели в ОЗУ)"
-        else -> "Готов к запуску"
+        assistantState.modelsLoaded -> stringResource(R.string.assistant_status_ram_all)
+        assistantState.audioLoaded && assistantState.llmLoading ->
+            stringResource(R.string.assistant_status_ram_base_loading_llm)
+        assistantState.audioLoaded -> stringResource(R.string.assistant_status_ram_base)
+        assistantState.llmLoaded -> stringResource(R.string.assistant_status_ram_llm)
+        else -> stringResource(R.string.assistant_status_ready_idle)
+    }
+
+    val statusBadgeValue = when {
+        assistantState.modelsLoaded -> "RAM"
+        assistantState.audioLoaded && assistantState.llmLoading -> "STT→RAM"
+        assistantState.audioLoaded -> "STT"
+        assistantState.llmLoaded -> "LLM"
+        else -> "${modelsState.completedCount}/${modelsState.totalCount}"
     }
 
     Column(
@@ -174,7 +186,7 @@ internal fun NewSettingsAssistantSection(
         ) {
             NewSettingsValueRow(
                 label = statusText,
-                value = if (assistantState.modelsLoaded) "RAM" else "${modelsState.completedCount}/${modelsState.totalCount}",
+                value = statusBadgeValue,
             )
             if (assistantState.lastTranscript.isNotBlank()) {
                 NewSettingsHelperText(
@@ -213,7 +225,7 @@ internal fun NewSettingsAssistantSection(
                     },
                     modifier = Modifier.weight(1f),
                 )
-                if (modelsState.isReady && !assistantState.modelsLoaded && !assistantState.isBusy) {
+                if (modelsState.isReady && !assistantState.modelsLoaded && !assistantState.isBusy && !assistantState.llmLoading) {
                     NewSettingsActionButton(
                         label = stringResource(R.string.assistant_preload_button),
                         onClick = { AssistantOrchestrator.preloadModels(context) },
@@ -982,14 +994,14 @@ internal fun NewSettingsAssistantSection(
                     label = stringResource(R.string.assistant_reset_context_button),
                     onClick = { AssistantOrchestrator.resetContext() },
                     style = NewSettingsButtonStyle.Secondary,
-                    enabled = assistantState.modelsLoaded && !assistantState.isBusy,
+                    enabled = assistantState.llmLoaded && !assistantState.isBusy,
                     modifier = Modifier.weight(1f),
                 )
                 NewSettingsActionButton(
                     label = stringResource(R.string.assistant_unload_button),
                     onClick = { AssistantOrchestrator.unloadModels() },
                     style = NewSettingsButtonStyle.Secondary,
-                    enabled = assistantState.modelsLoaded,
+                    enabled = assistantState.hasAnyLoaded || assistantState.llmLoading,
                     modifier = Modifier.weight(1f),
                 )
             }

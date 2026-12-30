@@ -2872,9 +2872,9 @@ internal object LauncherVirtualDisplayManager {
 
     fun beginVisibleSplitResize(): Boolean {
         val current = _uiState.value
-        if (current.mode != VirtualDisplayLayoutMode.SPLIT || current.splitPickerVisible ||
-            current.secondaryPackage.isNullOrBlank()
-        ) {
+        val canResizeSplitApps = !current.splitPickerVisible && !current.secondaryPackage.isNullOrBlank()
+        val canResizeSplitPicker = current.splitPickerVisible && !current.primaryPackage.isNullOrBlank()
+        if (current.mode != VirtualDisplayLayoutMode.SPLIT || (!canResizeSplitApps && !canResizeSplitPicker)) {
             return false
         }
         _visibleSplitResizeInProgress.value = true
@@ -2888,25 +2888,38 @@ internal object LauncherVirtualDisplayManager {
 
     fun updateVisibleSplitRatio(ratio: Float) {
         val current = _uiState.value
-        if (current.mode != VirtualDisplayLayoutMode.SPLIT || current.splitPickerVisible ||
-            current.secondaryPackage.isNullOrBlank()
-        ) {
+        val isSplitApps = !current.splitPickerVisible && !current.secondaryPackage.isNullOrBlank()
+        val isSplitPicker = current.splitPickerVisible && !current.primaryPackage.isNullOrBlank()
+        if (current.mode != VirtualDisplayLayoutMode.SPLIT || (!isSplitApps && !isSplitPicker)) {
             return
         }
+        val nextRatio = if (isSplitPicker) {
+            normalizeInteractiveSplitRatio(ratio)
+        } else {
+            ratio.coerceIn(0.2f, 0.8f)
+        }
         _uiState.value = current.copy(
-            splitLeftRatio = ratio.coerceIn(0.2f, 0.8f),
+            splitLeftRatio = nextRatio,
             revision = seqGen.incrementAndGet(),
         )
     }
 
     fun finishVisibleSplitResize(ratio: Float) {
         val current = _uiState.value
-        if (current.mode != VirtualDisplayLayoutMode.SPLIT || current.splitPickerVisible ||
-            current.secondaryPackage.isNullOrBlank()
-        ) {
+        val isSplitApps = !current.splitPickerVisible && !current.secondaryPackage.isNullOrBlank()
+        val isSplitPicker = current.splitPickerVisible && !current.primaryPackage.isNullOrBlank()
+        if (current.mode != VirtualDisplayLayoutMode.SPLIT || (!isSplitApps && !isSplitPicker)) {
             return
         }
         _visibleSplitResizeInProgress.value = false
+        if (isSplitPicker) {
+            if (ratio > 0.8f) {
+                cancelInteractiveSplit()
+            } else {
+                updateVisibleSplitRatio(ratio.coerceIn(0.2f, 0.8f))
+            }
+            return
+        }
         when (resolveVirtualDisplaySplitCollapse(ratio)) {
             VirtualDisplaySplitCollapse.NONE -> updateVisibleSplitRatio(ratio)
             VirtualDisplaySplitCollapse.PRIMARY -> collapseVisibleSplit(current, keepPrimary = false)

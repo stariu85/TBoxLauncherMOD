@@ -102,6 +102,7 @@ internal class VdRoundedGlRenderer(
         width: Int,
         height: Int,
         radiusPx: Float,
+        onReady: ((Int, Int) -> Unit)? = null,
     ) {
         if (released || outputDetached || !outputSurface.isValid || width <= 0 || height <= 0) return
         glHandler.post {
@@ -124,6 +125,13 @@ internal class VdRoundedGlRenderer(
                     ensureWindowSurfaceMatches(outputSurface, width, height)
                     surfaceTexture?.setDefaultBufferSize(width, height)
                     scheduleDrawLocked()
+                    if (onReady != null) {
+                        mainHandler.post {
+                            if (!released && !outputDetached) {
+                                onReady(width, height)
+                            }
+                        }
+                    }
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "EGL/GL error on slot=$slot: ${t.message}", t)

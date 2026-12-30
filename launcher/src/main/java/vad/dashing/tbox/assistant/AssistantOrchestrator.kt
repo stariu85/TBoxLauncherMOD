@@ -93,6 +93,10 @@ internal data class AssistantUiState(
     val lastSttMs: Long = 0L,
     val lastLlmMs: Long = 0L,
     val modelsLoaded: Boolean = false,
+    val audioLoaded: Boolean = false,
+    val llmLoaded: Boolean = false,
+    val llmLoading: Boolean = false,
+    val yandexTtsActiveOnStartup: Boolean = false,
     val errorMessage: String? = null,
     val cloudFallbackTriggered: Boolean = false,
     val phoneChoices: List<AssistantPhoneChoice> = emptyList(),
@@ -101,6 +105,9 @@ internal data class AssistantUiState(
     val trainingPhrase: String = "",
     val trainingSteps: List<RecordedTrainingStep> = emptyList(),
 ) {
+    val hasAnyLoaded: Boolean
+        get() = audioLoaded || llmLoaded
+
     val isTraining: Boolean
         get() = stage == AssistantStage.TRAINING_RECORDING_PHRASE ||
             stage == AssistantStage.TRAINING_CONFIRM_OVERWRITE ||
@@ -115,6 +122,20 @@ internal data class AssistantUiState(
             stage == AssistantStage.EXECUTING ||
             isTraining
 }
+
+internal fun shouldTriggerBackgroundLlmLoad(
+    isUserInvocation: Boolean,
+    autoUnloadEnabled: Boolean,
+    deepSeekAvailable: Boolean,
+    llmAlreadyLoaded: Boolean,
+    llmLoadInProgress: Boolean,
+    llmModelPresent: Boolean,
+): Boolean = isUserInvocation &&
+    !autoUnloadEnabled &&
+    !deepSeekAvailable &&
+    !llmAlreadyLoaded &&
+    !llmLoadInProgress &&
+    llmModelPresent
 
 @Suppress("DEPRECATION")
 internal fun shouldUnloadAssistantOnTrimMemory(level: Int): Boolean =
@@ -158,6 +179,8 @@ internal object AssistantOrchestrator {
 
     @Volatile
     private var incomingCallStatusCallback: ((String?) -> Unit)? = null
+    @Volatile
+    private var backgroundLlmLoadJob: Job? = null
     @Volatile
     private var unloadJob: Job? = null
     private var autoHideJob: Job? = null
@@ -220,8 +243,8 @@ internal object AssistantOrchestrator {
             scheduleOverlayHide()
             return
         }
-        if (!AssistantModelStore.areAllModelsPresent(appContext)) {
-            DclLogRecorder.log("Assistant", "Voice session aborted: models missing")
+        if (!AssistantModelStore.areAudioModelsPresent(appContext)) {
+            DclLogRecorder.log("Assistant", "Voice session aborted: audio models missing")
             showOverlay(appContext)
             _state.update {
                 it.copy(
@@ -242,7 +265,8 @@ internal object AssistantOrchestrator {
             try {
                 AssistantSoundPlayer.init(appContext)
                 AssistantTtsEngine.stop()
-                if (!ensureModelsLoaded(appContext)) return@launch
+                if (!ensureAudioLoaded(appContext)) return@launch
+                scheduleBackgroundLlmLoadForUser(appContext)
 
                 _state.update {
                     it.copy(
@@ -378,18 +402,6 @@ internal object AssistantOrchestrator {
                     return@launch
                 }
 
-                if (!AssistantModelStore.areAllModelsPresent(appContext)) {
-                    _state.update {
-                        it.copy(
-                            stage = AssistantStage.ERROR,
-                            statusText = "Модели не скачаны",
-                            errorMessage = "Сначала скачайте необходимые файлы моделей",
-                        )
-                    }
-                    scheduleOverlayHide()
-                    return@launch
-                }
-                if (!ensureModelsLoaded(appContext)) return@launch
                 processTextInternal(appContext, trimmed)
             } catch (_: CancellationException) {
                 _state.update { it.copy(stage = AssistantStage.IDLE, statusText = "Отменено") }
@@ -415,26 +427,36 @@ internal object AssistantOrchestrator {
         if (LauncherSafeMode.isActive) return
         if (!AssistantConfig.isAutoLoadOnStartupEnabled(appContext)) return
         if (!startupAutoLoadAttempted.compareAndSet(false, true)) return
-        if (!AssistantModelStore.areAllModelsPresent(appContext)) {
-            DclLogRecorder.log("Assistant", "Startup auto-load skipped: models missing")
+        if (!AssistantModelStore.areAudioModelsPresent(appContext)) {
+            DclLogRecorder.log("Assistant", "Startup auto-load skipped: audio models missing")
             return
         }
-        if (audioEngine.isLoaded && llmEngine.isLoaded) return
+        if (audioEngine.isLoaded) return
         if (activeJob?.isActive == true) return
 
-        DclLogRecorder.log("Assistant", "Startup auto-load scheduled (+${STARTUP_AUTO_LOAD_DELAY_MS}ms)")
+        DclLogRecorder.log("Assistant", "Startup auto-load scheduled (+${STARTUP_AUTO_LOAD_DELAY_MS}ms, mode=modular)")
         activeJob = scope.launch {
             delay(STARTUP_AUTO_LOAD_DELAY_MS)
             if (!AssistantConfig.isAutoLoadOnStartupEnabled(appContext)) return@launch
-            if (audioEngine.isLoaded && llmEngine.isLoaded) return@launch
-            if (!AssistantModelStore.areAllModelsPresent(appContext)) return@launch
+            if (audioEngine.isLoaded) return@launch
+            if (!AssistantModelStore.areAudioModelsPresent(appContext)) return@launch
 
-            DclLogRecorder.log("Assistant", "Startup auto-load started")
-            val loaded = ensureModelsLoaded(appContext)
+            DclLogRecorder.log("Assistant", "Startup auto-load started (VAD/STT only; LLM & local TTS stay lazy)")
+            val loaded = ensureAudioLoaded(appContext)
             if (loaded) {
                 currentCoroutineContext().ensureActive()
+                val yandexTtsReady = runCatching {
+                    AssistantTtsEngine.isYandexTtsReadyForStartup(appContext)
+                }.getOrDefault(false)
+                val deepSeekReady = runCatching {
+                    resolveDefaultDeepSeekFallbackOrNull(appContext)?.isLikelyAvailable() == true
+                }.getOrDefault(false)
                 val readyMessage = appContext.getString(R.string.assistant_ready_message)
-                DclLogRecorder.log("Assistant", "Startup auto-load completed")
+                DclLogRecorder.log(
+                    "Assistant",
+                    "Startup auto-load completed (mode=modular, audio=true, llm=${llmEngine.isLoaded}, " +
+                        "deepSeekReady=$deepSeekReady, yandexTtsSkipLocal=$yandexTtsReady)",
+                )
                 _state.update {
                     it.copy(
                         stage = AssistantStage.RESULT,
@@ -445,7 +467,10 @@ internal object AssistantOrchestrator {
                         lastRawJson = "",
                         lastSttMs = 0L,
                         lastLlmMs = 0L,
-                        modelsLoaded = true,
+                        audioLoaded = audioEngine.isLoaded,
+                        llmLoaded = llmEngine.isLoaded,
+                        modelsLoaded = audioEngine.isLoaded && llmEngine.isLoaded,
+                        yandexTtsActiveOnStartup = yandexTtsReady,
                         errorMessage = null,
                     )
                 }
@@ -469,7 +494,9 @@ internal object AssistantOrchestrator {
                     it.copy(
                         stage = AssistantStage.IDLE,
                         statusText = readyMessage,
-                        modelsLoaded = true,
+                        audioLoaded = audioEngine.isLoaded,
+                        llmLoaded = llmEngine.isLoaded,
+                        modelsLoaded = audioEngine.isLoaded && llmEngine.isLoaded,
                         errorMessage = null,
                     )
                 }
@@ -549,8 +576,8 @@ internal object AssistantOrchestrator {
     ) {
         val appContext = context.applicationContext
         if (!AssistantConfig.isAnnounceIncomingCallEnabled(appContext)) return
-        if (!AssistantModelStore.areAllModelsPresent(appContext)) {
-            DclLogRecorder.log("Assistant", "Incoming call announce skipped: assistant models missing")
+        if (!AssistantModelStore.areAudioModelsPresent(appContext)) {
+            DclLogRecorder.log("Assistant", "Incoming call announce skipped: audio models missing")
             return
         }
         val yandexEnabled = AssistantConfig.isYandexTtsEnabled(appContext)
@@ -783,7 +810,7 @@ internal object AssistantOrchestrator {
             scheduleOverlayHide()
             return
         }
-        if (!AssistantModelStore.areAllModelsPresent(appContext)) {
+        if (!AssistantModelStore.areAudioModelsPresent(appContext)) {
             _state.update {
                 it.copy(
                     stage = AssistantStage.ERROR,
@@ -799,7 +826,7 @@ internal object AssistantOrchestrator {
         activeJob = scope.launch {
             try {
                 AssistantSoundPlayer.init(appContext)
-                if (!ensureModelsLoaded(appContext)) return@launch
+                if (!ensureAudioLoaded(appContext)) return@launch
 
                 val phrasePrompt = appContext.getString(R.string.assistant_training_say_phrase)
                 _state.update {
@@ -1315,7 +1342,72 @@ internal object AssistantOrchestrator {
     private fun hasAnyModelsLoaded(): Boolean =
         audioEngine.isLoaded ||
             llmEngine.isLoaded ||
+            backgroundLlmLoadJob?.isActive == true ||
             AssistantTtsEngine.state.value.loadedModel != null
+
+    private fun syncLoadedFlags(llmLoadingOverride: Boolean? = null) {
+        val audioLoaded = audioEngine.isLoaded
+        val llmLoaded = llmEngine.isLoaded
+        _state.update {
+            it.copy(
+                audioLoaded = audioLoaded,
+                llmLoaded = llmLoaded,
+                modelsLoaded = audioLoaded && llmLoaded,
+                llmLoading = llmLoadingOverride ?: (backgroundLlmLoadJob?.isActive == true && !llmLoaded),
+            )
+        }
+    }
+
+    private fun scheduleBackgroundLlmLoadForUser(context: Context) {
+        val appContext = context.applicationContext
+        if (AssistantConfig.isAutoUnloadEnabled(appContext)) return
+        if (llmEngine.isLoaded || backgroundLlmLoadJob?.isActive == true) return
+        if (!AssistantModelStore.isLlmModelPresent(appContext)) return
+
+        val job = scope.launch {
+            try {
+                unloadJob?.join()
+                val deepSeekAvailable = runCatching {
+                    resolveDefaultDeepSeekFallbackOrNull(appContext)?.isLikelyAvailable() == true
+                }.getOrDefault(false)
+                val shouldStart = shouldTriggerBackgroundLlmLoad(
+                    isUserInvocation = true,
+                    autoUnloadEnabled = AssistantConfig.isAutoUnloadEnabled(appContext),
+                    deepSeekAvailable = deepSeekAvailable,
+                    llmAlreadyLoaded = llmEngine.isLoaded,
+                    llmLoadInProgress = false,
+                    llmModelPresent = AssistantModelStore.isLlmModelPresent(appContext),
+                )
+                if (!shouldStart) {
+                    if (deepSeekAvailable) {
+                        DclLogRecorder.log(
+                            "Assistant",
+                            "Background LLM load skipped: DeepSeek is available",
+                        )
+                    }
+                    return@launch
+                }
+
+                _state.update { it.copy(llmLoading = true) }
+                DclLogRecorder.log("Assistant", "Background LLM load started (DeepSeek unavailable)")
+                val result = llmEngine.load(appContext)
+                if (result.isSuccess) {
+                    DclLogRecorder.log("Assistant", "Background LLM load completed")
+                } else {
+                    val msg = result.exceptionOrNull()?.message ?: "Ошибка загрузки Qwen3"
+                    DclLogRecorder.log("Assistant", "Background LLM load failed: $msg")
+                }
+            } catch (_: CancellationException) {
+                DclLogRecorder.log("Assistant", "Background LLM load canceled")
+            } finally {
+                if (backgroundLlmLoadJob === currentCoroutineContext()[Job]) {
+                    backgroundLlmLoadJob = null
+                }
+                syncLoadedFlags(llmLoadingOverride = false)
+            }
+        }
+        backgroundLlmLoadJob = job
+    }
 
     private suspend fun maybeAutoUnloadAfterSession(appContext: Context, sessionJob: Job?) {
         if (!AssistantConfig.isAutoUnloadEnabled(appContext) || _state.value.isTraining) return
@@ -1348,6 +1440,9 @@ internal object AssistantOrchestrator {
         AssistantTtsEngine.release()
         audioEngine.requestStopListening()
         llmEngine.cancelActiveInference()
+        val bgJob = backgroundLlmLoadJob
+        backgroundLlmLoadJob = null
+        bgJob?.cancel()
         activeJob?.cancel()
         activeJob = null
         audioEngine.release()
@@ -1355,6 +1450,7 @@ internal object AssistantOrchestrator {
         val previousUnload = unloadJob
         unloadJob = scope.launch {
             previousUnload?.join()
+            bgJob?.join()
             llmEngine.release()
             DclLogRecorder.log("Assistant", "Models unloaded from RAM")
             _state.update {
@@ -1362,25 +1458,35 @@ internal object AssistantOrchestrator {
                     it.copy(
                         stage = AssistantStage.IDLE,
                         statusText = "Модели выгружены из памяти",
+                        audioLoaded = false,
+                        llmLoaded = false,
+                        llmLoading = false,
                         modelsLoaded = false,
+                        yandexTtsActiveOnStartup = false,
                     )
                 } else {
-                    it.copy(modelsLoaded = false)
+                    it.copy(
+                        audioLoaded = false,
+                        llmLoaded = false,
+                        llmLoading = false,
+                        modelsLoaded = false,
+                        yandexTtsActiveOnStartup = false,
+                    )
                 }
             }
         }
     }
 
-    private suspend fun ensureModelsLoaded(context: Context): Boolean {
+    private suspend fun ensureAudioLoaded(context: Context): Boolean {
         unloadJob?.join()
-        if (audioEngine.isLoaded && llmEngine.isLoaded) {
-            _state.update { it.copy(modelsLoaded = true) }
+        if (audioEngine.isLoaded) {
+            syncLoadedFlags()
             return true
         }
         _state.update {
             it.copy(
                 stage = AssistantStage.LOADING_MODELS,
-                statusText = "Загружаю модели (первый запуск)…",
+                statusText = context.getString(R.string.assistant_loading_base_status),
                 errorMessage = null,
             )
         }
@@ -1394,7 +1500,56 @@ internal object AssistantOrchestrator {
             scheduleOverlayHide()
             return false
         }
-        val llmResult = llmEngine.load(context)
+        syncLoadedFlags()
+        return true
+    }
+
+    private suspend fun ensureLlmLoaded(context: Context): Boolean {
+        unloadJob?.join()
+        if (llmEngine.isLoaded) {
+            syncLoadedFlags()
+            return true
+        }
+        if (!AssistantModelStore.isLlmModelPresent(context)) {
+            _state.update {
+                it.copy(
+                    stage = AssistantStage.ERROR,
+                    statusText = context.getString(R.string.assistant_llm_not_downloaded_title),
+                    errorMessage = context.getString(R.string.assistant_llm_not_downloaded_desc),
+                )
+            }
+            scheduleOverlayHide()
+            return false
+        }
+        val pendingBgJob = backgroundLlmLoadJob
+        if (pendingBgJob != null && pendingBgJob.isActive) {
+            _state.update {
+                it.copy(
+                    stage = AssistantStage.LOADING_MODELS,
+                    statusText = context.getString(R.string.assistant_loading_llm_status),
+                    llmLoading = true,
+                    errorMessage = null,
+                )
+            }
+            pendingBgJob.join()
+            if (llmEngine.isLoaded) {
+                syncLoadedFlags(llmLoadingOverride = false)
+                return true
+            }
+        }
+        _state.update {
+            it.copy(
+                stage = AssistantStage.LOADING_MODELS,
+                statusText = context.getString(R.string.assistant_loading_llm_status),
+                llmLoading = true,
+                errorMessage = null,
+            )
+        }
+        val llmResult = try {
+            llmEngine.load(context)
+        } finally {
+            syncLoadedFlags(llmLoadingOverride = false)
+        }
         if (llmResult.isFailure) {
             val msg = llmResult.exceptionOrNull()?.message ?: "Ошибка загрузки Qwen3"
             DclLogRecorder.log("Assistant", "LLM load failed: $msg")
@@ -1404,7 +1559,13 @@ internal object AssistantOrchestrator {
             scheduleOverlayHide()
             return false
         }
-        _state.update { it.copy(modelsLoaded = true) }
+        syncLoadedFlags(llmLoadingOverride = false)
+        return true
+    }
+
+    private suspend fun ensureModelsLoaded(context: Context): Boolean {
+        if (!ensureAudioLoaded(context)) return false
+        if (!ensureLlmLoaded(context)) return false
         return true
     }
 
@@ -1436,22 +1597,15 @@ internal object AssistantOrchestrator {
                 clause to tryFastPath(context, clause)
             }
             if (resolvedClauses.any { it.second != null }) {
-                _state.update {
-                    it.copy(
-                        stage = AssistantStage.THINKING,
-                        statusText = "Анализирую команды…",
-                    )
-                }
                 val combinedCalls = mutableListOf<Triple<AssistantToolCall, String, Boolean>>()
                 var totalLatencyMs = SystemClock.elapsedRealtime() - fastStart
                 for ((clause, fastMatch) in resolvedClauses) {
                     if (fastMatch != null) {
                         combinedCalls += Triple(fastMatch.toToolCall(), "", true)
                     } else {
-                        val llmResult = llmEngine.infer(clause).getOrThrow()
-                        totalLatencyMs += llmResult.inferenceMs
-                        val parsed = AssistantToolParser.parse(llmResult.rawJson).getOrThrow()
-                        combinedCalls += Triple(parsed, llmResult.rawJson, false)
+                        val routed = inferToolCallWithCloudFirst(context, clause) ?: return
+                        totalLatencyMs += routed.latencyMs
+                        combinedCalls += Triple(routed.call, routed.rawJson, false)
                     }
                 }
                 executeCompoundCalls(
@@ -1464,6 +1618,61 @@ internal object AssistantOrchestrator {
             }
         }
 
+        val routed = inferToolCallWithCloudFirst(context, userText) ?: return
+        executeParsedTool(
+            context = context,
+            userText = userText,
+            parsed = routed.call,
+            rawJson = routed.rawJson,
+            latencyMs = routed.latencyMs,
+            isFastPath = false,
+            cloudTriggered = routed.viaCloud,
+        )
+    }
+
+    private data class RoutedToolCall(
+        val call: AssistantToolCall,
+        val rawJson: String,
+        val latencyMs: Long,
+        val viaCloud: Boolean,
+    )
+
+    private suspend fun inferToolCallWithCloudFirst(
+        context: Context,
+        userText: String,
+    ): RoutedToolCall? {
+        val deepSeek = resolveDefaultDeepSeekFallbackOrNull(context)
+        if (deepSeek != null) {
+            _state.update {
+                it.copy(
+                    stage = AssistantStage.THINKING,
+                    statusText = context.getString(R.string.assistant_thinking_online),
+                    errorMessage = null,
+                )
+            }
+            val baseSnapshot = runCatching { AssistantTools.buildVehicleStateSnapshot() }.getOrDefault("")
+            val enrichedContext = runCatching {
+                AssistantLocationWeatherProvider.buildCloudContext(context, userText, baseSnapshot)
+            }.getOrDefault(baseSnapshot)
+            when (val routeResult = deepSeek.routeToolCall(userText, enrichedContext, history.toList())) {
+                is DeepSeekToolRouteResult.ToolCall -> {
+                    return RoutedToolCall(
+                        call = routeResult.call,
+                        rawJson = "[deepseek] ${routeResult.rawJson}",
+                        latencyMs = routeResult.inferenceMs,
+                        viaCloud = true,
+                    )
+                }
+                is DeepSeekToolRouteResult.Unavailable -> {
+                    DclLogRecorder.log(
+                        "Assistant",
+                        "DeepSeek route unavailable (${routeResult.reason}), falling back to local Qwen3",
+                    )
+                }
+            }
+        }
+
+        if (!ensureLlmLoaded(context)) return null
         _state.update {
             it.copy(
                 stage = AssistantStage.THINKING,
@@ -1472,13 +1681,11 @@ internal object AssistantOrchestrator {
         }
         val llmResult = llmEngine.infer(userText).getOrThrow()
         val parsed = AssistantToolParser.parse(llmResult.rawJson).getOrThrow()
-        executeParsedTool(
-            context = context,
-            userText = userText,
-            parsed = parsed,
+        return RoutedToolCall(
+            call = parsed,
             rawJson = llmResult.rawJson,
             latencyMs = llmResult.inferenceMs,
-            isFastPath = false,
+            viaCloud = false,
         )
     }
 
@@ -1651,6 +1858,7 @@ internal object AssistantOrchestrator {
         latencyMs: Long,
         isFastPath: Boolean,
         snapshot: String = "",
+        cloudTriggered: Boolean = false,
     ) {
         _state.update {
             it.copy(
@@ -1659,11 +1867,16 @@ internal object AssistantOrchestrator {
                 lastToolName = parsed.tool,
                 lastRawJson = if (isFastPath) "[fast-path] ${parsed.tool} ${parsed.args}" else rawJson,
                 lastLlmMs = latencyMs,
+                cloudFallbackTriggered = cloudTriggered,
             )
         }
 
         val execution = AssistantTools.execute(context, parsed)
-        val sourceTag = if (isFastPath) "FastPath (${latencyMs}ms)" else "Tool call"
+        val sourceTag = when {
+            isFastPath -> "FastPath (${latencyMs}ms)"
+            cloudTriggered -> "DeepSeek route (${latencyMs}ms)"
+            else -> "Tool call"
+        }
         DclLogRecorder.log(
             "Assistant",
             "$sourceTag: tool=${parsed.tool} args=${parsed.args} reply=\"${parsed.reply}\"",
@@ -1766,16 +1979,23 @@ internal object AssistantOrchestrator {
         scheduleOverlayHide(hideDelay)
     }
 
-    private fun resolveActiveCloudFallback(context: Context): AssistantCloudFallback {
-        val current = cloudFallback
-        if (current !== UnconfiguredAssistantCloudFallback) {
-            return current
+    private fun resolveDefaultDeepSeekFallbackOrNull(context: Context): DeepSeekCloudFallback? {
+        if (cloudFallback !== UnconfiguredAssistantCloudFallback) {
+            return null
         }
         return defaultDeepSeekFallback ?: synchronized(this) {
             defaultDeepSeekFallback ?: DeepSeekCloudFallback(context.applicationContext).also {
                 defaultDeepSeekFallback = it
             }
         }
+    }
+
+    private fun resolveActiveCloudFallback(context: Context): AssistantCloudFallback {
+        val current = cloudFallback
+        if (current !== UnconfiguredAssistantCloudFallback) {
+            return current
+        }
+        return resolveDefaultDeepSeekFallbackOrNull(context)!!
     }
 
     private suspend fun resolveCloudDelegation(
@@ -1921,7 +2141,7 @@ internal object AssistantOrchestrator {
                 withContext(NonCancellable) {
                     runCatching { llmEngine.release() }
                     DclLogRecorder.log("Assistant", "External LLM auto-unloaded from RAM")
-                    _state.update { it.copy(modelsLoaded = audioEngine.isLoaded && llmEngine.isLoaded) }
+                    syncLoadedFlags()
                 }
             }
             externalLlmBusy.set(false)

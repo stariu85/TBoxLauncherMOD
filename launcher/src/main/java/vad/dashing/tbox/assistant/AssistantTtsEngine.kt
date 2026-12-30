@@ -96,8 +96,37 @@ internal object AssistantTtsEngine {
     @Volatile
     private var idleUnloadJob: Job? = null
 
+    @Volatile
+    internal var yandexLastAvailable: Boolean? = null
+
     private val _state = MutableStateFlow(AssistantTtsEngineState())
     val state: StateFlow<AssistantTtsEngineState> = _state.asStateFlow()
+
+    internal fun shouldSkipLocalTtsOnStartup(
+        yandexEnabled: Boolean,
+        networkAvailable: Boolean,
+        hasYandexKey: Boolean,
+        lastYandexHealthy: Boolean?,
+    ): Boolean = yandexEnabled && networkAvailable && hasYandexKey && lastYandexHealthy != false
+
+    /**
+     * Checks whether Yandex SpeechKit TTS is expected to work without issuing a paid synthesis call.
+     * Local TTS stays unloaded lazily until Yandex is disabled or fails at runtime.
+     */
+    suspend fun isYandexTtsReadyForStartup(context: Context): Boolean {
+        val appContext = context.applicationContext
+        val yandexEnabled = AssistantConfig.isYandexTtsEnabled(appContext)
+        if (!yandexEnabled) return false
+        val networkAvailable = AssistantCloudKeys.isNetworkAvailable(appContext)
+        if (!networkAvailable) return false
+        val hasKey = !AssistantCloudKeys.getYandexKey(appContext).isNullOrBlank()
+        return shouldSkipLocalTtsOnStartup(
+            yandexEnabled = yandexEnabled,
+            networkAvailable = networkAvailable,
+            hasYandexKey = hasKey,
+            lastYandexHealthy = yandexLastAvailable,
+        )
+    }
 
     fun voiceKey(model: AssistantTtsModel, voiceId: String): String = "${model.id}:$voiceId"
 
@@ -335,6 +364,14 @@ internal object AssistantTtsEngine {
 
                 when (result) {
                     is YandexSpeechKitTtsClient.SynthesisResult.Success -> {
+                        yandexLastAvailable = true
+                        if (activeBackend != null) {
+                            backendMutex.withLock {
+                                if (activeBackend != null) {
+                                    releaseBackendLocked(reason = "yandex-recovered")
+                                }
+                            }
+                        }
                         val audio = result.audio
                         val synthMs = SystemClock.elapsedRealtime() - synthStart
                         val audioMs = (audio.samples.size.toLong() * 1000L) / audio.sampleRate.toLong()
@@ -365,6 +402,7 @@ internal object AssistantTtsEngine {
                         )
                     }
                     is YandexSpeechKitTtsClient.SynthesisResult.Failure -> {
+                        yandexLastAvailable = false
                         DclLogRecorder.log(
                             "Assistant",
                             "Yandex TTS unavailable (${result.reason}); fallbackLocal=${fallbackLocalModel != null}",

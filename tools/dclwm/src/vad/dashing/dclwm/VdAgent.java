@@ -466,6 +466,12 @@ public final class VdAgent {
                 displayId = slot.displayId;
                 newlyCreated = true;
             } else {
+                try {
+                    slot.virtualDisplay.setSurface(surface);
+                } catch (Throwable err) {
+                    System.err.println("vdagent setSurface failed slot=" + slotIndex + ": " + unwrap(err));
+                }
+                slot.currentSurface = surface;
                 if (slot.width != width || slot.height != height || slot.densityDpi != densityDpi) {
                     try {
                         slot.virtualDisplay.resize(width, height, densityDpi);
@@ -476,12 +482,6 @@ public final class VdAgent {
                     slot.height = height;
                     slot.densityDpi = densityDpi;
                 }
-                try {
-                    slot.virtualDisplay.setSurface(surface);
-                } catch (Throwable err) {
-                    System.err.println("vdagent setSurface failed slot=" + slotIndex + ": " + unwrap(err));
-                }
-                slot.currentSurface = surface;
                 if (prevSurface != null && prevSurface != surface) {
                     try {
                         prevSurface.release();
