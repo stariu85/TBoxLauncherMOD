@@ -90,4 +90,48 @@ class RootSvcDclwmBridgeTest {
         assertFalse(empty.compatible)
         assertTrue(empty.allowFallback)
     }
+
+    @Test
+    fun failureDetailPreservesExceptionMessage() {
+        val failed = RootSvcResult.failed(
+            "diag-1",
+            null,
+            null,
+            null,
+            null,
+            "DeadObjectException",
+            "{\"ok\":false,\"err\":\"failed\",\"msg\":\"DeadObjectException\"}",
+        )
+        assertEquals("failed (DeadObjectException)", formatRootSvcFailureDetail(failed))
+        assertTrue(isDeadSystemBinderFailure(formatRootSvcFailureDetail(failed)))
+    }
+
+    @Test
+    fun deadSystemBinderDetectorMatchesExpectedErrorsOnly() {
+        assertTrue(isDeadSystemBinderFailure("DeadObjectException"))
+        assertTrue(isDeadSystemBinderFailure("failed (DeadSystemException)"))
+        assertTrue(isDeadSystemBinderFailure("android.os.DeadObjectException"))
+        assertTrue(isDeadSystemBinderFailure("binder died"))
+        assertFalse(isDeadSystemBinderFailure("forbidden"))
+        assertFalse(isDeadSystemBinderFailure("timeout"))
+        assertFalse(isDeadSystemBinderFailure(null))
+    }
+
+    @Test
+    fun vdAgentRecoveryCooldownPreventsTightKillLoop() {
+        assertTrue(shouldAttemptVdAgentRecovery(lastAttemptElapsedMs = 0L, nowElapsedMs = 1_000L, cooldownMs = 15_000L))
+        assertFalse(shouldAttemptVdAgentRecovery(lastAttemptElapsedMs = 10_000L, nowElapsedMs = 24_999L, cooldownMs = 15_000L))
+        assertTrue(shouldAttemptVdAgentRecovery(lastAttemptElapsedMs = 10_000L, nowElapsedMs = 25_000L, cooldownMs = 15_000L))
+    }
+
+    @Test
+    fun restartStaleVdAgentScriptTargetsOnlyVdAgentCmdline() {
+        val script = buildRestartStaleVdAgentScript()
+        assertTrue(script.contains("/proc/[0-9]*"))
+        assertTrue(script.contains("sh\\ *|*/sh\\ *) continue ;;"))
+        assertTrue(script.contains("app_process\\ *vad.dashing.dclwm.VdAgent*"))
+        assertTrue(script.contains("kill -9"))
+        assertTrue(script.contains("\"\$pid\" = \"\$\$\""))
+        assertFalse(script.contains("ServiceMain"))
+    }
 }

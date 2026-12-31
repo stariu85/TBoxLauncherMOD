@@ -89,6 +89,10 @@ private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_DPI = "exp_virtual_display_dp
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_DPI_PREFIX = "exp_virtual_display_app_dpi_"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_DPI_PREFIX =
     "exp_virtual_display_program_window_dpi_"
+private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_RESOLUTION_PREFIX =
+    "exp_virtual_display_app_resolution_"
+private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_RESOLUTION_PREFIX =
+    "exp_virtual_display_program_window_resolution_"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_AUTO_LAUNCH_PREFIX =
     "exp_virtual_display_program_window_auto_launch_"
 private const val KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_SHOW_ICON_PREFIX =
@@ -316,6 +320,63 @@ internal fun resolveExperimentalVirtualDisplayProgramWindowDpi(
     perWindowDpi
 } else {
     resolveExperimentalVirtualDisplayDpi(globalDpi, perAppDpi, usePerAppDpi)
+}
+
+internal enum class VirtualDisplayResolutionOption(
+    val storageValue: String,
+    val widthPx: Int,
+    val heightPx: Int,
+) {
+    AUTO("auto", 0, 0),
+    RES_1280X720("1280x720", 1280, 720),
+    RES_1600X900("1600x900", 1600, 900),
+    RES_1920X1080("1920x1080", 1920, 1080),
+    ;
+
+    val isCustom: Boolean get() = widthPx > 0 && heightPx > 0
+}
+
+internal val EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTIONS =
+    VirtualDisplayResolutionOption.values().toList()
+
+internal fun normalizeExperimentalVirtualDisplayResolution(
+    rawValue: String?,
+): VirtualDisplayResolutionOption =
+    EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTIONS.firstOrNull { it.storageValue == rawValue }
+        ?: VirtualDisplayResolutionOption.AUTO
+
+internal fun resolveExperimentalVirtualDisplayResolution(
+    perAppValue: String?,
+    usePerAppResolution: Boolean,
+): VirtualDisplayResolutionOption = if (usePerAppResolution) {
+    normalizeExperimentalVirtualDisplayResolution(perAppValue)
+} else {
+    VirtualDisplayResolutionOption.AUTO
+}
+
+internal fun resolveExperimentalVirtualDisplayProgramWindowResolution(
+    perAppValue: String?,
+    perWindowValue: String?,
+    usePerAppResolution: Boolean,
+): VirtualDisplayResolutionOption = when {
+    !usePerAppResolution -> VirtualDisplayResolutionOption.AUTO
+    !perWindowValue.isNullOrBlank() -> normalizeExperimentalVirtualDisplayResolution(perWindowValue)
+    else -> normalizeExperimentalVirtualDisplayResolution(perAppValue)
+}
+
+internal fun resolveVirtualDisplayBufferSize(
+    viewWidth: Int,
+    viewHeight: Int,
+    resolution: VirtualDisplayResolutionOption,
+): Pair<Int, Int> {
+    val safeViewW = normalizeVirtualDisplayDimension(viewWidth)
+    val safeViewH = normalizeVirtualDisplayDimension(viewHeight)
+    return if (resolution.isCustom) {
+        normalizeVirtualDisplayDimension(resolution.widthPx) to
+            normalizeVirtualDisplayDimension(resolution.heightPx)
+    } else {
+        safeViewW to safeViewH
+    }
 }
 
 internal fun toggleNewSettingsFavoriteId(
@@ -1089,6 +1150,12 @@ internal object LauncherAppConfigStore {
     private val experimentalVirtualDisplayProgramWindowDpiRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplayProgramWindowDpiRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplayProgramWindowDpiRevision
+    private val experimentalVirtualDisplayAppResolutionRevision = registeredRevisionFlow()
+    internal val experimentalVirtualDisplayAppResolutionRevisionFlow: StateFlow<Int> =
+        experimentalVirtualDisplayAppResolutionRevision
+    private val experimentalVirtualDisplayProgramWindowResolutionRevision = registeredRevisionFlow()
+    internal val experimentalVirtualDisplayProgramWindowResolutionRevisionFlow: StateFlow<Int> =
+        experimentalVirtualDisplayProgramWindowResolutionRevision
     private val experimentalVirtualDisplayProgramWindowAutoLaunchRevision = registeredRevisionFlow()
     internal val experimentalVirtualDisplayProgramWindowAutoLaunchRevisionFlow: StateFlow<Int> =
         experimentalVirtualDisplayProgramWindowAutoLaunchRevision
@@ -2449,6 +2516,75 @@ internal object LauncherAppConfigStore {
             .putInt(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_DPI_PREFIX + windowId, value)
             .apply()
         experimentalVirtualDisplayProgramWindowDpiRevision.update { it + 1 }
+    }
+
+    fun experimentalVirtualDisplayResolution(
+        context: Context,
+        packageName: String,
+    ): VirtualDisplayResolutionOption {
+        val perAppValue = if (packageName.isBlank()) {
+            null
+        } else {
+            prefs(context).getString(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_RESOLUTION_PREFIX + packageName, null)
+        }
+        return resolveExperimentalVirtualDisplayResolution(
+            perAppValue = perAppValue,
+            usePerAppResolution = experimentalVirtualDisplayOneAppPerDisplay(context),
+        )
+    }
+
+    fun setExperimentalVirtualDisplayResolution(
+        context: Context,
+        packageName: String,
+        resolution: VirtualDisplayResolutionOption,
+    ) {
+        if (packageName.isBlank()) return
+        prefs(context).edit()
+            .putString(
+                KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_RESOLUTION_PREFIX + packageName,
+                resolution.storageValue,
+            )
+            .apply()
+        experimentalVirtualDisplayAppResolutionRevision.update { it + 1 }
+    }
+
+    fun experimentalVirtualDisplayProgramWindowResolution(
+        context: Context,
+        windowId: String,
+        packageName: String,
+    ): VirtualDisplayResolutionOption {
+        val perWindowValue = if (windowId.isBlank()) {
+            null
+        } else {
+            prefs(context)
+                .getString(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_RESOLUTION_PREFIX + windowId, null)
+        }
+        val perAppValue = if (packageName.isBlank()) {
+            null
+        } else {
+            prefs(context)
+                .getString(KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_APP_RESOLUTION_PREFIX + packageName, null)
+        }
+        return resolveExperimentalVirtualDisplayProgramWindowResolution(
+            perAppValue = perAppValue,
+            perWindowValue = perWindowValue,
+            usePerAppResolution = experimentalVirtualDisplayOneAppPerDisplay(context),
+        )
+    }
+
+    fun setExperimentalVirtualDisplayProgramWindowResolution(
+        context: Context,
+        windowId: String,
+        resolution: VirtualDisplayResolutionOption,
+    ) {
+        if (windowId.isBlank()) return
+        prefs(context).edit()
+            .putString(
+                KEY_EXPERIMENTAL_VIRTUAL_DISPLAY_PROGRAM_WINDOW_RESOLUTION_PREFIX + windowId,
+                resolution.storageValue,
+            )
+            .apply()
+        experimentalVirtualDisplayProgramWindowResolutionRevision.update { it + 1 }
     }
 
     fun experimentalVirtualDisplayProgramWindowAutoLaunch(

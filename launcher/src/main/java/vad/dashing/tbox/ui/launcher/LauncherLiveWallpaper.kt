@@ -11,6 +11,7 @@ import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
 import android.media.MediaCodec
 import android.media.MediaMetadataRetriever
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -877,6 +878,37 @@ internal fun nextLiveVideoSurfaceViewMountReady(
     return isWindowFocused || allowWithoutFocus
 }
 
+internal const val PIXEL_COPY_SAFE_MIN_SDK = Build.VERSION_CODES.Q
+
+/**
+ * On Android 9 (API 28), [PixelCopy.request] invokes `Surface.getLastQueuedBuffer()` ->
+ * `BnGraphicBufferProducer::onTransact(GET_LAST_QUEUED_BUFFER)` inside `surfaceflinger`.
+ * AOSP API 28 `BufferQueueProducer::queueBuffer()` moves `mLastQueueBufferFence` under
+ * `mCallbackMutex` while `getLastQueuedBuffer()` reads it under `mCore->mMutex`, and
+ * `onTransact` serializes `*fence` without a null check (fixed in Android 10 / API 29),
+ * causing `SIGSEGV` in `android::Fence::getFdCount()` and a full framework soft reboot.
+ */
+internal fun isPixelCopySafeOnApiLevel(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+    sdkInt >= PIXEL_COPY_SAFE_MIN_SDK
+
+internal fun resolveLiveVideoUseSurfaceView(
+    surfaceViewSettingEnabled: Boolean,
+    ambilightMode: WallpaperAmbilightMode,
+    ambilightAnimateLive: Boolean,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+): Boolean {
+    if (!surfaceViewSettingEnabled) return false
+    // Live animated ambilight needs continuous frame readback; on API <= 28 force TextureView
+    // (`getBitmap`) instead of SurfaceView (`PixelCopy`) to avoid SurfaceFlinger Fence crashes.
+    if (!isPixelCopySafeOnApiLevel(sdkInt) &&
+        ambilightAnimateLive &&
+        ambilightMode != WallpaperAmbilightMode.OFF
+    ) {
+        return false
+    }
+    return true
+}
+
 internal fun shouldMountLiveVideoSurfaceView(
     playbackFailed: Boolean,
     mountReady: Boolean,
@@ -1186,6 +1218,9 @@ private suspend fun captureSurfaceViewBitmap(
     surfaceView: SurfaceView,
     destination: Bitmap,
 ): Bitmap? {
+    if (!isPixelCopySafeOnApiLevel()) {
+        return null
+    }
     val surface = surfaceView.holder.surface
     if (surface == null || !surface.isValid || surfaceView.width <= 0 || surfaceView.height <= 0) {
         return null
@@ -1712,10 +1747,35 @@ private fun LiveVideoWallpaperLayer(
         posterLoadCompleted = true
     }
 
+    val ambilightRevision by LauncherAppConfigStore.wallpaperAmbilightRevisionFlow
+        .collectAsStateWithLifecycle()
+    val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
+        .collectAsStateWithLifecycle()
+    val userAmbilightMode = remember(context, ambilightRevision) {
+        LauncherAppConfigStore.wallpaperAmbilightMode(context)
+    }
+    val floatingUiEnabled = remember(context, floatingUiRevision) {
+        LauncherAppConfigStore.experimentalFloatingUi(context)
+    }
+    val ambilightMode = resolveAmbilightComputeMode(userAmbilightMode, floatingUiEnabled)
+    val ambilightAnimateLive = remember(context, ambilightRevision) {
+        LauncherAppConfigStore.wallpaperAmbilightAnimateLive(context)
+    }
+    val ambilightLiveFps = remember(context, ambilightRevision) {
+        LauncherAppConfigStore.wallpaperAmbilightAnimateLiveFps(context)
+    }
+
     val liveWallpaperSurfaceViewRevision by LauncherAppConfigStore.experimentalLiveWallpaperSurfaceViewRevisionFlow
         .collectAsStateWithLifecycle()
-    val useSurfaceView = remember(context, liveWallpaperSurfaceViewRevision) {
+    val surfaceViewSettingEnabled = remember(context, liveWallpaperSurfaceViewRevision) {
         LauncherAppConfigStore.experimentalLiveWallpaperSurfaceView(context)
+    }
+    val useSurfaceView = remember(surfaceViewSettingEnabled, ambilightMode, ambilightAnimateLive) {
+        resolveLiveVideoUseSurfaceView(
+            surfaceViewSettingEnabled = surfaceViewSettingEnabled,
+            ambilightMode = ambilightMode,
+            ambilightAnimateLive = ambilightAnimateLive,
+        )
     }
 
     val savedSurfacePositionHolder = remember(filePath, wallpaperRevision) { intArrayOf(0) }
@@ -1837,23 +1897,6 @@ private fun LiveVideoWallpaperLayer(
         playbackFailed = false
     }
 
-    val ambilightRevision by LauncherAppConfigStore.wallpaperAmbilightRevisionFlow
-        .collectAsStateWithLifecycle()
-    val floatingUiRevision by LauncherAppConfigStore.experimentalFloatingUiRevisionFlow
-        .collectAsStateWithLifecycle()
-    val userAmbilightMode = remember(context, ambilightRevision) {
-        LauncherAppConfigStore.wallpaperAmbilightMode(context)
-    }
-    val floatingUiEnabled = remember(context, floatingUiRevision) {
-        LauncherAppConfigStore.experimentalFloatingUi(context)
-    }
-    val ambilightMode = resolveAmbilightComputeMode(userAmbilightMode, floatingUiEnabled)
-    val ambilightAnimateLive = remember(context, ambilightRevision) {
-        LauncherAppConfigStore.wallpaperAmbilightAnimateLive(context)
-    }
-    val ambilightLiveFps = remember(context, ambilightRevision) {
-        LauncherAppConfigStore.wallpaperAmbilightAnimateLiveFps(context)
-    }
     val ambilightSourceKey = LiveWallpaperAmbilightBridge.buildSourceKey(
         uri = filePath,
         wallpaperRevision = wallpaperRevision,
@@ -2139,29 +2182,38 @@ private fun LiveVideoWallpaperLayer(
         try {
             if (!ambilightAnimateLive) {
                 // Static ~5th-frame mode: wait ~180 ms (~5th frame at 25–30 FPS), capture ONE
-                // visible 48x32 frame directly from TextureView or SurfaceView (works for 4K/HEVC
-                // codecs where MediaMetadataRetriever fails), cache it, publish once, and exit.
-                delay(180L)
+                // visible 48x32 frame directly from TextureView (or SurfaceView on API 29+).
+                // On API <= 28 with SurfaceView, skip PixelCopy completely and use cached poster
+                // or MediaMetadataRetriever to avoid SurfaceFlinger GET_LAST_QUEUED_BUFFER crash.
                 var capturedOnce = false
-                repeat(6) {
-                    if (!isActive || capturedOnce) return@repeat
-                    val leftFrac = currentLeftPanelFraction()
-                    if (sampleCurrentVideoFrame(leftFrac, samplingResult)) {
-                        val data = samplingResult.data ?: return@repeat
-                        val cacheKey = buildCacheKey(samplingResult.viewAspect, leftFrac)
-                        WallpaperAmbilightCache.put(cacheKey, data)
-                        pausedFallbackPublishedHolder[0] = false
-                        LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, data)
-                        capturedOnce = true
-                        return@repeat
+                if (!useSurfaceView || isPixelCopySafeOnApiLevel()) {
+                    delay(180L)
+                    repeat(6) {
+                        if (!isActive || capturedOnce) return@repeat
+                        val leftFrac = currentLeftPanelFraction()
+                        if (sampleCurrentVideoFrame(leftFrac, samplingResult)) {
+                            val data = samplingResult.data ?: return@repeat
+                            val cacheKey = buildCacheKey(samplingResult.viewAspect, leftFrac)
+                            WallpaperAmbilightCache.put(cacheKey, data)
+                            pausedFallbackPublishedHolder[0] = false
+                            LiveWallpaperAmbilightBridge.publish(ambilightSourceKey, data)
+                            capturedOnce = true
+                            return@repeat
+                        }
+                        delay(120L)
                     }
-                    delay(120L)
                 }
                 if (!capturedOnce && isActive) {
                     val viewAspect = currentViewportAspect()
                     val leftFrac = currentLeftPanelFraction()
+                    val cachedPoster = posterBitmap?.asAndroidBitmap()?.takeUnless { it.isRecycled }
                     val fallbackData = withContext(LauncherCpuAffinity.lightPollersDispatcher) {
-                        val frame = extractSmallVideoFrame(File(filePath)) ?: return@withContext null
+                        val extractedFrame = if (cachedPoster == null) {
+                            extractSmallVideoFrame(File(filePath))
+                        } else {
+                            null
+                        }
+                        val frame = cachedPoster ?: extractedFrame ?: return@withContext null
                         try {
                             val (cLeft, cTop, cWidth, cHeight) = computeVisibleWallpaperCropRect(
                                 bitmapWidth = frame.width,
@@ -2185,7 +2237,9 @@ private fun LiveVideoWallpaperLayer(
                                 floatingUiOnly = floatingUiEnabled,
                             )
                         } finally {
-                            if (!frame.isRecycled) frame.recycle()
+                            if (extractedFrame != null && !extractedFrame.isRecycled) {
+                                extractedFrame.recycle()
+                            }
                         }
                     }
                     if (fallbackData != null) {

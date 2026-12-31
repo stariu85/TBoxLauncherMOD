@@ -412,6 +412,19 @@
   ревизии `experimentalVirtualDisplayProgramWindowDpiRevisionFlow` обновляет
   SurfaceView. Настройка показывается при включённом режиме «одно приложение —
   один экран».
+- Сразу под настройкой масштаба в `LauncherRightPanelAppSettingsDialog` и в
+  меню окна программы добавлен общий блок
+  `LauncherVirtualDisplayResolutionSetting` («Разрешение экрана», слайдер
+  «Авто» / `1280×720` / `1600×900` / `1920×1080`, по умолчанию «Авто»).
+  Хранится в `exp_virtual_display_app_resolution_<package>` и отдельно для окон
+  в `exp_virtual_display_program_window_resolution_<windowId>` (значение
+  `"auto"` у окна позволяет явно вернуть честное разрешение окна поверх
+  per-app настройки). При выборе фиксированного разрешения
+  `VirtualDisplaySurfaceHost` и `VdRoundedGlRenderer` держат размер вывода
+  равным размеру окна на экране, а буфер виртуального дисплея задают через
+  `resolveVirtualDisplayBufferSize()` (касания в `dispatchTouch()` уже
+  масштабируются по `vdWidth/viewWidth` и `vdHeight/viewHeight`). Настройка
+  показывается при включённом режиме «одно приложение — один экран».
 - В настройке окна программы (контекстное меню в режиме редактирования) над
   ползунком масштаба добавлен тумблер «Запускать приложение автоматически».
   Значение хранится отдельно для каждого `windowId` в
@@ -1103,6 +1116,28 @@
   `loadCornerMaskWallpaperBitmap`. Предтонированная матовая подложка
   (`LauncherFloatingUi`) кешируется по размерам/тону с проверкой `generationId`
   и таким же кольцом без выделения объектов на кадр.
+- Защита от краша `SurfaceFlinger` на Android 9 (API ≤ 28): в AOSP API 28
+  Binder-транзакция `IGraphicBufferProducer::GET_LAST_QUEUED_BUFFER` (`0x15`),
+  вызываемая из `PixelCopy.request(...)`, подвержена гонке в
+  `BufferQueueProducer::queueBuffer()` (разыменование `nullptr` в
+  `Fence::getFdCount()`, исправлено в API 29). Поэтому в
+  `LauncherLiveWallpaper` введён общий guard
+  `isPixelCopySafeOnApiLevel()` (`>= Build.VERSION_CODES.Q`):
+  - `captureSurfaceViewBitmap()` на API ≤ 28 не вызывает `PixelCopy` и сразу
+    возвращает `null`;
+  - `resolveLiveVideoUseSurfaceView()` на API ≤ 28 при включённой живой
+    анимации (`wallpaper_ambilight_animate_live == true` и
+    `ambilightMode != OFF`) принудительно переводит видеообои на `TextureView`
+    (`TextureView.getBitmap()` вместо `PixelCopy`), а при выключенной живой
+    анимации сохраняет `SurfaceView`, но в статической ветке не вызывает
+    `PixelCopy` и сразу берёт кадр из `posterBitmap` или
+    `extractSmallVideoFrame(File(filePath))`;
+  - в `LauncherAvmBlankActivity` (`LauncherHomeSnapshotHolder.captureViaPixelCopy`)
+    на API ≤ 28 вместо `PixelCopy.request(window, ...)` выполняется
+    `captureViaSoftwareDraw` (`decorView.draw(Canvas)` поверх кэшированного
+    постера видеообоев из `LiveWallpaperPosterCache`), с сохранением
+    `screencap` как fallback при ошибке и `PixelCopy` на API 29+.
+  Покрыто тестами `LauncherLiveWallpaperTest`.
 - Виджет-список (`CustomWidgetKind.LIST`) создаётся кнопкой «+ Список» с
   размером по умолчанию `3×2` и одной колонкой. В него можно добавлять только
   блоки данных: `METRIC` и `CLOCK_DATE` (`CustomWidgetBlockType.isAllowedInListWidget()`);

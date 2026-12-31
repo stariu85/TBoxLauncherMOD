@@ -201,6 +201,10 @@
     <string name="launcher_icon_menu_virtual_display_dpi_title">App scale</string>
     <string name="launcher_icon_menu_virtual_display_dpi_desc">Only for this app\'s virtual display. 120 makes the UI larger; 240 makes it smaller. The global DPI is used until changed here</string>
     <string name="launcher_icon_menu_virtual_display_window_dpi_desc">Only for this program window\'s virtual display. 120 makes the UI larger; 240 makes it smaller. The window DPI is stored separately from the app shortcut and inherits the shortcut or global DPI until changed here</string>
+    <string name="launcher_icon_menu_virtual_display_resolution_title">Display resolution</string>
+    <string name="launcher_icon_menu_virtual_display_resolution_auto">Auto</string>
+    <string name="launcher_icon_menu_virtual_display_resolution_desc">Only for this app\'s virtual display. Auto uses the actual window size; a fixed resolution is scaled to fit the window and helps apps like CarbitLink/CarPlay</string>
+    <string name="launcher_icon_menu_virtual_display_window_resolution_desc">Only for this program window\'s virtual display. Auto uses the actual window size; stored separately from the app shortcut</string>
     <string name="launcher_icon_menu_program_window_autolaunch_title">Launch app automatically</string>
     <string name="launcher_icon_menu_program_window_autolaunch_desc">Launch the app in this window on every visit to its page and after the launcher finishes loading. If a main app covers the desktop, the launch is deferred until the desktop is visible again</string>
     <string name="launcher_icon_menu_program_window_show_icon_title">Show app icon</string>

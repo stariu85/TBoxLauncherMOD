@@ -2485,6 +2485,11 @@ private fun LauncherRightPanelAppSettingsDialog(
                         packageName = settingsItem.packageName,
                         resetKey = settingsIndex,
                     )
+                    LauncherVirtualDisplayResolutionSetting(
+                        context = context,
+                        packageName = settingsItem.packageName,
+                        resetKey = settingsIndex,
+                    )
                 }
 
             Text(
@@ -2760,6 +2765,133 @@ private fun LauncherVirtualDisplayDpiSetting(
 }
 
 @Composable
+private fun LauncherVirtualDisplayResolutionSetting(
+    context: Context,
+    packageName: String,
+    resetKey: Any?,
+    programWindowId: String? = null,
+) {
+    if (!LauncherVirtualDisplayManager.isOneAppPerDisplayEnabled(context)) return
+    val appResolutionRevision by
+        LauncherAppConfigStore.experimentalVirtualDisplayAppResolutionRevisionFlow
+            .collectAsStateWithLifecycle()
+    val programWindowResolutionRevision by
+        LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowResolutionRevisionFlow
+            .collectAsStateWithLifecycle()
+    val resolutionOptions = EXPERIMENTAL_VIRTUAL_DISPLAY_RESOLUTIONS
+    val currentResolution = remember(
+        context,
+        packageName,
+        programWindowId,
+        appResolutionRevision,
+        programWindowResolutionRevision,
+    ) {
+        if (!programWindowId.isNullOrBlank()) {
+            LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowResolution(
+                context,
+                programWindowId,
+                packageName,
+            )
+        } else {
+            LauncherAppConfigStore.experimentalVirtualDisplayResolution(context, packageName)
+        }
+    }
+    var resolutionPosition by remember(
+        packageName,
+        resetKey,
+        programWindowId,
+        appResolutionRevision,
+        programWindowResolutionRevision,
+    ) {
+        mutableFloatStateOf(resolutionOptions.indexOf(currentResolution).coerceAtLeast(0).toFloat())
+    }
+    val selectedOption = resolutionOptions[resolutionPosition.roundToInt().coerceIn(resolutionOptions.indices)]
+    val autoLabel = stringResource(R.string.launcher_icon_menu_virtual_display_resolution_auto)
+    val selectedValueText = if (selectedOption == VirtualDisplayResolutionOption.AUTO) {
+        autoLabel
+    } else {
+        "${selectedOption.widthPx}×${selectedOption.heightPx}"
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.launcher_icon_menu_virtual_display_resolution_title),
+                color = LauncherColors.TextPrimary,
+                fontSize = 14.sp,
+            )
+            Text(
+                text = selectedValueText,
+                color = LauncherColors.TextSecondary,
+                fontSize = 14.sp,
+            )
+        }
+        Slider(
+            value = resolutionPosition,
+            onValueChange = { resolutionPosition = it.roundToInt().toFloat() },
+            onValueChangeFinished = {
+                val index = resolutionPosition.roundToInt().coerceIn(resolutionOptions.indices)
+                if (!programWindowId.isNullOrBlank()) {
+                    LauncherAppConfigStore.setExperimentalVirtualDisplayProgramWindowResolution(
+                        context,
+                        programWindowId,
+                        resolutionOptions[index],
+                    )
+                } else {
+                    LauncherAppConfigStore.setExperimentalVirtualDisplayResolution(
+                        context,
+                        packageName,
+                        resolutionOptions[index],
+                    )
+                }
+            },
+            valueRange = 0f..resolutionOptions.lastIndex.toFloat(),
+            steps = resolutionOptions.size - 2,
+            colors = SliderDefaults.colors(
+                thumbColor = LauncherColors.AccentCyan,
+                activeTrackColor = LauncherColors.AccentCyan,
+                inactiveTrackColor = LauncherColors.TextMuted,
+            ),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            resolutionOptions.forEach { option ->
+                val isSelected = option == selectedOption
+                val label = if (option == VirtualDisplayResolutionOption.AUTO) {
+                    autoLabel
+                } else {
+                    "${option.heightPx}p"
+                }
+                Text(
+                    text = label,
+                    color = if (isSelected) LauncherColors.AccentCyan else LauncherColors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+        Text(
+            text = stringResource(
+                if (!programWindowId.isNullOrBlank()) {
+                    R.string.launcher_icon_menu_virtual_display_window_resolution_desc
+                } else {
+                    R.string.launcher_icon_menu_virtual_display_resolution_desc
+                },
+            ),
+            color = LauncherColors.TextMuted,
+            fontSize = 11.sp,
+        )
+    }
+}
+
+@Composable
 private fun LauncherRightPanelContextMenu(
     contextMenuItemKey: String?,
     homeItems: List<LauncherHomeItem>,
@@ -2805,6 +2937,12 @@ private fun LauncherRightPanelContextMenu(
                         programWindowId = item.windowId,
                     )
                     LauncherVirtualDisplayDpiSetting(
+                        context = context,
+                        packageName = item.packageName,
+                        resetKey = item.windowId,
+                        programWindowId = item.windowId,
+                    )
+                    LauncherVirtualDisplayResolutionSetting(
                         context = context,
                         packageName = item.packageName,
                         resetKey = item.windowId,

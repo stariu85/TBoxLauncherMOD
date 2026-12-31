@@ -927,8 +927,17 @@ internal object LauncherVirtualDisplayManager {
         }
     }
 
-    fun onDclwmAvailable() {
+    fun onDclwmAvailable(
+        context: Context? = null,
+        triggerProgramWindowAutoLaunch: Boolean = false,
+    ) {
         resetFreeformFallback()
+        if (triggerProgramWindowAutoLaunch && context != null) {
+            val appCtx = context.applicationContext
+            mainHandler.post {
+                autoLaunchProgramWindowsOnVisibleDesktop(appCtx, source = "vd_recovered")
+            }
+        }
     }
 
     fun onDclwmUnavailable(context: Context, reason: String) {

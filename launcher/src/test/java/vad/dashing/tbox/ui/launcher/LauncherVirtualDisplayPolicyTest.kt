@@ -1598,6 +1598,94 @@ class LauncherVirtualDisplayPolicyTest {
         assertTrue(adoptedGrace < regularGrace)
     }
 
+    @Test
+    fun experimentalVirtualDisplayResolution_normalizesAndResolvesAppAndWindowOverrides() {
+        assertEquals(
+            VirtualDisplayResolutionOption.AUTO,
+            normalizeExperimentalVirtualDisplayResolution(null),
+        )
+        assertEquals(
+            VirtualDisplayResolutionOption.AUTO,
+            normalizeExperimentalVirtualDisplayResolution("unknown"),
+        )
+        assertEquals(
+            VirtualDisplayResolutionOption.RES_1280X720,
+            normalizeExperimentalVirtualDisplayResolution("1280x720"),
+        )
+        assertEquals(
+            VirtualDisplayResolutionOption.RES_1600X900,
+            normalizeExperimentalVirtualDisplayResolution("1600x900"),
+        )
+        assertEquals(
+            VirtualDisplayResolutionOption.RES_1920X1080,
+            normalizeExperimentalVirtualDisplayResolution("1920x1080"),
+        )
+
+        assertEquals(
+            VirtualDisplayResolutionOption.AUTO,
+            resolveExperimentalVirtualDisplayResolution("1920x1080", usePerAppResolution = false),
+        )
+        assertEquals(
+            VirtualDisplayResolutionOption.RES_1920X1080,
+            resolveExperimentalVirtualDisplayResolution("1920x1080", usePerAppResolution = true),
+        )
+        assertEquals(
+            VirtualDisplayResolutionOption.AUTO,
+            resolveExperimentalVirtualDisplayResolution(null, usePerAppResolution = true),
+        )
+
+        // Program window inherits app resolution when not set, and can explicitly override back to AUTO.
+        assertEquals(
+            VirtualDisplayResolutionOption.RES_1920X1080,
+            resolveExperimentalVirtualDisplayProgramWindowResolution(
+                perAppValue = "1920x1080",
+                perWindowValue = null,
+                usePerAppResolution = true,
+            ),
+        )
+        assertEquals(
+            VirtualDisplayResolutionOption.RES_1280X720,
+            resolveExperimentalVirtualDisplayProgramWindowResolution(
+                perAppValue = "1920x1080",
+                perWindowValue = "1280x720",
+                usePerAppResolution = true,
+            ),
+        )
+        assertEquals(
+            VirtualDisplayResolutionOption.AUTO,
+            resolveExperimentalVirtualDisplayProgramWindowResolution(
+                perAppValue = "1920x1080",
+                perWindowValue = "auto",
+                usePerAppResolution = true,
+            ),
+        )
+        assertEquals(
+            VirtualDisplayResolutionOption.AUTO,
+            resolveExperimentalVirtualDisplayProgramWindowResolution(
+                perAppValue = "1920x1080",
+                perWindowValue = "1280x720",
+                usePerAppResolution = false,
+            ),
+        )
+
+        assertEquals(
+            1555 to 932,
+            resolveVirtualDisplayBufferSize(1555, 932, VirtualDisplayResolutionOption.AUTO),
+        )
+        assertEquals(
+            1920 to 1080,
+            resolveVirtualDisplayBufferSize(1555, 932, VirtualDisplayResolutionOption.RES_1920X1080),
+        )
+        assertEquals(
+            1280 to 720,
+            resolveVirtualDisplayBufferSize(1555, 932, VirtualDisplayResolutionOption.RES_1280X720),
+        )
+        assertEquals(
+            200 to 200,
+            resolveVirtualDisplayBufferSize(100, 100, VirtualDisplayResolutionOption.AUTO),
+        )
+    }
+
     private fun vdTask(
         id: Int,
         pkg: String,

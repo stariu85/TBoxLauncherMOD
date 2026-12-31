@@ -461,6 +461,10 @@
     <string name="launcher_icon_menu_virtual_display_dpi_title">Масштаб приложения</string>
     <string name="launcher_icon_menu_virtual_display_dpi_desc">Только для виртуального дисплея этого приложения. 120 — крупнее интерфейс, 240 — мельче. До первого изменения используется общий DPI</string>
     <string name="launcher_icon_menu_virtual_display_window_dpi_desc">Только для виртуального дисплея этого окна программы. 120 — крупнее интерфейс, 240 — мельче. DPI окна хранится отдельно от ярлыка приложения; до первого изменения используется DPI ярлыка или общий DPI</string>
+    <string name="launcher_icon_menu_virtual_display_resolution_title">Разрешение экрана</string>
+    <string name="launcher_icon_menu_virtual_display_resolution_auto">Авто</string>
+    <string name="launcher_icon_menu_virtual_display_resolution_desc">Только для виртуального дисплея этого приложения. «Авто» отдаёт честное разрешение окна; фиксированное разрешение масштабируется в окно и помогает приложениям вроде CarbitLink/CarPlay</string>
+    <string name="launcher_icon_menu_virtual_display_window_resolution_desc">Только для виртуального дисплея этого окна программы. «Авто» отдаёт честное разрешение окна; настройка хранится отдельно от ярлыка приложения</string>
     <string name="launcher_icon_menu_program_window_autolaunch_title">Запускать приложение автоматически</string>
     <string name="launcher_icon_menu_program_window_autolaunch_desc">Запускать программу в этом окне при каждом переходе на его страницу и после полной загрузки лаунчера. Если поверх открыта основная программа, запуск произойдёт после возврата на рабочий стол</string>
     <string name="launcher_icon_menu_program_window_show_icon_title">Показывать иконку</string>

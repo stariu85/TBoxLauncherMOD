@@ -2,6 +2,8 @@ package vad.dashing.tbox.ui.launcher
 
 import android.content.Context
 import android.os.IBinder
+import android.os.SystemClock
+import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,7 +14,9 @@ import vad.dashing.dclwm.Protocol
 import vad.dashing.rootsvc.client.FallbackContract
 import vad.dashing.rootsvc.client.RootSvcClient
 import vad.dashing.rootsvc.client.RootSvcProtocol
+import vad.dashing.rootsvc.client.RootSvcResult
 import vad.dashing.tbox.BuildConfig
+import vad.dashing.tbox.DclLogRecorder
 
 internal data class RootSvcDclwmProbe(
     val compatible: Boolean,
@@ -22,11 +26,22 @@ internal data class RootSvcDclwmProbe(
 )
 
 internal object RootSvcDclwmBridge {
+    private const val TAG = "RootSvcDclwmBridge"
     private const val PROVIDER_METHOD_GET = "getVdAgent"
     private const val PROVIDER_TIMEOUT_MS = 2_000L
+    private const val VD_AGENT_RECOVERY_COOLDOWN_MS = 15_000L
+    private const val VD_AGENT_RESTART_SETTLE_MS = 350L
+    private const val VD_AGENT_KILL_SCRIPT_TIMEOUT_MS = 5_000L
 
     private val bootstrapScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val bootstrapStarted = AtomicBoolean(false)
+    private val recoveryLock = Any()
+
+    @Volatile
+    private var lastVdAgentRecoveryAtMs: Long = 0L
+
+    @Volatile
+    private var vdAgentUnhealthy: Boolean = false
 
     @Volatile
     private var compatibleCached: Boolean = false
@@ -37,6 +52,8 @@ internal object RootSvcDclwmBridge {
     fun isCompatibleCached(): Boolean = compatibleCached
 
     fun cachedCaps(): Set<String> = capsCached
+
+    fun isVdAgentUnhealthy(): Boolean = vdAgentUnhealthy
 
     fun clearCachedCompatibility() {
         compatibleCached = false
@@ -88,7 +105,7 @@ internal object RootSvcDclwmBridge {
             return RootSvcDclwmProbe(
                 compatible = false,
                 allowFallback = FallbackContract.shouldFallback(result, RootSvcProtocol.CMD_HELLO),
-                detail = result.err ?: result.reason ?: result.msg ?: "hello failed",
+                detail = formatRootSvcFailureDetail(result).ifBlank { "hello failed" },
             )
         }
         val probe = parseRootSvcDclwmHello(result.raw)
@@ -98,19 +115,65 @@ internal object RootSvcDclwmBridge {
     }
 
     fun acquireVdAgent(context: Context): IBinder {
-        val ensureResult = RootSvcClient.call(
-            RootSvcProtocol.CMD_VD_ENSURE_AGENT,
-            null,
-            RootSvcProtocol.HELPER_TIMEOUT_MS,
-            context.packageName,
-            BuildConfig.VERSION_NAME,
-        )
+        var recoveryAttempted = false
+        var ensureResult = callEnsureVdAgent(context)
         if (!ensureResult.isOk) {
-            throw IllegalStateException(
-                "rootsvc vd.ensure_agent failed: ${ensureResult.err ?: ensureResult.reason ?: ensureResult.msg}",
-            )
+            val detail = formatRootSvcFailureDetail(ensureResult)
+            if (isDeadSystemBinderFailure(detail) &&
+                tryRecoverStaleVdAgentViaScript(context, "vd_ensure_agent:$detail")
+            ) {
+                recoveryAttempted = true
+                Thread.sleep(VD_AGENT_RESTART_SETTLE_MS)
+                ensureResult = callEnsureVdAgent(context)
+            }
+            if (!ensureResult.isOk) {
+                vdAgentUnhealthy = true
+                val finalDetail = formatRootSvcFailureDetail(ensureResult)
+                throw IllegalStateException("rootsvc vd.ensure_agent failed: $finalDetail")
+            }
         }
 
+        val firstAttempt = readVdAgentFromProvider(context)
+        if (firstAttempt.isSuccess) {
+            vdAgentUnhealthy = false
+            return firstAttempt.getOrThrow()
+        }
+        val firstError = firstAttempt.exceptionOrNull()?.message.orEmpty()
+        if (!recoveryAttempted &&
+            isDeadSystemBinderFailure(firstError) &&
+            tryRecoverStaleVdAgentViaScript(context, "getVdAgent:$firstError")
+        ) {
+            Thread.sleep(VD_AGENT_RESTART_SETTLE_MS)
+            val retryEnsure = callEnsureVdAgent(context)
+            if (!retryEnsure.isOk) {
+                vdAgentUnhealthy = true
+                throw IllegalStateException(
+                    "rootsvc vd.ensure_agent failed after recovery: ${formatRootSvcFailureDetail(retryEnsure)}",
+                )
+            }
+            val secondAttempt = readVdAgentFromProvider(context)
+            if (secondAttempt.isSuccess) {
+                vdAgentUnhealthy = false
+                return secondAttempt.getOrThrow()
+            }
+            vdAgentUnhealthy = true
+            throw IllegalStateException(
+                "rootsvc getVdAgent failed after recovery: ${secondAttempt.exceptionOrNull()?.message}",
+            )
+        }
+        vdAgentUnhealthy = true
+        throw IllegalStateException("rootsvc getVdAgent failed: $firstError")
+    }
+
+    private fun callEnsureVdAgent(context: Context): RootSvcResult = RootSvcClient.call(
+        RootSvcProtocol.CMD_VD_ENSURE_AGENT,
+        null,
+        RootSvcProtocol.HELPER_TIMEOUT_MS,
+        context.packageName,
+        BuildConfig.VERSION_NAME,
+    )
+
+    private fun readVdAgentFromProvider(context: Context): Result<IBinder> {
         val deadline = System.currentTimeMillis() + PROVIDER_TIMEOUT_MS
         var lastError = "VdAgent not registered"
         while (System.currentTimeMillis() < deadline) {
@@ -123,7 +186,7 @@ internal object RootSvcDclwmBridge {
                     val binder = response?.getBinder("vd_binder")
                     val version = response?.getInt("version", -1) ?: -1
                     if (response?.getString("status") == "ok" && binder != null && version == Protocol.VERSION) {
-                        return binder
+                        return Result.success(binder)
                     }
                     lastError = response?.getString("message") ?: "invalid rootsvc provider response"
                 } catch (error: Exception) {
@@ -134,9 +197,102 @@ internal object RootSvcDclwmBridge {
             }
             Thread.sleep(50L)
         }
-        throw IllegalStateException("rootsvc getVdAgent failed: $lastError")
+        return Result.failure(IllegalStateException(lastError))
+    }
+
+    /**
+     * After a soft reboot (SurfaceFlinger / system_server restart), rootsvc.daemon and VdAgent
+     * survive outside zygote, leaving VdAgent with a permanently cached dead system_server Binder.
+     * On rootsvc builds that still treat socket PING=OK as healthy, restarting the stale VdAgent
+     * process via script.run lets the next vd.ensure_agent spawn a fresh agent bound to the new
+     * system_server without rebooting the head unit.
+     */
+    private fun tryRecoverStaleVdAgentViaScript(context: Context, reason: String): Boolean {
+        if (!capsCached.contains(RootSvcProtocol.CMD_SCRIPT_RUN)) {
+            Log.w(TAG, "Cannot restart stale VdAgent: script.run not in rootsvc caps (reason=$reason)")
+            return false
+        }
+        val now = SystemClock.elapsedRealtime()
+        synchronized(recoveryLock) {
+            if (!shouldAttemptVdAgentRecovery(lastVdAgentRecoveryAtMs, now, VD_AGENT_RECOVERY_COOLDOWN_MS)) {
+                Log.i(TAG, "Skipping stale VdAgent restart: cooldown active (reason=$reason)")
+                return false
+            }
+            lastVdAgentRecoveryAtMs = now
+        }
+        val script = buildRestartStaleVdAgentScript()
+        Log.w(TAG, "Attempting stale VdAgent restart via rootsvc script.run (reason=$reason)")
+        DclLogRecorder.log("DCLWM", "Restarting stale VdAgent after dead system binder (reason=$reason)")
+        return runCatching {
+            val args = JSONObject()
+                .put("body", script)
+                .put("timeoutMs", VD_AGENT_KILL_SCRIPT_TIMEOUT_MS)
+            val result = RootSvcClient.call(
+                RootSvcProtocol.CMD_SCRIPT_RUN,
+                args,
+                VD_AGENT_KILL_SCRIPT_TIMEOUT_MS,
+                context.packageName,
+                BuildConfig.VERSION_NAME,
+            )
+            val detail = if (result.isOk) {
+                result.stdout?.trim().orEmpty()
+            } else {
+                formatRootSvcFailureDetail(result)
+            }
+            Log.w(TAG, "Stale VdAgent restart script finished: ok=${result.isOk} detail=$detail")
+            DclLogRecorder.log("DCLWM", "Stale VdAgent restart result: ok=${result.isOk} detail=$detail")
+            result.isOk
+        }.getOrElse { error ->
+            Log.w(TAG, "Stale VdAgent restart script threw: ${error.message}")
+            DclLogRecorder.log("DCLWM", "Stale VdAgent restart error: ${error.message}")
+            false
+        }
     }
 }
+
+internal fun formatRootSvcFailureDetail(result: RootSvcResult): String {
+    val primary = result.err?.takeIf { it.isNotBlank() }
+        ?: result.reason?.takeIf { it.isNotBlank() }
+    val msg = result.msg?.takeIf { it.isNotBlank() }
+    return when {
+        primary != null && msg != null && !primary.equals(msg, ignoreCase = true) -> "$primary ($msg)"
+        primary != null -> primary
+        msg != null -> msg
+        else -> result.kind.name
+    }
+}
+
+internal fun isDeadSystemBinderFailure(detail: String?): Boolean {
+    if (detail.isNullOrBlank()) return false
+    val lower = detail.lowercase()
+    return lower.contains("deadobjectexception") ||
+        lower.contains("deadsystemexception") ||
+        lower.contains("dead_object") ||
+        lower.contains("dead_system") ||
+        lower.contains("binder died")
+}
+
+internal fun shouldAttemptVdAgentRecovery(
+    lastAttemptElapsedMs: Long,
+    nowElapsedMs: Long,
+    cooldownMs: Long,
+): Boolean = lastAttemptElapsedMs <= 0L || (nowElapsedMs - lastAttemptElapsedMs) >= cooldownMs
+
+internal fun buildRestartStaleVdAgentScript(): String = """
+    killed=0
+    for p in /proc/[0-9]*; do
+      pid=${'$'}{p#/proc/}
+      [ "${'$'}pid" = "${'$'}${'$'}" ] && continue
+      cmd=${'$'}(tr '\0' ' ' < "${'$'}p/cmdline" 2>/dev/null)
+      case "${'$'}cmd" in
+        sh\ *|*/sh\ *) continue ;;
+        app_process\ *vad.dashing.dclwm.VdAgent*|*/app_process\ *vad.dashing.dclwm.VdAgent*)
+          kill -9 "${'$'}pid" 2>/dev/null && killed=${'$'}((killed + 1))
+          ;;
+      esac
+    done
+    echo "killed=${'$'}killed"
+""".trimIndent() + "\n"
 
 internal fun parseRootSvcDclwmHello(raw: String?): RootSvcDclwmProbe {
     val trimmed = raw?.trim().orEmpty()

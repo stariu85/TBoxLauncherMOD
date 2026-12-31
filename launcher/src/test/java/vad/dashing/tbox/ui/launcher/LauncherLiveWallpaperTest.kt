@@ -497,4 +497,68 @@ class LauncherLiveWallpaperTest {
             computeSurfaceViewVideoLayout(1920, 1080, 0, 0, WallpaperScaleMode.FILL_BOUNDS),
         )
     }
+
+    @Test
+    fun pixelCopySafetyGuard_disablesApi28AndBelowAndAllowsApi29Plus() {
+        assertFalse(isPixelCopySafeOnApiLevel(28))
+        assertFalse(isPixelCopySafeOnApiLevel(27))
+        assertTrue(isPixelCopySafeOnApiLevel(29))
+        assertTrue(isPixelCopySafeOnApiLevel(36))
+    }
+
+    @Test
+    fun resolveLiveVideoUseSurfaceView_forcesTextureViewOnlyWhenLiveAmbilightActiveOnApi28() {
+        // API 28 with live animated ambilight enabled -> must fall back to TextureView (no PixelCopy)
+        assertFalse(
+            resolveLiveVideoUseSurfaceView(
+                surfaceViewSettingEnabled = true,
+                ambilightMode = WallpaperAmbilightMode.EDGE_GRADIENT,
+                ambilightAnimateLive = true,
+                sdkInt = 28,
+            ),
+        )
+        assertFalse(
+            resolveLiveVideoUseSurfaceView(
+                surfaceViewSettingEnabled = true,
+                ambilightMode = WallpaperAmbilightMode.BLURRED_WALLPAPER,
+                ambilightAnimateLive = true,
+                sdkInt = 28,
+            ),
+        )
+        // API 28 with static ambilight or ambilight OFF -> SurfaceView remains enabled
+        assertTrue(
+            resolveLiveVideoUseSurfaceView(
+                surfaceViewSettingEnabled = true,
+                ambilightMode = WallpaperAmbilightMode.EDGE_GRADIENT,
+                ambilightAnimateLive = false,
+                sdkInt = 28,
+            ),
+        )
+        assertTrue(
+            resolveLiveVideoUseSurfaceView(
+                surfaceViewSettingEnabled = true,
+                ambilightMode = WallpaperAmbilightMode.OFF,
+                ambilightAnimateLive = true,
+                sdkInt = 28,
+            ),
+        )
+        // API 29+ with live animated ambilight -> SurfaceView allowed
+        assertTrue(
+            resolveLiveVideoUseSurfaceView(
+                surfaceViewSettingEnabled = true,
+                ambilightMode = WallpaperAmbilightMode.BLURRED_WALLPAPER,
+                ambilightAnimateLive = true,
+                sdkInt = 29,
+            ),
+        )
+        // User explicitly disabled SurfaceView -> always false
+        assertFalse(
+            resolveLiveVideoUseSurfaceView(
+                surfaceViewSettingEnabled = false,
+                ambilightMode = WallpaperAmbilightMode.OFF,
+                ambilightAnimateLive = false,
+                sdkInt = 29,
+            ),
+        )
+    }
 }

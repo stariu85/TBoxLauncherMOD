@@ -300,13 +300,37 @@ public final class Helper {
             if (!ensureRunning()) {
                 return "ERR vdagent_start_failed\n";
             }
+            String resp = sendPushBinderOrError();
+            if (shouldRestartAgentAfterPushError(resp)) {
+                System.err.println("vdagent PUSH_BINDER hit stale binder (" + resp.trim() + "), restarting VdAgent");
+                killStaleAgent();
+                if (!ensureRunning()) {
+                    return "ERR vdagent_start_failed\n";
+                }
+                resp = sendPushBinderOrError();
+            }
+            return resp.endsWith("\n") ? resp : (resp + "\n");
+        }
+
+        private String sendPushBinderOrError() {
             try {
                 String resp = sendCommand("PUSH_BINDER");
-                return resp.endsWith("\n") ? resp : (resp + "\n");
+                return resp != null ? resp : "ERR vdagent_push_failed\n";
             } catch (Exception err) {
                 System.err.println("vdagent PUSH_BINDER failed: " + err.getMessage());
                 return "ERR vdagent_push_failed\n";
             }
+        }
+
+        private static boolean shouldRestartAgentAfterPushError(String resp) {
+            if (resp == null) {
+                return true;
+            }
+            String trimmed = resp.trim();
+            return trimmed.contains("DeadObjectException")
+                    || trimmed.contains("DeadSystemException")
+                    || trimmed.equals("ERR iam_null")
+                    || trimmed.equals("ERR vdagent_push_failed");
         }
 
         private boolean ensureRunning() {

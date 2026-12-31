@@ -8,12 +8,15 @@ import android.graphics.PixelFormat
 import android.graphics.Rect as AndroidRect
 import android.graphics.RectF
 import android.graphics.SweepGradient
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.TextPaint
 import android.util.Log
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -38,12 +41,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,7 +81,9 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -109,6 +115,7 @@ import vad.dashing.tbox.ui.launcher.LauncherThemeState
 import vad.dashing.tbox.ui.launcher.calculateNewSettingsOverlayBounds
 import vad.dashing.tbox.ui.launcher.floatingDesktopCardSurface
 import vad.dashing.tbox.ui.theme.TboxAppTheme
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -166,14 +173,37 @@ internal fun calculateIncomingCallBubbleXRange(
     }
 }
 
+internal fun calculateIncomingCallBubbleCardWidthPx(
+    minWidthPx: Int,
+    maxWidthPx: Int,
+    nonTextWidthPx: Int,
+    maxTextWidthPx: Int,
+    slackPx: Int,
+): Int {
+    val safeMin = minWidthPx.coerceAtMost(maxWidthPx)
+    return (nonTextWidthPx + maxTextWidthPx + slackPx).coerceIn(safeMin, maxWidthPx)
+}
+
+internal fun shouldWrapCallerNameByWords(
+    text: String,
+    singleLineWidthPx: Int,
+    longestWordWidthPx: Int,
+    maxTextWidthPx: Int,
+): Boolean {
+    if (singleLineWidthPx <= maxTextWidthPx) return false
+    val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return words.size > 1 && longestWordWidthPx <= maxTextWidthPx
+}
+
 internal object IncomingCallOverlayWindow {
     private const val TAG = "IncomingCallOverlay"
     private const val HIDE_ANIM_MS = 220L
-    private const val BUBBLE_ESTIMATED_WIDTH_DP = 480f
     private const val MARGIN_H_DP = 28f
     private const val MARGIN_TOP_DP = 48f
     private const val CORNER_RADIUS_DP = 36f
     private const val TOP_OFFSET_DP = 16f
+    private const val CARD_WIDTH_SLACK_DP = 16f
+    private const val TIMER_GAP_DP = 12f
 
     private const val INCOMING_BUTTON_DP = 128f
     private const val INCOMING_ICON_DP = 60f
@@ -287,12 +317,22 @@ internal object IncomingCallOverlayWindow {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         val density = context.resources.displayMetrics.density
         val usableBounds = calculateNewSettingsOverlayBounds(context)
+        val screenWidthPx = context.resources.displayMetrics.widthPixels.coerceAtLeast(usableBounds.right)
         val marginHPx = (MARGIN_H_DP * density).roundToInt()
         val marginTopPx = (MARGIN_TOP_DP * density).roundToInt()
-        val estimatedWidthPx = (BUBBLE_ESTIMATED_WIDTH_DP * density).roundToInt()
+        val initialWindowWidthPx = estimateInitialWindowWidthPx(
+            context = context,
+            state = _uiState.value,
+            usableBounds = usableBounds,
+        )
 
-        val defaultX = (usableBounds.centerX() - estimatedWidthPx / 2)
-            .coerceAtLeast(usableBounds.left - marginHPx)
+        val defaultX = calculateIncomingCallBubbleXRange(
+            usableLeft = usableBounds.left,
+            usableRight = usableBounds.right,
+            screenWidthPx = screenWidthPx,
+            windowWidthPx = initialWindowWidthPx,
+            marginHPx = marginHPx,
+        ).centeredX
         val defaultY = (usableBounds.top + (TOP_OFFSET_DP * density).roundToInt() - marginTopPx)
             .coerceAtLeast(0)
 
@@ -307,7 +347,7 @@ internal object IncomingCallOverlayWindow {
         }
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            initialWindowWidthPx,
             WindowManager.LayoutParams.WRAP_CONTENT,
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -560,7 +600,9 @@ internal object IncomingCallOverlayWindow {
         val cardPadV = (if (isIncoming) 22f else 14f).dp
         val buttonGap = (if (isIncoming) 20f else 12f).dp
         val buttonsToTextGap = (if (isIncoming) 28f else 16f).dp
-        val localDensity = LocalDensity.current.density.coerceAtLeast(0.1f)
+        val localDensityObj = LocalDensity.current
+        val localDensity = localDensityObj.density.coerceAtLeast(0.1f)
+        val localFontScale = localDensityObj.fontScale
         val contentRowBounds by LauncherEmbeddedBoundsState.contentRowBoundsFlow
             .collectAsStateWithLifecycle()
         val leftPanelBounds by LauncherEmbeddedBoundsState.leftPanelBoundsFlow
@@ -579,16 +621,177 @@ internal object IncomingCallOverlayWindow {
             calculateNewSettingsOverlayBounds(context)
         }
         val resources = LocalResources.current
-        val screenMaxWidthDp = remember(resources, localDensity, usableBounds) {
-            val screenWidthPx = resources.displayMetrics.widthPixels
-                .coerceAtLeast(usableBounds.right)
-            ((screenWidthPx / localDensity) - MARGIN_H_DP * 2f).coerceAtLeast(340f)
+        val screenWidthPx = remember(resources, usableBounds) {
+            resources.displayMetrics.widthPixels.coerceAtLeast(usableBounds.right)
         }
-        val minWidth = (if (isIncoming) 560f else 340f).coerceAtMost(screenMaxWidthDp).dp
-        val maxWidth = screenMaxWidthDp.dp
+        val marginHPx = with(localDensityObj) { MARGIN_H_DP.dp.roundToPx() }
+        val maxCardWidthPx = (screenWidthPx - marginHPx * 2).coerceAtLeast(
+            with(localDensityObj) { 340.dp.roundToPx() },
+        )
+        val minCardWidthPx = with(localDensityObj) {
+            (if (isIncoming) 560f else 340f).dp.roundToPx()
+        }.coerceAtMost(maxCardWidthPx)
+        val nonTextWidthPx = with(localDensityObj) {
+            (buttonSize * 2 + buttonGap + buttonsToTextGap + cardPadH * 2).roundToPx()
+        }
+        val slackPx = with(localDensityObj) { CARD_WIDTH_SLACK_DP.dp.roundToPx() }
+        val timerGapPx = with(localDensityObj) { TIMER_GAP_DP.dp.roundToPx() }
 
-        var lastCenteredWidthPx by remember { mutableStateOf(0) }
-        var lastCenteredUsableBounds by remember { mutableStateOf<AndroidRect?>(null) }
+        val callerNameText = state.callerName ?: stringResource(R.string.dialer_unknown_caller)
+        val baseTextStyle = LocalTextStyle.current
+        val nameTextStyle = remember(baseTextStyle, nameFontSize) {
+            baseTextStyle.copy(
+                fontSize = nameFontSize,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Start,
+            )
+        }
+        val numberTextStyle = remember(baseTextStyle, numberFontSize) {
+            baseTextStyle.copy(
+                fontSize = numberFontSize,
+                fontWeight = FontWeight.Normal,
+            )
+        }
+        val statusTextStyle = remember(baseTextStyle) {
+            baseTextStyle.copy(
+                fontSize = INCOMING_STATUS_SP.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        val timerTextStyle = remember(baseTextStyle) {
+            baseTextStyle.copy(
+                fontSize = CALL_TIMER_SP.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        val textMeasurer = rememberTextMeasurer()
+
+        val nameSingleLineWidthPx = remember(
+            textMeasurer,
+            callerNameText,
+            nameTextStyle,
+            localDensity,
+            localFontScale,
+        ) {
+            textMeasurer.measure(
+                text = AnnotatedString(callerNameText),
+                style = nameTextStyle,
+                maxLines = 1,
+                softWrap = false,
+            ).size.width
+        }
+        val longestNameWordWidthPx = remember(
+            textMeasurer,
+            callerNameText,
+            nameTextStyle,
+            localDensity,
+            localFontScale,
+        ) {
+            callerNameText
+                .trim()
+                .split(Regex("\\s+"))
+                .filter { it.isNotEmpty() }
+                .maxOfOrNull { word ->
+                    textMeasurer.measure(
+                        text = AnnotatedString(word),
+                        style = nameTextStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                    ).size.width
+                } ?: nameSingleLineWidthPx
+        }
+        val timerSectionWidthPx = remember(
+            textMeasurer,
+            isIncoming,
+            statusLabel,
+            timerTextStyle,
+            timerGapPx,
+            localDensity,
+            localFontScale,
+        ) {
+            if (!isIncoming && statusLabel.isNotBlank()) {
+                val timerWidth = textMeasurer.measure(
+                    text = AnnotatedString(statusLabel),
+                    style = timerTextStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                ).size.width
+                timerGapPx + timerWidth
+            } else {
+                0
+            }
+        }
+        val numberWidthPx = remember(
+            textMeasurer,
+            call.number,
+            numberTextStyle,
+            localDensity,
+            localFontScale,
+        ) {
+            if (call.number.isNotBlank()) {
+                textMeasurer.measure(
+                    text = AnnotatedString(call.number),
+                    style = numberTextStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                ).size.width
+            } else {
+                0
+            }
+        }
+        val assistantStatusWidthPx = remember(
+            textMeasurer,
+            isIncoming,
+            assistantStatus,
+            statusTextStyle,
+            localDensity,
+            localFontScale,
+        ) {
+            if (isIncoming && assistantStatus != null) {
+                textMeasurer.measure(
+                    text = AnnotatedString(assistantStatus),
+                    style = statusTextStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                ).size.width
+            } else {
+                0
+            }
+        }
+
+        val maxContentTextWidthPx = maxOf(
+            nameSingleLineWidthPx + timerSectionWidthPx,
+            numberWidthPx,
+            assistantStatusWidthPx,
+        )
+        val cardWidthPx = calculateIncomingCallBubbleCardWidthPx(
+            minWidthPx = minCardWidthPx,
+            maxWidthPx = maxCardWidthPx,
+            nonTextWidthPx = nonTextWidthPx,
+            maxTextWidthPx = maxContentTextWidthPx,
+            slackPx = slackPx,
+        )
+        val windowWidthPx = cardWidthPx + marginHPx * 2
+        val cardWidthDp = with(localDensityObj) { cardWidthPx.toDp() }
+        val availableColumnWidthPx = (cardWidthPx - nonTextWidthPx).coerceAtLeast(1)
+        val availableNameWidthPx = (availableColumnWidthPx - timerSectionWidthPx).coerceAtLeast(1)
+        val wrapNameByWords = shouldWrapCallerNameByWords(
+            text = callerNameText,
+            singleLineWidthPx = nameSingleLineWidthPx,
+            longestWordWidthPx = longestNameWordWidthPx,
+            maxTextWidthPx = availableNameWidthPx,
+        )
+
+        LaunchedEffect(visible, windowWidthPx, usableBounds, screenWidthPx, marginHPx) {
+            if (visible) {
+                updateWindowSizeAndPosition(
+                    windowWidthPx = windowWidthPx,
+                    usableBounds = usableBounds,
+                    screenWidthPx = screenWidthPx,
+                    marginHPx = marginHPx,
+                )
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -623,17 +826,6 @@ internal object IncomingCallOverlayWindow {
                                 coords.size.height.toFloat(),
                             ),
                         )
-                        val marginHPx = (MARGIN_H_DP * localDensity).roundToInt()
-                        val totalWidthPx = coords.size.width + marginHPx * 2
-                        if (
-                            !userDragged &&
-                            totalWidthPx > 0 &&
-                            (totalWidthPx != lastCenteredWidthPx || usableBounds != lastCenteredUsableBounds)
-                        ) {
-                            lastCenteredWidthPx = totalWidthPx
-                            lastCenteredUsableBounds = AndroidRect(usableBounds)
-                            centerWindowHorizontally(context, totalWidthPx, usableBounds)
-                        }
                     }
                     .drawBehind {
                         val intensity = glowIntensity.value.coerceIn(0f, 1f)
@@ -708,7 +900,7 @@ internal object IncomingCallOverlayWindow {
                         indication = null,
                         onClick = onDismissRequest,
                     )
-                    .widthIn(min = minWidth, max = maxWidth)
+                    .width(cardWidthDp)
                     .padding(horizontal = cardPadH, vertical = cardPadV),
             ) {
                 Row(
@@ -816,19 +1008,19 @@ internal object IncomingCallOverlayWindow {
                     }
 
                     Column(
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(if (isIncoming) 4.dp else 2.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(TIMER_GAP_DP.dp),
                         ) {
                             Text(
-                                text = state.callerName ?: stringResource(R.string.dialer_unknown_caller),
+                                text = callerNameText,
+                                style = nameTextStyle,
                                 color = textPrimary,
-                                fontSize = nameFontSize,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 2,
+                                maxLines = if (wrapNameByWords) 2 else 1,
+                                softWrap = wrapNameByWords,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Start,
                                 modifier = Modifier.weight(1f, fill = false),
@@ -841,30 +1033,30 @@ internal object IncomingCallOverlayWindow {
                                 }
                                 Text(
                                     text = statusLabel,
+                                    style = timerTextStyle,
                                     color = accent,
-                                    fontSize = CALL_TIMER_SP.sp,
-                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         }
                         if (call.number.isNotBlank()) {
                             Text(
                                 text = call.number,
+                                style = numberTextStyle,
                                 color = textSecondary,
-                                fontSize = numberFontSize,
-                                fontWeight = FontWeight.Normal,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                         if (isIncoming && assistantStatus != null) {
                             Text(
                                 text = assistantStatus,
+                                style = statusTextStyle,
                                 color = Color(0xFF10B981),
-                                fontSize = INCOMING_STATUS_SP.sp,
-                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -874,28 +1066,103 @@ internal object IncomingCallOverlayWindow {
         }
     }
 
-    private fun centerWindowHorizontally(
+    private fun estimateInitialWindowWidthPx(
         context: Context,
+        state: IncomingCallBubbleUiState,
+        usableBounds: AndroidRect,
+    ): Int {
+        val metrics = context.resources.displayMetrics
+        val density = metrics.density
+        val marginHPx = (MARGIN_H_DP * density).roundToInt()
+        val screenWidthPx = metrics.widthPixels.coerceAtLeast(usableBounds.right)
+        val maxCardWidthPx = (screenWidthPx - marginHPx * 2).coerceAtLeast((340f * density).roundToInt())
+        val isIncoming = state.callSnapshot.callState == PhoneCallState.INCOMING
+        val minCardWidthPx = ((if (isIncoming) 560f else 340f) * density).roundToInt()
+            .coerceAtMost(maxCardWidthPx)
+        val buttonSizeDp = if (isIncoming) INCOMING_BUTTON_DP else CALL_BUTTON_DP
+        val buttonGapDp = if (isIncoming) 20f else 12f
+        val buttonsToTextGapDp = if (isIncoming) 28f else 16f
+        val cardPadHDp = if (isIncoming) 32f else 22f
+        val nonTextWidthPx = ((buttonSizeDp * 2f + buttonGapDp + buttonsToTextGapDp + cardPadHDp * 2f) * density)
+            .roundToInt()
+        val slackPx = (CARD_WIDTH_SLACK_DP * density).roundToInt()
+
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        fun measureSp(text: String, sizeSp: Float, bold: Boolean): Int {
+            if (text.isEmpty()) return 0
+            paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp, metrics)
+            return ceil(paint.measureText(text).toDouble()).toInt()
+        }
+
+        val callerName = state.callerName ?: context.getString(R.string.dialer_unknown_caller)
+        val nameWidthPx = measureSp(callerName, if (isIncoming) INCOMING_NAME_SP else CALL_NAME_SP, bold = true)
+        val timerWidthPx = if (!isIncoming) {
+            val statusText = when (state.callSnapshot.callState) {
+                PhoneCallState.ACTIVE -> if (state.callSnapshot.callStartedAtElapsedMs > 0L) "00:00" else context.getString(R.string.dialer_state_active)
+                PhoneCallState.DIALING -> context.getString(R.string.dialer_state_dialing)
+                PhoneCallState.HELD -> context.getString(R.string.dialer_state_held)
+                else -> ""
+            }
+            if (statusText.isNotBlank()) {
+                (TIMER_GAP_DP * density).roundToInt() + measureSp(statusText, CALL_TIMER_SP, bold = true)
+            } else {
+                0
+            }
+        } else {
+            0
+        }
+        val numberWidthPx = measureSp(
+            state.callSnapshot.number,
+            if (isIncoming) INCOMING_NUMBER_SP else CALL_NUMBER_SP,
+            bold = false,
+        )
+        val assistantStatusWidthPx = if (isIncoming && !state.assistantStatus.isNullOrBlank()) {
+            measureSp(state.assistantStatus, INCOMING_STATUS_SP, bold = true)
+        } else {
+            0
+        }
+        val maxTextWidthPx = maxOf(nameWidthPx + timerWidthPx, numberWidthPx, assistantStatusWidthPx)
+        val cardWidthPx = calculateIncomingCallBubbleCardWidthPx(
+            minWidthPx = minCardWidthPx,
+            maxWidthPx = maxCardWidthPx,
+            nonTextWidthPx = nonTextWidthPx,
+            maxTextWidthPx = maxTextWidthPx,
+            slackPx = slackPx,
+        )
+        return cardWidthPx + marginHPx * 2
+    }
+
+    private fun updateWindowSizeAndPosition(
         windowWidthPx: Int,
-        usableBounds: AndroidRect = calculateNewSettingsOverlayBounds(context),
+        usableBounds: AndroidRect,
+        screenWidthPx: Int,
+        marginHPx: Int,
     ) {
         val view = rootView ?: return
         val wm = windowManager ?: return
         val params = layoutParams ?: return
         if (!view.isAttachedToWindow) return
-        val marginHPx = (MARGIN_H_DP * context.resources.displayMetrics.density).roundToInt()
-        val screenWidthPx = context.resources.displayMetrics.widthPixels.coerceAtLeast(usableBounds.right)
-        val nextX = calculateIncomingCallBubbleXRange(
+        val xRange = calculateIncomingCallBubbleXRange(
             usableLeft = usableBounds.left,
             usableRight = usableBounds.right,
             screenWidthPx = screenWidthPx,
             windowWidthPx = windowWidthPx,
             marginHPx = marginHPx,
-        ).centeredX
-        if (params.x == nextX) return
+        )
+        val nextX = if (userDragged) {
+            params.x.coerceIn(xRange.minX, xRange.maxX)
+        } else {
+            xRange.centeredX
+        }
+        if (params.width == windowWidthPx && params.x == nextX) return
+        params.width = windowWidthPx
         params.x = nextX
+        if (userDragged) {
+            savedX = nextX
+        }
         runCatching { wm.updateViewLayout(view, params) }
-            .onFailure { Log.w(TAG, "Failed to re-center incoming call bubble: ${it.message}") }
+            .onFailure { Log.w(TAG, "Failed to resize incoming call bubble: ${it.message}") }
     }
 
     @Composable

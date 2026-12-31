@@ -9,6 +9,7 @@ import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.os.Binder;
 import android.os.Bundle;
+import android.os.DeadObjectException;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -224,7 +225,18 @@ public final class VdAgent {
                 if ("PING".equals(cmd)) {
                     writeResponse(client, "OK " + Protocol.VERSION + "\n");
                 } else if ("PUSH_BINDER".equals(cmd)) {
-                    writeResponse(client, pushBinderToLauncher());
+                    String resp = pushBinderToLauncher();
+                    writeResponse(client, resp);
+                    if (isDeadSystemResponse(resp)) {
+                        try {
+                            client.close();
+                        } catch (Exception ignored) {
+                        }
+                        client = null;
+                        System.err.println("vdagent fatal dead system binder on PUSH_BINDER -> exiting for restart");
+                        System.err.flush();
+                        System.exit(10);
+                    }
                 } else {
                     writeResponse(client, "ERR unknown\n");
                 }
@@ -470,6 +482,7 @@ public final class VdAgent {
                     slot.virtualDisplay.setSurface(surface);
                 } catch (Throwable err) {
                     System.err.println("vdagent setSurface failed slot=" + slotIndex + ": " + unwrap(err));
+                    exitIfSystemServerDead("attachSurface.setSurface", err);
                 }
                 slot.currentSurface = surface;
                 if (slot.width != width || slot.height != height || slot.densityDpi != densityDpi) {
@@ -477,6 +490,7 @@ public final class VdAgent {
                         slot.virtualDisplay.resize(width, height, densityDpi);
                     } catch (Throwable err) {
                         System.err.println("vdagent resize failed slot=" + slotIndex + ": " + unwrap(err));
+                        exitIfSystemServerDead("attachSurface.resize", err);
                     }
                     slot.width = width;
                     slot.height = height;
@@ -539,6 +553,7 @@ public final class VdAgent {
                         + " -> " + width + "x" + height + "@" + densityDpi);
             } catch (Throwable err) {
                 System.err.println("vdagent resize failed slot=" + slotIndex + ": " + unwrap(err));
+                exitIfSystemServerDead("resizeSlot", err);
             }
         }
     }
@@ -600,6 +615,7 @@ public final class VdAgent {
                 slot.virtualDisplay.setSurface(null);
             } catch (Throwable err) {
                 System.err.println("vdagent setSurface(null) failed slot=" + slot.index + ": " + unwrap(err));
+                exitIfSystemServerDead("detachSurfaceLocked", err);
             }
         }
         if (slot.currentSurface != null) {
@@ -734,8 +750,42 @@ public final class VdAgent {
             }
         } catch (Throwable err) {
             System.err.println("vdagent createVirtualDisplay flags=" + flags + " failed: " + unwrap(err));
+            exitIfSystemServerDead("createVirtualDisplay", err);
         }
         return null;
+    }
+
+    private static boolean isDeadSystemResponse(String resp) {
+        if (resp == null) {
+            return false;
+        }
+        return resp.contains("DeadObjectException") || resp.contains("DeadSystemException");
+    }
+
+    private static boolean isDeadSystemError(Throwable err) {
+        Throwable cur = err;
+        int depth = 0;
+        while (cur != null && depth < 8) {
+            if (cur instanceof DeadObjectException) {
+                return true;
+            }
+            String name = cur.getClass().getName();
+            if (name.endsWith("DeadSystemException") || name.endsWith("DeadObjectException")) {
+                return true;
+            }
+            cur = cur.getCause();
+            depth++;
+        }
+        return false;
+    }
+
+    private static void exitIfSystemServerDead(String where, Throwable err) {
+        if (!isDeadSystemError(err)) {
+            return;
+        }
+        System.err.println("vdagent fatal dead system binder in " + where + ": " + unwrap(err) + " -> exiting for restart");
+        System.err.flush();
+        System.exit(10);
     }
 
     private boolean isAllowedBinderCaller(int callingUid) {

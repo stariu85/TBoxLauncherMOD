@@ -596,6 +596,12 @@ internal fun VirtualDisplaySurfaceHost(
     val programWindowDpiRevision by
         LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowDpiRevisionFlow
             .collectAsStateWithLifecycle()
+    val appResolutionRevision by
+        LauncherAppConfigStore.experimentalVirtualDisplayAppResolutionRevisionFlow
+            .collectAsStateWithLifecycle()
+    val programWindowResolutionRevision by
+        LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowResolutionRevisionFlow
+            .collectAsStateWithLifecycle()
     val oneAppPerDisplayRevision by LauncherAppConfigStore.experimentalVirtualDisplayOneAppPerDisplayRevisionFlow
         .collectAsStateWithLifecycle()
     val splitResizeInProgress by LauncherVirtualDisplayManager.visibleSplitResizeInProgressFlow
@@ -620,6 +626,25 @@ internal fun VirtualDisplaySurfaceHost(
                 LauncherAppConfigStore.experimentalVirtualDisplayDpi(context)
             else ->
                 LauncherAppConfigStore.experimentalVirtualDisplayDpi(context, packageName)
+        }
+    }
+    val resolution = remember(
+        context,
+        packageName,
+        programWindowId,
+        appResolutionRevision,
+        programWindowResolutionRevision,
+        oneAppPerDisplayRevision,
+    ) {
+        when {
+            !programWindowId.isNullOrBlank() && !packageName.isNullOrBlank() ->
+                LauncherAppConfigStore.experimentalVirtualDisplayProgramWindowResolution(
+                    context,
+                    programWindowId,
+                    packageName,
+                )
+            packageName.isNullOrBlank() -> VirtualDisplayResolutionOption.AUTO
+            else -> LauncherAppConfigStore.experimentalVirtualDisplayResolution(context, packageName)
         }
     }
     val surfaceViewRevision by LauncherAppConfigStore.experimentalVirtualDisplaySurfaceViewRevisionFlow
@@ -690,6 +715,7 @@ internal fun VirtualDisplaySurfaceHost(
                             slot = slot,
                             programWindowId = programWindowId,
                             densityDpi = densityDpi,
+                            resolution = resolution,
                             useGlesShader = useGlesShader,
                             cornerRadiusPx = cornerRadiusPx,
                             holdUntilFirstRealFrame = holdUntilFirstRealFrame,
@@ -704,6 +730,7 @@ internal fun VirtualDisplaySurfaceHost(
                         },
                     update = { view ->
                         view.updateDensityDpi(densityDpi)
+                        view.updateResolution(resolution)
                         view.setResizeSuspended(splitResizeInProgress)
                         view.updateCornerRadiusPx(cornerRadiusPx)
                     },
@@ -719,6 +746,7 @@ internal fun VirtualDisplaySurfaceHost(
                             slot = slot,
                             programWindowId = programWindowId,
                             densityDpi = densityDpi,
+                            resolution = resolution,
                             holdUntilFirstRealFrame = holdUntilFirstRealFrame,
                             onFirstRealFrameShown = onFirstRealFrameShown,
                             onSnapshotCaptured = onSnapshotCaptured,
@@ -735,6 +763,7 @@ internal fun VirtualDisplaySurfaceHost(
                         },
                     update = { view ->
                         view.updateDensityDpi(densityDpi)
+                        view.updateResolution(resolution)
                         view.setResizeSuspended(splitResizeInProgress)
                     },
                     onRelease = { view ->
@@ -774,6 +803,7 @@ private class VirtualDisplayTextureView(
     private val slot: VirtualDisplaySlot,
     private val programWindowId: String?,
     private var densityDpi: Int,
+    private var resolution: VirtualDisplayResolutionOption,
     private val holdUntilFirstRealFrame: Boolean = false,
     private val onFirstRealFrameShown: (() -> Unit)? = null,
     private val onSnapshotCaptured: ((Bitmap) -> Unit)? = null,
@@ -812,12 +842,11 @@ private class VirtualDisplayTextureView(
     }
 
     override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-        val w = normalizeVirtualDisplayDimension(width)
-        val h = normalizeVirtualDisplayDimension(height)
-        surfaceTexture.setDefaultBufferSize(w, h)
+        val (vdW, vdH) = resolveVirtualDisplayBufferSize(width, height, resolution)
+        surfaceTexture.setDefaultBufferSize(vdW, vdH)
         val surface = Surface(surfaceTexture)
         boundSurface = surface
-        LauncherVirtualDisplayManager.attachSurface(context, slot, surface, w, h)
+        LauncherVirtualDisplayManager.attachSurface(context, slot, surface, vdW, vdH)
     }
 
     override fun onSurfaceTextureSizeChanged(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
@@ -827,6 +856,12 @@ private class VirtualDisplayTextureView(
     fun updateDensityDpi(dpi: Int) {
         if (densityDpi == dpi) return
         densityDpi = dpi
+        if (!resizeSuspended) resizeToViewSize()
+    }
+
+    fun updateResolution(next: VirtualDisplayResolutionOption) {
+        if (resolution == next) return
+        resolution = next
         if (!resizeSuspended) resizeToViewSize()
     }
 
@@ -858,10 +893,9 @@ private class VirtualDisplayTextureView(
     private fun resizeToViewSize() {
         val texture = surfaceTexture ?: return
         if (boundSurface == null || width <= 0 || height <= 0) return
-        val w = normalizeVirtualDisplayDimension(width)
-        val h = normalizeVirtualDisplayDimension(height)
-        texture.setDefaultBufferSize(w, h)
-        LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)
+        val (vdW, vdH) = resolveVirtualDisplayBufferSize(width, height, resolution)
+        texture.setDefaultBufferSize(vdW, vdH)
+        LauncherVirtualDisplayManager.resizeSurface(context, slot, vdW, vdH)
     }
 
     override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
@@ -943,6 +977,7 @@ private class VirtualDisplaySurfaceView(
     private val slot: VirtualDisplaySlot,
     private val programWindowId: String?,
     private var densityDpi: Int,
+    private var resolution: VirtualDisplayResolutionOption,
     private val useGlesShader: Boolean = false,
     private var cornerRadiusPx: Float = 0f,
     private val holdUntilFirstRealFrame: Boolean = false,
@@ -952,6 +987,8 @@ private class VirtualDisplaySurfaceView(
 
     private var boundSurface: Surface? = null
     private var glRenderer: VdRoundedGlRenderer? = null
+    private var outputWidth = 0
+    private var outputHeight = 0
     private var bufferWidth = 0
     private var bufferHeight = 0
     private var resizeSuspended = false
@@ -993,11 +1030,11 @@ private class VirtualDisplaySurfaceView(
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        if (!hostReleased) updateSurface(holder, width, height)
+        if (!hostReleased) updateSurface(holder, this.width, this.height)
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (!hostReleased && !resizeSuspended) updateSurface(holder, width, height)
+        if (!hostReleased && !resizeSuspended) updateSurface(holder, this.width, this.height)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -1030,6 +1067,8 @@ private class VirtualDisplaySurfaceView(
         glRenderer = null
         val surface = boundSurface
         boundSurface = null
+        outputWidth = 0
+        outputHeight = 0
         bufferWidth = 0
         bufferHeight = 0
         if (renderer != null) {
@@ -1090,6 +1129,12 @@ private class VirtualDisplaySurfaceView(
         LauncherVirtualDisplayManager.resizeSurface(context, slot, bufferWidth, bufferHeight)
     }
 
+    fun updateResolution(next: VirtualDisplayResolutionOption) {
+        if (resolution == next) return
+        resolution = next
+        if (!hostReleased && !resizeSuspended) updateSurface(holder, width, height)
+    }
+
     fun setResizeSuspended(suspended: Boolean) {
         if (resizeSuspended == suspended) return
         resizeSuspended = suspended
@@ -1109,23 +1154,31 @@ private class VirtualDisplaySurfaceView(
         val surface = holder.surface
         if (!surface.isValid) return
 
-        val w = normalizeVirtualDisplayDimension(surfaceWidth)
-        val h = normalizeVirtualDisplayDimension(surfaceHeight)
-        val sizeChanged = bufferWidth != w || bufferHeight != h
-        bufferWidth = w
-        bufferHeight = h
-        if (sizeChanged) {
-            holder.setFixedSize(w, h)
-        }
+        val outW = normalizeVirtualDisplayDimension(surfaceWidth)
+        val outH = normalizeVirtualDisplayDimension(surfaceHeight)
+        val (vdW, vdH) = resolveVirtualDisplayBufferSize(outW, outH, resolution)
+        val outputSizeChanged = outputWidth != outW || outputHeight != outH
+        val bufferSizeChanged = bufferWidth != vdW || bufferHeight != vdH
+        outputWidth = outW
+        outputHeight = outH
+        bufferWidth = vdW
+        bufferHeight = vdH
 
         if (!useGlesShader) {
+            if (bufferSizeChanged) {
+                holder.setFixedSize(vdW, vdH)
+            }
             val surfaceChanged = boundSurface !== surface
             boundSurface = surface
             when {
-                surfaceChanged -> LauncherVirtualDisplayManager.attachSurface(context, slot, surface, w, h)
-                sizeChanged -> LauncherVirtualDisplayManager.resizeSurface(context, slot, w, h)
+                surfaceChanged -> LauncherVirtualDisplayManager.attachSurface(context, slot, surface, vdW, vdH)
+                bufferSizeChanged -> LauncherVirtualDisplayManager.resizeSurface(context, slot, vdW, vdH)
             }
             return
+        }
+
+        if (outputSizeChanged) {
+            holder.setFixedSize(outW, outH)
         }
 
         var createdNewRenderer = false
@@ -1139,16 +1192,20 @@ private class VirtualDisplaySurfaceView(
                 }
                 if (boundSurface === inputSurface) return@VdRoundedGlRenderer
                 boundSurface = inputSurface
-                val targetW = bufferWidth.takeIf { it > 0 } ?: readyW
-                val targetH = bufferHeight.takeIf { it > 0 } ?: readyH
-                if (targetW != readyW || targetH != readyH) {
+                val targetOutW = outputWidth.takeIf { it > 0 } ?: readyW
+                val targetOutH = outputHeight.takeIf { it > 0 } ?: readyH
+                val targetVdW = bufferWidth.takeIf { it > 0 } ?: readyW
+                val targetVdH = bufferHeight.takeIf { it > 0 } ?: readyH
+                if (targetVdW != readyW || targetVdH != readyH) {
                     val outSurface = holder.surface
                     if (outSurface.isValid) {
                         activeRenderer.attachOrResize(
                             outputSurface = outSurface,
-                            width = targetW,
-                            height = targetH,
+                            width = targetOutW,
+                            height = targetOutH,
                             radiusPx = cornerRadiusPx,
+                            bufferWidth = targetVdW,
+                            bufferHeight = targetVdH,
                             onReady = { w2, h2 ->
                                 if (!hostReleased && boundSurface === inputSurface &&
                                     bufferWidth == w2 && bufferHeight == h2
@@ -1160,7 +1217,7 @@ private class VirtualDisplaySurfaceView(
                         return@VdRoundedGlRenderer
                     }
                 }
-                LauncherVirtualDisplayManager.attachSurface(context, slot, inputSurface, targetW, targetH)
+                LauncherVirtualDisplayManager.attachSurface(context, slot, inputSurface, targetVdW, targetVdH)
             },
             onError = { err ->
                 DclLogRecorder.log("VD_GL", "GLES rounded surface error slot=$slot: ${err.message}")
@@ -1172,12 +1229,14 @@ private class VirtualDisplaySurfaceView(
             glRenderer = it
             createdNewRenderer = true
         }
-        val shouldResizeVd = !createdNewRenderer && sizeChanged && boundSurface != null
+        val shouldResizeVd = !createdNewRenderer && bufferSizeChanged && boundSurface != null
         renderer.attachOrResize(
             outputSurface = surface,
-            width = w,
-            height = h,
+            width = outW,
+            height = outH,
             radiusPx = cornerRadiusPx,
+            bufferWidth = vdW,
+            bufferHeight = vdH,
             onReady = if (shouldResizeVd) {
                 { readyW, readyH ->
                     if (!hostReleased && !resizeSuspended && boundSurface != null &&

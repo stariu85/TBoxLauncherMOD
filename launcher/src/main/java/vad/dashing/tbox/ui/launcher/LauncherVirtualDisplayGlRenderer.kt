@@ -102,9 +102,13 @@ internal class VdRoundedGlRenderer(
         width: Int,
         height: Int,
         radiusPx: Float,
+        bufferWidth: Int = width,
+        bufferHeight: Int = height,
         onReady: ((Int, Int) -> Unit)? = null,
     ) {
         if (released || outputDetached || !outputSurface.isValid || width <= 0 || height <= 0) return
+        val targetBufW = bufferWidth.coerceAtLeast(1)
+        val targetBufH = bufferHeight.coerceAtLeast(1)
         glHandler.post {
             if (released || outputDetached || !outputSurface.isValid) return@post
             try {
@@ -114,21 +118,21 @@ internal class VdRoundedGlRenderer(
                 cornerRadiusPx = radiusPx
 
                 if (firstInit) {
-                    initEglAndGl(outputSurface, width, height)
+                    initEglAndGl(outputSurface, width, height, targetBufW, targetBufH)
                     val inputSurface = vdInputSurface ?: return@post
                     mainHandler.post {
                         if (!released && !outputDetached) {
-                            onInputSurfaceReady(inputSurface, width, height)
+                            onInputSurfaceReady(inputSurface, targetBufW, targetBufH)
                         }
                     }
                 } else {
                     ensureWindowSurfaceMatches(outputSurface, width, height)
-                    surfaceTexture?.setDefaultBufferSize(width, height)
+                    surfaceTexture?.setDefaultBufferSize(targetBufW, targetBufH)
                     scheduleDrawLocked()
                     if (onReady != null) {
                         mainHandler.post {
                             if (!released && !outputDetached) {
-                                onReady(width, height)
+                                onReady(targetBufW, targetBufH)
                             }
                         }
                     }
@@ -299,7 +303,13 @@ internal class VdRoundedGlRenderer(
         runCatching { glThread.quitSafely() }
     }
 
-    private fun initEglAndGl(outputSurface: Surface, width: Int, height: Int) {
+    private fun initEglAndGl(
+        outputSurface: Surface,
+        width: Int,
+        height: Int,
+        bufferWidth: Int = width,
+        bufferHeight: Int = height,
+    ) {
         val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
         check(display != EGL14.EGL_NO_DISPLAY) { "eglGetDisplay failed" }
         val version = IntArray(2)
@@ -374,7 +384,7 @@ internal class VdRoundedGlRenderer(
         )
 
         val st = SurfaceTexture(oesTexId).apply {
-            setDefaultBufferSize(width, height)
+            setDefaultBufferSize(bufferWidth, bufferHeight)
             setOnFrameAvailableListener(
                 {
                     if (!released && !outputDetached) {

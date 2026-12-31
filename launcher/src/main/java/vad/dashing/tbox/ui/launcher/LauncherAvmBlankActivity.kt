@@ -5,7 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -15,6 +18,7 @@ import android.view.PixelCopy
 import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +28,7 @@ import kotlinx.coroutines.launch
 import vad.dashing.tbox.LauncherHomeActivityHolder
 import vad.dashing.tbox.LauncherVehicleSettingsActivity
 import vad.dashing.tbox.LauncherWindowState
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -480,6 +485,18 @@ object LauncherHomeSnapshotHolder {
             return
         }
 
+        if (!isPixelCopySafeOnApiLevel()) {
+            captureViaSoftwareDraw(
+                activity = act,
+                view = view,
+                targetDarkTheme = targetDarkTheme,
+                allowScreencapFallback = allowScreencapFallback,
+                handler = handler,
+                onComplete = onComplete,
+            )
+            return
+        }
+
         var allocatedBitmap: Bitmap? = null
         runCatching {
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -521,6 +538,115 @@ object LauncherHomeSnapshotHolder {
                 Log.w(TAG, "Failed to request scheduled PixelCopy snapshot (will retry when desktop is visible)", e)
                 onComplete()
             }
+        }
+    }
+
+    /**
+     * API 28-safe desktop snapshot that avoids [PixelCopy.request] (which triggers Android 9's
+     * SurfaceFlinger `GET_LAST_QUEUED_BUFFER` null-Fence race). Draws the cached video wallpaper
+     * poster underneath so a `SurfaceView`/`TextureView` wallpaper does not leave a blank hole,
+     * then draws the Activity's Compose/View hierarchy on top.
+     */
+    private fun captureViaSoftwareDraw(
+        activity: Activity,
+        view: View,
+        targetDarkTheme: Boolean,
+        allowScreencapFallback: Boolean,
+        handler: Handler,
+        onComplete: () -> Unit,
+    ) {
+        val drawTask = Runnable {
+            if (activity.isFinishing || activity.isDestroyed || !view.isAttachedToWindow) {
+                if (allowScreencapFallback) {
+                    launchScreencapFallback(targetDarkTheme, onComplete)
+                } else {
+                    onComplete()
+                }
+                return@Runnable
+            }
+            val width = view.width
+            val height = view.height
+            if (width <= 0 || height <= 0) {
+                if (allowScreencapFallback) {
+                    launchScreencapFallback(targetDarkTheme, onComplete)
+                } else {
+                    onComplete()
+                }
+                return@Runnable
+            }
+            var allocatedBitmap: Bitmap? = null
+            runCatching {
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                allocatedBitmap = bitmap
+                val canvas = Canvas(bitmap)
+                canvas.drawColor(LauncherAvmBlankActivity.getThemeBackgroundColor(activity))
+                drawCachedVideoWallpaperBackdrop(
+                    context = activity,
+                    canvas = canvas,
+                    width = width,
+                    height = height,
+                    targetDarkTheme = targetDarkTheme,
+                )
+                view.draw(canvas)
+                if (currentDarkTheme() == targetDarkTheme) {
+                    updateSnapshot(bitmap, targetDarkTheme, markDesktopCaptured = true)
+                    Log.i(TAG, "Captured desktop software snapshot ${width}x${height} (darkTheme=$targetDarkTheme)")
+                } else {
+                    Log.i(TAG, "Discarding software snapshot: theme changed while capture was in flight")
+                    bitmap.recycle()
+                }
+                onComplete()
+            }.onFailure { e ->
+                allocatedBitmap?.let { bmp ->
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
+                if (allowScreencapFallback) {
+                    Log.e(TAG, "Failed software desktop snapshot, trying screencap fallback", e)
+                    launchScreencapFallback(targetDarkTheme, onComplete)
+                } else {
+                    Log.w(TAG, "Failed scheduled software desktop snapshot", e)
+                    onComplete()
+                }
+            }
+        }
+        if (Looper.myLooper() == handler.looper) {
+            drawTask.run()
+        } else {
+            handler.post(drawTask)
+        }
+    }
+
+    private fun drawCachedVideoWallpaperBackdrop(
+        context: Context,
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        targetDarkTheme: Boolean,
+    ) {
+        runCatching {
+            val uri = if (targetDarkTheme) {
+                LauncherAppConfigStore.wallpaperDarkUri(context)
+            } else {
+                LauncherAppConfigStore.wallpaperLightUri(context)
+            }
+            if (uri.isBlank() || detectWallpaperMediaType(uri) != WallpaperMediaType.VIDEO) return
+            val poster = LiveWallpaperPosterCache.get(File(uri))
+                ?.asAndroidBitmap()
+                ?.takeUnless { it.isRecycled || it.width <= 0 || it.height <= 0 }
+                ?: return
+            val scaleMode = LauncherAppConfigStore.wallpaperScaleMode(context)
+            val params = computeDrawableMatrixParams(
+                viewWidth = width,
+                viewHeight = height,
+                drawableWidth = poster.width,
+                drawableHeight = poster.height,
+                scaleMode = scaleMode,
+            )
+            val matrix = Matrix().apply {
+                setScale(params.scaleX, params.scaleY)
+                postTranslate(params.translateX, params.translateY)
+            }
+            canvas.drawBitmap(poster, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
         }
     }
 

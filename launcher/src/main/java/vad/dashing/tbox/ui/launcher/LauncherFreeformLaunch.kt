@@ -1179,10 +1179,35 @@ internal fun startDclwmStorageWatcher(context: Context) {
 
             val rootSvcProbe = RootSvcDclwmBridge.probe(appCtx, waitForBoot = !inRecoveryMode && attempt == 1)
             if (rootSvcProbe.compatible) {
-                val recoveredPrefix = if (inRecoveryMode) "recovered via " else ""
+                val wasFallback = LauncherVirtualDisplayManager.isFreeformFallbackActive()
+                val needsVdHealthCheck = inRecoveryMode ||
+                    wasFallback ||
+                    RootSvcDclwmBridge.isVdAgentUnhealthy()
+                if (needsVdHealthCheck && LauncherAppConfigStore.experimentalVirtualDisplayMode(appCtx)) {
+                    val vdResult = runCatching { RootSvcDclwmBridge.acquireVdAgent(appCtx) }
+                    if (vdResult.isFailure) {
+                        val errMsg = vdResult.exceptionOrNull()?.message ?: "unknown"
+                        Log.w("LauncherAppLaunch", "rootsvc hello ok, but VdAgent is unhealthy; keeping fallback active: $errMsg")
+                        vad.dashing.tbox.DclLogRecorder.log(
+                            "DCLWM",
+                            "Watcher: rootsvc hello ok but VdAgent unhealthy ($errMsg); keeping fallback active",
+                        )
+                        enterRecoveryMode("vd_agent_unhealthy:$errMsg")
+                        delay(nextDclwmRecoveryDelayMs(recoveryAttempt++))
+                        continue
+                    }
+                    LauncherVirtualDisplayManager.onVdBinderRegistered(
+                        vdResult.getOrThrow(),
+                        vad.dashing.dclwm.Protocol.VERSION,
+                    )
+                }
+                val recoveredPrefix = if (inRecoveryMode || wasFallback) "recovered via " else ""
                 Log.i("LauncherAppLaunch", "rootsvc is compatible (${recoveredPrefix}shared rootsvc), legacy dclwm will not be started: ${rootSvcProbe.detail}")
                 vad.dashing.tbox.DclLogRecorder.log("DCLWM", "Using ${recoveredPrefix}shared rootsvc: ${rootSvcProbe.detail}")
-                LauncherVirtualDisplayManager.onDclwmAvailable()
+                LauncherVirtualDisplayManager.onDclwmAvailable(
+                    context = appCtx,
+                    triggerProgramWindowAutoLaunch = wasFallback,
+                )
                 // Stage 2 may have run before the handshake completed; retry the theme sync now
                 // that DAY_NIGHT_STATUS can be written through rootsvc's script.run.
                 runCatching {
