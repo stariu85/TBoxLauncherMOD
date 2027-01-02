@@ -666,6 +666,18 @@
   ниже `minSpeed` в `D` и не блокируют возврат AVM. Слайдер `minSpeed` в настройках
   остаётся активным. Для R-камер, PDC и инверсии руля по-прежнему используется
   фактический `camdDisableStockAvm`.
+- В `CamdSocketClient.wakeUpService` дополнительно отправляется явный broadcast
+  `vad.dashing.camd.WAKE` без signature-разрешения (для клиентов с другой
+  подписью, как DCL), сохраняя `startForegroundService` и `vad.dashing.camd.START`.
+- Добавлена поддержка команды `SNAP` / `SNAP FREE` (`camd >= 0.9.24`, ожидание
+  кадра до `15 с` с `0.9.25`): `CamdSocketClient.snapCamera`, `snapPreset`,
+  `freeSnap`, `parseSnapResponse` (`shot`/`partial`/`error`/`ERR bad_command`),
+  динамический `readTimeoutMs` без retry на post-write таймаут.
+- `CamdCameraRepository.captureDirectionSnapshot` снимает одиночный кадр для
+  `FRONT`/`REAR`/`LEFT`/`RIGHT` через настроенный пресет виджета (`dcl_front`,
+  `dcl_rear`, `dcl_left_side`, `dcl_right_side`) с fallback на сырой ID
+  (`8`/`9`/`4`/`5`) при `unknown_preset`/`stock_cal_missing`, читает JPEG по
+  пути из ответа и освобождает tmpfs-файл через `SNAP FREE <req>` в `finally`.
 
 ## Нижняя панель
 
@@ -1250,6 +1262,73 @@
   кроме режима превью и перетаскивания. При создании или дублировании нового
   отчётного виджета ему выделяется отдельное чистое состояние; при удалении —
   очищается.
+- Встроенный стандартный виджет «Трек» (`BUILTIN_TRIP_TRACK_WIDGET_ID`,
+  `CustomWidgetKind.TRIP_TRACK`, `TripTrackRepository.kt`,
+  `LauncherTripTrackWidget.kt`): присутствует в секции «Стандартные виджеты»
+  конструктора (не входит в `STANDARD_DESKTOP_BUILTIN_WIDGET_IDS`, чтобы не
+  затрагивать миграцию верхней строки из 5 виджетов). Во время активной поездки
+  (при наличии размещённого виджета на столе или в шторке) каждые 30 с
+  (`TRIP_TRACK_SAMPLE_INTERVAL_MS`) снимает координаты через
+  `resolveLiveGpsCoordinates` (TBox UDP с fallback на `LocationManager`) и
+  текущую скорость из `CanDataRepository`. Отрисовка выполняется на `Canvas` с
+  ориентацией «север всегда сверху» (`projectTripTrackPoints`): старт в центре
+  холста, начальный масштаб `30 dp = 1 км`, при приближении маршрута на `6 dp`
+  к краю стартовая точка сдвигается, а при превышении доступной области с
+  отступом `6 dp` масштаб пропорционально уменьшается, чтобы маршрут целиком
+  помещался на холсте. Цвет линии плавно интерполируется по скорости
+  (`resolveTrackSpeedColorArgb`, `Brush.linearGradient` вдоль каждого отрезка):
+  красный `0–20 км/ч`, плавный переход красный → жёлтый на `20–40 км/ч`,
+  жёлтый → зелёный на `40–60 км/ч`, зелёный `≥ 60 км/ч`. В углах виджета
+  отображаются: сверху слева `Vmin=`/`Vmax=` (в столбик), сверху справа таймер
+  поездки (`CanDataRepository.localTripDurationSeconds` с fallback на длительность
+  по точкам трека), снизу слева дистанция, снизу справа перепад высот `HΔ=`
+  (разница между максимальной и минимальной высотой, получаемой через
+  `resolveLiveGpsFix`). В конструкторе виджетов доступна
+  опция «Сохранять трек в конце поездки» (`saveTrackOnTripEnd`, хранится в
+  `tbox_launcher_custom_widgets` под ключом `builtin_trip_track_save_on_end`):
+  при остановке двигателя (`CanDataRepository.updateEngineRPM`) маршрут при
+  наличии не менее 2 точек сохраняется в формате GPX (`dcl_track_yyyyMMdd_HHmmss.gpx`,
+  с `<ele>` при наличии высоты)
+  в `Download/DCLtracks` (`MediaStore.Downloads` на API 29+, прямая запись +
+  `MediaScannerConnection.scanFile` на API 28).
+- Шаблон кастомного виджета «Камера (camd)» (`camd_camera`,
+  `CustomWidgetKind.CAMD_CAMERA`, `CamdCameraWidgetController.kt`,
+  `LauncherCamdCameraWidget.kt`): добавляется из списка шаблонов конструктора
+  виджетов (удаляемый/дублируемый). В инспекторе доступны выбор пресета `camd`
+  (`camdPreset`, с сырыми камерами `#8/#9/#4/#5/#40..#45` и живыми пресетами из
+  `CamdCameraRepository.status`), переключатель кнопки записи видео
+  (`camdShowVideoButton`) и переключатель кнопки фото (`camdShowPhotoButton`).
+  При включённых кнопках снизу выделяется панель `52 dp`, не перекрывающая
+  изображение камеры и наследующая общую прозрачность виджета из
+  `surfaceModifier` (`LauncherCustomWidgetView` / `floatingDesktopCardSurface` /
+  `CustomWidgetBgMode`). Кнопки разнесены по краям панели (видео слева с
+  таймером обратного отсчёта при активной записи, фото справа), а название
+  пресета выводится строго по центру панели. Видеообласть `camd` занимает всё
+  пространство над панелью (центрировано посередине); для сырых входов
+  (`OPEN <id>`) вычисляется центрированная вырезка `crop=`
+  (`computeCenteredFillCrop`) под пропорции видеообласти с автообновлением
+  разрешения кадра из `SNAP` (`CAMD_DEFAULT_FRAME_ASPECT = 16:9`), чтобы
+  изображение полностью заполняло её без искажений и полос; для именованных
+  пресетов `OPEN preset=` передаётся без `crop=` (ограничение API `camd`).
+  Вывод видео строго синхронизирован с
+  `LauncherAvmRepository.isAvmActive`, другими камерами `camd` (рабочий стол,
+  задний ход, поворотники), активностью страницы, видимостью шторки
+  (`LauncherTopShadeWindow.isShowingFlow`: при скрытии шторки или выходе
+  прямоугольника виджета за границы экрана во время анимации вывод сразу
+  останавливается, а при открытой шторке экземпляр на рабочем столе ставится
+  на паузу), `Lifecycle.State.RESUMED` и режимом превью/перетаскивания. При
+  активной штатной AVM в области камеры выводится «Работает штатная AVM». Кнопка видео управляет штатным `REC ON`/`REC OFF` в `camd` с настраиваемой
+  длительностью (`camdVideoDurationMinutes`: от `1` до `30` минут, значение `31` —
+  бесконечная запись `∞`, по умолчанию `5` минут). При записи круг становится
+  красным с обратным отсчётом (или символом `∞`); запись автоматически
+  останавливается при активации штатной AVM (`LauncherAvmRepository.isAvmActive`)
+  или когда по настройкам включения штатной AVM требуется её возврат
+  (`camdAutoDisableStockAvm` и `resolveAutoAvmHoldOff(...) == false`). Кнопка
+  фото делает снимок через `SNAP` + `SNAP FREE`,
+  сохраняет JPEG в `Download/DCLPhoto` (`MediaStore.Downloads` на API 29+ и
+  прямая запись + `MediaScannerConnection.scanFile` на API 28). Ротация по
+  последним 20 файлам (`CAMD_MEDIA_MAX_FILES = 20`) выполняется для `DCLPhoto`
+  и `DCLVideo`.
 - Сетка рабочего стола (`LauncherRightPanel.kt`, `LauncherAppConfigStore.kt`):
   размер по умолчанию `13×8`, допустимые границы — столбцы `6..16`, строки
   `4..14`. Крайние верхний/нижний ряды и крайние левый/правый столбцы ячеек
@@ -1984,6 +2063,19 @@
     руля A9 mbCAN (`HARDKEY_WHEEL_RIGHT_BTN_BOTTOM = 582`,
     `WHEEL_RIGHT_BTN_BOTTOM`, `keyStatus = 0`, debounce `120 мс`) и вызывает
     `AssistantOrchestrator.toggleListening` на главном потоке.
+  - Команды «Посмотри вперёд/назад/влево/вправо <вопрос>» (и EN `look front/back/left/right ...`)
+    перехватываются в `AssistantFastPathRouter.routeLookCamera` (и описаны в
+    `DeepSeekCloudFallback.buildToolRouteSystemPrompt` через `open_camera` с
+    `action="snap"`, `direction`, `question`, без изменения `ALLOWED_TOOLS`),
+    делают снимок через `CamdCameraRepository.captureDirectionSnapshot`,
+    сохраняют полученный JPEG в `Download/DCLPhoto`
+    (`dcl_<direction>_yyyyMMdd_HHmmss.jpg`, через `MediaStore.Downloads` на
+    API 29+ с fallback и прямую запись на API 28), сразу
+    показывают миниатюру полученного фото в бабле `AssistantStatusOverlayWindow`
+    (`AssistantUiState.previewImage`) и отправляют JPEG с вопросом в
+    `DeepSeekCloudFallback.analyzeImage` (модель `deepseek-flash`,
+    `image_url` data URL). Ответ выводится рядом с миниатюрой и озвучивается;
+    при ошибке анализа миниатюра сохраняется в бабле.
   - Из бабла `AssistantStatusOverlayWindow` и карточки статуса в настройках
     убрана нижняя строка с технической информацией (`tool`, `STT ms`, `LLM ms`;
     в логах `DclLogRecorder` она сохраняется).
@@ -2040,12 +2132,15 @@
     (`assistant_trip_end_summary_enabled`, по умолчанию `false`): при переходе
     двигателя в остановленное состояние (`CanDataRepository.updateEngineRPM` →
     `AssistantSystemAlertsCoordinator.onEngineStopped`) с cooldown `10 с`
-    показывается многострочный бабл (`12 с`) и озвучивается краткая сводка по
-    данным `TbmRepository.activeTrip*` / `TripReportWidgetsRepository.preferredReportSnapshot`
-    (fallback — `CanDataRepository.tripReportData`): расстояние, израсходованное
-    топливо и его стоимость (`fuelPriceRub`), время, средняя скорость, температура
-    на улице и пожелание по времени суток (`6..11` утро, `12..17` день, `18..22`
-    вечер, `23..5` ночь).
+    показывается многострочный бабл (`12 с`) и озвучивается краткая сводка из
+    единого источника без смешивания с виджетами дня/месяца: при наличии данных
+    активной поездки `TbmRepository.activeTrip*` расстояние, время, средний расход
+    (`activeTripAvgFuelL100km`, fallback на `CanDataRepository.averageFuelConsumption`),
+    литры/стоимость (`fuelPriceRub`) и средняя скорость берутся/считаются из TBM;
+    иначе — целиком из `CanDataRepository.tripReportData`. В сводку входят:
+    расстояние, израсходованное топливо и его стоимость (`fuelPriceRub`), время,
+    средняя скорость, температура на улице и пожелание по времени суток (`6..11`
+    утро, `12..17` день, `18..22` вечер, `23..5` ночь).
     Когда онлайн-режим включён
     и есть интернет, `AssistantTtsEngine` синтезирует речь через
     `YandexSpeechKitTtsClient` (REST API v1, `lpcm` 16 кГц, очистка markdown), а при

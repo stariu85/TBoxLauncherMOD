@@ -222,6 +222,38 @@ class AssistantCloudAndYandexTest {
         }
         assertTrue(prompt.contains("НЕ используй delegate_to_cloud"))
         assertTrue(prompt.contains("reply_only"))
+        assertTrue(prompt.contains("snap"))
+        assertTrue(prompt.contains("direction"))
+        assertTrue(prompt.contains("question"))
         assertTrue(prompt.contains("Скорость: 0 км/ч"))
+    }
+
+    @Test
+    fun deepSeekVisionPrompt_usesFlashModelAndIncludesDirectionAndQuestion() {
+        assertEquals("deepseek-flash", DeepSeekCloudFallback.VISION_MODEL_NAME)
+        val ruSys = DeepSeekCloudFallback.buildVisionSystemPrompt(
+            question = "Есть ли машины сзади?",
+            directionLabel = "назад",
+            vehicleContext = "ск=0",
+        )
+        assertTrue(ruSys.contains("назад"))
+        assertTrue(ruSys.contains("ск=0"))
+        assertTrue(ruSys.contains("на русском"))
+        assertEquals(
+            "Камера: назад. Вопрос: Есть ли машины сзади?",
+            DeepSeekCloudFallback.buildVisionUserText("Есть ли машины сзади?", "назад"),
+        )
+
+        val enSys = DeepSeekCloudFallback.buildVisionSystemPrompt(
+            question = "Is there a pedestrian ahead?",
+            directionLabel = "front",
+            vehicleContext = "speed=0",
+        )
+        assertTrue(enSys.contains("front"))
+        assertTrue(enSys.contains("in English"))
+        assertEquals(
+            "Camera: front. Question: Is there a pedestrian ahead?",
+            DeepSeekCloudFallback.buildVisionUserText("Is there a pedestrian ahead?", "front"),
+        )
     }
 }

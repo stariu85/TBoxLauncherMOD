@@ -19,6 +19,7 @@ internal object LauncherCustomWidgetStore {
     private const val KEY_BUILTIN_FUEL_TEXT_SCALE = "builtin_fuel_text_scale"
     private const val KEY_BUILTIN_TEMPERATURE_TEXT_SCALE = "builtin_temperature_text_scale"
     private const val KEY_BUILTIN_SETTINGS_TEXT_SCALE = "builtin_settings_text_scale"
+    private const val KEY_BUILTIN_TRIP_TRACK_SAVE_ON_END = "builtin_trip_track_save_on_end"
 
     private val _revision = MutableStateFlow(0)
     internal val revisionFlow: StateFlow<Int> = _revision
@@ -92,6 +93,7 @@ internal object LauncherCustomWidgetStore {
         val settingsTextScale = clampStandardWidgetTextScale(
             sp.getFloat(KEY_BUILTIN_SETTINGS_TEXT_SCALE, STANDARD_WIDGET_TEXT_SCALE_DEFAULT),
         )
+        val saveTrackOnTripEnd = sp.getBoolean(KEY_BUILTIN_TRIP_TRACK_SAVE_ON_END, false)
         return listOf(
             buildBuiltinMediaPlayerWidgetSpec(
                 localizedName = context.getString(R.string.widget_builder_builtin_media_player_name),
@@ -118,6 +120,27 @@ internal object LauncherCustomWidgetStore {
                 localizedName = context.getString(R.string.widget_builder_builtin_settings_name),
                 textScale = settingsTextScale,
             ),
+            buildBuiltinTripTrackWidgetSpec(
+                localizedName = context.getString(R.string.widget_builder_builtin_trip_track_name),
+                saveTrackOnTripEnd = saveTrackOnTripEnd,
+            ),
+        )
+    }
+
+    fun getTripTrackSaveOnTripEnd(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_BUILTIN_TRIP_TRACK_SAVE_ON_END, false)
+
+    fun updateBuiltinTripTrackSaveOnTripEnd(
+        context: Context,
+        saveOnTripEnd: Boolean,
+    ): CustomWidgetSpec {
+        prefs(context).edit()
+            .putBoolean(KEY_BUILTIN_TRIP_TRACK_SAVE_ON_END, saveOnTripEnd)
+            .apply()
+        notifyChanged()
+        return buildBuiltinTripTrackWidgetSpec(
+            localizedName = context.getString(R.string.widget_builder_builtin_trip_track_name),
+            saveTrackOnTripEnd = saveOnTripEnd,
         )
     }
 
@@ -186,6 +209,10 @@ internal object LauncherCustomWidgetStore {
                     context = context,
                     textScale = spec.fontScale,
                     controlsScale = spec.iconScale,
+                )
+                spec.kind == CustomWidgetKind.TRIP_TRACK -> updateBuiltinTripTrackSaveOnTripEnd(
+                    context = context,
+                    saveOnTripEnd = spec.saveTrackOnTripEnd,
                 )
                 spec.kind.isStandardDesktopBuiltIn() -> updateBuiltinStandardWidgetTextScale(
                     context = context,
@@ -389,6 +416,16 @@ internal object LauncherCustomWidgetStore {
                                 tripReportResetMode = parseTripReportResetMode(
                                     obj.optString("tripReportResetMode", TripReportResetMode.MANUAL.name),
                                 ),
+                                saveTrackOnTripEnd = obj.optBoolean("saveTrackOnTripEnd", false),
+                                camdPreset = obj.optString("camdPreset", ""),
+                                camdShowVideoButton = obj.optBoolean("camdShowVideoButton", false),
+                                camdShowPhotoButton = obj.optBoolean("camdShowPhotoButton", false),
+                                camdVideoDurationMinutes = vad.dashing.tbox.camd.clampCamdWidgetVideoDurationMinutes(
+                                    obj.optInt(
+                                        "camdVideoDurationMinutes",
+                                        vad.dashing.tbox.camd.CAMD_WIDGET_DEFAULT_VIDEO_DURATION_MIN,
+                                    ),
+                                ),
                                 createdAtMs = obj.optLong("createdAtMs", 0L),
                                 updatedAtMs = obj.optLong("updatedAtMs", 0L),
                             ),
@@ -442,6 +479,11 @@ internal object LauncherCustomWidgetStore {
             .put("appWidgetScale", w.appWidgetScale.toDouble())
             .put("appWidgetDpi", w.appWidgetDpi)
             .put("tripReportResetMode", w.tripReportResetMode.name)
+            .put("saveTrackOnTripEnd", w.saveTrackOnTripEnd)
+            .put("camdPreset", w.camdPreset)
+            .put("camdShowVideoButton", w.camdShowVideoButton)
+            .put("camdShowPhotoButton", w.camdShowPhotoButton)
+            .put("camdVideoDurationMinutes", w.camdVideoDurationMinutes)
             .put("createdAtMs", w.createdAtMs)
             .put("updatedAtMs", w.updatedAtMs)
     }

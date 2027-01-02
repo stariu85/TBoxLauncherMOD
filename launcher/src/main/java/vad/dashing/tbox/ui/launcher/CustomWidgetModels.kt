@@ -15,6 +15,7 @@ internal const val APP_WIDGET_DPI_STEP = 20
 internal val APP_WIDGET_DPI_PRESETS = listOf(APP_WIDGET_DPI_AUTO, 160, 200, 240, 280, 320, 400, 480)
 
 internal const val BUILTIN_MEDIA_PLAYER_WIDGET_ID = "builtin_media_player"
+internal const val BUILTIN_TRIP_TRACK_WIDGET_ID = "builtin_trip_track"
 internal const val BUILTIN_VEHICLE_STATUS_WIDGET_ID = "builtin_vehicle_status"
 internal const val BUILTIN_ODOMETER_WIDGET_ID = "builtin_odometer"
 internal const val BUILTIN_FUEL_WIDGET_ID = "builtin_fuel"
@@ -40,6 +41,8 @@ internal enum class CustomWidgetKind {
     LIST,
     APP_WIDGET,
     MEDIA_PLAYER,
+    TRIP_TRACK,
+    CAMD_CAMERA,
     VEHICLE_STATUS,
     ODOMETER,
     FUEL,
@@ -196,6 +199,11 @@ internal data class CustomWidgetSpec(
     val appWidgetScale: Float = 1.0f,
     val appWidgetDpi: Int = APP_WIDGET_DPI_AUTO,
     val tripReportResetMode: TripReportResetMode = TripReportResetMode.MANUAL,
+    val saveTrackOnTripEnd: Boolean = false,
+    val camdPreset: String = "",
+    val camdShowVideoButton: Boolean = false,
+    val camdShowPhotoButton: Boolean = false,
+    val camdVideoDurationMinutes: Int = vad.dashing.tbox.camd.CAMD_WIDGET_DEFAULT_VIDEO_DURATION_MIN,
     val createdAtMs: Long = 0L,
     val updatedAtMs: Long = 0L,
 ) {
@@ -203,8 +211,10 @@ internal data class CustomWidgetSpec(
 
     fun isBuiltIn(): Boolean =
         kind == CustomWidgetKind.MEDIA_PLAYER ||
+            kind == CustomWidgetKind.TRIP_TRACK ||
             kind.isStandardDesktopBuiltIn() ||
             id == BUILTIN_MEDIA_PLAYER_WIDGET_ID ||
+            id == BUILTIN_TRIP_TRACK_WIDGET_ID ||
             id in STANDARD_DESKTOP_BUILTIN_WIDGET_IDS
 
     fun isEditable(): Boolean = true
@@ -481,6 +491,28 @@ internal fun buildBuiltinSettingsWidgetSpec(
         fontScale = clampStandardWidgetTextScale(textScale),
         iconScale = 1.0f,
         showBorder = true,
+    )
+
+internal fun buildBuiltinTripTrackWidgetSpec(
+    localizedName: String,
+    saveTrackOnTripEnd: Boolean = false,
+): CustomWidgetSpec =
+    CustomWidgetSpec(
+        id = BUILTIN_TRIP_TRACK_WIDGET_ID,
+        name = localizedName,
+        kind = CustomWidgetKind.TRIP_TRACK,
+        defaultSpanX = 3,
+        defaultSpanY = 2,
+        internalCols = 1,
+        internalRows = 1,
+        showHeader = false,
+        bgMode = CustomWidgetBgMode.THEME_GLASS,
+        cornerRadiusDp = 16,
+        paddingDp = 8,
+        fontScale = 1.0f,
+        iconScale = 1.0f,
+        showBorder = true,
+        saveTrackOnTripEnd = saveTrackOnTripEnd,
     )
 
 internal data class CustomWidgetMetricDef(
@@ -850,6 +882,32 @@ internal object CustomWidgetTemplates {
                 updatedAtMs = now,
             )
         },
+        CustomWidgetTemplateSpec(
+            templateId = "camd_camera",
+            nameRes = R.string.widget_tpl_camd_camera_name,
+            descriptionRes = R.string.widget_tpl_camd_camera_desc,
+        ) { id, name, now ->
+            CustomWidgetSpec(
+                id = id,
+                name = name,
+                kind = CustomWidgetKind.CAMD_CAMERA,
+                defaultSpanX = 3,
+                defaultSpanY = 2,
+                internalCols = 1,
+                internalRows = 1,
+                showHeader = false,
+                paddingDp = 4,
+                blocks = listOf(
+                    CustomWidgetBlockSpec("b1", CustomWidgetBlockType.METRIC, "camd_camera_view"),
+                ),
+                camdPreset = "",
+                camdShowVideoButton = true,
+                camdShowPhotoButton = true,
+                camdVideoDurationMinutes = vad.dashing.tbox.camd.CAMD_WIDGET_DEFAULT_VIDEO_DURATION_MIN,
+                createdAtMs = now,
+                updatedAtMs = now,
+            )
+        },
     )
 }
 
@@ -862,6 +920,8 @@ internal fun isSeatAdjustBlock(block: CustomWidgetBlockSpec): Boolean =
 internal fun collectRequiredCanSignalsForWidget(spec: CustomWidgetSpec): Set<MbCanSignal> {
     if (spec.kind == CustomWidgetKind.APP_WIDGET ||
         spec.kind == CustomWidgetKind.MEDIA_PLAYER ||
+        spec.kind == CustomWidgetKind.TRIP_TRACK ||
+        spec.kind == CustomWidgetKind.CAMD_CAMERA ||
         spec.kind.isStandardDesktopBuiltIn()
     ) {
         return emptySet()
@@ -968,6 +1028,9 @@ internal fun normalizeCustomWidgetSpec(spec: CustomWidgetSpec): CustomWidgetSpec
         },
         appWidgetScale = clampAppWidgetScale(spec.appWidgetScale),
         appWidgetDpi = clampAppWidgetDpi(spec.appWidgetDpi),
+        camdVideoDurationMinutes = vad.dashing.tbox.camd.clampCamdWidgetVideoDurationMinutes(
+            spec.camdVideoDurationMinutes,
+        ),
         blocks = if (spec.kind == CustomWidgetKind.LIST) {
             normalizedBlocks
                 .filter { it.type.isAllowedInListWidget() }

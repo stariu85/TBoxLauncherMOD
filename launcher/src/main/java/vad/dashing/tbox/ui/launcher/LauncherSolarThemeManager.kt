@@ -131,15 +131,22 @@ internal fun hasLocationPermission(context: Context): Boolean {
     return fine || coarse
 }
 
+internal data class LiveGpsFix(
+    val lat: Double,
+    val lon: Double,
+    val altitudeMeters: Double? = null,
+)
+
 @Suppress("MissingPermission")
-internal fun resolveLiveGpsCoordinates(context: Context): Pair<Double, Double>? {
+internal fun resolveLiveGpsFix(context: Context): LiveGpsFix? {
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     // 1. Try TBox UDP GPS fix (direct hardware CAN/socket data from vehicle, no Android permission needed)
     val loc = TboxRepository.locValues.value
     if (loc.hasGpsFix && (abs(loc.latitude) > 0.001 || abs(loc.longitude) > 0.001)) {
         saveLastKnownCoordinates(prefs, loc.latitude, loc.longitude)
-        return Pair(loc.latitude, loc.longitude)
+        val altitude = loc.altitude.takeIf { it.isFinite() && abs(it) > 0.0001 }
+        return LiveGpsFix(loc.latitude, loc.longitude, altitude)
     }
 
     // 2. Try Android system LocationManager (if permission is granted)
@@ -160,12 +167,20 @@ internal fun resolveLiveGpsCoordinates(context: Context): Pair<Double, Double>? 
 
         if (systemLoc != null) {
             saveLastKnownCoordinates(prefs, systemLoc.latitude, systemLoc.longitude)
-            return Pair(systemLoc.latitude, systemLoc.longitude)
+            val altitude = if (systemLoc.hasAltitude() && systemLoc.altitude.isFinite()) {
+                systemLoc.altitude
+            } else {
+                null
+            }
+            return LiveGpsFix(systemLoc.latitude, systemLoc.longitude, altitude)
         }
     }
 
     return null
 }
+
+internal fun resolveLiveGpsCoordinates(context: Context): Pair<Double, Double>? =
+    resolveLiveGpsFix(context)?.let { Pair(it.lat, it.lon) }
 
 internal fun resolveBestGpsCoordinates(context: Context): Pair<Double, Double>? {
     val live = resolveLiveGpsCoordinates(context)

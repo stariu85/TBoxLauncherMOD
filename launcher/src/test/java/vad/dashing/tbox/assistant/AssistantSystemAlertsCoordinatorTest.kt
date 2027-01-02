@@ -304,4 +304,54 @@ class AssistantSystemAlertsCoordinatorTest {
         assertEquals("12", formatTripEndTemp(12.0f))
         assertEquals("-3.5", formatTripEndTemp(-3.5f))
     }
+
+    @Test
+    fun resolveTripEndSummarySnapshot_usesConsistentTbmMetricsWithoutMixingLocalReport() {
+        val staleWidgetLikeReport = vad.dashing.tbox.trip.TripReportData(
+            distanceKm = 240f,
+            movingDurationSeconds = 18_000L,
+            fuelConsumedLiters = 22.5f,
+            fuelConsumptionL100Km = 9.4f,
+            movingAverageSpeedKmh = 48f,
+        )
+        val tbmSummary = resolveTripEndSummarySnapshot(
+            tbmDistanceKm = 12.0f,
+            tbmDurationSec = 1800L,
+            tbmAvgFuelL100km = 10.0f,
+            overallAvgFuelL100km = 8.0f,
+            localReport = staleWidgetLikeReport,
+            fuelPriceRub = 60.0f,
+            outsideTempC = -2.0f,
+        )
+        assertEquals(12.0f, tbmSummary.distanceKm!!, 0.001f)
+        assertEquals(1.2f, tbmSummary.fuelUsedLiters!!, 0.001f)
+        assertEquals(72.0f, tbmSummary.fuelCostRub!!, 0.01f)
+        assertEquals(1800L, tbmSummary.durationSec)
+        assertEquals(24.0f, tbmSummary.avgSpeedKmh!!, 0.01f)
+    }
+
+    @Test
+    fun resolveTripEndSummarySnapshot_fallsBackToLocalReportWhenTbmUnavailable() {
+        val localReport = vad.dashing.tbox.trip.TripReportData(
+            distanceKm = 20.0f,
+            movingDurationSeconds = 1200L,
+            fuelConsumedLiters = 2.0f,
+            fuelConsumptionL100Km = 10.0f,
+            movingAverageSpeedKmh = 60.0f,
+        )
+        val fallback = resolveTripEndSummarySnapshot(
+            tbmDistanceKm = null,
+            tbmDurationSec = null,
+            tbmAvgFuelL100km = null,
+            overallAvgFuelL100km = 8.0f,
+            localReport = localReport,
+            fuelPriceRub = 55.0f,
+            outsideTempC = 5.0f,
+        )
+        assertEquals(20.0f, fallback.distanceKm!!, 0.001f)
+        assertEquals(2.0f, fallback.fuelUsedLiters!!, 0.001f)
+        assertEquals(110.0f, fallback.fuelCostRub!!, 0.01f)
+        assertEquals(1200L, fallback.durationSec)
+        assertEquals(60.0f, fallback.avgSpeedKmh!!, 0.01f)
+    }
 }

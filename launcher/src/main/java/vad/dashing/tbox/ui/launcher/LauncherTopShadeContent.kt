@@ -3608,6 +3608,8 @@ private fun AddTopShadeTileModal(
                                     CustomWidgetKind.LIST -> R.string.widget_builder_kind_list
                                     CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
                                     CustomWidgetKind.MEDIA_PLAYER -> R.string.widget_builder_kind_media_player
+                                    CustomWidgetKind.CAMD_CAMERA -> R.string.widget_builder_kind_camd_camera
+                                    CustomWidgetKind.TRIP_TRACK,
                                     CustomWidgetKind.VEHICLE_STATUS,
                                     CustomWidgetKind.ODOMETER,
                                     CustomWidgetKind.FUEL,

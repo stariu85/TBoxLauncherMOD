@@ -1,11 +1,17 @@
 package vad.dashing.tbox.assistant
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.SystemClock
+import android.util.Base64
 import android.util.Log
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
+import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -44,6 +50,11 @@ internal class DeepSeekCloudFallback(
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .writeTimeout(6, TimeUnit.SECONDS)
+        .build(),
+    private val visionClient: OkHttpClient = client.newBuilder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .build(),
 ) : AssistantCloudFallback {
 
@@ -183,6 +194,66 @@ internal class DeepSeekCloudFallback(
         }
     }
 
+    /**
+     * Sends a camera JPEG snapshot and user question to DeepSeek Vision (`deepseek-flash`).
+     */
+    suspend fun analyzeImage(
+        jpegBytes: ByteArray,
+        question: String,
+        directionLabel: String,
+        vehicleContext: String,
+        detail: String = "auto",
+    ): AssistantCloudResult {
+        if (jpegBytes.isEmpty()) {
+            return AssistantCloudResult.Error("пустое изображение")
+        }
+        val appContext = context.applicationContext
+        if (!AssistantCloudKeys.isNetworkAvailable(appContext)) {
+            return AssistantCloudResult.Error("нет подключения к интернету")
+        }
+
+        val usingManual = AssistantCloudKeys.isUsingManualDeepSeekKey(appContext)
+        val apiKey = AssistantCloudKeys.getDeepSeekKey(appContext)
+            ?: return AssistantCloudResult.NotConfigured(
+                reason = "Не удалось загрузить ключ DeepSeek. Проверьте интернет.",
+            )
+
+        return withContext(Dispatchers.IO) {
+            val uploadBytes = prepareImageForUpload(jpegBytes)
+            val base64 = Base64.encodeToString(uploadBytes, Base64.NO_WRAP)
+            val payload = buildVisionRequestJson(
+                base64Jpeg = base64,
+                question = question,
+                directionLabel = directionLabel,
+                vehicleContext = vehicleContext,
+                detail = detail,
+            )
+            DclLogRecorder.log(
+                "Assistant",
+                "DeepSeek vision request: model=$VISION_MODEL_NAME bytes=${uploadBytes.size} orig=${jpegBytes.size} detail=$detail",
+            )
+            val startMs = SystemClock.elapsedRealtime()
+            val first = executeRequest(visionClient, apiKey, payload, stripMarkdown = true)
+            val outcome = if (first is RequestOutcome.AuthFailed && !usingManual) {
+                val refreshedKey = AssistantCloudKeys.getDeepSeekKey(appContext, forceRefresh = true)
+                if (!refreshedKey.isNullOrBlank() && refreshedKey != apiKey) {
+                    executeRequest(visionClient, refreshedKey, payload, stripMarkdown = true)
+                } else {
+                    first
+                }
+            } else {
+                first
+            }
+            val elapsedMs = SystemClock.elapsedRealtime() - startMs
+            lastHealthy = outcome is RequestOutcome.Success
+            DclLogRecorder.log(
+                "Assistant",
+                "DeepSeek vision done (${elapsedMs}ms): ok=${outcome is RequestOutcome.Success}",
+            )
+            outcome.toCloudResult()
+        }
+    }
+
     private sealed interface RequestOutcome {
         data class Success(val text: String) : RequestOutcome
         data class AuthFailed(val httpCode: Int) : RequestOutcome
@@ -255,10 +326,16 @@ internal class DeepSeekCloudFallback(
         private const val PROVIDER_NAME = "DeepSeek"
         private const val ENDPOINT_URL = "https://api.deepseek.com/chat/completions"
         private const val MODEL_NAME = "deepseek-chat"
+        internal const val VISION_MODEL_NAME = "deepseek-flash"
         private const val MAX_TOKENS = 220
         private const val TEMPERATURE = 0.5
         private const val ROUTE_MAX_TOKENS = 220
         private const val ROUTE_TEMPERATURE = 0.0
+        private const val VISION_MAX_TOKENS = 280
+        private const val VISION_TEMPERATURE = 0.2
+        private const val VISION_COMPRESS_THRESHOLD_BYTES = 900_000
+        private const val VISION_MAX_DIMENSION_PX = 1280
+        private const val VISION_JPEG_QUALITY = 85
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         internal fun buildToolRouteSystemPrompt(
@@ -276,12 +353,13 @@ internal class DeepSeekCloudFallback(
                 - set_body: target ("mirrors"|"mirror_autofold"|"trunk"|"light_control"|"low_beam_height"|"follow_me_home"|"turn_flashes"|"rear_fog"|"wireless_charging"|"door_autolock"|"door_autounlock"|"unlock_mode"|"lock_feedback"|"wiper_maintenance"|"wiper_sensitivity"|"rear_wiper"|"car_wash_mode"|"window_fl"|"window_fr"|"window_rl"|"window_rr"|"windows"|"windows_front"|"windows_rear"|"sunroof"|"sunshade"), state ("on"|"off"|"toggle"|"open"|"close"|"vent"|"tilt"|"pause"|"fold"|"unfold"|"auto"|"park"|"low"|"30s"|"60s"|"driver"|"all"|"light"|"horn"|"light_horn"), percent (0..100), level (int).
                 - set_audio: action ("play"|"pause"|"next"|"prev"|"like"|"mute"|"unmute"), channel ("media"|"navi"|"phone"|"voice"), volume (int), delta (int), headrest ("only"|"assist"|"off"), eq_mode ("pop"|"rock"|"jazz"|"classic"|"voice"|"custom"), volume_speed (int), key_tone (0..3), radar_volume (1..3), radio_band ("fm"|"am").
                 - set_display: screen_off (bool), theme ("dark"|"light"|"auto"|"toggle"), auto_brightness ("on"|"off"), brightness (int), delta (int), hud_power|hud_auto_brightness ("on"|"off"|"toggle"), hud_height (int), hud_brightness (int), hud_mode ("standard"|"snow"), icm_brightness (1..10), icm_brightness_mode ("auto"|"manual").
-                - open_camera: action|mode ("close_all"|"rec_on"|"rec_off"|"rec_sos"|"avm_hold"|"avm_release").
+                - open_camera: action|mode ("close_all"|"rec_on"|"rec_off"|"rec_sos"|"avm_hold"|"avm_release"|"snap"), direction ("front"|"rear"|"left"|"right" — для action="snap"), question (вопрос пользователя по фото для action="snap").
                 - open_app: query (название приложения).
                 - navigate_to: query (адрес или место).
                 - call_contact: query (имя контакта или номер).
                 - get_status: metric ("summary"|"alerts"|"outside_temp"|"inside_temp"|"engine_temp"|"gearbox_temp"|"temperatures"|"tire_pressure"|"tire_temp"|"tires"|"fuel"|"range"|"consumption"|"current_consumption"|"trip_consumption"|"overall_consumption"|"battery"|"odometer"|"total_stats"|"maintenance"|"air_quality"|"trip_time"|"trip"|"weather"|"weather_tomorrow"|"city").
                 - reply_only: args={}. Используй для общих вопросов, погоды в другом городе, времени и свободного общения: дай готовый краткий ответ в поле reply (1-3 простых предложения на языке пользователя, без markdown, списков, ссылок и эмодзи).
+                Если пользователь просит посмотреть вперёд/назад/влево/вправо (или спереди/сзади/слева/справа) и/или задаёт вопрос про обстановку с камеры — используй open_camera с action="snap", нужным direction и вопросом в question.
                 НЕ используй delegate_to_cloud — на общие вопросы отвечай сразу через reply_only. Не придумывай управление автомобилем, если запрос не про машину.
                 """.trimIndent(),
             )
@@ -388,6 +466,140 @@ internal class DeepSeekCloudFallback(
                 .put("temperature", TEMPERATURE)
                 .put("stream", false)
                 .toString()
+        }
+
+        internal fun buildVisionSystemPrompt(
+            question: String,
+            directionLabel: String,
+            vehicleContext: String,
+        ): String {
+            val isRussian = AssistantSpeechNormalizer.detectLanguage(question, defaultLang = "ru") == "ru"
+            return buildString {
+                if (isRussian) {
+                    append(
+                        "Ты голосовой помощник автомобиля Jetour Dashing. " +
+                            "Тебе передан свежий снимок с камеры автомобиля ($directionLabel). " +
+                            "Ответь на вопрос пользователя точно по изображению, кратко на русском языке: " +
+                            "1-3 простых предложения без markdown, списков, звёздочек и эмодзи. " +
+                            "Текст будет озвучен вслух. Обращай внимание на препятствия, машины, пешеходов, разметку и знаки. " +
+                            "Если на снимке чего-то не видно или картинка тёмная/размытая — честно скажи об этом.",
+                    )
+                } else {
+                    append(
+                        "You are an in-car voice assistant for Jetour Dashing. " +
+                            "You are given a fresh snapshot from the vehicle camera ($directionLabel). " +
+                            "Answer the user's question accurately based on the image, briefly in English: " +
+                            "1-3 plain sentences with no markdown, bullets, asterisks, or emoji. " +
+                            "Your answer will be read aloud. Pay attention to obstacles, vehicles, pedestrians, lanes, and signs. " +
+                            "If something is not visible or the image is dark/blurry, say so honestly.",
+                    )
+                }
+                val ctx = vehicleContext.trim()
+                if (ctx.isNotEmpty()) {
+                    append('\n')
+                    append(if (isRussian) "Контекст: " else "Context: ")
+                    append(ctx.take(500))
+                }
+            }
+        }
+
+        internal fun buildVisionUserText(
+            question: String,
+            directionLabel: String,
+        ): String {
+            val isRussian = AssistantSpeechNormalizer.detectLanguage(question, defaultLang = "ru") == "ru"
+            val trimmed = question.trim()
+            return if (isRussian) {
+                "Камера: $directionLabel. Вопрос: $trimmed"
+            } else {
+                "Camera: $directionLabel. Question: $trimmed"
+            }
+        }
+
+        internal fun buildVisionRequestJson(
+            base64Jpeg: String,
+            question: String,
+            directionLabel: String,
+            vehicleContext: String,
+            detail: String = "auto",
+        ): String {
+            val safeDetail = when (detail.trim().lowercase()) {
+                "low", "high", "auto" -> detail.trim().lowercase()
+                else -> "auto"
+            }
+            val contentArray = JSONArray()
+                .put(
+                    JSONObject()
+                        .put("type", "text")
+                        .put("text", buildVisionUserText(question, directionLabel)),
+                )
+                .put(
+                    JSONObject()
+                        .put("type", "image_url")
+                        .put(
+                            "image_url",
+                            JSONObject()
+                                .put("url", "data:image/jpeg;base64,$base64Jpeg")
+                                .put("detail", safeDetail),
+                        ),
+                )
+            val messages = JSONArray()
+                .put(
+                    JSONObject()
+                        .put("role", "system")
+                        .put("content", buildVisionSystemPrompt(question, directionLabel, vehicleContext)),
+                )
+                .put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("content", contentArray),
+                )
+            return JSONObject()
+                .put("model", VISION_MODEL_NAME)
+                .put("messages", messages)
+                .put("max_tokens", VISION_MAX_TOKENS)
+                .put("temperature", VISION_TEMPERATURE)
+                .put("stream", false)
+                .toString()
+        }
+
+        private fun prepareImageForUpload(jpegBytes: ByteArray): ByteArray {
+            if (jpegBytes.size <= VISION_COMPRESS_THRESHOLD_BYTES) {
+                return jpegBytes
+            }
+            return runCatching {
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, boundsOpts)
+                val srcW = boundsOpts.outWidth
+                val srcH = boundsOpts.outHeight
+                if (srcW <= 0 || srcH <= 0) return@runCatching jpegBytes
+                var sampleSize = 1
+                while (max(srcW / sampleSize, srcH / sampleSize) > VISION_MAX_DIMENSION_PX * 2) {
+                    sampleSize *= 2
+                }
+                val decoded = BitmapFactory.decodeByteArray(
+                    jpegBytes,
+                    0,
+                    jpegBytes.size,
+                    BitmapFactory.Options().apply { inSampleSize = sampleSize },
+                ) ?: return@runCatching jpegBytes
+                val longest = max(decoded.width, decoded.height)
+                val scaled = if (longest > VISION_MAX_DIMENSION_PX) {
+                    val ratio = VISION_MAX_DIMENSION_PX.toFloat() / longest.toFloat()
+                    val dstW = max(1, (decoded.width * ratio).roundToInt())
+                    val dstH = max(1, (decoded.height * ratio).roundToInt())
+                    Bitmap.createScaledBitmap(decoded, dstW, dstH, true).also {
+                        if (it !== decoded) decoded.recycle()
+                    }
+                } else {
+                    decoded
+                }
+                val out = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, VISION_JPEG_QUALITY, out)
+                scaled.recycle()
+                val compressed = out.toByteArray()
+                if (compressed.isNotEmpty() && compressed.size < jpegBytes.size) compressed else jpegBytes
+            }.getOrDefault(jpegBytes)
         }
 
         internal fun parseResponseContent(rawJson: String): String? {

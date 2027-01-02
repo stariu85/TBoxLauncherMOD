@@ -68,14 +68,65 @@ enum class CamdRecIndicatorState {
 }
 
 /**
+ * Metadata for a single JPEG frame returned by `SNAP` (camd >= 0.9.24).
+ */
+data class CamdShot(
+    val path: String,
+    val bytes: Long,
+    val width: Int,
+    val height: Int,
+    val timestampMs: Long,
+)
+
+/**
+ * Parsed response from `SNAP` (camd >= 0.9.24).
+ */
+sealed class CamdSnapResult {
+    data class Shot(
+        val reqId: Int?,
+        val input: Int?,
+        val total: Int,
+        val ttlSeconds: Int?,
+        val shots: List<CamdShot>,
+        val rawResponse: String,
+    ) : CamdSnapResult()
+
+    data class Partial(
+        val reqId: Int?,
+        val input: Int?,
+        val total: Int,
+        val ttlSeconds: Int?,
+        val errorCode: String,
+        val shots: List<CamdShot>,
+        val rawResponse: String,
+    ) : CamdSnapResult()
+
+    data class Error(
+        val errorCode: String,
+        val rawResponse: String,
+    ) : CamdSnapResult()
+}
+
+/**
  * Communicates with the local `vad.dashing.camd` service via TCP socket on 127.0.0.1:8770.
- * Specification: docs/DCL_CAMD_CAMERA_API_FOR_VENDOR_RU.md
+ * Specifications: CAMD_RU.md & DCL_CAMD_CAMERA_API_FOR_VENDOR_RU.md
  */
 object CamdSocketClient {
     private const val TAG = "CamdSocketClient"
     const val CAMD_PACKAGE_NAME = "vad.dashing.camd"
+    const val CAMD_WAKE_ACTION = "vad.dashing.camd.WAKE"
+    const val CAMD_START_ACTION = "vad.dashing.camd.START"
     const val HOST = "127.0.0.1"
     const val PORT = 8770
+    const val SNAP_MIN_COUNT = 1
+    const val SNAP_MAX_COUNT = 10
+    const val SNAP_DEFAULT_INTERVAL_MS = 1000
+    const val SNAP_MIN_INTERVAL_MS = 200
+    const val SNAP_MAX_INTERVAL_MS = 5000
+    const val SNAP_MAX_SPAN_MS = 20_000
+    private const val SNAP_PER_FRAME_TIMEOUT_MS = 15_000
+    private const val SNAP_TIMEOUT_SLACK_MS = 7_000
+    private const val SNAP_MAX_READ_TIMEOUT_MS = 180_000
 
     private class CamdConnectException(cause: Throwable) :
         IOException("Camd connect failed: ${cause.message}", cause)
@@ -85,9 +136,10 @@ object CamdSocketClient {
     }
 
     /**
-     * Wakes up the camd service (spec §2):
+     * Wakes up the camd service (spec CAMD_RU.md / §2):
      * 1. Attempts startForegroundService to vad.dashing.camd.CamdService (if signature permission matches)
-     * 2. Broadcasts vad.dashing.camd.START to StartReceiver
+     * 2. Broadcasts explicit vad.dashing.camd.WAKE (no signature permission; for third-party signatures like DCL)
+     * 3. Broadcasts vad.dashing.camd.START to StartReceiver (for same-signature builds)
      */
     fun wakeUpService(context: Context) {
         try {
@@ -101,10 +153,15 @@ object CamdSocketClient {
                 Log.d(TAG, "startForegroundService to CamdService failed: ${t.message}")
             }
 
-            val intent = Intent("vad.dashing.camd.START").setPackage(CAMD_PACKAGE_NAME)
-            context.sendBroadcast(intent)
-            Log.i(TAG, "Sent wakeUp broadcast vad.dashing.camd.START")
-            vad.dashing.tbox.DclLogRecorder.log("CamdSocketClient", "Sent wakeUp broadcast vad.dashing.camd.START")
+            val wakeIntent = Intent(CAMD_WAKE_ACTION).setPackage(CAMD_PACKAGE_NAME)
+            context.sendBroadcast(wakeIntent)
+            Log.i(TAG, "Sent wakeUp broadcast $CAMD_WAKE_ACTION")
+            vad.dashing.tbox.DclLogRecorder.log("CamdSocketClient", "Sent wakeUp broadcast $CAMD_WAKE_ACTION")
+
+            val startIntent = Intent(CAMD_START_ACTION).setPackage(CAMD_PACKAGE_NAME)
+            context.sendBroadcast(startIntent)
+            Log.i(TAG, "Sent wakeUp broadcast $CAMD_START_ACTION")
+            vad.dashing.tbox.DclLogRecorder.log("CamdSocketClient", "Sent wakeUp broadcast $CAMD_START_ACTION")
         } catch (t: Throwable) {
             Log.w(TAG, "wakeUpService failed", t)
             vad.dashing.tbox.DclLogRecorder.log("CamdSocketClient", "wakeUpService failed: ${t.message}")
@@ -311,11 +368,221 @@ object CamdSocketClient {
     }
 
     /**
-     * Sends REC SOS command (spec §3.3.1, Camd >= 0.8.6):
+     * Sends REC SOS command (spec §3.3.1, Camd >= 0.8.6; alias `REC SAVE` on server):
      * Emergency save of current and previous segments to sos folder.
      */
     suspend fun triggerRecorderSos(context: Context): Result<String> {
         return sendCommandWithWakeup(context, "REC SOS")
+    }
+
+    /**
+     * Formats `SNAP <id> [count=N] [interval=мс]` (camd >= 0.9.24).
+     */
+    fun formatSnapCommand(
+        cameraId: Int,
+        count: Int = 1,
+        intervalMs: Int = SNAP_DEFAULT_INTERVAL_MS,
+    ): String {
+        val safeCount = count.coerceIn(SNAP_MIN_COUNT, SNAP_MAX_COUNT)
+        if (safeCount <= 1) {
+            return "SNAP $cameraId"
+        }
+        val safeInterval = clampSnapIntervalMs(safeCount, intervalMs)
+        return "SNAP $cameraId count=$safeCount interval=$safeInterval"
+    }
+
+    /**
+     * Formats `SNAP preset=<name> [count=N] [interval=мс]` (camd >= 0.9.24).
+     */
+    fun formatSnapPresetCommand(
+        presetName: String,
+        count: Int = 1,
+        intervalMs: Int = SNAP_DEFAULT_INTERVAL_MS,
+    ): String {
+        val cleanName = presetName.trim()
+        require(cleanName.isNotEmpty() && cleanName.none { it.isWhitespace() }) {
+            "Invalid camd preset name: '$presetName'"
+        }
+        val safeCount = count.coerceIn(SNAP_MIN_COUNT, SNAP_MAX_COUNT)
+        if (safeCount <= 1) {
+            return "SNAP preset=$cleanName"
+        }
+        val safeInterval = clampSnapIntervalMs(safeCount, intervalMs)
+        return "SNAP preset=$cleanName count=$safeCount interval=$safeInterval"
+    }
+
+    /**
+     * Formats `SNAP FREE <req>` (camd >= 0.9.24).
+     */
+    fun formatSnapFreeCommand(reqId: Int): String = "SNAP FREE $reqId"
+
+    private fun clampSnapIntervalMs(count: Int, intervalMs: Int): Int {
+        val maxAllowed = if (count > 1) {
+            minOf(SNAP_MAX_INTERVAL_MS, SNAP_MAX_SPAN_MS / (count - 1))
+        } else {
+            SNAP_MAX_INTERVAL_MS
+        }
+        return intervalMs.coerceIn(SNAP_MIN_INTERVAL_MS, maxOf(SNAP_MIN_INTERVAL_MS, maxAllowed))
+    }
+
+    /**
+     * Computes socket read timeout for `SNAP`: each frame waits up to 15s (camd >= 0.9.25)
+     * plus series intervals and encoding slack.
+     */
+    fun computeSnapReadTimeoutMs(
+        count: Int = 1,
+        intervalMs: Int = SNAP_DEFAULT_INTERVAL_MS,
+    ): Int {
+        val safeCount = count.coerceIn(SNAP_MIN_COUNT, SNAP_MAX_COUNT)
+        val safeInterval = clampSnapIntervalMs(safeCount, intervalMs)
+        val spanMs = if (safeCount > 1) (safeCount - 1) * safeInterval else 0
+        val computed = safeCount * SNAP_PER_FRAME_TIMEOUT_MS + spanMs + SNAP_TIMEOUT_SLACK_MS
+        return computed.coerceIn(SNAP_PER_FRAME_TIMEOUT_MS + SNAP_TIMEOUT_SLACK_MS, SNAP_MAX_READ_TIMEOUT_MS)
+    }
+
+    /**
+     * Parses response lines of `SNAP` (camd >= 0.9.24):
+     * - `OK state=shot req=17 input=8 n=2 total=2 ttl=60 shots=<path>|<bytes>|<w>x<h>|<ts>,...`
+     * - `OK state=partial req=17 input=8 n=3 total=5 ttl=60 error=frame_timeout shots=...`
+     * - `OK state=error error=<code>`
+     * - `ERR bad_command`
+     */
+    fun parseSnapResponse(response: String): CamdSnapResult {
+        val trimmed = response.trim()
+        if (trimmed.isEmpty()) {
+            return CamdSnapResult.Error(errorCode = "empty_response", rawResponse = response)
+        }
+        if (trimmed.startsWith("ERR")) {
+            val code = trimmed.removePrefix("ERR").trim().ifEmpty { "err" }
+            return CamdSnapResult.Error(errorCode = code, rawResponse = response)
+        }
+        if (!trimmed.startsWith("OK")) {
+            return CamdSnapResult.Error(errorCode = "unexpected_response", rawResponse = response)
+        }
+
+        val tokens = trimmed.split(' ').filter { it.isNotEmpty() }
+        var state = ""
+        var reqId: Int? = null
+        var input: Int? = null
+        var total = 0
+        var ttlSeconds: Int? = null
+        var errorCode = ""
+        var shotsRaw = ""
+
+        for (token in tokens) {
+            when {
+                token.startsWith("state=") -> state = token.removePrefix("state=")
+                token.startsWith("req=") -> reqId = token.removePrefix("req=").toIntOrNull()
+                token.startsWith("input=") -> input = token.removePrefix("input=").toIntOrNull()
+                token.startsWith("total=") -> total = token.removePrefix("total=").toIntOrNull() ?: 0
+                token.startsWith("ttl=") -> ttlSeconds = token.removePrefix("ttl=").toIntOrNull()
+                token.startsWith("error=") -> errorCode = token.removePrefix("error=")
+                token.startsWith("shots=") -> shotsRaw = token.removePrefix("shots=")
+            }
+        }
+
+        val shots = parseShotsToken(shotsRaw)
+        return when (state) {
+            "shot" -> {
+                if (shots.isEmpty()) {
+                    CamdSnapResult.Error(
+                        errorCode = errorCode.ifEmpty { "no_shots" },
+                        rawResponse = response,
+                    )
+                } else {
+                    CamdSnapResult.Shot(
+                        reqId = reqId,
+                        input = input,
+                        total = if (total > 0) total else shots.size,
+                        ttlSeconds = ttlSeconds,
+                        shots = shots,
+                        rawResponse = response,
+                    )
+                }
+            }
+            "partial" -> CamdSnapResult.Partial(
+                reqId = reqId,
+                input = input,
+                total = if (total > 0) total else shots.size,
+                ttlSeconds = ttlSeconds,
+                errorCode = errorCode.ifEmpty { "partial" },
+                shots = shots,
+                rawResponse = response,
+            )
+            "error" -> CamdSnapResult.Error(
+                errorCode = errorCode.ifEmpty { "unknown_error" },
+                rawResponse = response,
+            )
+            else -> CamdSnapResult.Error(
+                errorCode = errorCode.ifEmpty { "unexpected_state" },
+                rawResponse = response,
+            )
+        }
+    }
+
+    private fun parseShotsToken(raw: String): List<CamdShot> {
+        if (raw.isBlank() || raw == "none") return emptyList()
+        return raw.split(',').mapNotNull { entry ->
+            val parts = entry.trim().split('|')
+            if (parts.size < 4) return@mapNotNull null
+            val path = parts[0].trim()
+            if (path.isEmpty()) return@mapNotNull null
+            val bytes = parts[1].trim().toLongOrNull() ?: 0L
+            val dims = parts[2].trim().split('x', 'X')
+            val width = dims.getOrNull(0)?.toIntOrNull() ?: 0
+            val height = dims.getOrNull(1)?.toIntOrNull() ?: 0
+            val timestampMs = parts[3].trim().toLongOrNull() ?: 0L
+            CamdShot(
+                path = path,
+                bytes = bytes,
+                width = width,
+                height = height,
+                timestampMs = timestampMs,
+            )
+        }
+    }
+
+    /**
+     * Captures one or more JPEG snapshots for a raw/stock camera ID without opening an overlay window.
+     * Requires camd >= 0.9.24 (15s per-frame wait in camd >= 0.9.25). Only A9 is supported by camd.
+     */
+    suspend fun snapCamera(
+        context: Context,
+        cameraId: Int,
+        count: Int = 1,
+        intervalMs: Int = SNAP_DEFAULT_INTERVAL_MS,
+    ): Result<CamdSnapResult> {
+        val cmd = formatSnapCommand(cameraId, count, intervalMs)
+        val timeoutMs = computeSnapReadTimeoutMs(count, intervalMs)
+        return sendCommandWithWakeup(context, cmd, readTimeoutMs = timeoutMs)
+            .map { parseSnapResponse(it) }
+    }
+
+    /**
+     * Captures one or more JPEG snapshots using a preset's rotation, flip, crop, and corrections.
+     * Requires camd >= 0.9.24 (15s per-frame wait in camd >= 0.9.25). Only A9 is supported by camd.
+     */
+    suspend fun snapPreset(
+        context: Context,
+        presetName: String,
+        count: Int = 1,
+        intervalMs: Int = SNAP_DEFAULT_INTERVAL_MS,
+    ): Result<CamdSnapResult> {
+        val cmd = formatSnapPresetCommand(presetName, count, intervalMs)
+        val timeoutMs = computeSnapReadTimeoutMs(count, intervalMs)
+        return sendCommandWithWakeup(context, cmd, readTimeoutMs = timeoutMs)
+            .map { parseSnapResponse(it) }
+    }
+
+    /**
+     * Frees temporary JPEG files for a previously completed `SNAP` request earlier than TTL 60s.
+     */
+    suspend fun freeSnap(reqId: Int): Result<String> {
+        return sendCommand(
+            line = formatSnapFreeCommand(reqId),
+            connectTimeoutMs = 1200,
+            readTimeoutMs = 3000,
+        )
     }
 
     /**

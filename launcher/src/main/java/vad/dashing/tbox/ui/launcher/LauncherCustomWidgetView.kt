@@ -404,6 +404,31 @@ internal fun LauncherCustomWidgetView(
         return
     }
 
+    if (spec.kind == CustomWidgetKind.TRIP_TRACK) {
+        LauncherStandardTripTrackWidget(
+            surface = surface,
+            isDark = isDark || spec.bgMode == CustomWidgetBgMode.DARK_SOLID,
+            modifier = modifier
+                .fillMaxSize()
+                .then(surfaceModifier),
+        )
+        return
+    }
+
+    if (spec.kind == CustomWidgetKind.CAMD_CAMERA) {
+        LauncherCamdCameraWidget(
+            spec = spec,
+            surface = surface,
+            isDark = isDark || spec.bgMode == CustomWidgetBgMode.DARK_SOLID,
+            isDragOrEditMode = isDragOrEditMode,
+            isPageActive = isPageActive,
+            modifier = modifier
+                .fillMaxSize()
+                .then(surfaceModifier),
+        )
+        return
+    }
+
     if (spec.kind.isStandardDesktopBuiltIn()) {
         val textScale = clampStandardWidgetTextScale(spec.fontScale)
         val interactive = !isDragOrEditMode && surface != CustomWidgetRenderSurface.PREVIEW

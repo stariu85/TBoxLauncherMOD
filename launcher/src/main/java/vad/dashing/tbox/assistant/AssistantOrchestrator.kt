@@ -2,13 +2,24 @@ package vad.dashing.tbox.assistant
 
 import android.Manifest
 import android.content.ComponentCallbacks2
+import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaScannerConnection
+import android.os.Build
+import android.os.Environment
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.util.Log
 import androidx.core.content.ContextCompat
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -33,6 +44,9 @@ import vad.dashing.tbox.LauncherSafeMode
 import vad.dashing.tbox.R
 import vad.dashing.tbox.api.DclLlmQueryMode
 import vad.dashing.tbox.api.DclLlmQueryOptions
+import vad.dashing.tbox.camd.CamdCameraDirection
+import vad.dashing.tbox.camd.CamdCameraRepository
+import vad.dashing.tbox.camd.CamdDirectionSnapshotResult
 import vad.dashing.tbox.phone.CallerIdResolver
 import vad.dashing.tbox.phone.IncomingCallVoiceAnswer
 import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
@@ -100,6 +114,7 @@ internal data class AssistantUiState(
     val errorMessage: String? = null,
     val cloudFallbackTriggered: Boolean = false,
     val phoneChoices: List<AssistantPhoneChoice> = emptyList(),
+    val previewImage: Bitmap? = null,
     val trainingMode: AssistantTrainingMode? = null,
     val trainingEditCommandId: String? = null,
     val trainingPhrase: String = "",
@@ -157,6 +172,7 @@ internal object AssistantOrchestrator {
     private const val INCOMING_CALL_ATTEMPT_MAX_MS = 5_000L
     private const val INCOMING_CALL_ATTEMPT_NO_SPEECH_MS = 4_500L
     private const val INCOMING_CALL_MIN_RETRY_REMAINING_MS = 1_500L
+    private const val SNAP_PHOTO_DIR_NAME = "DCLPhoto"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val audioEngine = AssistantAudioEngine()
@@ -275,6 +291,7 @@ internal object AssistantOrchestrator {
                         errorMessage = null,
                         cloudFallbackTriggered = false,
                         phoneChoices = emptyList(),
+                        previewImage = null,
                     )
                 }
                 val capture = audioEngine.captureUtterance(
@@ -378,6 +395,7 @@ internal object AssistantOrchestrator {
                         errorMessage = null,
                         cloudFallbackTriggered = false,
                         phoneChoices = emptyList(),
+                        previewImage = null,
                     )
                 }
                 DclLogRecorder.log("Assistant", "Text command: \"$trimmed\"")
@@ -515,6 +533,7 @@ internal object AssistantOrchestrator {
                 lastReply = "",
                 lastToolName = "",
                 phoneChoices = emptyList(),
+                previewImage = null,
             )
         }
     }
@@ -555,6 +574,7 @@ internal object AssistantOrchestrator {
                 statusText = "",
                 errorMessage = null,
                 phoneChoices = emptyList(),
+                previewImage = null,
                 trainingMode = null,
                 trainingEditCommandId = null,
                 trainingPhrase = "",
@@ -1209,6 +1229,7 @@ internal object AssistantOrchestrator {
                 statusText = "",
                 errorMessage = null,
                 phoneChoices = emptyList(),
+                previewImage = null,
                 trainingMode = null,
                 trainingEditCommandId = null,
                 trainingPhrase = "",
@@ -1232,6 +1253,7 @@ internal object AssistantOrchestrator {
                     lastRawJson = "[learned] ${command.phrase} (${command.actions.size})",
                     errorMessage = null,
                     phoneChoices = emptyList(),
+                    previewImage = null,
                 )
             }
             val result = AssistantLearnedActionExecutor.execute(appContext, command.actions)
@@ -1812,6 +1834,19 @@ internal object AssistantOrchestrator {
                     )
                     messages += cloudReply
                 }
+                is AssistantToolExecutionResult.VisionCapture -> {
+                    val outcome = handleVisionCapture(
+                        context = context,
+                        directionId = execution.direction,
+                        question = execution.question,
+                    )
+                    if (outcome.succeeded) {
+                        executedCount++
+                    } else {
+                        lastError = outcome.message
+                    }
+                    messages += outcome.message
+                }
             }
         }
 
@@ -1844,7 +1879,7 @@ internal object AssistantOrchestrator {
         }
         val hideDelay = when {
             pendingPhoneChoices.isNotEmpty() -> PHONE_CHOICES_AUTO_HIDE_MS
-            summary.contains('\n') -> MULTILINE_RESULT_AUTO_HIDE_MS
+            _state.value.previewImage != null || summary.contains('\n') -> MULTILINE_RESULT_AUTO_HIDE_MS
             else -> RESULT_AUTO_HIDE_MS
         }
         scheduleOverlayHide(hideDelay)
@@ -1966,6 +2001,25 @@ internal object AssistantOrchestrator {
                     )
                 }
             }
+            is AssistantToolExecutionResult.VisionCapture -> {
+                val outcome = handleVisionCapture(
+                    context = context,
+                    directionId = execution.direction,
+                    question = execution.question,
+                )
+                rememberTurn(userText, outcome.message)
+                _state.update {
+                    it.copy(
+                        stage = if (outcome.succeeded) AssistantStage.RESULT else AssistantStage.ERROR,
+                        statusText = outcome.message,
+                        lastReply = outcome.message,
+                        previewImage = outcome.thumbnail,
+                        cloudFallbackTriggered = outcome.usedCloud,
+                        errorMessage = if (outcome.succeeded) null else outcome.message,
+                        phoneChoices = emptyList(),
+                    )
+                }
+            }
         }
         val finalReply = _state.value.lastReply
         if (finalReply.isNotBlank()) {
@@ -1973,11 +2027,250 @@ internal object AssistantOrchestrator {
         }
         val hideDelay = when {
             _state.value.phoneChoices.isNotEmpty() -> PHONE_CHOICES_AUTO_HIDE_MS
-            _state.value.statusText.contains('\n') -> MULTILINE_RESULT_AUTO_HIDE_MS
+            _state.value.previewImage != null || _state.value.statusText.contains('\n') -> MULTILINE_RESULT_AUTO_HIDE_MS
             else -> RESULT_AUTO_HIDE_MS
         }
         scheduleOverlayHide(hideDelay)
     }
+
+    private data class VisionCaptureOutcome(
+        val succeeded: Boolean,
+        val message: String,
+        val thumbnail: Bitmap?,
+        val usedCloud: Boolean,
+    )
+
+    private suspend fun handleVisionCapture(
+        context: Context,
+        directionId: String,
+        question: String,
+    ): VisionCaptureOutcome {
+        val direction = CamdCameraDirection.fromId(directionId) ?: CamdCameraDirection.FRONT
+        val directionLabel = when (direction) {
+            CamdCameraDirection.FRONT -> context.getString(R.string.assistant_cam_dir_front)
+            CamdCameraDirection.REAR -> context.getString(R.string.assistant_cam_dir_rear)
+            CamdCameraDirection.LEFT -> context.getString(R.string.assistant_cam_dir_left)
+            CamdCameraDirection.RIGHT -> context.getString(R.string.assistant_cam_dir_right)
+        }
+        _state.update {
+            it.copy(
+                stage = AssistantStage.EXECUTING,
+                statusText = context.getString(R.string.assistant_cam_snap_capturing, directionLabel),
+                previewImage = null,
+                errorMessage = null,
+                phoneChoices = emptyList(),
+            )
+        }
+        DclLogRecorder.log(
+            "Assistant",
+            "Vision capture start: dir=${direction.id} question=\"${question.take(120)}\"",
+        )
+
+        val captureResult = CamdCameraRepository.captureDirectionSnapshot(context, direction)
+        if (captureResult is CamdDirectionSnapshotResult.Error) {
+            val message = resolveVisionSnapshotErrorMessage(context, captureResult)
+            DclLogRecorder.log(
+                "Assistant",
+                "Vision capture failed: code=${captureResult.errorCode} detail=${captureResult.detail}",
+            )
+            return VisionCaptureOutcome(
+                succeeded = false,
+                message = message,
+                thumbnail = null,
+                usedCloud = false,
+            )
+        }
+
+        val success = captureResult as CamdDirectionSnapshotResult.Success
+        withContext(Dispatchers.IO) {
+            saveSnapshotToDownloads(context, direction.id, success.jpegBytes, success.shot.timestampMs)
+        }
+        val thumbnail = withContext(Dispatchers.Default) {
+            decodeThumbnailBitmap(success.jpegBytes)
+        }
+        _state.update {
+            it.copy(
+                stage = AssistantStage.THINKING,
+                statusText = context.getString(R.string.assistant_cam_snap_analyzing),
+                previewImage = thumbnail,
+                errorMessage = null,
+                phoneChoices = emptyList(),
+            )
+        }
+
+        val effectiveQuestion = question.trim().ifBlank {
+            context.getString(R.string.assistant_cam_snap_default_question)
+        }
+        val baseSnapshot = runCatching { AssistantTools.buildVehicleStateSnapshot() }.getOrDefault("")
+        val enrichedContext = runCatching {
+            AssistantLocationWeatherProvider.buildCloudContext(context, effectiveQuestion, baseSnapshot)
+        }.getOrDefault(baseSnapshot)
+
+        val deepSeek = resolveDefaultDeepSeekFallbackOrNull(context)
+            ?: DeepSeekCloudFallback(context.applicationContext)
+        return when (
+            val visionResult = deepSeek.analyzeImage(
+                jpegBytes = success.jpegBytes,
+                question = effectiveQuestion,
+                directionLabel = directionLabel,
+                vehicleContext = enrichedContext,
+            )
+        ) {
+            is AssistantCloudResult.Answer -> VisionCaptureOutcome(
+                succeeded = true,
+                message = visionResult.text,
+                thumbnail = thumbnail,
+                usedCloud = true,
+            )
+            is AssistantCloudResult.NotConfigured -> VisionCaptureOutcome(
+                succeeded = false,
+                message = context.getString(R.string.assistant_cam_snap_vision_error, visionResult.reason),
+                thumbnail = thumbnail,
+                usedCloud = false,
+            )
+            is AssistantCloudResult.Error -> VisionCaptureOutcome(
+                succeeded = false,
+                message = context.getString(R.string.assistant_cam_snap_vision_error, visionResult.message),
+                thumbnail = thumbnail,
+                usedCloud = true,
+            )
+        }
+    }
+
+    internal fun buildSnapshotPhotoFileName(directionId: String, timestampMs: Long): String {
+        val safeDir = directionId.trim().lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9_]"), "")
+            .ifEmpty { "cam" }
+        val effectiveTs = if (timestampMs > 0L) timestampMs else System.currentTimeMillis()
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(effectiveTs))
+        return "dcl_${safeDir}_${stamp}.jpg"
+    }
+
+    @Suppress("DEPRECATION")
+    private fun saveSnapshotToDownloads(
+        context: Context,
+        directionId: String,
+        jpegBytes: ByteArray,
+        timestampMs: Long,
+    ): String? {
+        val fileName = buildSnapshotPhotoFileName(directionId, timestampMs)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val savedViaMediaStore = runCatching {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, "image/jpeg")
+                    put(
+                        MediaStore.Downloads.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_DOWNLOADS}/$SNAP_PHOTO_DIR_NAME",
+                    )
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@runCatching null
+                val wrote = runCatching {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        out.write(jpegBytes)
+                        out.flush()
+                    } ?: error("openOutputStream returned null")
+                }.isSuccess
+                if (!wrote) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    return@runCatching null
+                }
+                val complete = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+                resolver.update(uri, complete, null, null)
+                "${Environment.DIRECTORY_DOWNLOADS}/$SNAP_PHOTO_DIR_NAME/$fileName"
+            }.onFailure { err ->
+                Log.w(TAG, "MediaStore save failed for $fileName: ${err.message}")
+            }.getOrNull()
+            if (savedViaMediaStore != null) {
+                DclLogRecorder.log("Assistant", "Snapshot saved: $savedViaMediaStore (${jpegBytes.size}B)")
+                return savedViaMediaStore
+            }
+        }
+
+        return runCatching {
+            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val targetDir = File(downloadsDir, SNAP_PHOTO_DIR_NAME)
+            if (!targetDir.exists() && !targetDir.mkdirs()) {
+                error("Cannot create directory ${targetDir.absolutePath}")
+            }
+            var targetFile = File(targetDir, fileName)
+            var suffix = 1
+            while (targetFile.exists()) {
+                val baseName = fileName.removeSuffix(".jpg")
+                targetFile = File(targetDir, "${baseName}_$suffix.jpg")
+                suffix++
+            }
+            targetFile.writeBytes(jpegBytes)
+            runCatching {
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(targetFile.absolutePath),
+                    arrayOf("image/jpeg"),
+                    null,
+                )
+            }
+            DclLogRecorder.log("Assistant", "Snapshot saved: ${targetFile.absolutePath} (${jpegBytes.size}B)")
+            targetFile.absolutePath
+        }.onFailure { err ->
+            Log.w(TAG, "Direct save failed for $fileName: ${err.message}")
+            DclLogRecorder.log("Assistant", "Snapshot save failed: ${err.message ?: err.javaClass.simpleName}")
+        }.getOrNull()
+    }
+
+    private fun resolveVisionSnapshotErrorMessage(
+        context: Context,
+        error: CamdDirectionSnapshotResult.Error,
+    ): String = when (error.errorCode) {
+        "not_installed" -> context.getString(R.string.assistant_cam_snap_error_not_installed)
+        "busy" -> context.getString(R.string.assistant_cam_snap_error_busy)
+        "frame_timeout" -> context.getString(R.string.assistant_cam_snap_error_timeout)
+        "no_signal" -> context.getString(R.string.assistant_cam_snap_error_no_signal)
+        "no_space" -> context.getString(R.string.assistant_cam_snap_error_no_space)
+        "cancelled" -> context.getString(R.string.assistant_cam_snap_error_cancelled)
+        "bad_command" -> context.getString(R.string.assistant_cam_snap_error_unsupported)
+        "read_failed" -> context.getString(R.string.assistant_cam_snap_error_read_failed)
+        else -> context.getString(R.string.assistant_cam_snap_error_generic, error.detail.ifBlank { error.errorCode })
+    }
+
+    private fun decodeThumbnailBitmap(
+        jpegBytes: ByteArray,
+        maxWidthPx: Int = 480,
+        maxHeightPx: Int = 300,
+    ): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, bounds)
+        val srcW = bounds.outWidth
+        val srcH = bounds.outHeight
+        if (srcW <= 0 || srcH <= 0) return@runCatching null
+        var sampleSize = 1
+        while (srcW / sampleSize > maxWidthPx * 2 || srcH / sampleSize > maxHeightPx * 2) {
+            sampleSize *= 2
+        }
+        val decoded = BitmapFactory.decodeByteArray(
+            jpegBytes,
+            0,
+            jpegBytes.size,
+            BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            },
+        ) ?: return@runCatching null
+        val scale = max(decoded.width.toFloat() / maxWidthPx, decoded.height.toFloat() / maxHeightPx)
+        if (scale > 1.25f) {
+            val dstW = max(1, (decoded.width / scale).toInt())
+            val dstH = max(1, (decoded.height / scale).toInt())
+            Bitmap.createScaledBitmap(decoded, dstW, dstH, true).also {
+                if (it !== decoded) decoded.recycle()
+            }
+        } else {
+            decoded
+        }
+    }.getOrNull()
 
     private fun resolveDefaultDeepSeekFallbackOrNull(context: Context): DeepSeekCloudFallback? {
         if (cloudFallback !== UnconfiguredAssistantCloudFallback) {
@@ -2165,7 +2458,13 @@ internal object AssistantOrchestrator {
             }
             if (!_state.value.isBusy && !AssistantTtsEngine.isAssistantSpeechActive()) {
                 AssistantStatusOverlayWindow.hide()
-                _state.update { it.copy(stage = AssistantStage.IDLE, phoneChoices = emptyList()) }
+                _state.update {
+                    it.copy(
+                        stage = AssistantStage.IDLE,
+                        phoneChoices = emptyList(),
+                        previewImage = null,
+                    )
+                }
             }
         }
     }

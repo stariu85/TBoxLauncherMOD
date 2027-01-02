@@ -19,6 +19,7 @@ import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -58,10 +59,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ComposeView
@@ -839,6 +842,10 @@ internal object AssistantStatusOverlayWindow {
         val displaySpeedLimitWarning = if (useExternal) externalBubble!!.speedLimitWarning else false
         val displayAlertLevel = if (useExternal) externalBubble!!.alertLevel else ExternalBubbleAlertLevel.NONE
         val displayPhoneChoices = if (useExternal) emptyList() else internalState.phoneChoices
+        val displayPreviewImage = if (useExternal) null else internalState.previewImage
+        val previewImageBitmap = remember(displayPreviewImage) {
+            displayPreviewImage?.asImageBitmap()
+        }
         val displayTrainingSteps = if (useExternal) emptyList() else internalState.trainingSteps
         val isTrainingRecording = !useExternal && displayStage == AssistantStage.TRAINING_RECORDING_ACTIONS
         val isTrainingSelecting = !useExternal && displayStage == AssistantStage.TRAINING_SELECT_ACTIONS
@@ -1253,7 +1260,48 @@ internal object AssistantStatusOverlayWindow {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Start,
                 ) {
-                    if (displaySpeedLimitKmh != null) {
+                    if (previewImageBitmap != null) {
+                        val thumbShape = RoundedCornerShape(18.dp)
+                        Box(
+                            modifier = Modifier
+                                .width(220.dp)
+                                .height(132.dp)
+                                .clip(thumbShape)
+                                .border(
+                                    width = 1.5.dp,
+                                    color = accent.copy(alpha = if (isDark) 0.55f else 0.45f),
+                                    shape = thumbShape,
+                                ),
+                        ) {
+                            Image(
+                                bitmap = previewImageBitmap,
+                                contentDescription = displayTranscript.ifBlank { null },
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            if (displayStage == AssistantStage.LOADING_MODELS ||
+                                displayStage == AssistantStage.TRANSCRIBING ||
+                                displayStage == AssistantStage.THINKING ||
+                                displayStage == AssistantStage.EXECUTING
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(8.dp)
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.55f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.5.dp,
+                                    )
+                                }
+                            }
+                        }
+                    } else if (displaySpeedLimitKmh != null) {
                         Box(
                             modifier = Modifier
                                 .size(60.dp)
@@ -1289,7 +1337,8 @@ internal object AssistantStatusOverlayWindow {
                     }
                     Spacer(modifier = Modifier.width(28.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val isMultiline = displayText.contains('\n')
+                        val hasLongPreviewText = previewImageBitmap != null && displayText.length > 60
+                        val isMultiline = displayText.contains('\n') || hasLongPreviewText
                         Text(
                             text = displayText.ifBlank { "Ассистент" },
                             color = primaryTextColor,

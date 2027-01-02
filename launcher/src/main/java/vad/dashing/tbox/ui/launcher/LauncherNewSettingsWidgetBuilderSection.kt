@@ -88,6 +88,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import vad.dashing.tbox.CanDataViewModel
 import vad.dashing.tbox.R
+import vad.dashing.tbox.camd.CAMD_WIDGET_VIDEO_DURATION_INFINITE
+import vad.dashing.tbox.camd.CAMD_WIDGET_VIDEO_DURATION_MIN
+import vad.dashing.tbox.camd.CamdCameraRepository
+import vad.dashing.tbox.camd.CamdConnectionStatus
+import vad.dashing.tbox.camd.CamdPreset
+import vad.dashing.tbox.camd.clampCamdWidgetVideoDurationMinutes
+import vad.dashing.tbox.camd.isCamdWidgetVideoDurationInfinite
 import vad.dashing.tbox.SettingsManager
 import vad.dashing.tbox.SettingsViewModel
 import vad.dashing.tbox.SettingsViewModelFactory
@@ -629,6 +636,8 @@ private fun WidgetBuilderSavedWidgetCard(
         CustomWidgetKind.LIST -> R.string.widget_builder_kind_list
         CustomWidgetKind.APP_WIDGET -> R.string.widget_builder_kind_app_widget
         CustomWidgetKind.MEDIA_PLAYER -> R.string.widget_builder_kind_media_player
+        CustomWidgetKind.CAMD_CAMERA -> R.string.widget_builder_kind_camd_camera
+        CustomWidgetKind.TRIP_TRACK,
         CustomWidgetKind.VEHICLE_STATUS,
         CustomWidgetKind.ODOMETER,
         CustomWidgetKind.FUEL,
@@ -799,9 +808,11 @@ private fun WidgetBuilderEditorView(
         }
     val isAppWidget = widget.kind == CustomWidgetKind.APP_WIDGET
     val isMediaPlayerWidget = widget.kind == CustomWidgetKind.MEDIA_PLAYER
+    val isCamdCameraWidget = widget.kind == CustomWidgetKind.CAMD_CAMERA
+    val isTripTrackWidget = widget.kind == CustomWidgetKind.TRIP_TRACK
     val isListWidget = widget.kind == CustomWidgetKind.LIST
     val isStandardBuiltIn = widget.kind.isStandardDesktopBuiltIn()
-    val isBuiltInWidget = isMediaPlayerWidget || isStandardBuiltIn
+    val isBuiltInWidget = isMediaPlayerWidget || isTripTrackWidget || isStandardBuiltIn
     val previewPresets = widget.previewSpanPresets()
 
     Column(
@@ -989,7 +1000,7 @@ private fun WidgetBuilderEditorView(
                     )
                 }
 
-                if (!isAppWidget && !isBuiltInWidget) {
+                if (!isAppWidget && !isBuiltInWidget && !isCamdCameraWidget) {
                     NewSettingsActionButton(
                         label = stringResource(R.string.widget_builder_add_block),
                         style = NewSettingsButtonStyle.Primary,
@@ -1090,6 +1101,103 @@ private fun WidgetBuilderEditorView(
                                     !mediaWidgetRadioSwitchStationEnabled,
                                 )
                             },
+                        )
+                    }
+                } else if (isTripTrackWidget) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        NewSettingsGroupTitle(title = stringResource(R.string.widget_builder_kind_standard))
+                        NewSettingsToggleRow(
+                            label = stringResource(R.string.widget_builder_trip_track_save_title),
+                            description = stringResource(R.string.widget_builder_trip_track_save_desc),
+                            active = widget.saveTrackOnTripEnd,
+                            onClick = {
+                                onUpdateWidget(
+                                    widget.copy(saveTrackOnTripEnd = !widget.saveTrackOnTripEnd),
+                                )
+                            },
+                        )
+                        NewSettingsHelperText(
+                            text = stringResource(R.string.widget_builder_trip_track_hint),
+                        )
+                    }
+                } else if (isCamdCameraWidget) {
+                    val camdStatus by CamdCameraRepository.status.collectAsStateWithLifecycle()
+                    val availablePresets = (camdStatus as? CamdConnectionStatus.Connected)?.presets.orEmpty()
+                    LaunchedEffect(Unit) {
+                        CamdCameraRepository.refreshStatus(
+                            context = context,
+                            fetchPresets = true,
+                            forceLog = false,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        NewSettingsGroupTitle(title = stringResource(R.string.widget_builder_kind_camd_camera))
+                        WidgetBuilderCamdPresetSelectorRow(
+                            label = stringResource(R.string.widget_builder_camd_preset_label),
+                            currentPreset = widget.camdPreset,
+                            availablePresets = availablePresets,
+                            defaultPresetLabel = stringResource(R.string.widget_camd_camera_default_preset),
+                            onSelectPreset = { nextPreset ->
+                                onUpdateWidget(widget.copy(camdPreset = nextPreset))
+                            },
+                        )
+                        NewSettingsToggleRow(
+                            label = stringResource(R.string.widget_builder_camd_video_button_title),
+                            description = stringResource(R.string.widget_builder_camd_video_button_desc),
+                            active = widget.camdShowVideoButton,
+                            onClick = {
+                                onUpdateWidget(
+                                    widget.copy(camdShowVideoButton = !widget.camdShowVideoButton),
+                                )
+                            },
+                        )
+                        AnimatedVisibility(visible = widget.camdShowVideoButton) {
+                            val durationValue = clampCamdWidgetVideoDurationMinutes(widget.camdVideoDurationMinutes)
+                            val durationText = if (isCamdWidgetVideoDurationInfinite(durationValue)) {
+                                stringResource(R.string.widget_builder_camd_video_duration_infinite)
+                            } else {
+                                stringResource(R.string.widget_builder_camd_video_duration_minutes, durationValue)
+                            }
+                            NewSettingsSliderRow(
+                                label = stringResource(R.string.widget_builder_camd_video_duration_title),
+                                value = durationValue.toFloat(),
+                                valueText = durationText,
+                                valueRange = CAMD_WIDGET_VIDEO_DURATION_MIN.toFloat()..
+                                    CAMD_WIDGET_VIDEO_DURATION_INFINITE.toFloat(),
+                                steps = CAMD_WIDGET_VIDEO_DURATION_INFINITE - CAMD_WIDGET_VIDEO_DURATION_MIN - 1,
+                                onValueChange = { next ->
+                                    onUpdateWidget(
+                                        widget.copy(
+                                            camdVideoDurationMinutes = clampCamdWidgetVideoDurationMinutes(
+                                                next.roundToInt(),
+                                            ),
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+                        NewSettingsToggleRow(
+                            label = stringResource(R.string.widget_builder_camd_photo_button_title),
+                            description = stringResource(R.string.widget_builder_camd_photo_button_desc),
+                            active = widget.camdShowPhotoButton,
+                            onClick = {
+                                onUpdateWidget(
+                                    widget.copy(camdShowPhotoButton = !widget.camdShowPhotoButton),
+                                )
+                            },
+                        )
+                        NewSettingsHelperText(
+                            text = stringResource(R.string.widget_builder_camd_hint),
                         )
                     }
                 } else if (isStandardBuiltIn) {
@@ -2836,3 +2944,126 @@ private fun widgetBuilderTextFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedPlaceholderColor = NewSettingsDesign.TextMutedColor,
     unfocusedPlaceholderColor = NewSettingsDesign.TextMutedColor,
 )
+
+@Composable
+private fun WidgetBuilderCamdPresetSelectorRow(
+    label: String,
+    currentPreset: String,
+    availablePresets: List<CamdPreset>,
+    defaultPresetLabel: String,
+    onSelectPreset: (String) -> Unit,
+) {
+    var showPickerDialog by remember { mutableStateOf(false) }
+
+    val options = remember(availablePresets, currentPreset, defaultPresetLabel) {
+        buildList {
+            val seen = HashSet<String>()
+            add("" to defaultPresetLabel)
+            seen.add("")
+            availablePresets.forEach { preset ->
+                if (seen.add(preset.name)) {
+                    add(preset.name to "${preset.name} (#${preset.cameraId})")
+                }
+            }
+            val rawCameras = listOf(
+                CamdCameraRepository.CAMERA_ID_FRONT.toString() to "#${CamdCameraRepository.CAMERA_ID_FRONT} (front)",
+                CamdCameraRepository.CAMERA_ID_REAR.toString() to "#${CamdCameraRepository.CAMERA_ID_REAR} (rear)",
+                CamdCameraRepository.CAMERA_ID_LEFT.toString() to "#${CamdCameraRepository.CAMERA_ID_LEFT} (left)",
+                CamdCameraRepository.CAMERA_ID_RIGHT.toString() to "#${CamdCameraRepository.CAMERA_ID_RIGHT} (right)",
+                CamdCameraRepository.CAMERA_ID_STOCK_FRONT.toString() to "#${CamdCameraRepository.CAMERA_ID_STOCK_FRONT} (stock front)",
+                CamdCameraRepository.CAMERA_ID_STOCK_RIGHT.toString() to "#${CamdCameraRepository.CAMERA_ID_STOCK_RIGHT} (stock right)",
+                CamdCameraRepository.CAMERA_ID_STOCK_REAR.toString() to "#${CamdCameraRepository.CAMERA_ID_STOCK_REAR} (stock rear)",
+                CamdCameraRepository.CAMERA_ID_STOCK_LEFT.toString() to "#${CamdCameraRepository.CAMERA_ID_STOCK_LEFT} (stock left)",
+                CamdCameraRepository.CAMERA_ID_STOCK_WIDE_FRONT.toString() to "#${CamdCameraRepository.CAMERA_ID_STOCK_WIDE_FRONT} (wide front)",
+                CamdCameraRepository.CAMERA_ID_STOCK_WIDE_REAR.toString() to "#${CamdCameraRepository.CAMERA_ID_STOCK_WIDE_REAR} (wide rear)",
+            )
+            rawCameras.forEach { (key, title) ->
+                if (seen.add(key)) {
+                    add(key to title)
+                }
+            }
+            if (currentPreset.isNotBlank() && seen.add(currentPreset)) {
+                add(currentPreset to currentPreset)
+            }
+        }
+    }
+
+    val currentLabel = remember(currentPreset, options, defaultPresetLabel) {
+        options.firstOrNull { it.first == currentPreset }?.second ?: defaultPresetLabel
+    }
+
+    NewSettingsValueRow(
+        label = label,
+        value = currentLabel,
+        accentValue = currentPreset.isNotBlank(),
+        onClick = { showPickerDialog = true },
+    )
+
+    if (showPickerDialog) {
+        LauncherDarkAlertDialog(
+            onDismissRequest = { showPickerDialog = false },
+            title = {
+                Text(
+                    text = label,
+                    color = NewSettingsDesign.TextPrimaryColor,
+                    fontSize = NewSettingsDesign.BannerTitleSize,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(NewSettingsDesign.CardRowListSpacing),
+                ) {
+                    options.forEach { (presetKey, presetLabel) ->
+                        val isSelected = presetKey == currentPreset
+                        val wrappedSelectClick = rememberWrappedOnClick {
+                            showPickerDialog = false
+                            onSelectPreset(presetKey)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(NewSettingsDesign.ControlRowCornerRadius))
+                                .background(
+                                    if (isSelected) NewSettingsDesign.SelectedTintColor
+                                    else NewSettingsDesign.resolvedSurfaceColor(),
+                                )
+                                .clickable(onClick = wrappedSelectClick)
+                                .padding(
+                                    horizontal = NewSettingsDesign.ControlRowPaddingHorizontal,
+                                    vertical = NewSettingsDesign.ControlRowPaddingVertical,
+                                ),
+                        ) {
+                            Text(
+                                text = presetLabel,
+                                color = if (isSelected) {
+                                    NewSettingsDesign.AccentColor
+                                } else {
+                                    NewSettingsDesign.TextPrimaryColor
+                                },
+                                fontSize = NewSettingsDesign.OptionChipTextSize,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = rememberWrappedOnClick { showPickerDialog = false },
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_close),
+                        color = NewSettingsDesign.AccentColor,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+        )
+    }
+}
+

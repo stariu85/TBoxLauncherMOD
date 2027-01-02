@@ -86,6 +86,7 @@ internal object AssistantFastPathRouter {
         val text = AssistantAppMatcher.normalize(rawText)
         if (text.isBlank()) return null
 
+        routeLookCamera(rawText)?.let { return it }
         routeStatusQuery(text)?.let { return it }
         routeSmallTalk(text)?.let { return it }
         routeWeatherOrCityQuery(rawText, text)?.let { return it }
@@ -235,6 +236,89 @@ internal object AssistantFastPathRouter {
 
     private val SMALL_TALK_PUNCT_REGEX = Regex("[?!«»\"']+")
     private val MULTI_SPACE_REGEX = Regex("\\s+")
+
+    private val LOOK_CAMERA_RU_REGEX = Regex(
+        "^(?:(?:а|ну|пожалуйста)[,\\s]+)*(?:посмотри(?:\\s+ка)?|глянь(?:\\s+ка)?|проверь|сфоткай\\s+и\\s+посмотри)\\s+(?:в\\s+|на\\s+|через\\s+|с\\s+|по\\s+)?(вперед|вперёд|спереди|впереди|переднюю\\s+камеру|передней\\s+камерой|переднюю|перед|назад|сзади|позади|заднюю\\s+камеру|задней\\s+камерой|заднюю|зад|влево|налево|слева|левую\\s+камеру|левой\\s+камерой|левую|вправо|направо|справа|правую\\s+камеру|правой\\s+камерой|правую)(?:\\s+камер[ауыеой]+)?(?:[\\s,.:;\\-–—]+(.*))?$",
+        setOf(RegexOption.IGNORE_CASE),
+    )
+
+    private val LOOK_CAMERA_EN_REGEX = Regex(
+        "^(?:please[,\\s]+)?(?:look|check|see)\\s+(?:to\\s+the\\s+|at\\s+the\\s+|on\\s+the\\s+|the\\s+|in\\s+the\\s+)?(front|forward|ahead|back|rear|behind|left|right)(?:\\s+camera)?(?:[\\s,.:;\\-–—]+(.*))?$",
+        setOf(RegexOption.IGNORE_CASE),
+    )
+
+    private val LOOK_QUESTION_LEAD_CLEANUP_REGEX = Regex(
+        "^(?:(?:и|а|ну|пожалуйста)\\s+)?(?:(?:скажи|ответь|подскажи|расскажи|проверь|посмотри|определи|опиши)(?:\\s+мне)?[,\\s:–—-]+)?",
+        setOf(RegexOption.IGNORE_CASE),
+    )
+
+    private val LOOK_QUESTION_EN_LEAD_CLEANUP_REGEX = Regex(
+        "^(?:(?:and|please)\\s+)?(?:(?:tell\\s+me|say|check|describe|see)[,\\s:–—-]+)?",
+        setOf(RegexOption.IGNORE_CASE),
+    )
+
+    internal fun routeLookCamera(rawText: String): AssistantFastPathMatch? {
+        val trimmed = rawText.trim()
+        if (trimmed.isBlank()) return null
+
+        val ruMatch = LOOK_CAMERA_RU_REGEX.matchEntire(trimmed)
+        if (ruMatch != null) {
+            val rawDir = ruMatch.groupValues[1].lowercase().replace('ё', 'е')
+            val direction = when {
+                rawDir.startsWith("перед") || rawDir.startsWith("вперед") || rawDir.startsWith("сперед") -> "front"
+                rawDir.startsWith("назад") || rawDir.startsWith("сзад") || rawDir.startsWith("позад") || rawDir.startsWith("зад") -> "rear"
+                rawDir.startsWith("влев") || rawDir.startsWith("налев") || rawDir.startsWith("слев") || rawDir.startsWith("лев") -> "left"
+                rawDir.startsWith("вправ") || rawDir.startsWith("направ") || rawDir.startsWith("справ") || rawDir.startsWith("прав") -> "right"
+                else -> return null
+            }
+            val rawQuestion = ruMatch.groupValues.getOrNull(2).orEmpty().trim()
+            val question = rawQuestion
+                .replace(LOOK_QUESTION_LEAD_CLEANUP_REGEX, "")
+                .trim(' ', ',', '.', ':', ';', '-', '–', '—')
+            val args = linkedMapOf(
+                "action" to "snap",
+                "direction" to direction,
+            )
+            if (question.isNotBlank()) {
+                args["question"] = question
+            }
+            return AssistantFastPathMatch(
+                tool = "open_camera",
+                stringArgs = args,
+                reply = "",
+            )
+        }
+
+        val enMatch = LOOK_CAMERA_EN_REGEX.matchEntire(trimmed)
+        if (enMatch != null) {
+            val rawDir = enMatch.groupValues[1].lowercase()
+            val direction = when (rawDir) {
+                "front", "forward", "ahead" -> "front"
+                "back", "rear", "behind" -> "rear"
+                "left" -> "left"
+                "right" -> "right"
+                else -> return null
+            }
+            val rawQuestion = enMatch.groupValues.getOrNull(2).orEmpty().trim()
+            val question = rawQuestion
+                .replace(LOOK_QUESTION_EN_LEAD_CLEANUP_REGEX, "")
+                .trim(' ', ',', '.', ':', ';', '-', '–', '—')
+            val args = linkedMapOf(
+                "action" to "snap",
+                "direction" to direction,
+            )
+            if (question.isNotBlank()) {
+                args["question"] = question
+            }
+            return AssistantFastPathMatch(
+                tool = "open_camera",
+                stringArgs = args,
+                reply = "",
+            )
+        }
+
+        return null
+    }
 
     private fun routeSmallTalk(text: String): AssistantFastPathMatch? {
         val cleaned = text

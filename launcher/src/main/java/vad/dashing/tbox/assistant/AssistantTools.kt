@@ -34,6 +34,7 @@ import vad.dashing.tbox.phone.PhoneBookSyncManager
 import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
 import vad.dashing.tbox.trip.TripReportData
+import vad.dashing.tbox.trip.TripStatsTracker
 import vad.dashing.tbox.ui.launcher.AccCruiseState
 import vad.dashing.tbox.ui.launcher.HeadUnitBrightnessRepository
 import vad.dashing.tbox.ui.launcher.HeadUnitDayNightRepository
@@ -44,7 +45,6 @@ import vad.dashing.tbox.ui.launcher.LauncherGasPedalSportAutomation
 import vad.dashing.tbox.ui.launcher.LauncherPhonePreset
 import vad.dashing.tbox.ui.launcher.LauncherPhonePresetStore
 import vad.dashing.tbox.ui.launcher.LauncherRecirculationAutomation
-import vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository
 import vad.dashing.tbox.ui.launcher.computeSmartCruiseTargetSpeed
 import vad.dashing.tbox.ui.launcher.isNgpAvailableForCruise
 import java.util.Locale
@@ -94,6 +94,11 @@ internal sealed interface AssistantToolExecutionResult {
         val choices: List<AssistantPhoneChoice>,
     ) : AssistantToolExecutionResult
     data class CloudDelegation(val query: String, val fallbackReply: String) : AssistantToolExecutionResult
+    data class VisionCapture(
+        val tool: String,
+        val direction: String,
+        val question: String,
+    ) : AssistantToolExecutionResult
     data class Blocked(val tool: String, val reason: String) : AssistantToolExecutionResult
     data class Failed(val tool: String, val reason: String) : AssistantToolExecutionResult
 }
@@ -549,10 +554,32 @@ internal object AssistantTools {
         }
     }
 
+    internal fun normalizeCameraDirection(raw: String): String? =
+        when (raw.trim().lowercase().replace('ё', 'е')) {
+            "front", "forward", "ahead", "вперед", "спереди", "впереди", "перед" -> "front"
+            "rear", "back", "behind", "назад", "сзади", "позади", "зад" -> "rear"
+            "left", "влево", "налево", "слева" -> "left"
+            "right", "вправо", "направо", "справа" -> "right"
+            else -> null
+        }
+
     private suspend fun executeOpenCamera(context: Context, args: JSONObject, reply: String): AssistantToolExecutionResult {
         val action = args.optString("action").lowercase()
         val mode = args.optString("mode").lowercase()
         return when (action.ifBlank { mode }) {
+            "snap", "look" -> {
+                val directionRaw = args.optString("direction").ifBlank { mode }
+                val direction = normalizeCameraDirection(directionRaw)
+                    ?: return AssistantToolExecutionResult.Failed(
+                        "open_camera",
+                        "Не указано направление камеры (вперёд, назад, влево или вправо)",
+                    )
+                AssistantToolExecutionResult.VisionCapture(
+                    tool = "open_camera",
+                    direction = direction,
+                    question = args.optString("question").trim(),
+                )
+            }
             "close_all" -> {
                 CamdCameraRepository.closeAll(context)
                 AssistantToolExecutionResult.Executed("open_camera", reply.ifBlank { "Закрываю окна камер" })
@@ -1739,19 +1766,43 @@ internal object AssistantTools {
         val fuelLiters = CanDataRepository.fuelLevelCalibratedLitersActual.value
             ?: CanDataRepository.fuelLevelCalibratedLiters.value
         val tbmRepo = runCatching { TbmRepositoryProvider.get(context) }.getOrNull()
-        val tripReport: TripReportData = runCatching {
-            TripReportWidgetsRepository.preferredReportSnapshot(context)
-        }.getOrNull() ?: CanDataRepository.tripReportData.value
-        val tripDistanceKm = tbmRepo?.activeTripDistanceKm?.value
-            ?: tripReport.distanceKm.takeIf { it > 0f || tripReport.startTimeMs > 0L }
-        val tripDurationSec = tbmRepo?.activeTripDurationSeconds?.value
-            ?: tripReport.movingDurationSeconds.takeIf { it > 0L }
-            ?: tripReport.engineRunningDurationSeconds.takeIf { it > 0L }
-            ?: tripReport.totalDurationSeconds.takeIf { it > 0L }
-        val tripAvgSpeedKmh = tripReport.movingAverageSpeedKmh?.takeIf { it > 0f }
-            ?: tripReport.averageSpeedKmh?.takeIf { it > 0f }
-        val tripAvgConsumption = tbmRepo?.activeTripAvgFuelL100km?.value
-            ?: tripReport.fuelConsumptionL100Km
+        val localReport: TripReportData = CanDataRepository.tripReportData.value
+        val tbmDistanceKm = tbmRepo?.activeTripDistanceKm?.value?.takeIf { it.isFinite() && it > 0f }
+        val tbmDurationSec = tbmRepo?.activeTripDurationSeconds?.value?.takeIf { it > 0L }
+        val hasTbmTrip = tbmDistanceKm != null || tbmDurationSec != null
+        val tripDistanceKm: Float?
+        val tripDurationSec: Long?
+        val tripAvgSpeedKmh: Float?
+        val tripAvgConsumption: Float?
+        val tripFuelLiters: Float?
+        if (hasTbmTrip) {
+            tripDistanceKm = tbmDistanceKm
+            tripDurationSec = tbmDurationSec
+            tripAvgConsumption = tbmRepo.activeTripAvgFuelL100km.value?.takeIf { it.isFinite() && it > 0f }
+                ?: CanDataRepository.averageFuelConsumption.value?.takeIf { it.isFinite() && it > 0f }
+            tripAvgSpeedKmh = TripStatsTracker.averageSpeedKmh(tbmDistanceKm, tbmDurationSec)
+            tripFuelLiters = if (tbmDistanceKm != null && tripAvgConsumption != null) {
+                (tripAvgConsumption / 100f) * tbmDistanceKm
+            } else {
+                null
+            }
+        } else {
+            tripDistanceKm = localReport.distanceKm.takeIf { it.isFinite() && (it > 0f || localReport.startTimeMs > 0L) }
+            tripDurationSec = localReport.movingDurationSeconds.takeIf { it > 0L }
+                ?: localReport.engineRunningDurationSeconds.takeIf { it > 0L }
+                ?: localReport.totalDurationSeconds.takeIf { it > 0L }
+            tripAvgSpeedKmh = localReport.movingAverageSpeedKmh?.takeIf { it.isFinite() && it > 0f }
+                ?: localReport.averageSpeedKmh?.takeIf { it.isFinite() && it > 0f }
+                ?: TripStatsTracker.averageSpeedKmh(tripDistanceKm, tripDurationSec)
+            tripAvgConsumption = localReport.fuelConsumptionL100Km?.takeIf { it.isFinite() && it > 0f }
+                ?: CanDataRepository.averageFuelConsumption.value?.takeIf { it.isFinite() && it > 0f }
+            tripFuelLiters = localReport.fuelConsumedLiters?.takeIf { it.isFinite() && it > 0f }
+                ?: if (tripDistanceKm != null && tripDistanceKm > 0f && tripAvgConsumption != null) {
+                    (tripAvgConsumption / 100f) * tripDistanceKm
+                } else {
+                    null
+                }
+        }
         return VehicleStatusSnapshot(
             alerts = alertLabels,
             outsideTempC = CanDataRepository.outsideTemperature.value,
@@ -1781,7 +1832,7 @@ internal object AssistantTools {
             tripDistanceKm = tripDistanceKm,
             tripDurationSec = tripDurationSec,
             tripAvgSpeedKmh = tripAvgSpeedKmh,
-            tripFuelLiters = tripReport.fuelConsumedLiters?.takeIf { it > 0f },
+            tripFuelLiters = tripFuelLiters,
         )
     }
 }

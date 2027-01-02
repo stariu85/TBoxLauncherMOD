@@ -7,6 +7,7 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +21,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.mbcan.MbCanSignal
 import vad.dashing.tbox.mbcan.TurnSignalSide
@@ -37,6 +39,7 @@ import vad.dashing.tbox.ui.launcher.LauncherCar3DModelTrigger
 import vad.dashing.tbox.ui.launcher.LauncherEmbeddedBoundsState
 import vad.dashing.tbox.ui.launcher.LauncherPdcZones
 import vad.dashing.tbox.ui.launcher.hasPhysicalPdcObstacle
+import java.io.File
 import java.util.Locale
 
 /**
@@ -100,6 +103,41 @@ enum class CamdWidgetCameraMode {
     LEFT_RIGHT,
     UP_DOWN,
     ALL_360,
+}
+
+enum class CamdCameraDirection(
+    val id: String,
+    val rawCameraId: Int,
+) {
+    FRONT("front", CamdCameraRepository.CAMERA_ID_FRONT),
+    REAR("rear", CamdCameraRepository.CAMERA_ID_REAR),
+    LEFT("left", CamdCameraRepository.CAMERA_ID_LEFT),
+    RIGHT("right", CamdCameraRepository.CAMERA_ID_RIGHT);
+
+    companion object {
+        fun fromId(raw: String?): CamdCameraDirection? =
+            when (raw?.trim()?.lowercase(Locale.US)) {
+                "front", "forward", "ahead" -> FRONT
+                "rear", "back", "behind" -> REAR
+                "left" -> LEFT
+                "right" -> RIGHT
+                else -> null
+            }
+    }
+}
+
+sealed class CamdDirectionSnapshotResult {
+    class Success(
+        val jpegBytes: ByteArray,
+        val shot: CamdShot,
+        val direction: CamdCameraDirection,
+        val source: String,
+    ) : CamdDirectionSnapshotResult()
+
+    data class Error(
+        val errorCode: String,
+        val detail: String,
+    ) : CamdDirectionSnapshotResult()
 }
 
 /**
@@ -3317,4 +3355,144 @@ object CamdCameraRepository {
     fun getCameraFlipH(cameraId: Int): Int = 0
 
     fun getCameraFlipV(cameraId: Int): Int = 0
+
+    private const val MAX_SNAP_READ_BYTES = 8L * 1024L * 1024L
+
+    /**
+     * Captures a single JPEG snapshot for the given direction via `camd` `SNAP` (camd >= 0.9.24).
+     * Prefers the configured DCL widget preset (so orientation/crop match the car's view) and
+     * falls back to the raw camera ID if the preset is unknown or stock calibration is missing.
+     * Frees the temporary file via `SNAP FREE <req>` as soon as bytes are read.
+     */
+    suspend fun captureDirectionSnapshot(
+        context: Context,
+        direction: CamdCameraDirection,
+    ): CamdDirectionSnapshotResult = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        if (!CamdSocketClient.isInstalled(appCtx)) {
+            return@withContext CamdDirectionSnapshotResult.Error(
+                errorCode = "not_installed",
+                detail = "Пакет ${CamdSocketClient.CAMD_PACKAGE_NAME} не установлен",
+            )
+        }
+
+        val configuredPreset = when (direction) {
+            CamdCameraDirection.FRONT -> LauncherAppConfigStore.camdWidgetUdTopPreset(appCtx).trim()
+            CamdCameraDirection.REAR -> LauncherAppConfigStore.camdWidgetUdBottomPreset(appCtx).trim()
+            CamdCameraDirection.LEFT -> LauncherAppConfigStore.camdWidgetLrLeftPreset(appCtx).trim()
+            CamdCameraDirection.RIGHT -> LauncherAppConfigStore.camdWidgetLrRightPreset(appCtx).trim()
+        }
+        val numericPresetId = configuredPreset.toIntOrNull()
+        val usePreset = configuredPreset.isNotEmpty() && numericPresetId == null
+        val fallbackRawId = numericPresetId ?: direction.rawCameraId
+
+        val firstSource = if (usePreset) "preset=$configuredPreset" else "id=$fallbackRawId"
+        val firstNetResult = if (usePreset) {
+            CamdSocketClient.snapPreset(appCtx, configuredPreset)
+        } else {
+            CamdSocketClient.snapCamera(appCtx, fallbackRawId)
+        }
+
+        var usedSource = firstSource
+        var snapResult = firstNetResult.getOrElse { err ->
+            return@withContext CamdDirectionSnapshotResult.Error(
+                errorCode = "connection_failed",
+                detail = err.message ?: "Нет связи с camd",
+            )
+        }
+
+        if (usePreset && snapResult is CamdSnapResult.Error &&
+            (snapResult.errorCode == "unknown_preset" || snapResult.errorCode == "stock_cal_missing")
+        ) {
+            vad.dashing.tbox.DclLogRecorder.log(
+                TAG,
+                "captureDirectionSnapshot: $firstSource failed (${snapResult.errorCode}), falling back to raw id=${direction.rawCameraId}",
+            )
+            usedSource = "id=${direction.rawCameraId}"
+            snapResult = CamdSocketClient.snapCamera(appCtx, direction.rawCameraId).getOrElse { err ->
+                return@withContext CamdDirectionSnapshotResult.Error(
+                    errorCode = "connection_failed",
+                    detail = err.message ?: "Нет связи с camd",
+                )
+            }
+        }
+
+        val reqId: Int?
+        val shot: CamdShot
+        when (snapResult) {
+            is CamdSnapResult.Shot -> {
+                reqId = snapResult.reqId
+                shot = snapResult.shots.firstOrNull()
+                    ?: return@withContext CamdDirectionSnapshotResult.Error(
+                        errorCode = "no_shots",
+                        detail = "Пустой ответ SNAP",
+                    )
+            }
+            is CamdSnapResult.Partial -> {
+                reqId = snapResult.reqId
+                shot = snapResult.shots.firstOrNull()
+                    ?: run {
+                        if (reqId != null) {
+                            runCatching { CamdSocketClient.freeSnap(reqId) }
+                        }
+                        return@withContext CamdDirectionSnapshotResult.Error(
+                            errorCode = snapResult.errorCode,
+                            detail = snapResult.rawResponse,
+                        )
+                    }
+            }
+            is CamdSnapResult.Error -> {
+                return@withContext CamdDirectionSnapshotResult.Error(
+                    errorCode = snapResult.errorCode,
+                    detail = snapResult.rawResponse,
+                )
+            }
+        }
+
+        try {
+            val file = File(shot.path)
+            if (!file.isFile || !file.canRead()) {
+                return@withContext CamdDirectionSnapshotResult.Error(
+                    errorCode = "read_failed",
+                    detail = "Не удалось прочитать файл снимка: ${shot.path}",
+                )
+            }
+            val length = file.length()
+            if (length <= 0L || length > MAX_SNAP_READ_BYTES) {
+                return@withContext CamdDirectionSnapshotResult.Error(
+                    errorCode = "read_failed",
+                    detail = "Некорректный размер файла снимка: $length байт",
+                )
+            }
+            val bytes = file.readBytes()
+            if (bytes.isEmpty()) {
+                return@withContext CamdDirectionSnapshotResult.Error(
+                    errorCode = "read_failed",
+                    detail = "Файл снимка пуст",
+                )
+            }
+            vad.dashing.tbox.DclLogRecorder.log(
+                TAG,
+                "captureDirectionSnapshot: dir=${direction.id} src=$usedSource ${shot.width}x${shot.height} ${bytes.size}B req=$reqId",
+            )
+            CamdDirectionSnapshotResult.Success(
+                jpegBytes = bytes,
+                shot = shot,
+                direction = direction,
+                source = usedSource,
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "captureDirectionSnapshot: failed to read ${shot.path}", t)
+            CamdDirectionSnapshotResult.Error(
+                errorCode = "read_failed",
+                detail = t.message ?: t.javaClass.simpleName,
+            )
+        } finally {
+            if (reqId != null) {
+                withContext(NonCancellable) {
+                    runCatching { CamdSocketClient.freeSnap(reqId) }
+                }
+            }
+        }
+    }
 }

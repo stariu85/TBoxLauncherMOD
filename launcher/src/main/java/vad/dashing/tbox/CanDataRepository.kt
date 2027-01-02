@@ -1090,10 +1090,14 @@ object CanDataRepository {
             }
             if (isRunning) {
                 vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.onEngineStarted(fuelContext)
+                AppContextHolder.appContextOrNull?.let {
+                    vad.dashing.tbox.ui.launcher.TripTrackRepository.onEngineStarted(it)
+                }
             } else {
                 vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository.onEngineStopped(eventTimeMs, fuelContext)
                 AppContextHolder.appContextOrNull?.let {
                     vad.dashing.tbox.ui.launcher.LauncherTripReportExport.onEngineStopped(it)
+                    vad.dashing.tbox.ui.launcher.TripTrackRepository.onEngineStopped(it)
                     vad.dashing.tbox.assistant.AssistantSystemAlertsCoordinator.onEngineStopped(it)
                 }
             }

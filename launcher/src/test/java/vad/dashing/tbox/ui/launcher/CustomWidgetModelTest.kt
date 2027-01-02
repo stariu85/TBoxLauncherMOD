@@ -282,7 +282,7 @@ class CustomWidgetModelTest {
 
     @Test
     fun templatesBuildValidSpecsAndPassNormalization() {
-        assertEquals(9, CustomWidgetTemplates.all.size)
+        assertEquals(10, CustomWidgetTemplates.all.size)
         CustomWidgetTemplates.all.forEachIndexed { index, tpl ->
             val raw = tpl.build("id_$index", "Name $index", 1_000L)
             val normalized = normalizeCustomWidgetSpec(raw)
@@ -291,6 +291,26 @@ class CustomWidgetModelTest {
             assertTrue(raw.blocks.isNotEmpty())
             assertTrue(raw.supportsTopShade())
         }
+    }
+
+    @Test
+    fun camdCameraTemplateHasExpectedDefaultsAndIsDeletable() {
+        val tpl = CustomWidgetTemplates.all.first { it.templateId == "camd_camera" }
+        val spec = normalizeCustomWidgetSpec(tpl.build("cam_1", "Camera", 1_000L))
+
+        assertEquals(CustomWidgetKind.CAMD_CAMERA, spec.kind)
+        assertFalse(spec.isBuiltIn())
+        assertTrue(spec.isEditable())
+        assertTrue(spec.isDeletable())
+        assertTrue(spec.isDuplicatable())
+        assertTrue(spec.supportsTopShade())
+        assertEquals("", spec.camdPreset)
+        assertTrue(spec.camdShowVideoButton)
+        assertTrue(spec.camdShowPhotoButton)
+        assertEquals(5, spec.camdVideoDurationMinutes)
+        assertEquals(1, normalizeCustomWidgetSpec(spec.copy(camdVideoDurationMinutes = -5)).camdVideoDurationMinutes)
+        assertEquals(31, normalizeCustomWidgetSpec(spec.copy(camdVideoDurationMinutes = 99)).camdVideoDurationMinutes)
+        assertTrue(collectRequiredCanSignalsForWidget(spec).isEmpty())
     }
 
     @Test

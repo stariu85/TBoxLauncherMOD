@@ -3,6 +3,7 @@ package vad.dashing.tbox.assistant
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import vad.dashing.tbox.BLUETOOTH_MEDIA_PACKAGE
@@ -1111,5 +1112,44 @@ class AssistantToolsTest {
         // 5. Missing contact returns NotFound
         val missing = AssistantTools.resolveContactCallDecision("неизвестный", quickDial, phoneBook)
         assertTrue(missing is ContactCallDecision.NotFound)
+    }
+
+    @Test
+    fun lookCameraFastPath_parsesAllDirectionsAndQuestions() {
+        val front = AssistantFastPathRouter.route("Посмотри вперед, есть ли свободное место?")
+        assertEquals("open_camera", front?.tool)
+        assertEquals("snap", front?.stringArgs?.get("action"))
+        assertEquals("front", front?.stringArgs?.get("direction"))
+        assertEquals("есть ли свободное место?", front?.stringArgs?.get("question"))
+
+        val rear = AssistantFastPathRouter.route("посмотри назад и скажи далеко ли стена")
+        assertEquals("open_camera", rear?.tool)
+        assertEquals("rear", rear?.stringArgs?.get("direction"))
+        assertEquals("далеко ли стена", rear?.stringArgs?.get("question"))
+
+        val left = AssistantFastPathRouter.route("Глянь влево")
+        assertEquals("open_camera", left?.tool)
+        assertEquals("left", left?.stringArgs?.get("direction"))
+        assertNull(left?.stringArgs?.get("question"))
+
+        val right = AssistantFastPathRouter.route("Посмотри вправо: едет ли машина?")
+        assertEquals("open_camera", right?.tool)
+        assertEquals("right", right?.stringArgs?.get("direction"))
+        assertEquals("едет ли машина?", right?.stringArgs?.get("question"))
+
+        val en = AssistantFastPathRouter.route("Look back, is there a car behind me?")
+        assertEquals("open_camera", en?.tool)
+        assertEquals("rear", en?.stringArgs?.get("direction"))
+        assertEquals("is there a car behind me?", en?.stringArgs?.get("question"))
+
+        assertEquals("front", AssistantTools.normalizeCameraDirection("вперёд"))
+        assertEquals("rear", AssistantTools.normalizeCameraDirection("сзади"))
+        assertEquals("left", AssistantTools.normalizeCameraDirection("налево"))
+        assertEquals("right", AssistantTools.normalizeCameraDirection("справа"))
+        assertNull(AssistantTools.normalizeCameraDirection("вверх"))
+
+        val fileName = AssistantOrchestrator.buildSnapshotPhotoFileName("FRONT!", 1_700_000_000_000L)
+        assertTrue(fileName.startsWith("dcl_front_"))
+        assertTrue(fileName.endsWith(".jpg"))
     }
 }

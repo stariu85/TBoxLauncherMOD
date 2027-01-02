@@ -16,6 +16,8 @@ import vad.dashing.tbox.R
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.assistant.AssistantStatusOverlayWindow.ExternalBubbleAlertLevel
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
+import vad.dashing.tbox.trip.TripReportData
+import vad.dashing.tbox.trip.TripStatsTracker
 import vad.dashing.tbox.ui.launcher.LauncherAdasAccMode
 import vad.dashing.tbox.ui.launcher.LauncherAdasRepository
 import vad.dashing.tbox.ui.launcher.LauncherAlertId
@@ -26,7 +28,6 @@ import vad.dashing.tbox.ui.launcher.LauncherSrrSystemState
 import vad.dashing.tbox.ui.launcher.LauncherTireRepository
 import vad.dashing.tbox.ui.launcher.LauncherVehicleAlert
 import vad.dashing.tbox.ui.launcher.LauncherVehicleAlertsRepository
-import vad.dashing.tbox.ui.launcher.TripReportWidgetsRepository
 import vad.dashing.tbox.ui.launcher.YandexNavRepository
 import vad.dashing.tbox.ui.launcher.YandexNavWindowTracker
 import vad.dashing.tbox.ui.launcher.detailDescriptionRes
@@ -296,6 +297,77 @@ internal data class TripEndSummarySnapshot(
     val outsideTempC: Float? = null,
 )
 
+/**
+ * Builds a consistent trip-end summary from a single data source so distance, duration,
+ * fuel volume/cost, and average speed always describe the same period.
+ *
+ * When TBox Monitor reports an active trip, all trip metrics are derived from it (never mixed
+ * with a day/month/manual Trip Report widget). Otherwise, all metrics come from the local
+ * [CanDataRepository.tripReportData] snapshot.
+ */
+internal fun resolveTripEndSummarySnapshot(
+    tbmDistanceKm: Float?,
+    tbmDurationSec: Long?,
+    tbmAvgFuelL100km: Float?,
+    overallAvgFuelL100km: Float?,
+    localReport: TripReportData,
+    fuelPriceRub: Float,
+    outsideTempC: Float?,
+): TripEndSummarySnapshot {
+    val safeTbmDistanceKm = tbmDistanceKm?.takeIf { it.isFinite() && it > 0f }
+    val safeTbmDurationSec = tbmDurationSec?.takeIf { it > 0L }
+    if (safeTbmDistanceKm != null || safeTbmDurationSec != null) {
+        val avgFuel = tbmAvgFuelL100km?.takeIf { it.isFinite() && it > 0f }
+            ?: overallAvgFuelL100km?.takeIf { it.isFinite() && it > 0f }
+        val fuelUsedLiters = if (safeTbmDistanceKm != null && avgFuel != null) {
+            (avgFuel / 100f) * safeTbmDistanceKm
+        } else {
+            null
+        }
+        val fuelCostRub = if (fuelUsedLiters != null && fuelPriceRub.isFinite() && fuelPriceRub > 0f) {
+            fuelUsedLiters * fuelPriceRub
+        } else {
+            null
+        }
+        val avgSpeedKmh = TripStatsTracker.averageSpeedKmh(safeTbmDistanceKm, safeTbmDurationSec)
+        return TripEndSummarySnapshot(
+            distanceKm = safeTbmDistanceKm,
+            fuelUsedLiters = fuelUsedLiters,
+            fuelCostRub = fuelCostRub,
+            durationSec = safeTbmDurationSec,
+            avgSpeedKmh = avgSpeedKmh,
+            outsideTempC = outsideTempC,
+        )
+    }
+
+    val distanceKm = localReport.distanceKm.takeIf { it.isFinite() && it > 0f }
+    val durationSec = localReport.movingDurationSeconds.takeIf { it > 0L }
+        ?: localReport.engineRunningDurationSeconds.takeIf { it > 0L }
+        ?: localReport.totalDurationSeconds.takeIf { it > 0L }
+    val fuelUsedLiters = localReport.fuelConsumedLiters?.takeIf { it.isFinite() && it > 0f }
+        ?: run {
+            val avgFuel = localReport.fuelConsumptionL100Km?.takeIf { it.isFinite() && it > 0f }
+                ?: overallAvgFuelL100km?.takeIf { it.isFinite() && it > 0f }
+            if (distanceKm != null && avgFuel != null) (avgFuel / 100f) * distanceKm else null
+        }
+    val fuelCostRub = if (fuelUsedLiters != null && fuelPriceRub.isFinite() && fuelPriceRub > 0f) {
+        fuelUsedLiters * fuelPriceRub
+    } else {
+        null
+    }
+    val avgSpeedKmh = localReport.movingAverageSpeedKmh?.takeIf { it.isFinite() && it > 0f }
+        ?: localReport.averageSpeedKmh?.takeIf { it.isFinite() && it > 0f }
+        ?: TripStatsTracker.averageSpeedKmh(distanceKm, durationSec)
+    return TripEndSummarySnapshot(
+        distanceKm = distanceKm,
+        fuelUsedLiters = fuelUsedLiters,
+        fuelCostRub = fuelCostRub,
+        durationSec = durationSec,
+        avgSpeedKmh = avgSpeedKmh,
+        outsideTempC = outsideTempC,
+    )
+}
+
 internal fun formatTripEndDecimal(value: Float): String =
     String.format(Locale.US, "%.1f", value)
 
@@ -472,30 +544,13 @@ internal object AssistantSystemAlertsCoordinator {
 
     private fun captureTripEndSummarySnapshot(context: Context): TripEndSummarySnapshot {
         val tbmRepo = runCatching { TbmRepositoryProvider.get(context) }.getOrNull()
-        val report = runCatching {
-            TripReportWidgetsRepository.preferredReportSnapshot(context)
-        }.getOrNull() ?: CanDataRepository.tripReportData.value
-        val distanceKm = tbmRepo?.activeTripDistanceKm?.value?.takeIf { it > 0f }
-            ?: report.distanceKm.takeIf { it > 0f }
-        val durationSec = tbmRepo?.activeTripDurationSeconds?.value?.takeIf { it > 0L }
-            ?: report.movingDurationSeconds.takeIf { it > 0L }
-            ?: report.engineRunningDurationSeconds.takeIf { it > 0L }
-            ?: report.totalDurationSeconds.takeIf { it > 0L }
-        val fuelUsedLiters = report.fuelConsumedLiters?.takeIf { it > 0f }
-        val fuelPriceRub = LauncherAppConfigStore.fuelPriceRub(context)
-        val fuelCostRub = if (fuelUsedLiters != null && fuelPriceRub > 0f) {
-            fuelUsedLiters * fuelPriceRub
-        } else {
-            null
-        }
-        val avgSpeedKmh = report.movingAverageSpeedKmh?.takeIf { it > 0f }
-            ?: report.averageSpeedKmh?.takeIf { it > 0f }
-        return TripEndSummarySnapshot(
-            distanceKm = distanceKm,
-            fuelUsedLiters = fuelUsedLiters,
-            fuelCostRub = fuelCostRub,
-            durationSec = durationSec,
-            avgSpeedKmh = avgSpeedKmh,
+        return resolveTripEndSummarySnapshot(
+            tbmDistanceKm = tbmRepo?.activeTripDistanceKm?.value,
+            tbmDurationSec = tbmRepo?.activeTripDurationSeconds?.value,
+            tbmAvgFuelL100km = tbmRepo?.activeTripAvgFuelL100km?.value,
+            overallAvgFuelL100km = CanDataRepository.averageFuelConsumption.value,
+            localReport = CanDataRepository.tripReportData.value,
+            fuelPriceRub = LauncherAppConfigStore.fuelPriceRub(context),
             outsideTempC = CanDataRepository.outsideTemperature.value,
         )
     }
