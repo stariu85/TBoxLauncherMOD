@@ -8,10 +8,11 @@ import android.util.Log
 import com.mengbo.mbCan.defines.MBAudioSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import vad.dashing.tbox.DclLogRecorder
 import vad.dashing.tbox.HeadUnitCanMode
 import vad.dashing.tbox.mbcan.MbCanAvailability
@@ -22,7 +23,6 @@ import vad.dashing.tbox.mbcan.MbCanRepository
 import vad.dashing.tbox.mbcan.MbCanSignal
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
 import vad.dashing.tbox.ui.launcher.LauncherCpuAffinity
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.milliseconds
 
 internal fun shouldSwitchMbCanToHandsfree(callState: PhoneCallState): Boolean =
@@ -34,8 +34,32 @@ internal fun shouldRestoreMbCanSource(
     callState: PhoneCallState,
     switchedToHandsfree: Boolean,
 ): Boolean =
-    switchedToHandsfree &&
-        (callState == PhoneCallState.IDLE || callState == PhoneCallState.UNKNOWN)
+    switchedToHandsfree && callState == PhoneCallState.IDLE
+
+internal fun resolveCallStateWhenProxyCallsUnavailable(
+    previousState: PhoneCallState,
+    observerActive: Boolean,
+    proxyLost: Boolean,
+    hasCallExtra: Boolean,
+    hfpConnected: Boolean,
+): PhoneCallState = when {
+    hasCallExtra -> previousState
+    proxyLost && (observerActive || !hfpConnected) -> PhoneCallState.IDLE
+    !hfpConnected && previousState != PhoneCallState.UNKNOWN -> PhoneCallState.IDLE
+    previousState != PhoneCallState.UNKNOWN -> previousState
+    else -> PhoneCallState.UNKNOWN
+}
+
+internal fun resolveDesiredExperimentalRouteActive(
+    currentDesired: Boolean,
+    callState: PhoneCallState,
+    settingEnabled: Boolean,
+): Boolean = when {
+    !settingEnabled -> false
+    shouldSwitchMbCanToHandsfree(callState) -> true
+    callState == PhoneCallState.IDLE -> false
+    else -> currentDesired
+}
 
 internal fun resolveMbCanSourceToSave(
     currentSavedSource: Int?,
@@ -67,10 +91,13 @@ internal fun resolveCallAudioRestoreTarget(
 /**
  * Coordinates head-unit audio routing during HFP calls when the stock dialer is disabled:
  * 1. Always switches A9 mbCAN `SOURCE` to `eAUDIO_SOURCE_HANDSFREE` for `DIALING`/`ACTIVE`/`HELD`
- *    and restores the previous source on `IDLE`/`UNKNOWN`.
+ *    and restores the previous source on `IDLE`.
  * 2. When `exp_call_audio_route_activation` is enabled, also requests transient voice call audio
  *    focus, switches `AudioManager.mode` to `MODE_IN_COMMUNICATION`, and activates HFP audio via
  *    `BluetoothHeadsetClient.connectAudio` / `wt.bluetooth.setAudioInHost(true)`.
+ *
+ * State transitions are serialized with mutexes so rapid call broadcasts can never tear down a
+ * newly activated audio route or race between `HANDSFREE` and `RESTORE`.
  */
 internal object CallAudioRouteController {
     private const val TAG = "CallAudioRoute"
@@ -78,17 +105,23 @@ internal object CallAudioRouteController {
     private const val MBCAN_RETRY_DELAY_MS = 300L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val mbCanOpGeneration = AtomicLong(0L)
-    private val routeLock = Any()
+    private val mbCanMutex = Mutex()
+    private val routeMutex = Mutex()
 
     @Volatile
-    private var mbCanJob: Job? = null
+    private var desiredMbCanHandsfree: Boolean? = null
 
     @Volatile
     private var savedMbCanSource: Int? = null
 
     @Volatile
     private var switchedToHandsfree: Boolean = false
+
+    @Volatile
+    private var desiredExperimentalRouteActive: Boolean = false
+
+    @Volatile
+    private var lastCallStateForLogs: PhoneCallState = PhoneCallState.UNKNOWN
 
     private var experimentalRouteActive: Boolean = false
     private var didConnectHfpAudio: Boolean = false
@@ -97,6 +130,7 @@ internal object CallAudioRouteController {
 
     fun onCallStateChanged(context: Context, state: PhoneCallState) {
         val appCtx = context.applicationContext
+        lastCallStateForLogs = state
         handleMbCanAudioSource(appCtx, state)
         handleExperimentalCallAudioRoute(appCtx, state)
     }
@@ -105,26 +139,25 @@ internal object CallAudioRouteController {
         if (LauncherAppConfigStore.headUnitCanMode(context) != HeadUnitCanMode.Android9MbCan) {
             return
         }
-        when {
-            shouldSwitchMbCanToHandsfree(state) -> {
-                val opGen = mbCanOpGeneration.incrementAndGet()
-                mbCanJob?.cancel()
-                mbCanJob = scope.launch(LauncherCpuAffinity.canBusDispatcher) {
-                    ensureMbCanHandsfree(opGen, state)
-                }
-            }
-            shouldRestoreMbCanSource(state, switchedToHandsfree) -> {
-                val opGen = mbCanOpGeneration.incrementAndGet()
-                mbCanJob?.cancel()
-                mbCanJob = scope.launch(LauncherCpuAffinity.canBusDispatcher) {
-                    restoreMbCanSourceIfNeeded(opGen, state)
+        val nextDesired = when {
+            shouldSwitchMbCanToHandsfree(state) -> true
+            shouldRestoreMbCanSource(state, switchedToHandsfree) -> false
+            else -> return
+        }
+        desiredMbCanHandsfree = nextDesired
+        scope.launch(LauncherCpuAffinity.canBusDispatcher) {
+            mbCanMutex.withLock {
+                val targetHandsfree = desiredMbCanHandsfree ?: return@withLock
+                if (targetHandsfree) {
+                    ensureMbCanHandsfreeLocked(lastCallStateForLogs)
+                } else {
+                    restoreMbCanSourceIfNeededLocked(lastCallStateForLogs)
                 }
             }
         }
     }
 
-    private suspend fun ensureMbCanHandsfree(opGen: Long, state: PhoneCallState) {
-        if (mbCanOpGeneration.get() != opGen) return
+    private suspend fun ensureMbCanHandsfreeLocked(state: PhoneCallState) {
         if (MbCanEngineFacade.availability !is MbCanAvailability.Available) {
             Log.w(TAG, "mbCAN unavailable during $state; skipping HANDSFREE switch")
             return
@@ -138,27 +171,33 @@ internal object CallAudioRouteController {
         if (nextSaved != null) {
             savedMbCanSource = nextSaved
         }
-        if (observedSource == handsfree && liveSource == handsfree) {
+        if (liveSource == handsfree) {
+            switchedToHandsfree = true
             return
         }
 
         val ok = setMbCanAudioSourceWithRetry(
-            opGen = opGen,
             targetSource = handsfree,
             label = "HANDSFREE",
+            expectedDesired = true,
         )
-        if (ok && mbCanOpGeneration.get() == opGen) {
+        if (ok) {
             switchedToHandsfree = true
+            val readback = runCatching {
+                MbCanEngineFacade.canGetAudioParam(MbCanKnownAudioPropertyId.SOURCE)
+            }.getOrNull()
+            DclLogRecorder.log("CALL_AUDIO", "mbCAN SOURCE after HANDSFREE set -> readback=$readback")
         }
     }
 
-    private suspend fun restoreMbCanSourceIfNeeded(opGen: Long, state: PhoneCallState) {
-        if (mbCanOpGeneration.get() != opGen) return
+    private suspend fun restoreMbCanSourceIfNeededLocked(state: PhoneCallState) {
+        if (!switchedToHandsfree) return
         val saved = savedMbCanSource
         if (MbCanEngineFacade.availability !is MbCanAvailability.Available) {
             Log.w(TAG, "mbCAN unavailable during $state; clearing saved audio source=$saved")
             savedMbCanSource = null
             switchedToHandsfree = false
+            desiredMbCanHandsfree = null
             return
         }
         val liveSource = runCatching {
@@ -169,29 +208,29 @@ internal object CallAudioRouteController {
             Log.i(TAG, "Skip mbCAN source restore on $state (saved=$saved, live=$liveSource)")
             savedMbCanSource = null
             switchedToHandsfree = false
+            desiredMbCanHandsfree = null
             return
         }
         val ok = setMbCanAudioSourceWithRetry(
-            opGen = opGen,
             targetSource = target,
             label = "RESTORE($target)",
+            expectedDesired = false,
         )
-        if (mbCanOpGeneration.get() == opGen) {
-            if (ok) {
-                Log.i(TAG, "Restored mbCAN audio source to $target on $state")
-            }
-            savedMbCanSource = null
-            switchedToHandsfree = false
+        if (ok) {
+            Log.i(TAG, "Restored mbCAN audio source to $target on $state")
         }
+        savedMbCanSource = null
+        switchedToHandsfree = false
+        desiredMbCanHandsfree = null
     }
 
     private suspend fun setMbCanAudioSourceWithRetry(
-        opGen: Long,
         targetSource: Int,
         label: String,
+        expectedDesired: Boolean,
     ): Boolean {
         repeat(MBCAN_RETRY_ATTEMPTS) { attempt ->
-            if (mbCanOpGeneration.get() != opGen) return false
+            if (desiredMbCanHandsfree != expectedDesired) return false
             if (MbCanEngineFacade.availability is MbCanAvailability.Unavailable) return false
             val result = MbCanEngineFacade.canSetAudioParam(
                 MbCanKnownAudioPropertyId.SOURCE,
@@ -206,7 +245,7 @@ internal object CallAudioRouteController {
                 "canSetAudioParam(SOURCE, $label=$targetSource) attempt=${attempt + 1} result=$result",
             )
             if (result != null && result >= 0) {
-                if (mbCanOpGeneration.get() != opGen) return false
+                if (desiredMbCanHandsfree != expectedDesired) return false
                 MbCanRepository.notifyAudioSourceChanged(targetSource)
                 MbCanJobManager.requestBurst(MbCanSignal.AudioSource)
                 return true
@@ -220,25 +259,29 @@ internal object CallAudioRouteController {
 
     private fun handleExperimentalCallAudioRoute(context: Context, state: PhoneCallState) {
         val enabled = LauncherAppConfigStore.experimentalCallAudioRoute(context)
-        if (shouldSwitchMbCanToHandsfree(state) && enabled) {
-            scope.launch {
-                activateExperimentalRoute(context, state)
-            }
-        } else if (state == PhoneCallState.IDLE || state == PhoneCallState.UNKNOWN || !enabled) {
-            scope.launch {
-                releaseExperimentalRoute(context, state)
+        val nextDesired = resolveDesiredExperimentalRouteActive(
+            currentDesired = desiredExperimentalRouteActive,
+            callState = state,
+            settingEnabled = enabled,
+        )
+        if (nextDesired == desiredExperimentalRouteActive && nextDesired == experimentalRouteActive) {
+            return
+        }
+        desiredExperimentalRouteActive = nextDesired
+        scope.launch {
+            routeMutex.withLock {
+                val shouldBeActive = desiredExperimentalRouteActive
+                if (shouldBeActive && !experimentalRouteActive) {
+                    activateExperimentalRouteLocked(context, lastCallStateForLogs)
+                } else if (!shouldBeActive && experimentalRouteActive) {
+                    releaseExperimentalRouteLocked(context, lastCallStateForLogs)
+                }
             }
         }
     }
 
-    private fun activateExperimentalRoute(context: Context, state: PhoneCallState) {
-        val shouldConnect = synchronized(routeLock) {
-            if (experimentalRouteActive) return@synchronized false
-            experimentalRouteActive = true
-            true
-        }
-        if (!shouldConnect) return
-
+    private fun activateExperimentalRouteLocked(context: Context, state: PhoneCallState) {
+        experimentalRouteActive = true
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         if (am != null) {
             runCatching {
@@ -251,9 +294,7 @@ internal object CallAudioRouteController {
                     )
                     .build()
                 val focusRes = am.requestAudioFocus(request)
-                synchronized(routeLock) {
-                    audioFocusRequest = request
-                }
+                audioFocusRequest = request
                 Log.i(TAG, "Experimental call audio focus requested on $state: result=$focusRes")
                 DclLogRecorder.log("CALL_AUDIO", "requestAudioFocus(VOICE_COMM) on $state -> $focusRes")
             }.onFailure { err ->
@@ -264,9 +305,7 @@ internal object CallAudioRouteController {
                 val prevMode = am.mode
                 if (prevMode != AudioManager.MODE_IN_CALL && prevMode != AudioManager.MODE_IN_COMMUNICATION) {
                     am.mode = AudioManager.MODE_IN_COMMUNICATION
-                    synchronized(routeLock) {
-                        savedAudioMode = prevMode
-                    }
+                    savedAudioMode = prevMode
                     Log.i(TAG, "Experimental audio mode: $prevMode -> MODE_IN_COMMUNICATION")
                     DclLogRecorder.log("CALL_AUDIO", "audioMode: $prevMode -> MODE_IN_COMMUNICATION")
                 }
@@ -276,29 +315,22 @@ internal object CallAudioRouteController {
         }
 
         val hfpConnected = PhoneCallStateRepository.connectCallAudio(context)
-        if (hfpConnected) {
-            synchronized(routeLock) {
-                didConnectHfpAudio = true
-            }
-        }
+        didConnectHfpAudio = hfpConnected
         PhoneCallStateRepository.refreshAudioFlags(context)
-        DclLogRecorder.log("CALL_AUDIO", "Experimental call route activated on $state (hfpConnected=$hfpConnected)")
+        DclLogRecorder.log(
+            "CALL_AUDIO",
+            "Experimental call route activated on $state (audioActivated=$hfpConnected)",
+        )
     }
 
-    private fun releaseExperimentalRoute(context: Context, state: PhoneCallState) {
-        val prevMode: Int?
-        val focusReq: AudioFocusRequest?
-        val disconnectHfp: Boolean
-        synchronized(routeLock) {
-            if (!experimentalRouteActive) return
-            experimentalRouteActive = false
-            prevMode = savedAudioMode
-            savedAudioMode = null
-            focusReq = audioFocusRequest
-            audioFocusRequest = null
-            disconnectHfp = didConnectHfpAudio
-            didConnectHfpAudio = false
-        }
+    private fun releaseExperimentalRouteLocked(context: Context, state: PhoneCallState) {
+        experimentalRouteActive = false
+        val prevMode = savedAudioMode
+        savedAudioMode = null
+        val focusReq = audioFocusRequest
+        audioFocusRequest = null
+        val disconnectHfp = didConnectHfpAudio
+        didConnectHfpAudio = false
 
         if (disconnectHfp) {
             val disconnected = PhoneCallStateRepository.disconnectCallAudio()

@@ -21,14 +21,141 @@ class CallAudioRouteControllerTest {
     }
 
     @Test
-    fun shouldRestoreMbCanSource_onlyWhenSwitchedAndIdleOrUnknown() {
+    fun shouldRestoreMbCanSource_onlyWhenSwitchedAndIdle() {
         assertFalse(shouldRestoreMbCanSource(PhoneCallState.IDLE, switchedToHandsfree = false))
         assertFalse(shouldRestoreMbCanSource(PhoneCallState.ACTIVE, switchedToHandsfree = true))
         assertFalse(shouldRestoreMbCanSource(PhoneCallState.DIALING, switchedToHandsfree = true))
         assertFalse(shouldRestoreMbCanSource(PhoneCallState.HELD, switchedToHandsfree = true))
         assertFalse(shouldRestoreMbCanSource(PhoneCallState.INCOMING, switchedToHandsfree = true))
+        assertFalse(shouldRestoreMbCanSource(PhoneCallState.UNKNOWN, switchedToHandsfree = true))
         assertTrue(shouldRestoreMbCanSource(PhoneCallState.IDLE, switchedToHandsfree = true))
-        assertTrue(shouldRestoreMbCanSource(PhoneCallState.UNKNOWN, switchedToHandsfree = true))
+    }
+
+    @Test
+    fun resolveCallStateWhenProxyCallsUnavailable_preservesActiveCallUnlessLostOrDisconnected() {
+        assertEquals(
+            PhoneCallState.ACTIVE,
+            resolveCallStateWhenProxyCallsUnavailable(
+                previousState = PhoneCallState.ACTIVE,
+                observerActive = true,
+                proxyLost = true,
+                hasCallExtra = true,
+                hfpConnected = false,
+            ),
+        )
+        assertEquals(
+            PhoneCallState.IDLE,
+            resolveCallStateWhenProxyCallsUnavailable(
+                previousState = PhoneCallState.ACTIVE,
+                observerActive = true,
+                proxyLost = true,
+                hasCallExtra = false,
+                hfpConnected = true,
+            ),
+        )
+        assertEquals(
+            PhoneCallState.IDLE,
+            resolveCallStateWhenProxyCallsUnavailable(
+                previousState = PhoneCallState.DIALING,
+                observerActive = false,
+                proxyLost = true,
+                hasCallExtra = false,
+                hfpConnected = false,
+            ),
+        )
+        assertEquals(
+            PhoneCallState.IDLE,
+            resolveCallStateWhenProxyCallsUnavailable(
+                previousState = PhoneCallState.ACTIVE,
+                observerActive = false,
+                proxyLost = false,
+                hasCallExtra = false,
+                hfpConnected = false,
+            ),
+        )
+        assertEquals(
+            PhoneCallState.DIALING,
+            resolveCallStateWhenProxyCallsUnavailable(
+                previousState = PhoneCallState.DIALING,
+                observerActive = false,
+                proxyLost = false,
+                hasCallExtra = false,
+                hfpConnected = true,
+            ),
+        )
+        assertEquals(
+            PhoneCallState.ACTIVE,
+            resolveCallStateWhenProxyCallsUnavailable(
+                previousState = PhoneCallState.ACTIVE,
+                observerActive = true,
+                proxyLost = false,
+                hasCallExtra = false,
+                hfpConnected = true,
+            ),
+        )
+        assertEquals(
+            PhoneCallState.UNKNOWN,
+            resolveCallStateWhenProxyCallsUnavailable(
+                previousState = PhoneCallState.UNKNOWN,
+                observerActive = false,
+                proxyLost = false,
+                hasCallExtra = false,
+                hfpConnected = true,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveDesiredExperimentalRouteActive_onlyTogglesOnDefinitiveStatesAndRespectsSetting() {
+        assertFalse(
+            resolveDesiredExperimentalRouteActive(
+                currentDesired = true,
+                callState = PhoneCallState.ACTIVE,
+                settingEnabled = false,
+            ),
+        )
+        assertTrue(
+            resolveDesiredExperimentalRouteActive(
+                currentDesired = false,
+                callState = PhoneCallState.DIALING,
+                settingEnabled = true,
+            ),
+        )
+        assertTrue(
+            resolveDesiredExperimentalRouteActive(
+                currentDesired = false,
+                callState = PhoneCallState.ACTIVE,
+                settingEnabled = true,
+            ),
+        )
+        assertTrue(
+            resolveDesiredExperimentalRouteActive(
+                currentDesired = false,
+                callState = PhoneCallState.HELD,
+                settingEnabled = true,
+            ),
+        )
+        assertFalse(
+            resolveDesiredExperimentalRouteActive(
+                currentDesired = true,
+                callState = PhoneCallState.IDLE,
+                settingEnabled = true,
+            ),
+        )
+        assertTrue(
+            resolveDesiredExperimentalRouteActive(
+                currentDesired = true,
+                callState = PhoneCallState.UNKNOWN,
+                settingEnabled = true,
+            ),
+        )
+        assertFalse(
+            resolveDesiredExperimentalRouteActive(
+                currentDesired = false,
+                callState = PhoneCallState.INCOMING,
+                settingEnabled = true,
+            ),
+        )
     }
 
     @Test

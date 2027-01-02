@@ -801,7 +801,7 @@ private fun startResolved(
     if (LauncherDialerOverlayWindow.isShowing()) {
         LauncherDialerOverlayWindow.hide(restoreHiddenApps = false)
     }
-    if (recordHistory) {
+    if (recordHistory && !isStockAvmPackage(packageName)) {
         LauncherHistoryTracker.recordLaunch(
             context,
             LaunchedTarget.SingleApp(packageName, component?.className),
@@ -820,8 +820,21 @@ private fun startResolved(
             )
             return
         }
-        // FULLSCREEN in Virtual Display mode: hide VDs and launch on default display (display 0) over the launcher.
-        LauncherVirtualDisplayManager.prepareForDefaultDisplayFullscreen(context, packageName) {
+        if (shouldPrepareVirtualDisplaysForFullscreenLaunch(packageName)) {
+            // FULLSCREEN in Virtual Display mode: hide VDs and launch on default display (display 0) over the launcher.
+            LauncherVirtualDisplayManager.prepareForDefaultDisplayFullscreen(context, packageName) {
+                launchFullscreenOnDefaultDisplay(
+                    context = context,
+                    activity = activity,
+                    packageName = packageName,
+                    launchIntent = launchIntent,
+                    component = component,
+                    targetBounds = targetBounds,
+                )
+            }
+        } else {
+            // Stock AVM (com.mengbo.avm) is coordinated by LauncherAvmRepository via avm_state;
+            // avoid hiding/clearing VD state before AVM actually activates.
             launchFullscreenOnDefaultDisplay(
                 context = context,
                 activity = activity,
@@ -894,14 +907,16 @@ private fun startResolved(
     }
 
     if (component != null && tryStartMainActivity(context, packageName, component, activity)) {
-        LastAppTracker.recordLaunch(context, packageName)
-        LauncherActiveAppTracker.recordAppLaunchedAndResolveTaskId(
-            context = context,
-            packageName = packageName,
-            topActivityClass = component.className,
-            isFullscreen = forceFullscreen,
-            launchMode = resolvedMode,
-        )
+        if (shouldTrackFullscreenExternalApp(packageName)) {
+            LastAppTracker.recordLaunch(context, packageName)
+            LauncherActiveAppTracker.recordAppLaunchedAndResolveTaskId(
+                context = context,
+                packageName = packageName,
+                topActivityClass = component.className,
+                isFullscreen = forceFullscreen,
+                launchMode = resolvedMode,
+            )
+        }
         return
     }
 
@@ -910,14 +925,16 @@ private fun startResolved(
     }
     runCatching { (activity ?: context).startActivity(fallbackIntent) }
         .onSuccess {
-            LastAppTracker.recordLaunch(context, packageName)
-            LauncherActiveAppTracker.recordAppLaunchedAndResolveTaskId(
-                context = context,
-                packageName = packageName,
-                topActivityClass = component?.className,
-                isFullscreen = forceFullscreen,
-                launchMode = resolvedMode,
-            )
+            if (shouldTrackFullscreenExternalApp(packageName)) {
+                LastAppTracker.recordLaunch(context, packageName)
+                LauncherActiveAppTracker.recordAppLaunchedAndResolveTaskId(
+                    context = context,
+                    packageName = packageName,
+                    topActivityClass = component?.className,
+                    isFullscreen = forceFullscreen,
+                    launchMode = resolvedMode,
+                )
+            }
             Log.w(TAG, "startActivity OK pkg=$packageName")
             LauncherNavLogger.logAppLaunch(
                 packageName = packageName,
@@ -994,6 +1011,21 @@ private fun showLaunchFailed(
     ).show()
 }
 
+internal fun isStockAvmPackage(packageName: String?): Boolean =
+    packageName == LauncherAppConfigStore.STOCK_AVM_PACKAGE
+
+/**
+ * Stock OEM AVM (`com.mengbo.avm`) is managed by [LauncherAvmRepository] via
+ * `Settings.Global.avm_state` and may exit immediately without creating a long-lived task.
+ * Tracking it as a fullscreen external app sets `hiddenForExternalApp = true` and can wedge
+ * Virtual Display focus on [LauncherVdPauseActivity] if AVM does not activate.
+ */
+internal fun shouldTrackFullscreenExternalApp(packageName: String): Boolean =
+    !isStockAvmPackage(packageName)
+
+internal fun shouldPrepareVirtualDisplaysForFullscreenLaunch(packageName: String): Boolean =
+    !isStockAvmPackage(packageName)
+
 private fun launchFullscreenOnDefaultDisplay(
     context: Context,
     activity: Activity?,
@@ -1016,14 +1048,17 @@ private fun launchFullscreenOnDefaultDisplay(
     }.getOrDefault(false)
 
     if (launched || (component != null && tryStartMainActivity(context, packageName, component, activity))) {
-        LastAppTracker.recordLaunch(context, packageName)
-        LauncherActiveAppTracker.recordAppLaunchedAndResolveTaskId(
-            context = context,
-            packageName = packageName,
-            topActivityClass = component?.className,
-            isFullscreen = true,
-            launchMode = LauncherAppLaunchMode.FULLSCREEN,
-        )
+        val trackExternalApp = shouldTrackFullscreenExternalApp(packageName)
+        if (trackExternalApp) {
+            LastAppTracker.recordLaunch(context, packageName)
+            LauncherActiveAppTracker.recordAppLaunchedAndResolveTaskId(
+                context = context,
+                packageName = packageName,
+                topActivityClass = component?.className,
+                isFullscreen = true,
+                launchMode = LauncherAppLaunchMode.FULLSCREEN,
+            )
+        }
         LauncherNavLogger.logAppLaunch(
             packageName = packageName,
             component = component?.flattenToString(),
@@ -1031,7 +1066,11 @@ private fun launchFullscreenOnDefaultDisplay(
             intentFlags = "0x" + Integer.toHexString(fallbackIntent.flags),
             mode = "FULLSCREEN",
             bounds = targetBounds,
-            strategy = "virtualDisplay->defaultDisplayFullscreen",
+            strategy = if (trackExternalApp) {
+                "virtualDisplay->defaultDisplayFullscreen"
+            } else {
+                "virtualDisplay->defaultDisplayFullscreen(stockAvm)"
+            },
             success = true,
         )
         return

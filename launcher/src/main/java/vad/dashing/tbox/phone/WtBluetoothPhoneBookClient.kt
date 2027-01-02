@@ -4,7 +4,9 @@ import android.content.Context
 import android.os.DeadObjectException
 import android.os.IBinder
 import android.os.SystemClock
+import android.util.Log
 import dalvik.system.PathClassLoader
+import vad.dashing.tbox.DclLogRecorder
 import java.lang.reflect.Field
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
@@ -18,6 +20,7 @@ import java.lang.reflect.Method
  * Never logs contact names or phone numbers.
  */
 internal object WtBluetoothPhoneBookClient {
+    private const val TAG = "WtBtClient"
     private const val SERVICE_NAME = "wt.bluetooth"
     private const val PACKAGE_NAME = "com.wt.wtbtservice"
     private const val STUB_CLASS = "com.openos.bluetoothexp.entity.IBluetoothInterface\$Stub"
@@ -32,6 +35,9 @@ internal object WtBluetoothPhoneBookClient {
     private var cachedStubClass: Class<*>? = null
     private var cachedBinder: IBinder? = null
     private var cachedApi: Any? = null
+
+    @Volatile
+    private var lastApiFailureReason: String? = null
 
     sealed interface ReadOutcome {
         data class Success(
@@ -144,7 +150,7 @@ internal object WtBluetoothPhoneBookClient {
         val api = getApi(context)
             ?: return ReadOutcome.Failure(
                 PhoneBookSyncError.SERVICE_UNAVAILABLE,
-                "wt.bluetooth unavailable",
+                serviceUnavailableDetail(),
             )
         return try {
             if (tryBoolCall(api, "isHeadsetClientConnected") == false) {
@@ -215,7 +221,7 @@ internal object WtBluetoothPhoneBookClient {
         val api = getApi(context)
             ?: return ReloadOutcome.Failure(
                 PhoneBookSyncError.SERVICE_UNAVAILABLE,
-                "wt.bluetooth unavailable",
+                serviceUnavailableDetail(),
             )
         return try {
             if (tryBoolCall(api, "isHeadsetClientConnected") == false) {
@@ -338,50 +344,102 @@ internal object WtBluetoothPhoneBookClient {
 
     private fun getApi(context: Context): Any? {
         synchronized(lock) {
-            val binder = fetchBinder() ?: return null
-            val apkPath = runCatching {
+            val (binder, binderErr) = fetchBinder()
+            if (binder == null) {
+                return recordApiFailure(binderErr ?: "ServiceManager.getService($SERVICE_NAME) returned null")
+            }
+            if (!binder.isBinderAlive) {
+                resetApiBindingLocked()
+                return recordApiFailure("binder for $SERVICE_NAME is not alive")
+            }
+            val apkPath = try {
                 context.applicationContext.packageManager.getApplicationInfo(PACKAGE_NAME, 0).sourceDir
-            }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+            } catch (t: Throwable) {
+                return recordApiFailure("getApplicationInfo($PACKAGE_NAME) failed: ${describeError(t)}")
+            }
+            if (apkPath.isNullOrBlank()) {
+                return recordApiFailure("empty sourceDir for $PACKAGE_NAME")
+            }
 
-            if (cachedApi != null && cachedBinder === binder && cachedApkPath == apkPath && binder.isBinderAlive) {
+            if (cachedApi != null && cachedBinder === binder && cachedApkPath == apkPath) {
                 return cachedApi
             }
 
             val stubClass = if (cachedStubClass != null && cachedApkPath == apkPath) {
                 cachedStubClass
             } else {
-                val loader = PathClassLoader(apkPath, WtBluetoothPhoneBookClient::class.java.classLoader)
-                val loadedStub = runCatching {
-                    Class.forName(STUB_CLASS, true, loader)
-                }.getOrNull() ?: return null
-                cachedApkPath = apkPath
-                cachedLoader = loader
-                cachedStubClass = loadedStub
+                val loadedStub = try {
+                    val loader = PathClassLoader(apkPath, WtBluetoothPhoneBookClient::class.java.classLoader)
+                    val cls = Class.forName(STUB_CLASS, true, loader)
+                    cachedApkPath = apkPath
+                    cachedLoader = loader
+                    cachedStubClass = cls
+                    cls
+                } catch (t: Throwable) {
+                    return recordApiFailure("load $STUB_CLASS failed: ${describeError(t)} apk=$apkPath")
+                }
                 loadedStub
-            } ?: return null
+            } ?: return recordApiFailure("cached Stub class is null")
 
-            val api = runCatching {
+            val api = try {
                 stubClass.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
-            }.getOrNull() ?: return null
+            } catch (t: Throwable) {
+                return recordApiFailure("asInterface failed: ${describeError(t)}")
+            } ?: return recordApiFailure("asInterface returned null")
 
             cachedBinder = binder
             cachedApi = api
+            if (lastApiFailureReason != null) {
+                Log.i(TAG, "$SERVICE_NAME bound successfully (apk=$apkPath)")
+                DclLogRecorder.log("PHONEBOOK", "$SERVICE_NAME bound successfully")
+                lastApiFailureReason = null
+            }
             return api
         }
     }
 
+    private fun serviceUnavailableDetail(): String =
+        lastApiFailureReason?.let { "$SERVICE_NAME unavailable: $it" } ?: "$SERVICE_NAME unavailable"
+
+    private fun recordApiFailure(reason: String): Nothing? {
+        val changed = lastApiFailureReason != reason
+        lastApiFailureReason = reason
+        if (changed) {
+            Log.w(TAG, "$SERVICE_NAME unavailable: $reason")
+            DclLogRecorder.log("PHONEBOOK", "$SERVICE_NAME bind failed: $reason")
+        }
+        return null
+    }
+
     private fun resetApiBinding() {
         synchronized(lock) {
-            cachedBinder = null
-            cachedApi = null
+            resetApiBindingLocked()
         }
     }
 
-    private fun fetchBinder(): IBinder? = runCatching {
-        Class.forName("android.os.ServiceManager")
+    private fun resetApiBindingLocked() {
+        cachedBinder = null
+        cachedApi = null
+    }
+
+    private fun fetchBinder(): Pair<IBinder?, String?> = try {
+        val raw = Class.forName("android.os.ServiceManager")
             .getMethod("getService", String::class.java)
-            .invoke(null, SERVICE_NAME) as? IBinder
-    }.getOrNull()
+            .invoke(null, SERVICE_NAME)
+        val binder = raw as? IBinder
+        if (binder != null) {
+            binder to null
+        } else {
+            val detail = if (raw == null) {
+                "ServiceManager.getService($SERVICE_NAME) returned null"
+            } else {
+                "ServiceManager.getService($SERVICE_NAME) returned ${raw.javaClass.name}"
+            }
+            null to detail
+        }
+    } catch (t: Throwable) {
+        null to "ServiceManager.getService($SERVICE_NAME) failed: ${describeError(t)}"
+    }
 
     private fun findMethod(type: Class<*>, name: String): Method? =
         try {

@@ -443,6 +443,7 @@ private fun LauncherDialerScreen(
 
     LaunchedEffect(context) {
         BluetoothController.start(context)
+        PhoneCallStateRepository.refreshConnectionState(context, reason = "dialer_open")
         PhoneBookStore.ensureLoaded(context)
         PhoneBookSyncManager.ensureFreshOnOpen(context)
         PhoneCallStateRepository.refreshAudioFlags(context)

@@ -646,7 +646,18 @@
 - Штатное приложение 360 (`com.mengbo.avm`, `FORCED_FULLSCREEN_PACKAGES`) всегда
   игнорирует сохранённые и запрошенные режимы запуска (`EMBEDDED`, `FULL_WIDTH`,
   `FREE_WINDOW`, сплит, freeform, VirtualDisplay и внешний API) и открывается
-  полноэкранно на основном дисплее `Display.DEFAULT_DISPLAY` (`0`).
+  полноэкранно на основном дисплее `Display.DEFAULT_DISPLAY` (`0`). При этом оно
+  не скрывает предварительно виртуальные дисплеи через `prepareForDefaultDisplayFullscreen`
+  и не регистрируется как внешнее полноэкранное приложение в `LauncherActiveAppTracker`
+  (`hiddenForExternalApp = true`), поскольку жизненный цикл AVM и пауза VD
+  координируются через `LauncherAvmRepository` по `Settings.Global.avm_state`.
+- `CamdCameraRepository` логирует изменения ключевых полей `STATUS` (`avm`,
+  `keep_avm`, `rec_enabled`, `rec_active`, `open`) и базовый снимок на старте
+  сессии `DclLogRecorder` под тегом `CAMD_STATUS`, сверяет фактический
+  `connected.keepAvm` с целевым состоянием штатного AVM (с cooldown и защитой
+  активной записи DVR), а в `checkReverseAvmRetry` сначала снимает удержание
+  `keep_avm=1` через `AVM OFF` и ограничивает повторные вызовы `com.mengbo.avm`
+  backoff-серией (`1.5s`, `3.0s`, `5.0s`) до следующего выхода из `R`.
 - При включённом автоматическом управлении штатной AVM (`camdAutoDisableStockAvm = true`,
   в том числе в режиме `onSpeed = 0` / «только R») временное выключение штатной AVM
   (`camdDisableStockAvm = true` на скорости `> offSpeed`) не отключает порог

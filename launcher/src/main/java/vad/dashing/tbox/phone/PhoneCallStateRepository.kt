@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import vad.dashing.tbox.DclLogRecorder
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -61,6 +62,9 @@ object PhoneCallStateRepository {
     @Volatile
     private var lastHeadsetClientBroadcastConnected: Boolean? = null
 
+    @Volatile
+    private var lastLoggedHfpState: String? = null
+
     private var callChangedReceiver: BroadcastReceiver? = null
     private var connectionReceiver: BroadcastReceiver? = null
 
@@ -68,6 +72,10 @@ object PhoneCallStateRepository {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
             if (profile != BLUETOOTH_PROFILE_HEADSET_CLIENT || proxy == null) return
             headsetClientProxy = proxy
+            DclLogRecorder.log(
+                "PHONE_HFP",
+                "onServiceConnected devices=${connectedHeadsetClientDeviceCount()}",
+            )
             probeCapabilities()
             refreshFromProxy()
         }
@@ -78,9 +86,11 @@ object PhoneCallStateRepository {
             activeCallDevice = null
             activeCallObject = null
             lastHeadsetClientBroadcastConnected = false
+            DclLogRecorder.log("PHONE_HFP", "onServiceDisconnected")
+            val hfp = computeHfpConnected(connectedDevices = 0, logReason = "service_disconnected", forceLog = true)
             publish {
                 it.copy(
-                    hfpConnected = computeHfpConnected(connectedDevices = 0),
+                    hfpConnected = hfp,
                     callState = if (it.observerActive) PhoneCallState.IDLE else PhoneCallState.UNKNOWN,
                     direction = PhoneCallDirection.NONE,
                     answerSupported = answerViaHeadsetClient,
@@ -114,9 +124,10 @@ object PhoneCallStateRepository {
         if (!started.compareAndSet(false, true)) return
         appContext = context.applicationContext
         probeCapabilities()
+        val initialHfp = computeHfpConnected(logReason = "start", forceLog = true)
         publish {
             it.copy(
-                hfpConnected = computeHfpConnected(),
+                hfpConnected = initialHfp,
                 callState = PhoneCallState.UNKNOWN,
                 answerSupported = answerViaHeadsetClient,
                 hangupSupported = hangupViaHeadsetClient,
@@ -125,6 +136,29 @@ object PhoneCallStateRepository {
         }
         bindHeadsetClient()
         registerReceivers()
+        refreshFromProxy()
+    }
+
+    /**
+     * Re-checks HFP connection state and re-binds the `BluetoothHeadsetClient` proxy if missing
+     * (e.g. when opening the dialer overlay after a cold boot or Bluetooth toggle).
+     */
+    fun refreshConnectionState(context: Context, reason: String = "dialer_open") {
+        val ctx = context.applicationContext
+        if (appContext == null) {
+            appContext = ctx
+        }
+        if (headsetClientProxy == null) {
+            bindHeadsetClient()
+        }
+        val hfp = computeHfpConnected(logReason = reason, forceLog = true)
+        publish {
+            it.copy(
+                hfpConnected = hfp,
+                answerSupported = answerViaHeadsetClient,
+                hangupSupported = hangupViaHeadsetClient,
+            )
+        }
         refreshFromProxy()
     }
 
@@ -149,6 +183,7 @@ object PhoneCallStateRepository {
         activeCallDevice = null
         activeCallObject = null
         lastHeadsetClientBroadcastConnected = null
+        lastLoggedHfpState = null
         started.set(false)
         publish {
             PhoneCallSnapshot(
@@ -303,33 +338,39 @@ object PhoneCallStateRepository {
      */
     fun connectCallAudio(context: Context): Boolean {
         val appCtx = context.applicationContext
-        var ok = false
         val proxy = headsetClientProxy
         val device = activeCallDevice ?: firstConnectedHeadsetDevice(proxy)
+        var headsetConnectResult: Boolean? = null
         if (proxy != null) {
             val withDevice = if (device != null) {
                 invokeStackCommand(proxy, "connectAudio", arrayOf(BluetoothDevice::class.java), device)
             } else {
                 null
             }
-            val noArg = if (withDevice == null) {
+            headsetConnectResult = if (withDevice == null) {
                 invokeStackCommand(proxy, "connectAudio", emptyArray())
             } else {
-                null
+                withDevice
             }
-            if (withDevice == true || noArg == true) {
+            if (headsetConnectResult == true) {
                 Log.i(TAG, "connectCallAudio succeeded via HeadsetClient")
-                ok = true
             }
         }
-        val inHost = WtBluetoothPhoneBookClient.isAudioInHost(appCtx)
-        if (inHost != true) {
-            if (WtBluetoothPhoneBookClient.setAudioInHost(appCtx, true)) {
+        val inHostBefore = WtBluetoothPhoneBookClient.isAudioInHost(appCtx)
+        var setInHostResult: Boolean? = null
+        if (inHostBefore != true) {
+            setInHostResult = WtBluetoothPhoneBookClient.setAudioInHost(appCtx, true)
+            if (setInHostResult == true) {
                 Log.i(TAG, "connectCallAudio setAudioInHost(true) succeeded via wt.bluetooth")
                 publish { it.copy(audioInHost = true) }
-                ok = true
             }
         }
+        val ok = headsetConnectResult == true || setInHostResult == true
+        Log.i(
+            TAG,
+            "connectCallAudio details: headsetConnect=$headsetConnectResult " +
+                "inHostBefore=$inHostBefore setAudioInHost=$setInHostResult ok=$ok",
+        )
         return ok
     }
 
@@ -400,16 +441,32 @@ object PhoneCallStateRepository {
 
     private fun bindHeadsetClient() {
         val ctx = appContext ?: return
-        if (!hasBluetoothConnectPermission(ctx)) {
+        val hasPerm = hasBluetoothConnectPermission(ctx)
+        if (!hasPerm) {
             Log.i(TAG, "BLUETOOTH_CONNECT missing; HFP observer deferred")
+            DclLogRecorder.log("PHONE_HFP", "bindHeadsetClient skipped: BLUETOOTH_CONNECT=false")
             return
         }
         @Suppress("DEPRECATION")
-        val adapter = runCatching { BluetoothAdapter.getDefaultAdapter() }.getOrNull() ?: return
+        val adapter = runCatching { BluetoothAdapter.getDefaultAdapter() }.getOrNull()
+        if (adapter == null) {
+            DclLogRecorder.log("PHONE_HFP", "bindHeadsetClient skipped: adapter=null")
+            return
+        }
+        val enabled = runCatching { adapter.isEnabled }.getOrDefault(false)
         runCatching {
             adapter.getProfileProxy(ctx, profileListener, BLUETOOTH_PROFILE_HEADSET_CLIENT)
+        }.onSuccess { requested ->
+            DclLogRecorder.log(
+                "PHONE_HFP",
+                "bindHeadsetClient btPerm=$hasPerm enabled=$enabled requested=$requested",
+            )
         }.onFailure { error ->
             Log.w(TAG, "getProfileProxy(HEADSET_CLIENT) failed: ${error.message}")
+            DclLogRecorder.log(
+                "PHONE_HFP",
+                "bindHeadsetClient failed: ${error.javaClass.simpleName}: ${error.message}",
+            )
         }
     }
 
@@ -427,13 +484,45 @@ object PhoneCallStateRepository {
         }
         connectionReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
+                val action = intent?.action.orEmpty()
+                if (action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+                    val btState = intent?.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                        ?: BluetoothAdapter.ERROR
+                    DclLogRecorder.log("PHONE_HFP", "adapterStateChanged state=$btState")
+                    if (btState == BluetoothAdapter.STATE_ON) {
+                        if (headsetClientProxy == null) {
+                            bindHeadsetClient()
+                        }
+                        val hfp = computeHfpConnected(logReason = "adapter_on", forceLog = true)
+                        publish {
+                            it.copy(
+                                hfpConnected = hfp,
+                                answerSupported = answerViaHeadsetClient,
+                                hangupSupported = hangupViaHeadsetClient,
+                            )
+                        }
+                        refreshFromProxy()
+                    } else if (btState == BluetoothAdapter.STATE_OFF || btState == BluetoothAdapter.STATE_TURNING_OFF) {
+                        lastHeadsetClientBroadcastConnected = false
+                        val hfp = computeHfpConnected(logReason = "adapter_off", forceLog = true)
+                        publish {
+                            it.copy(
+                                hfpConnected = hfp,
+                                answerSupported = answerViaHeadsetClient,
+                                hangupSupported = hangupViaHeadsetClient,
+                            )
+                        }
+                    }
+                    return
+                }
                 applyConnectionBroadcast(intent)
                 if (headsetClientProxy == null) {
                     bindHeadsetClient()
                 }
+                val hfp = computeHfpConnected(logReason = "conn_broadcast", forceLog = true)
                 publish {
                     it.copy(
-                        hfpConnected = computeHfpConnected(),
+                        hfpConnected = hfp,
                         answerSupported = answerViaHeadsetClient,
                         hangupSupported = hangupViaHeadsetClient,
                     )
@@ -444,6 +533,7 @@ object PhoneCallStateRepository {
         val callFilter = IntentFilter(callAction)
         val connFilter = IntentFilter(connAction)
         connFilter.addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
+        connFilter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) {
                 ctx.registerReceiver(callChangedReceiver, callFilter, Context.RECEIVER_EXPORTED)
@@ -456,6 +546,7 @@ object PhoneCallStateRepository {
             }
         }.onFailure { error ->
             Log.w(TAG, "registerReceiver failed: ${error.message}")
+            DclLogRecorder.log("PHONE_HFP", "registerReceiver failed: ${error.message}")
         }
     }
 
@@ -475,18 +566,43 @@ object PhoneCallStateRepository {
         val hfp = computeHfpConnected(connectedDevices = deviceCount)
         val calls = proxy?.let(::readCurrentCalls)
         if (calls == null) {
+            val fromIntent = intent?.let { parseCallExtra(it) }
+            if (fromIntent != null) {
+                applyParsedCall(fromIntent, hfpConnected = hfp, observerActive = false)
+                return
+            }
             val proxyLost = proxy == null
             publish {
-                it.copy(
+                val nextState = resolveCallStateWhenProxyCallsUnavailable(
+                    previousState = it.callState,
+                    observerActive = it.observerActive,
+                    proxyLost = proxyLost,
+                    hasCallExtra = false,
                     hfpConnected = hfp,
-                    callState = if (proxyLost && it.observerActive) PhoneCallState.IDLE else PhoneCallState.UNKNOWN,
-                    direction = if (proxyLost && it.observerActive) PhoneCallDirection.NONE else it.direction,
-                    answerSupported = answerViaHeadsetClient,
-                    hangupSupported = hangupViaHeadsetClient,
-                    observerActive = false,
                 )
+                if (nextState == PhoneCallState.IDLE) {
+                    activeCallDevice = null
+                    activeCallObject = null
+                    it.copy(
+                        hfpConnected = hfp,
+                        callState = PhoneCallState.IDLE,
+                        direction = PhoneCallDirection.NONE,
+                        answerSupported = answerViaHeadsetClient,
+                        hangupSupported = hangupViaHeadsetClient,
+                        observerActive = false,
+                        micMuted = false,
+                        callStartedAtElapsedMs = 0L,
+                    )
+                } else {
+                    it.copy(
+                        hfpConnected = hfp,
+                        callState = nextState,
+                        answerSupported = answerViaHeadsetClient,
+                        hangupSupported = hangupViaHeadsetClient,
+                        observerActive = false,
+                    )
+                }
             }
-            intent?.let { applyCallExtra(it, hfpConnected = hfp, observerActive = false) }
             return
         }
 
@@ -527,16 +643,30 @@ object PhoneCallStateRepository {
         val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, Int.MIN_VALUE)
         if (state == Int.MIN_VALUE) return
         lastHeadsetClientBroadcastConnected = state == BluetoothProfile.STATE_CONNECTED
+        DclLogRecorder.log("PHONE_HFP", "connBroadcast state=$state")
     }
 
     private fun computeHfpConnected(
         connectedDevices: Int = connectedHeadsetClientDeviceCount(),
-    ): Boolean =
-        resolveHfpClientConnected(
-            adapterProfileConnected = readAdapterHfpProfileConnected(),
+        logReason: String = "refresh",
+        forceLog: Boolean = false,
+    ): Boolean {
+        val adapterProfile = readAdapterHfpProfileConnected()
+        val broadcast = lastHeadsetClientBroadcastConnected
+        val hfp = resolveHfpClientConnected(
+            adapterProfileConnected = adapterProfile,
             headsetClientConnectedDevices = connectedDevices,
-            connectionBroadcastConnected = lastHeadsetClientBroadcastConnected,
+            connectionBroadcastConnected = broadcast,
         )
+        val stateKey =
+            "hfp=$hfp adapterProfile=$adapterProfile proxyNull=${headsetClientProxy == null} " +
+                "proxyDevices=$connectedDevices broadcast=$broadcast"
+        if (forceLog || stateKey != lastLoggedHfpState) {
+            lastLoggedHfpState = stateKey
+            DclLogRecorder.log("PHONE_HFP", "$logReason $stateKey")
+        }
+        return hfp
+    }
 
     internal fun replaceSnapshotForTest(snapshot: PhoneCallSnapshot) {
         _snapshot.value = snapshot
@@ -544,11 +674,6 @@ object PhoneCallStateRepository {
 
     internal fun setHeadsetClientBroadcastConnectedForTest(connected: Boolean?) {
         lastHeadsetClientBroadcastConnected = connected
-    }
-
-    private fun applyCallExtra(intent: Intent, hfpConnected: Boolean, observerActive: Boolean) {
-        val parsed = parseCallExtra(intent) ?: return
-        applyParsedCall(parsed, hfpConnected = hfpConnected, observerActive = observerActive)
     }
 
     private fun applyParsedCall(

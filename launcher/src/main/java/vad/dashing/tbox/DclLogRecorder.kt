@@ -107,6 +107,11 @@ object DclLogRecorder {
     @Volatile
     private var isSessionActive: Boolean = false
 
+    private val sessionSequence = AtomicLong(0L)
+
+    @Volatile
+    private var activeSessionId: Long = 0L
+
     @Volatile
     private var isBootSession: Boolean = false
 
@@ -285,6 +290,13 @@ object DclLogRecorder {
     @JvmStatic
     fun isLoggingActive(): Boolean = isSessionActive
 
+    /**
+     * Returns a positive identifier for the currently active logging session, or 0 if inactive.
+     * Useful for emitters that want to log a one-time baseline snapshot per recording session.
+     */
+    @JvmStatic
+    fun currentSessionId(): Long = if (isSessionActive) activeSessionId else 0L
+
     @JvmStatic
     fun isBootLoggingActive(): Boolean = isSessionActive && isBootSession
 
@@ -404,6 +416,7 @@ object DclLogRecorder {
                 isBootSession = false
                 isRadioTestActive = true
                 isSessionActive = true
+                activeSessionId = sessionSequence.incrementAndGet()
                 // Reset counters & metrics
                 canRxCounter.set(0)
                 canTxCounter.set(0)
@@ -490,6 +503,7 @@ object DclLogRecorder {
             sessionDeadlineMs = deadlineMs
             isBootSession = true
             isSessionActive = true
+            activeSessionId = sessionSequence.incrementAndGet()
             appContextRef = WeakReference(appCtx)
             activeFile = null
 
@@ -807,6 +821,7 @@ object DclLogRecorder {
         synchronized(stateLock) {
             if (!isSessionActive) return
             isSessionActive = false
+            activeSessionId = 0L
             mainHandler.removeCallbacks(stopRunnable)
             metricsRunnable?.let { mainHandler.removeCallbacks(it) }
             metricsRunnable = null
