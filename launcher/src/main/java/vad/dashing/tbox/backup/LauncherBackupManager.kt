@@ -732,6 +732,7 @@ object LauncherBackupManager {
                 "exp_enable_api28_render_node_compat",
                 "exp_live_wallpaper_surface_view",
                 "exp_never_hide_left_car_model",
+                "exp_call_audio_route_activation",
                 "exp_hide_apps_on_home",
                 "exp_home_move_task_to_back",
                 "exp_home_windowing_mode",

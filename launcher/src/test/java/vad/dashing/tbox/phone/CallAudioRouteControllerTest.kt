@@ -1,0 +1,94 @@
+package vad.dashing.tbox.phone
+
+import com.mengbo.mbCan.defines.MBAudioSource
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import vad.dashing.tbox.BackgroundService
+
+class CallAudioRouteControllerTest {
+
+    @Test
+    fun shouldSwitchMbCanToHandsfree_onlyForDialingActiveHeld() {
+        assertFalse(shouldSwitchMbCanToHandsfree(PhoneCallState.UNKNOWN))
+        assertFalse(shouldSwitchMbCanToHandsfree(PhoneCallState.IDLE))
+        assertFalse(shouldSwitchMbCanToHandsfree(PhoneCallState.INCOMING))
+        assertTrue(shouldSwitchMbCanToHandsfree(PhoneCallState.DIALING))
+        assertTrue(shouldSwitchMbCanToHandsfree(PhoneCallState.ACTIVE))
+        assertTrue(shouldSwitchMbCanToHandsfree(PhoneCallState.HELD))
+    }
+
+    @Test
+    fun shouldRestoreMbCanSource_onlyWhenSwitchedAndIdleOrUnknown() {
+        assertFalse(shouldRestoreMbCanSource(PhoneCallState.IDLE, switchedToHandsfree = false))
+        assertFalse(shouldRestoreMbCanSource(PhoneCallState.ACTIVE, switchedToHandsfree = true))
+        assertFalse(shouldRestoreMbCanSource(PhoneCallState.DIALING, switchedToHandsfree = true))
+        assertFalse(shouldRestoreMbCanSource(PhoneCallState.HELD, switchedToHandsfree = true))
+        assertFalse(shouldRestoreMbCanSource(PhoneCallState.INCOMING, switchedToHandsfree = true))
+        assertTrue(shouldRestoreMbCanSource(PhoneCallState.IDLE, switchedToHandsfree = true))
+        assertTrue(shouldRestoreMbCanSource(PhoneCallState.UNKNOWN, switchedToHandsfree = true))
+    }
+
+    @Test
+    fun resolveMbCanSourceToSave_keepsInitialNonHandsfreeSource() {
+        assertEquals(
+            MBAudioSource.eAUDIO_SOURCE_RADIO.value,
+            resolveMbCanSourceToSave(
+                currentSavedSource = null,
+                observedSource = MBAudioSource.eAUDIO_SOURCE_RADIO.value,
+            ),
+        )
+        assertEquals(
+            MBAudioSource.eAUDIO_SOURCE_MEDIA.value,
+            resolveMbCanSourceToSave(
+                currentSavedSource = MBAudioSource.eAUDIO_SOURCE_MEDIA.value,
+                observedSource = MBAudioSource.eAUDIO_SOURCE_RADIO.value,
+            ),
+        )
+        assertNull(
+            resolveMbCanSourceToSave(
+                currentSavedSource = null,
+                observedSource = MBAudioSource.eAUDIO_SOURCE_HANDSFREE.value,
+            ),
+        )
+        assertNull(
+            resolveMbCanSourceToSave(
+                currentSavedSource = null,
+                observedSource = -1,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveCallAudioRestoreTarget_restoresSavedOnlyWhileStillOnHandsfree() {
+        val media = MBAudioSource.eAUDIO_SOURCE_MEDIA.value
+        val radio = MBAudioSource.eAUDIO_SOURCE_RADIO.value
+        val handsfree = MBAudioSource.eAUDIO_SOURCE_HANDSFREE.value
+
+        assertEquals(radio, resolveCallAudioRestoreTarget(savedSource = radio, liveSource = handsfree))
+        assertEquals(media, resolveCallAudioRestoreTarget(savedSource = null, liveSource = handsfree))
+        assertEquals(radio, resolveCallAudioRestoreTarget(savedSource = radio, liveSource = null))
+        assertNull(resolveCallAudioRestoreTarget(savedSource = radio, liveSource = media))
+        assertNull(resolveCallAudioRestoreTarget(savedSource = null, liveSource = null))
+    }
+
+    @Test
+    fun incomingCallRightWheelHelpers_matchKeyCode28AndIncomingOnly() {
+        assertTrue(BackgroundService.isRightWheelJoyPress(keyCode = 28, keyAction = 0))
+        assertFalse(BackgroundService.isRightWheelJoyPress(keyCode = 28, keyAction = 1))
+        assertFalse(BackgroundService.isRightWheelJoyPress(keyCode = 582, keyAction = 0))
+
+        assertTrue(BackgroundService.isRightWheelJoyRelease(keyCode = 28, keyAction = 1))
+        assertFalse(BackgroundService.isRightWheelJoyRelease(keyCode = 28, keyAction = 0))
+        assertFalse(BackgroundService.isRightWheelJoyRelease(keyCode = 33, keyAction = 1))
+
+        assertTrue(BackgroundService.shouldInterceptIncomingCallWheel(PhoneCallState.INCOMING))
+        assertFalse(BackgroundService.shouldInterceptIncomingCallWheel(PhoneCallState.IDLE))
+        assertFalse(BackgroundService.shouldInterceptIncomingCallWheel(PhoneCallState.DIALING))
+        assertFalse(BackgroundService.shouldInterceptIncomingCallWheel(PhoneCallState.ACTIVE))
+        assertFalse(BackgroundService.shouldInterceptIncomingCallWheel(PhoneCallState.HELD))
+        assertFalse(BackgroundService.shouldInterceptIncomingCallWheel(PhoneCallState.UNKNOWN))
+    }
+}

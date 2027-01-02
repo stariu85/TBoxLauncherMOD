@@ -312,6 +312,7 @@ object LauncherSafeModeLogCollector {
             "exp_pin_service_bg_threads_cpu05",
             "exp_pin_light_pollers_cpu05",
             "exp_never_hide_left_car_model",
+            "exp_call_audio_route_activation",
             "exp_home_move_task_to_back",
             "exp_home_windowing_mode",
             "exp_player_launch_mode",

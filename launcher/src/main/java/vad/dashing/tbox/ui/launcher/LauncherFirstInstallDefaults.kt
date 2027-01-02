@@ -465,6 +465,7 @@ object LauncherFirstInstallDefaults {
         putIfMissing("exp_enable_api28_render_node_compat", true)
         putIfMissing("exp_live_wallpaper_surface_view", true)
         putIfMissing("exp_never_hide_left_car_model", false)
+        putIfMissing("exp_call_audio_route_activation", false)
         putIfMissing("exp_virtual_display_mode", true)
         putIfMissing("exp_virtual_display_one_app_per_display", true)
         putIfMissing("exp_virtual_display_surface_view", true)

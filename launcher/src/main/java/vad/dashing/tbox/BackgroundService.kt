@@ -36,6 +36,9 @@ import vad.dashing.tbox.mbcan.MbCanEngineFacade
 import vad.dashing.tbox.mbcan.MbCanKnownAudioPropertyId
 import vad.dashing.tbox.mbcan.MbCanRepository
 import vad.dashing.tbox.mbcan.UniversalCanRepository
+import vad.dashing.tbox.phone.PhoneCallControlResult
+import vad.dashing.tbox.phone.PhoneCallState
+import vad.dashing.tbox.phone.PhoneCallStateRepository
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
 import vad.dashing.tbox.ui.launcher.HOME_PAGE_COUNT
 import vad.dashing.tbox.ui.launcher.LauncherAppConfigStore
@@ -63,6 +66,10 @@ class BackgroundService : Service() {
     private val rightWheelPressDownElapsedMs = AtomicLong(-1L)
     private val rightWheelLongPressLock = Any()
     private var rightWheelLongPressJob: Job? = null
+    private val lastIncomingCallWheelElapsedMs = AtomicLong(-1L)
+    private val incomingCallWheelPressDownElapsedMs = AtomicLong(-1L)
+    private val incomingCallWheelLongPressLock = Any()
+    private var incomingCallWheelLongPressJob: Job? = null
     private val lastRightWheelJoySeekElapsedMs = AtomicLong(-1L)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -74,7 +81,7 @@ class BackgroundService : Service() {
         startAsForeground()
         DclLogRecorder.log("BACKGROUND_SERVICE", "BackgroundService onCreate: startAsForeground done")
         YandexNavRepository.start(applicationContext)
-        vad.dashing.tbox.phone.PhoneCallStateRepository.start(applicationContext)
+        PhoneCallStateRepository.start(applicationContext)
         vad.dashing.tbox.phone.IncomingCallCoordinator.start(applicationContext)
         vad.dashing.tbox.assistant.AssistantSystemAlertsCoordinator.start(applicationContext)
         scope.launch(Dispatchers.IO) {
@@ -161,6 +168,8 @@ class BackgroundService : Service() {
     }
 
     override fun onDestroy() {
+        cancelRightWheelLongPressTimer()
+        cancelIncomingCallWheelLongPressTimer()
         MbCanEngineFacade.setTurnLightCallback(null)
         MbCanEngineFacade.setHardKeyCallback(null)
         runCatching {
@@ -355,6 +364,12 @@ class BackgroundService : Service() {
             isRightWheelBottomRelease(keyCode, keyAction) -> {
                 handleRightWheelBottomReleased()
             }
+            isRightWheelJoyPress(keyCode, keyAction) -> {
+                handleIncomingCallWheelPressed(keyCode, now)
+            }
+            isRightWheelJoyRelease(keyCode, keyAction) -> {
+                handleIncomingCallWheelReleased(keyCode)
+            }
             radioSeekForward != null -> {
                 if (!acceptHardKeyPress(lastRightWheelJoySeekElapsedMs, now)) return
                 scope.launch(LauncherCpuAffinity.canBusDispatcher) {
@@ -429,6 +444,67 @@ class BackgroundService : Service() {
         }
     }
 
+    private fun handleIncomingCallWheelPressed(keyCode: Int, pressElapsedMs: Long) {
+        if (!shouldInterceptIncomingCallWheel(PhoneCallStateRepository.snapshot.value.callState)) {
+            return
+        }
+        synchronized(incomingCallWheelLongPressLock) {
+            // Ignore repeat PRESSED frames while the wheel is already held down.
+            if (incomingCallWheelPressDownElapsedMs.get() >= 0L) return
+            if (!acceptHardKeyPress(lastIncomingCallWheelElapsedMs, pressElapsedMs)) return
+            incomingCallWheelLongPressJob?.cancel()
+            incomingCallWheelPressDownElapsedMs.set(pressElapsedMs)
+            incomingCallWheelLongPressJob = scope.launch(Dispatchers.IO) {
+                delay(INCOMING_CALL_WHEEL_LONG_PRESS_MS)
+                val fired = synchronized(incomingCallWheelLongPressLock) {
+                    incomingCallWheelPressDownElapsedMs.compareAndSet(pressElapsedMs, -1L)
+                }
+                if (!fired) return@launch
+                if (!shouldInterceptIncomingCallWheel(PhoneCallStateRepository.snapshot.value.callState)) {
+                    return@launch
+                }
+                AssistantOrchestrator.cancelIncomingCallAnnouncement()
+                val res = PhoneCallStateRepository.rejectCall(applicationContext)
+                Log.i(TAG, "Incoming call wheel ($keyCode) long-press: reject -> ${res::class.java.simpleName}")
+                DclLogRecorder.log(
+                    "CALL_WHEEL",
+                    "Wheel ($keyCode) long-press (${INCOMING_CALL_WHEEL_LONG_PRESS_MS}ms): reject -> ${res::class.java.simpleName}" +
+                        if (res is PhoneCallControlResult.Failure) " (${res.message})" else "",
+                )
+            }
+        }
+    }
+
+    private fun handleIncomingCallWheelReleased(keyCode: Int) {
+        val downAt = synchronized(incomingCallWheelLongPressLock) {
+            incomingCallWheelLongPressJob?.cancel()
+            incomingCallWheelLongPressJob = null
+            incomingCallWheelPressDownElapsedMs.getAndSet(-1L)
+        }
+        if (downAt < 0L) return
+        if (!shouldInterceptIncomingCallWheel(PhoneCallStateRepository.snapshot.value.callState)) {
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            AssistantOrchestrator.cancelIncomingCallAnnouncement()
+            val res = PhoneCallStateRepository.answerCall(applicationContext)
+            Log.i(TAG, "Incoming call wheel ($keyCode) press: answer -> ${res::class.java.simpleName}")
+            DclLogRecorder.log(
+                "CALL_WHEEL",
+                "Wheel ($keyCode) press: answer -> ${res::class.java.simpleName}" +
+                    if (res is PhoneCallControlResult.Failure) " (${res.message})" else "",
+            )
+        }
+    }
+
+    private fun cancelIncomingCallWheelLongPressTimer() {
+        synchronized(incomingCallWheelLongPressLock) {
+            incomingCallWheelPressDownElapsedMs.set(-1L)
+            incomingCallWheelLongPressJob?.cancel()
+            incomingCallWheelLongPressJob = null
+        }
+    }
+
     companion object {
         private const val TAG = "LauncherService"
         private const val NOTIFICATION_ID = 1601
@@ -448,6 +524,12 @@ class BackgroundService : Service() {
         /** A9 mbCAN: right steering wheel joystick right (WHEEL_RIGHT_JOY_RIGHT). */
         internal const val HARDKEY_WHEEL_RIGHT_JOY_RIGHT = 165
 
+        /** A9 mbCAN: right steering wheel joystick/scroll wheel press (WHEEL_RIGHT_JOY_PRESS). */
+        internal const val HARDKEY_WHEEL_RIGHT_JOY_PRESS = 28
+
+        /** Hold duration on the right wheel during an incoming call to reject instead of answer. */
+        internal const val INCOMING_CALL_WHEEL_LONG_PRESS_MS = 500L
+
         internal fun isLeftWheelPress(keyCode: Int, keyAction: Int): Boolean =
             keyCode == HARDKEY_WHEEL_LEFT_JOY_PRESS &&
                 keyAction == CcsRememberedSetpoint.HARDKEY_STATUS_PRESSED
@@ -459,6 +541,17 @@ class BackgroundService : Service() {
         internal fun isRightWheelBottomRelease(keyCode: Int, keyAction: Int): Boolean =
             keyCode == HARDKEY_WHEEL_RIGHT_BTN_BOTTOM &&
                 keyAction == HARDKEY_STATUS_RELEASED
+
+        internal fun isRightWheelJoyPress(keyCode: Int, keyAction: Int): Boolean =
+            keyCode == HARDKEY_WHEEL_RIGHT_JOY_PRESS &&
+                keyAction == CcsRememberedSetpoint.HARDKEY_STATUS_PRESSED
+
+        internal fun isRightWheelJoyRelease(keyCode: Int, keyAction: Int): Boolean =
+            keyCode == HARDKEY_WHEEL_RIGHT_JOY_PRESS &&
+                keyAction == HARDKEY_STATUS_RELEASED
+
+        internal fun shouldInterceptIncomingCallWheel(callState: PhoneCallState): Boolean =
+            callState == PhoneCallState.INCOMING
 
         /**
          * Returns `true` for next station (`SEEK_UP`), `false` for previous station (`SEEK_DOWN`),

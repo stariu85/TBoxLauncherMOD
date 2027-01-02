@@ -373,6 +373,7 @@ object LauncherSafeMode {
             .putBoolean("exp_enable_api28_render_node_compat", false)
             .putBoolean("exp_live_wallpaper_surface_view", false)
             .putBoolean("exp_never_hide_left_car_model", false)
+            .putBoolean("exp_call_audio_route_activation", false)
             .putBoolean("exp_yandex_nav_ui_optimization", false)
             .putBoolean("exp_floating_ui", false)
             .putBoolean("exp_floating_corners_overlay", false)

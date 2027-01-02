@@ -297,6 +297,59 @@ object PhoneCallStateRepository {
         }
     }
 
+    /**
+     * Best-effort explicit HFP audio link activation for the experimental call-audio toggle:
+     * invokes `BluetoothHeadsetClient.connectAudio` and ensures `wt.bluetooth.setAudioInHost(true)`.
+     */
+    fun connectCallAudio(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        var ok = false
+        val proxy = headsetClientProxy
+        val device = activeCallDevice ?: firstConnectedHeadsetDevice(proxy)
+        if (proxy != null) {
+            val withDevice = if (device != null) {
+                invokeStackCommand(proxy, "connectAudio", arrayOf(BluetoothDevice::class.java), device)
+            } else {
+                null
+            }
+            val noArg = if (withDevice == null) {
+                invokeStackCommand(proxy, "connectAudio", emptyArray())
+            } else {
+                null
+            }
+            if (withDevice == true || noArg == true) {
+                Log.i(TAG, "connectCallAudio succeeded via HeadsetClient")
+                ok = true
+            }
+        }
+        val inHost = WtBluetoothPhoneBookClient.isAudioInHost(appCtx)
+        if (inHost != true) {
+            if (WtBluetoothPhoneBookClient.setAudioInHost(appCtx, true)) {
+                Log.i(TAG, "connectCallAudio setAudioInHost(true) succeeded via wt.bluetooth")
+                publish { it.copy(audioInHost = true) }
+                ok = true
+            }
+        }
+        return ok
+    }
+
+    /** Releases the HFP audio link opened by [connectCallAudio]. */
+    fun disconnectCallAudio(): Boolean {
+        val proxy = headsetClientProxy ?: return false
+        val device = activeCallDevice ?: firstConnectedHeadsetDevice(proxy)
+        val withDevice = if (device != null) {
+            invokeStackCommand(proxy, "disconnectAudio", arrayOf(BluetoothDevice::class.java), device)
+        } else {
+            null
+        }
+        val noArg = if (withDevice == null) {
+            invokeStackCommand(proxy, "disconnectAudio", emptyArray())
+        } else {
+            null
+        }
+        return withDevice == true || noArg == true
+    }
+
     private fun tryTelecomEndCall(appCtx: Context): Boolean {
         if (Build.VERSION.SDK_INT < 28 || !hasAnswerPhoneCallsPermission(appCtx)) return false
         return runCatching {

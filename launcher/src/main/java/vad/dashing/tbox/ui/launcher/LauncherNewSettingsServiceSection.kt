@@ -43,6 +43,7 @@ import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 // --- Experimental setting IDs ---
+internal const val NEW_SETTING_SERVICE_EXP_CALL_AUDIO_ROUTE = "service_exp_call_audio_route"
 internal const val NEW_SETTING_SERVICE_EXP_ROAD_ANIMATION_FPS = "service_exp_road_animation_fps"
 internal const val NEW_SETTING_SERVICE_EXP_APP_MANAGEMENT_ROOT_SVC = "service_exp_app_management_root_svc"
 internal const val NEW_SETTING_SERVICE_EXP_LIVE_WALLPAPER_SV = "service_exp_live_wallpaper_sv"
@@ -123,6 +124,7 @@ internal const val NEW_SETTING_SERVICE_SIM_TIRE_RR = "service_sim_tire_rr"
 internal const val NEW_SETTING_SERVICE_SIM_RESET = "service_sim_reset"
 
 private val EXPERIMENTAL_NEW_SETTING_IDS = setOf(
+    NEW_SETTING_SERVICE_EXP_CALL_AUDIO_ROUTE,
     NEW_SETTING_SERVICE_EXP_ROAD_ANIMATION_FPS,
     NEW_SETTING_SERVICE_EXP_APP_MANAGEMENT_ROOT_SVC,
     NEW_SETTING_SERVICE_EXP_LIVE_WALLPAPER_SV,
@@ -232,6 +234,10 @@ internal fun NewSettingsExperimentalSection(
             message = stringResource(R.string.launcher_vs_exp_note),
             icon = Icons.Filled.Build,
         )
+
+        NewSettingsSectionCard {
+            RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_CALL_AUDIO_ROUTE, showLocationContext = false)
+        }
 
         NewSettingsSectionCard {
             RenderServiceNewSetting(NEW_SETTING_SERVICE_EXP_ROAD_ANIMATION_FPS, showLocationContext = false)
@@ -923,6 +929,25 @@ internal fun RenderServiceNewSetting(
     }
 
     when (settingId) {
+        NEW_SETTING_SERVICE_EXP_CALL_AUDIO_ROUTE -> {
+            val rev by LauncherAppConfigStore.experimentalCallAudioRouteRevisionFlow
+                .collectAsStateWithLifecycle()
+            val active = remember(context, rev) {
+                LauncherAppConfigStore.experimentalCallAudioRoute(context)
+            }
+            NewSettingsToggleRow(
+                label = stringResource(R.string.launcher_vs_exp_call_audio_route_title),
+                description = descWithLocation(
+                    stringResource(R.string.launcher_vs_exp_call_audio_route_desc),
+                ),
+                active = active,
+                settingId = settingId,
+                onClick = {
+                    LauncherAppConfigStore.setExperimentalCallAudioRoute(context, !active)
+                },
+            )
+        }
+
         // --- Experimental: Root service app management ---
         NEW_SETTING_SERVICE_EXP_ROAD_ANIMATION_FPS -> {
             val rev by LauncherAppConfigStore.experimentalRoadAnimationFpsRevisionFlow

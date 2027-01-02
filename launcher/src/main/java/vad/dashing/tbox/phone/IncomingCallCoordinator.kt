@@ -114,6 +114,7 @@ internal object IncomingCallCoordinator {
         contacts: List<PhoneBookContact>,
     ) {
         val state = callSnapshot.callState
+        CallAudioRouteController.onCallStateChanged(context, state)
         val isCallActiveOrRinging = (state == PhoneCallState.INCOMING ||
             state == PhoneCallState.ACTIVE ||
             state == PhoneCallState.DIALING ||
