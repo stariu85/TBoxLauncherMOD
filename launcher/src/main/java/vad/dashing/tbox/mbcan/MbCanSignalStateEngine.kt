@@ -224,15 +224,28 @@ internal class MbCanSignalStateEngine(
         /** [com.mengbo.mbCan.defines.MBVehicleProperty.eSYNCSWTICH_REQ] — dual/sync mode; 1 off, 2 on. */
         fun decodeHvacSyncRaw(raw: Int): MbCanBinaryState = decodeSteeringWheelHeatRaw(raw)
 
-        /** mbCAN [HVAC_FAN_DIRECTION]: 4/5 = front defrost blow on. */
+        /** mbCAN [HVAC_FAN_DIRECTION]: 4 = front defrost-only blow on; 5 (defrost+foot) is a regular direction mode. */
         fun decodeHvacFrontDefrostMbCanRaw(raw: Int): MbCanBinaryState = when (raw) {
-            MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_DEFROST,
-            MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_DEFROST_FOOT -> MbCanBinaryState.On
+            MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_DEFROST -> MbCanBinaryState.On
             MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE,
             MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FOOT,
-            MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE_FOOT -> MbCanBinaryState.Off
+            MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE_FOOT,
+            MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_DEFROST_FOOT -> MbCanBinaryState.Off
             else -> MbCanBinaryState.Unknown
         }
+
+        /**
+         * Whether `hvac_fan_direction` indicator should be highlighted as active:
+         * fan is running (`fanSpeedRaw > 0`) and direction is one of regular blow modes (1, 2, 3, 5).
+         * Remains inactive when fan is off or defrost-only (4) is selected.
+         */
+        fun isHvacFanDirectionActive(fanSpeedRaw: Int, directionRaw: Int?): Boolean =
+            fanSpeedRaw > 0 && directionRaw in setOf(
+                MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE,
+                MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FOOT,
+                MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE_FOOT,
+                MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_DEFROST_FOOT,
+            )
 
         /** VHAL [FrontBlowModeSts]: mode 4 = front defrost blow on. */
         fun decodeHvacFrontDefrostVhalRaw(raw: Int): MbCanBinaryState = when (raw) {
@@ -243,19 +256,13 @@ internal class MbCanSignalStateEngine(
             else -> MbCanBinaryState.Unknown
         }
 
-        /** [MBFrontDefrostingView.getValue] toggle target for mbCAN. Always target defrost-only (4) when turning on. */
-        fun resolveHvacFrontDefrostMbCanToggleTarget(currentRaw: Int): Int {
-            val active = decodeHvacFrontDefrostMbCanRaw(currentRaw) is MbCanBinaryState.On
-            return if (active) {
-                if (currentRaw == MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_DEFROST_FOOT) {
-                    MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FOOT
-                } else {
-                    MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE
-                }
+        /** Toggle target for mbCAN front defrost button: 4 (defrost-only) on, 1 (face) off. */
+        fun resolveHvacFrontDefrostMbCanToggleTarget(currentRaw: Int): Int =
+            if (decodeHvacFrontDefrostMbCanRaw(currentRaw) is MbCanBinaryState.On) {
+                MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE
             } else {
                 MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_DEFROST
             }
-        }
 
         /** Toggle target for VHAL [ModeAdjust_Req]: 4 on, 0 off (face). */
         fun resolveHvacFrontDefrostVhalToggleTarget(currentRaw: Int): Int =

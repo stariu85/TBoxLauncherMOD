@@ -65,6 +65,7 @@ import vad.dashing.tbox.assistant.AssistantNativeLoader
 import vad.dashing.tbox.assistant.AssistantOrchestrator
 import vad.dashing.tbox.assistant.AssistantPermissionActivity
 import vad.dashing.tbox.assistant.AssistantStage
+import vad.dashing.tbox.assistant.AssistantSystemAlertsCoordinator
 import vad.dashing.tbox.assistant.AssistantTrainingMode
 import vad.dashing.tbox.assistant.AssistantTtsEngine
 import vad.dashing.tbox.assistant.AssistantTtsModel
@@ -1355,6 +1356,9 @@ internal fun NewSettingsAssistantNotificationsSection(
     var speedLimitOffsetSliderKmh by remember(context) {
         mutableFloatStateOf(AssistantConfig.getSpeedLimitExceedOffsetKmh(context).toFloat())
     }
+    var forgottenPhoneEnabled by remember(context) {
+        mutableStateOf(AssistantConfig.isForgottenPhoneEnabled(context))
+    }
     var tripEndSummaryEnabled by remember(context) {
         mutableStateOf(AssistantConfig.isTripEndSummaryEnabled(context))
     }
@@ -1398,6 +1402,7 @@ internal fun NewSettingsAssistantNotificationsSection(
                     val next = !systemNotificationsEnabled
                     systemNotificationsEnabled = next
                     AssistantConfig.setSystemNotificationsEnabled(context, next)
+                    AssistantSystemAlertsCoordinator.syncWpcSubscription(context)
                     DclLogRecorder.log("Assistant", "Config changed: systemNotificationsEnabled=$next")
                 },
             )
@@ -1506,6 +1511,19 @@ internal fun NewSettingsAssistantNotificationsSection(
                         )
                     }
                 }
+
+                NewSettingsToggleRow(
+                    label = stringResource(R.string.assistant_notifications_forgotten_phone_title),
+                    description = stringResource(R.string.assistant_notifications_forgotten_phone_desc),
+                    active = forgottenPhoneEnabled,
+                    onClick = {
+                        val next = !forgottenPhoneEnabled
+                        forgottenPhoneEnabled = next
+                        AssistantConfig.setForgottenPhoneEnabled(context, next)
+                        AssistantSystemAlertsCoordinator.syncWpcSubscription(context)
+                        DclLogRecorder.log("Assistant", "Config changed: forgottenPhoneEnabled=$next")
+                    },
+                )
 
                 NewSettingsToggleRow(
                     label = stringResource(R.string.assistant_notifications_trip_end_title),

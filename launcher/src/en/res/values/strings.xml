@@ -1985,6 +1985,13 @@
     <string name="new_settings_automation_sunshade_on_drive_desc">Fully open the sunroof sunshade (100%) when shifting into D to start driving</string>
     <string name="new_settings_automation_bright_screen_on_camera_title">Bright screen on cameras</string>
     <string name="new_settings_automation_bright_screen_on_camera_desc">Temporarily set maximum screen brightness via launcher settings and turn on the rear fog light during stock 360 or camd reverse cameras, then restore auto-brightness or the previous manual level and turn off the rear fog light (does not apply to turn-signal or steering-angle side cameras)</string>
+    <string name="new_settings_automation_pm25_filter_title">Enable PM2.5 filter automatically</string>
+    <string name="new_settings_automation_pm25_filter_desc">Automatically turn PM2.5 air purification on and off based on the cabin air quality sensor</string>
+    <string name="new_settings_automation_pm25_filter_on_title">Turn on above</string>
+    <string name="new_settings_automation_pm25_filter_on_desc">Cabin air quality level (1–200) above which the PM2.5 filter turns on</string>
+    <string name="new_settings_automation_pm25_filter_off_title">Turn off below</string>
+    <string name="new_settings_automation_pm25_filter_off_desc">Cabin air quality level (1–200) below which the PM2.5 filter turns off</string>
+    <string name="new_settings_automation_pm25_value">%1$d</string>
     <string name="new_settings_sub_launcher_general">General</string>
     <string name="new_settings_launcher_general_title">General settings</string>
     <string name="new_settings_launcher_general_desc">Panel appearance and launcher control settings</string>
@@ -3196,6 +3203,9 @@
     <string name="assistant_notifications_speed_limit_changed_speech">Speed limit %1$d km/h</string>
     <string name="assistant_notifications_speed_limit_exceeded_speech">Speed limit exceeded, limit %1$d km/h</string>
     <string name="assistant_notifications_speed_limit_exceeded_short_speech">Speed limit exceeded</string>
+    <string name="assistant_notifications_forgotten_phone_title">Phone left on charger</string>
+    <string name="assistant_notifications_forgotten_phone_desc">When the engine stops, remind if a phone is left on the wireless charger (spoken before the trip summary).</string>
+    <string name="assistant_notifications_forgotten_phone_speech">Don\'t forget your phone on the charger</string>
     <string name="assistant_notifications_trip_end_title">End-of-trip summary</string>
     <string name="assistant_notifications_trip_end_desc">After the engine stops, show a bubble and speak distance, fuel used and cost, trip time, average speed, outside temperature, and a time-of-day wish.</string>
     <string name="assistant_notifications_trip_end_distance">Distance driven — %1$s km</string>

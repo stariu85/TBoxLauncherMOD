@@ -1808,6 +1808,20 @@
   (`sendSetMbCanProperty(REAR_FOG_LIGHT, 1)`). Перекрывающиеся сессии штатного
   360 и camd не перезаписывают снимок и не дублируют команды. Проверяется
   `LauncherBrightScreenOnCameraAutomationTest`.
+- Девятая автоматизация — «Включать фильтр PM2.5 автоматически»
+  (`automation_pm25_filter_enabled`, по умолчанию `false`). При включении
+  раскрываются два ползунка по внутреннему датчику качества воздуха
+  `CanDataRepository.insideAirQuality` (шкала `1..200`): **«Включение»**
+  (`automation_pm25_filter_on_threshold`, по умолчанию `50`, выше — включить) и
+  **«Выключение»** (`automation_pm25_filter_off_threshold`, по умолчанию `25`,
+  ниже — выключить). `normalizeAutomationPm25FilterThresholds()` удерживает
+  порог включения строго выше выключения. Событийный рантайм
+  `LauncherPm25FilterAutomation.start()` (из `LauncherApplication.onCreate()`)
+  при включении регистрирует source-interest `automation_pm25_filter` на
+  `MbCanSignal.HvacPm25` и управляет `MbCanKnownVehiclePropertyId.HVAC_AQS`
+  (`2` — включить, `1` — выключить) только при пересечении порога или смене
+  настроек (зона между порогами — гистерезис). Проверяется
+  `LauncherPm25FilterAutomationTest`.
 
 ## Проверка перед эксплуатацией
 
@@ -2128,6 +2142,17 @@
     (`LauncherAlertSeverity.Warning`) — жёлтый (`#EAB308`, тёмный текст), при смене
     знака без превышения — обычный фон темы; для ограничений скорости слева
     выводится знак из зоны ADAS (`drawSpeedLimitSign` из `LauncherVirtualRoad.kt`).
+    Также добавлен пункт **«Забытый телефон на зарядке»**
+    (`assistant_forgotten_phone_enabled`, по умолчанию `false`): при включении
+    `AssistantSystemAlertsCoordinator.syncWpcSubscription` подписывается на
+    `MbCanSignal.WirelessChargingStatus` (`eMBCAN_WPC_STATUS`, доступно только на
+    Android 9 MbCan), а при остановке двигателя (`onEngineStopped`) проверяет
+    `isPhoneOnWirelessCharger(UniversalCanRepository.wpcStatus.value)`
+    (`isWirelessChargingActive` или `phoneDetectionStatus > 0`). Если телефон
+    лежит на зарядке, напоминание «Не забудьте телефон на зарядке» показывается в
+    бабле (`WARNING`) и озвучивается **строго перед** сводкой поездки (в едином
+    сообщении, если включены оба пункта, либо отдельно — с cooldown `10 с`, даже
+    если сводка выключена или поездка без дистанции/времени).
     Третьей группой добавлен пункт **«Сводка в конце поездки»**
     (`assistant_trip_end_summary_enabled`, по умолчанию `false`): при переходе
     двигателя в остановленное состояние (`CanDataRepository.updateEngineRPM` →

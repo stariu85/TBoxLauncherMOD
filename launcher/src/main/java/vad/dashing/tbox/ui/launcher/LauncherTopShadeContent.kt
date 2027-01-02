@@ -109,6 +109,7 @@ import vad.dashing.tbox.mbcan.MbCanBinaryState
 import vad.dashing.tbox.mbcan.MbCanEngineFacade
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.MbCanSeatModeState
+import vad.dashing.tbox.mbcan.MbCanSignalStateEngine
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.phone.dialPhoneNumberOrRequestPermission
 import vad.dashing.tbox.tbm.TbmConnectionState
@@ -954,8 +955,9 @@ private fun rememberResolvedTileState(
         }
         "hvac_fan_direction" -> {
             val dir by UniversalCanRepository.hvacFanDirectionRawState.collectAsStateWithLifecycle()
+            val speedRaw by UniversalCanRepository.hvacFanSpeedRawState.collectAsStateWithLifecycle()
             ResolvedTopShadeTileState(
-                isActive = false,
+                isActive = MbCanSignalStateEngine.isHvacFanDirectionActive(speedRaw, dir),
                 activeColor = HvacOnColor,
                 hvacFanDirection = dir ?: MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FOOT,
             )

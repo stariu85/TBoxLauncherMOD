@@ -149,6 +149,14 @@ internal fun NewSettingsAutomationsSection(
     val brightScreenOnCameraEnabled = remember(context, revision) {
         LauncherAppConfigStore.automationBrightScreenOnCameraEnabled(context)
     }
+    val pm25FilterEnabled = remember(context, revision) {
+        LauncherAppConfigStore.automationPm25FilterEnabled(context)
+    }
+    val (savedPm25Off, savedPm25On) = remember(context, revision) {
+        LauncherAppConfigStore.automationPm25FilterThresholds(context)
+    }
+    var pm25OffThreshold by remember(context, revision) { mutableIntStateOf(savedPm25Off) }
+    var pm25OnThreshold by remember(context, revision) { mutableIntStateOf(savedPm25On) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -770,6 +778,71 @@ internal fun NewSettingsAutomationsSection(
                     )
                 },
             )
+        }
+        NewSettingsSectionCard {
+            NewSettingsToggleRow(
+                label = stringResource(R.string.new_settings_automation_pm25_filter_title),
+                description = stringResource(R.string.new_settings_automation_pm25_filter_desc),
+                active = pm25FilterEnabled,
+                onClick = {
+                    LauncherAppConfigStore.setAutomationPm25FilterEnabled(
+                        context,
+                        !pm25FilterEnabled,
+                    )
+                },
+            )
+            if (pm25FilterEnabled) {
+                NewSettingsSliderRow(
+                    label = stringResource(R.string.new_settings_automation_pm25_filter_on_title),
+                    value = pm25OnThreshold.toFloat(),
+                    valueText = stringResource(
+                        R.string.new_settings_automation_pm25_value,
+                        pm25OnThreshold,
+                    ),
+                    valueRange = AUTOMATION_PM25_FILTER_MIN.toFloat()..
+                        AUTOMATION_PM25_FILTER_MAX.toFloat(),
+                    steps = AUTOMATION_PM25_FILTER_MAX - AUTOMATION_PM25_FILTER_MIN - 1,
+                    description = stringResource(R.string.new_settings_automation_pm25_filter_on_desc),
+                    onValueChange = { value ->
+                        val floor = (pm25OffThreshold + 1)
+                            .coerceAtMost(AUTOMATION_PM25_FILTER_MAX)
+                        pm25OnThreshold = value.roundToInt()
+                            .coerceIn(floor, AUTOMATION_PM25_FILTER_MAX)
+                    },
+                    onValueChangeFinished = {
+                        LauncherAppConfigStore.setAutomationPm25FilterThresholds(
+                            context,
+                            pm25OffThreshold,
+                            pm25OnThreshold,
+                        )
+                    },
+                )
+                NewSettingsSliderRow(
+                    label = stringResource(R.string.new_settings_automation_pm25_filter_off_title),
+                    value = pm25OffThreshold.toFloat(),
+                    valueText = stringResource(
+                        R.string.new_settings_automation_pm25_value,
+                        pm25OffThreshold,
+                    ),
+                    valueRange = AUTOMATION_PM25_FILTER_MIN.toFloat()..
+                        AUTOMATION_PM25_FILTER_MAX.toFloat(),
+                    steps = AUTOMATION_PM25_FILTER_MAX - AUTOMATION_PM25_FILTER_MIN - 1,
+                    description = stringResource(R.string.new_settings_automation_pm25_filter_off_desc),
+                    onValueChange = { value ->
+                        val ceiling = (pm25OnThreshold - 1)
+                            .coerceAtLeast(AUTOMATION_PM25_FILTER_MIN)
+                        pm25OffThreshold = value.roundToInt()
+                            .coerceIn(AUTOMATION_PM25_FILTER_MIN, ceiling)
+                    },
+                    onValueChangeFinished = {
+                        LauncherAppConfigStore.setAutomationPm25FilterThresholds(
+                            context,
+                            pm25OffThreshold,
+                            pm25OnThreshold,
+                        )
+                    },
+                )
+            }
         }
     }
 }

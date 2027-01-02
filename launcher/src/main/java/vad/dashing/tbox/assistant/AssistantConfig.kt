@@ -52,6 +52,7 @@ internal object AssistantConfig {
     private const val KEY_SPEED_LIMIT_NOTIFY_ON_EXCEED = "assistant_speed_limit_notify_on_exceed"
     private const val KEY_SPEED_LIMIT_EXCEED_OFFSET_KMH = "assistant_speed_limit_exceed_offset_kmh"
     private const val KEY_TRIP_END_SUMMARY_ENABLED = "assistant_trip_end_summary_enabled"
+    private const val KEY_FORGOTTEN_PHONE_ENABLED = "assistant_forgotten_phone_enabled"
 
     const val DEFAULT_SPEED_LIMIT_EXCEED_OFFSET_KMH = 20
     const val MIN_SPEED_LIMIT_EXCEED_OFFSET_KMH = 0
@@ -301,6 +302,16 @@ internal object AssistantConfig {
 
     fun shouldAnnounceTripEndSummary(context: Context): Boolean =
         isSystemNotificationsEnabled(context) && isTripEndSummaryEnabled(context)
+
+    fun isForgottenPhoneEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_FORGOTTEN_PHONE_ENABLED, false)
+
+    fun setForgottenPhoneEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_FORGOTTEN_PHONE_ENABLED, enabled).apply()
+    }
+
+    fun shouldAnnounceForgottenPhone(context: Context): Boolean =
+        isSystemNotificationsEnabled(context) && isForgottenPhoneEnabled(context)
 
     fun normalizeVadMinSilenceMs(ms: Int): Int {
         val clamped = ms.coerceIn(MIN_VAD_MIN_SILENCE_MS, MAX_VAD_MIN_SILENCE_MS)

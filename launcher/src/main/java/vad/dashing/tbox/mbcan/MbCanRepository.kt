@@ -156,6 +156,11 @@ internal fun isWirelessChargingActive(snapshot: WirelessChargingCanSnapshot?): B
     return snapshot.chargStatus != 1
 }
 
+internal fun isPhoneOnWirelessCharger(snapshot: WirelessChargingCanSnapshot?): Boolean {
+    if (snapshot == null) return false
+    return isWirelessChargingActive(snapshot) || snapshot.phoneDetectionStatus > 0
+}
+
 sealed class MbCanCommand {
     data class ToggleProperty(val propertyId: Int) : MbCanCommand()
     data class SetProperty(val propertyId: Int, val value: Int) : MbCanCommand()

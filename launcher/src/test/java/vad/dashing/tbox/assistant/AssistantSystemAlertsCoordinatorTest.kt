@@ -1,8 +1,13 @@
 package vad.dashing.tbox.assistant
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import vad.dashing.tbox.assistant.AssistantStatusOverlayWindow.ExternalBubbleAlertLevel
+import vad.dashing.tbox.mbcan.WirelessChargingCanSnapshot
+import vad.dashing.tbox.mbcan.isPhoneOnWirelessCharger
 
 class AssistantSystemAlertsCoordinatorTest {
 
@@ -353,5 +358,60 @@ class AssistantSystemAlertsCoordinatorTest {
         assertEquals(110.0f, fallback.fuelCostRub!!, 0.01f)
         assertEquals(1200L, fallback.durationSec)
         assertEquals(60.0f, fallback.avgSpeedKmh!!, 0.01f)
+    }
+
+    @Test
+    fun isPhoneOnWirelessCharger_detectsActiveChargingAndPhoneDetectionOnly() {
+        assertFalse(isPhoneOnWirelessCharger(null))
+        assertFalse(isPhoneOnWirelessCharger(WirelessChargingCanSnapshot()))
+        assertFalse(isPhoneOnWirelessCharger(WirelessChargingCanSnapshot(chargStatus = 1, phoneDetectionStatus = 0)))
+        assertFalse(isPhoneOnWirelessCharger(WirelessChargingCanSnapshot(chargStatus = 1, foreignBodyWarning = 1)))
+
+        assertTrue(isPhoneOnWirelessCharger(WirelessChargingCanSnapshot(chargStatus = 2)))
+        assertTrue(isPhoneOnWirelessCharger(WirelessChargingCanSnapshot(chargStatus = 3)))
+        assertTrue(isPhoneOnWirelessCharger(WirelessChargingCanSnapshot(chargStatus = 1, phoneDetectionStatus = 1)))
+        assertTrue(isPhoneOnWirelessCharger(WirelessChargingCanSnapshot(chargStatus = 0, phoneDetectionStatus = 1)))
+    }
+
+    @Test
+    fun buildEngineStoppedAnnouncement_placesForgottenPhoneBeforeTripSummary() {
+        assertNull(buildEngineStoppedAnnouncement(null, emptyList()))
+        assertNull(buildEngineStoppedAnnouncement("   ", listOf("  ")))
+
+        val phoneOnly = buildEngineStoppedAnnouncement(
+            forgottenPhoneText = "Не забудьте телефон на зарядке",
+            tripSummaryLines = emptyList(),
+        )!!
+        assertEquals("Не забудьте телефон на зарядке", phoneOnly.bubbleText)
+        assertEquals("Не забудьте телефон на зарядке.", phoneOnly.speechText)
+        assertEquals(ExternalBubbleAlertLevel.WARNING, phoneOnly.alertLevel)
+        assertEquals(5_000, phoneOnly.autoHideMs)
+
+        val both = buildEngineStoppedAnnouncement(
+            forgottenPhoneText = "Не забудьте телефон на зарядке",
+            tripSummaryLines = listOf(
+                "За поездку вы проехали — 12.0 км",
+                "Хорошего вам дня!",
+            ),
+        )!!
+        assertEquals(
+            "Не забудьте телефон на зарядке\nЗа поездку вы проехали — 12.0 км\nХорошего вам дня!",
+            both.bubbleText,
+        )
+        assertEquals(
+            "Не забудьте телефон на зарядке. За поездку вы проехали 12.0 км. Хорошего вам дня.",
+            both.speechText,
+        )
+        assertEquals(ExternalBubbleAlertLevel.WARNING, both.alertLevel)
+        assertEquals(12_000, both.autoHideMs)
+
+        val tripOnly = buildEngineStoppedAnnouncement(
+            forgottenPhoneText = null,
+            tripSummaryLines = listOf("За поездку вы проехали — 12.0 км"),
+        )!!
+        assertEquals("За поездку вы проехали — 12.0 км", tripOnly.bubbleText)
+        assertEquals("За поездку вы проехали 12.0 км.", tripOnly.speechText)
+        assertEquals(ExternalBubbleAlertLevel.NONE, tripOnly.alertLevel)
+        assertEquals(12_000, tripOnly.autoHideMs)
     }
 }

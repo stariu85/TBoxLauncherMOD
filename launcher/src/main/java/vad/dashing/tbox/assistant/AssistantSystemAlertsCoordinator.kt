@@ -12,8 +12,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import vad.dashing.tbox.CanDataRepository
 import vad.dashing.tbox.DclLogRecorder
+import vad.dashing.tbox.HeadUnitCanMode
 import vad.dashing.tbox.R
+import vad.dashing.tbox.mbcan.MbCanSignal
 import vad.dashing.tbox.mbcan.UniversalCanRepository
+import vad.dashing.tbox.mbcan.isPhoneOnWirelessCharger
 import vad.dashing.tbox.assistant.AssistantStatusOverlayWindow.ExternalBubbleAlertLevel
 import vad.dashing.tbox.tbm.TbmRepositoryProvider
 import vad.dashing.tbox.trip.TripReportData
@@ -374,6 +377,48 @@ internal fun formatTripEndDecimal(value: Float): String =
 internal fun formatTripEndTemp(value: Float): String =
     if (value % 1f == 0f) value.toInt().toString() else formatTripEndDecimal(value)
 
+internal data class EngineStoppedAnnouncement(
+    val bubbleText: String,
+    val speechText: String,
+    val alertLevel: ExternalBubbleAlertLevel,
+    val autoHideMs: Int,
+)
+
+internal fun buildEngineStoppedAnnouncement(
+    forgottenPhoneText: String?,
+    tripSummaryLines: List<String>,
+    phoneOnlyAutoHideMs: Int = 5_000,
+    tripSummaryAutoHideMs: Int = 12_000,
+): EngineStoppedAnnouncement? {
+    val cleanPhoneText = forgottenPhoneText?.trim()?.takeIf { it.isNotEmpty() }
+    val cleanTripLines = tripSummaryLines.map { it.trim() }.filter { it.isNotEmpty() }
+    if (cleanPhoneText == null && cleanTripLines.isEmpty()) return null
+
+    val bubbleLines = buildList {
+        if (cleanPhoneText != null) add(cleanPhoneText)
+        addAll(cleanTripLines)
+    }
+    val speechText = bubbleLines
+        .joinToString(". ") { it.trimEnd('.', '!', '?') }
+        .replace(" — ", " ")
+        .let { if (it.isNotEmpty()) "$it." else "" }
+
+    return EngineStoppedAnnouncement(
+        bubbleText = bubbleLines.joinToString("\n"),
+        speechText = speechText,
+        alertLevel = if (cleanPhoneText != null) {
+            ExternalBubbleAlertLevel.WARNING
+        } else {
+            ExternalBubbleAlertLevel.NONE
+        },
+        autoHideMs = if (cleanTripLines.isNotEmpty()) {
+            tripSummaryAutoHideMs
+        } else {
+            phoneOnlyAutoHideMs
+        },
+    )
+}
+
 private enum class PendingSpeechCategory {
     SYSTEM_WARNING,
     SPEED_LIMIT_CHANGE,
@@ -414,6 +459,8 @@ internal object AssistantSystemAlertsCoordinator {
     private const val NOTIFICATION_BUBBLE_AUTO_HIDE_MS = 5_000
     private const val TRIP_END_SUMMARY_BUBBLE_AUTO_HIDE_MS = 12_000
     private const val TRIP_END_SUMMARY_COOLDOWN_MS = 10_000L
+    private const val FORGOTTEN_PHONE_COOLDOWN_MS = 10_000L
+    private const val WPC_SIGNAL_SOURCE = "assistant_forgotten_phone_wpc"
     private const val NOTIFICATION_BUBBLE_OWNER = "vad.dashing.tbox.assistant.notification"
     private const val MAX_QUEUED_PHRASES = 8
 
@@ -424,6 +471,9 @@ internal object AssistantSystemAlertsCoordinator {
 
     @Volatile
     private var lastTripEndAnnouncedElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastForgottenPhoneAnnouncedElapsedMs: Long = 0L
 
     private val pendingQueue = ArrayDeque<PendingSpeech>()
     private var flushJob: Job? = null
@@ -513,32 +563,77 @@ internal object AssistantSystemAlertsCoordinator {
                 handleSpeedLimitSnapshot(appContext, snapshot)
             }
         }
+        scope.launch {
+            UniversalCanRepository.mode.collect {
+                syncWpcSubscription(appContext)
+            }
+        }
         Log.i(TAG, "AssistantSystemAlertsCoordinator started")
+    }
+
+    fun syncWpcSubscription(context: Context) {
+        val appContext = context.applicationContext
+        val shouldWatch = AssistantConfig.shouldAnnounceForgottenPhone(appContext) &&
+            UniversalCanRepository.mode.value == HeadUnitCanMode.Android9MbCan
+        if (shouldWatch) {
+            scope.launch {
+                UniversalCanRepository.setSourceSignals(
+                    WPC_SIGNAL_SOURCE,
+                    setOf(MbCanSignal.WirelessChargingStatus),
+                )
+                UniversalCanRepository.refreshSignalsNow(listOf(MbCanSignal.WirelessChargingStatus))
+            }
+        } else {
+            UniversalCanRepository.enqueueClearSource(WPC_SIGNAL_SOURCE)
+        }
     }
 
     fun onEngineStopped(context: Context) {
         val appContext = context.applicationContext
-        if (!AssistantConfig.shouldAnnounceTripEndSummary(appContext)) return
         val nowElapsed = SystemClock.elapsedRealtime()
-        if (lastTripEndAnnouncedElapsedMs > 0L &&
-            (nowElapsed - lastTripEndAnnouncedElapsedMs) < TRIP_END_SUMMARY_COOLDOWN_MS
-        ) {
-            return
-        }
-        scope.launch {
-            if (!AssistantConfig.shouldAnnounceTripEndSummary(appContext)) return@launch
-            val snapshot = captureTripEndSummarySnapshot(appContext)
-            if (snapshot.distanceKm == null && snapshot.durationSec == null) return@launch
-            lastTripEndAnnouncedElapsedMs = SystemClock.elapsedRealtime()
-            val hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-            val lines = formatTripEndSummaryLines(appContext, snapshot, hourOfDay)
-            if (lines.isEmpty()) return@launch
-            val bubbleText = lines.joinToString("\n")
-            val speechText = lines.joinToString(". ") {
-                it.trim().trimEnd('.', '!', '?')
-            }.replace(" — ", " ").let { if (it.isNotEmpty()) "$it." else "" }
+        val phoneCooldownPassed = lastForgottenPhoneAnnouncedElapsedMs == 0L ||
+            (nowElapsed - lastForgottenPhoneAnnouncedElapsedMs) >= FORGOTTEN_PHONE_COOLDOWN_MS
+        val tripCooldownPassed = lastTripEndAnnouncedElapsedMs == 0L ||
+            (nowElapsed - lastTripEndAnnouncedElapsedMs) >= TRIP_END_SUMMARY_COOLDOWN_MS
 
-            showAndSpeakTripEndSummary(appContext, bubbleText, speechText)
+        val wantPhone = AssistantConfig.shouldAnnounceForgottenPhone(appContext) &&
+            phoneCooldownPassed &&
+            isPhoneOnWirelessCharger(UniversalCanRepository.wpcStatus.value)
+        val wantTrip = AssistantConfig.shouldAnnounceTripEndSummary(appContext) &&
+            tripCooldownPassed
+        if (!wantPhone && !wantTrip) return
+
+        scope.launch {
+            val includePhone = wantPhone && AssistantConfig.shouldAnnounceForgottenPhone(appContext)
+            val phoneText = if (includePhone) {
+                appContext.getString(R.string.assistant_notifications_forgotten_phone_speech)
+            } else {
+                null
+            }
+            val tripLines = if (wantTrip && AssistantConfig.shouldAnnounceTripEndSummary(appContext)) {
+                val snapshot = captureTripEndSummarySnapshot(appContext)
+                if (snapshot.distanceKm != null || snapshot.durationSec != null) {
+                    val hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                    formatTripEndSummaryLines(appContext, snapshot, hourOfDay)
+                } else {
+                    emptyList()
+                }
+            } else {
+                emptyList()
+            }
+            if (phoneText == null && tripLines.isEmpty()) return@launch
+            val announcedAt = SystemClock.elapsedRealtime()
+            if (phoneText != null) {
+                lastForgottenPhoneAnnouncedElapsedMs = announcedAt
+            }
+            if (tripLines.isNotEmpty()) {
+                lastTripEndAnnouncedElapsedMs = announcedAt
+            }
+            showAndSpeakEngineStoppedAnnouncement(
+                context = appContext,
+                forgottenPhoneText = phoneText,
+                tripSummaryLines = tripLines,
+            )
         }
     }
 
@@ -623,18 +718,32 @@ internal object AssistantSystemAlertsCoordinator {
         add(context.getString(wishRes))
     }
 
-    private fun showAndSpeakTripEndSummary(
+    private fun showAndSpeakEngineStoppedAnnouncement(
         context: Context,
-        bubbleText: String,
-        speechText: String,
+        forgottenPhoneText: String?,
+        tripSummaryLines: List<String>,
     ) {
-        if (!AssistantConfig.shouldAnnounceTripEndSummary(context)) return
+        val activePhoneText = forgottenPhoneText?.takeIf {
+            AssistantConfig.shouldAnnounceForgottenPhone(context)
+        }
+        val activeTripLines = if (AssistantConfig.shouldAnnounceTripEndSummary(context)) {
+            tripSummaryLines
+        } else {
+            emptyList()
+        }
+        val announcement = buildEngineStoppedAnnouncement(
+            forgottenPhoneText = activePhoneText,
+            tripSummaryLines = activeTripLines,
+            phoneOnlyAutoHideMs = NOTIFICATION_BUBBLE_AUTO_HIDE_MS,
+            tripSummaryAutoHideMs = TRIP_END_SUMMARY_BUBBLE_AUTO_HIDE_MS,
+        ) ?: return
+
         val assistantBusy = AssistantOrchestrator.state.value.isBusy
         val ttsState = AssistantTtsEngine.state.value
         if (assistantBusy || ttsState.isPlaying || ttsState.isSynthesizing || ttsState.isLoading) {
             scope.launch {
                 delay(BUSY_RETRY_DELAY_MS)
-                showAndSpeakTripEndSummary(context, bubbleText, speechText)
+                showAndSpeakEngineStoppedAnnouncement(context, activePhoneText, activeTripLines)
             }
             return
         }
@@ -642,21 +751,24 @@ internal object AssistantSystemAlertsCoordinator {
             context = context,
             ownerPackage = NOTIFICATION_BUBBLE_OWNER,
             stage = AssistantStage.RESULT,
-            text = bubbleText,
+            text = announcement.bubbleText,
             transcript = "",
-            autoHideMs = TRIP_END_SUMMARY_BUBBLE_AUTO_HIDE_MS,
-            alertLevel = ExternalBubbleAlertLevel.NONE,
+            autoHideMs = announcement.autoHideMs,
+            alertLevel = announcement.alertLevel,
         )
         val job = AssistantTtsEngine.speakAsync(
             context = context,
-            text = speechText,
+            text = announcement.speechText,
             duckAudio = true,
             ignoreTtsSetting = true,
         )
         if (job != null) {
-            DclLogRecorder.log("Assistant", "Trip end summary announced: $speechText")
+            DclLogRecorder.log("Assistant", "Engine stopped announcement: ${announcement.speechText}")
         } else {
-            DclLogRecorder.log("Assistant", "Trip end summary TTS skipped (engine unavailable): $speechText")
+            DclLogRecorder.log(
+                "Assistant",
+                "Engine stopped TTS skipped (engine unavailable): ${announcement.speechText}",
+            )
         }
     }
 

@@ -188,6 +188,16 @@ private const val KEY_AUTOMATION_SUNSHADE_OPEN_ON_DRIVE_ENABLED =
     "automation_sunshade_open_on_drive_enabled"
 private const val KEY_AUTOMATION_BRIGHT_SCREEN_ON_CAMERA_ENABLED =
     "automation_bright_screen_on_camera_enabled"
+private const val KEY_AUTOMATION_PM25_FILTER_ENABLED =
+    "automation_pm25_filter_enabled"
+private const val KEY_AUTOMATION_PM25_FILTER_OFF_THRESHOLD =
+    "automation_pm25_filter_off_threshold"
+private const val KEY_AUTOMATION_PM25_FILTER_ON_THRESHOLD =
+    "automation_pm25_filter_on_threshold"
+internal const val AUTOMATION_PM25_FILTER_MIN = 1
+internal const val AUTOMATION_PM25_FILTER_MAX = 200
+internal const val AUTOMATION_PM25_FILTER_OFF_DEFAULT = 25
+internal const val AUTOMATION_PM25_FILTER_ON_DEFAULT = 50
 private const val KEY_VIRTUAL_DISPLAY_FREE_WINDOW_BOUNDS_PREFIX = "virtual_display_free_window_bounds_"
 private const val KEY_EXPERIMENTAL_FLOATING_UI = "exp_floating_ui"
 private const val KEY_FLOATING_UI_PANEL_TRANSPARENCY = "floating_ui_panel_transparency"
@@ -3150,6 +3160,59 @@ internal object LauncherAppConfigStore {
     fun setAutomationBrightScreenOnCameraEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit()
             .putBoolean(KEY_AUTOMATION_BRIGHT_SCREEN_ON_CAMERA_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    internal fun normalizeAutomationPm25FilterThresholds(
+        offThreshold: Int,
+        onThreshold: Int,
+    ): Pair<Int, Int> {
+        var off = offThreshold.coerceIn(AUTOMATION_PM25_FILTER_MIN, AUTOMATION_PM25_FILTER_MAX)
+        var on = onThreshold.coerceIn(AUTOMATION_PM25_FILTER_MIN, AUTOMATION_PM25_FILTER_MAX)
+        if (on <= off) {
+            if (off < AUTOMATION_PM25_FILTER_MAX) {
+                on = off + 1
+            } else {
+                off = AUTOMATION_PM25_FILTER_MAX - 1
+                on = AUTOMATION_PM25_FILTER_MAX
+            }
+        }
+        return off to on
+    }
+
+    fun automationPm25FilterEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOMATION_PM25_FILTER_ENABLED, false)
+
+    fun setAutomationPm25FilterEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_AUTOMATION_PM25_FILTER_ENABLED, enabled)
+            .apply()
+        automationsRevision.update { it + 1 }
+    }
+
+    fun automationPm25FilterThresholds(context: Context): Pair<Int, Int> {
+        val p = prefs(context)
+        val rawOff = p.getInt(
+            KEY_AUTOMATION_PM25_FILTER_OFF_THRESHOLD,
+            AUTOMATION_PM25_FILTER_OFF_DEFAULT,
+        )
+        val rawOn = p.getInt(
+            KEY_AUTOMATION_PM25_FILTER_ON_THRESHOLD,
+            AUTOMATION_PM25_FILTER_ON_DEFAULT,
+        )
+        return normalizeAutomationPm25FilterThresholds(rawOff, rawOn)
+    }
+
+    fun setAutomationPm25FilterThresholds(
+        context: Context,
+        offThreshold: Int,
+        onThreshold: Int,
+    ) {
+        val (off, on) = normalizeAutomationPm25FilterThresholds(offThreshold, onThreshold)
+        prefs(context).edit()
+            .putInt(KEY_AUTOMATION_PM25_FILTER_OFF_THRESHOLD, off)
+            .putInt(KEY_AUTOMATION_PM25_FILTER_ON_THRESHOLD, on)
             .apply()
         automationsRevision.update { it + 1 }
     }

@@ -2048,6 +2048,13 @@
     <string name="new_settings_automation_sunshade_on_drive_desc">Полностью открывать шторку люка (100%) при переключении передачи в D для начала движения</string>
     <string name="new_settings_automation_bright_screen_on_camera_title">Яркий экран при камерах</string>
     <string name="new_settings_automation_bright_screen_on_camera_desc">Временно ставить максимальную яркость экрана через настройки лаунчера и включать заднюю ПТФ при штатном 360 или camd в заднем ходе, затем восстанавливать автояркость или прежний уровень и выключать ПТФ (не действует на поворотники и боковые камеры по рулю)</string>
+    <string name="new_settings_automation_pm25_filter_title">Включать фильтр PM2.5 автоматически</string>
+    <string name="new_settings_automation_pm25_filter_desc">Автоматически включать и выключать очистку воздуха PM2.5 по внутреннему датчику качества воздуха в салоне</string>
+    <string name="new_settings_automation_pm25_filter_on_title">Включение</string>
+    <string name="new_settings_automation_pm25_filter_on_desc">Уровень качества воздуха в салоне (1–200), выше которого включается фильтр PM2.5</string>
+    <string name="new_settings_automation_pm25_filter_off_title">Выключение</string>
+    <string name="new_settings_automation_pm25_filter_off_desc">Уровень качества воздуха в салоне (1–200), ниже которого выключается фильтр PM2.5</string>
+    <string name="new_settings_automation_pm25_value">%1$d</string>
     <string name="new_settings_sub_launcher_general">Основное</string>
     <string name="new_settings_launcher_general_title">Основные настройки</string>
     <string name="new_settings_launcher_general_desc">Настройки внешнего вида панелей и управления лаунчером</string>
@@ -3199,6 +3206,9 @@
     <string name="assistant_notifications_speed_limit_changed_speech">Ограничение скорости %1$d км/ч</string>
     <string name="assistant_notifications_speed_limit_exceeded_speech">Превышение скорости, ограничение %1$d км/ч</string>
     <string name="assistant_notifications_speed_limit_exceeded_short_speech">Превышение скорости</string>
+    <string name="assistant_notifications_forgotten_phone_title">Забытый телефон на зарядке</string>
+    <string name="assistant_notifications_forgotten_phone_desc">При выключении двигателя напомнить, если телефон лежит на беспроводной зарядке (озвучивается перед сводкой поездки).</string>
+    <string name="assistant_notifications_forgotten_phone_speech">Не забудьте телефон на зарядке</string>
     <string name="assistant_notifications_trip_end_title">Сводка в конце поездки</string>
     <string name="assistant_notifications_trip_end_desc">После остановки двигателя показать в бабле и озвучить расстояние, расход и стоимость топлива, время, среднюю скорость, температуру на улице и пожелание по времени суток.</string>
     <string name="assistant_notifications_trip_end_distance">За поездку вы проехали — %1$s км</string>

@@ -129,6 +129,7 @@ import vad.dashing.tbox.mbcan.MbCanBinaryState
 import vad.dashing.tbox.mbcan.MbCanKnownVehiclePropertyId
 import vad.dashing.tbox.mbcan.MbCanSeatModeState
 import vad.dashing.tbox.mbcan.MbCanSignal
+import vad.dashing.tbox.mbcan.MbCanSignalStateEngine
 import vad.dashing.tbox.mbcan.UniversalCanRepository
 import vad.dashing.tbox.tbm.TbmAutomationItem
 import vad.dashing.tbox.tbm.TbmConnectionState
@@ -1483,6 +1484,8 @@ private fun LauncherBottomDockButtonContent(
         }
         "hvac_fan_direction" -> {
             val rawDirection by UniversalCanRepository.hvacFanDirectionRawState.collectAsStateWithLifecycle()
+            val speedRaw by UniversalCanRepository.hvacFanSpeedRawState.collectAsStateWithLifecycle()
+            val isActive = MbCanSignalStateEngine.isHvacFanDirectionActive(speedRaw, rawDirection)
             val drawableRes = when (rawDirection) {
                 MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FOOT -> R.drawable.ic_widget_fan_feet
                 MbCanKnownVehiclePropertyId.HVAC_FAN_DIRECTION_FACE_FOOT -> R.drawable.ic_widget_fan_face_feet
@@ -1494,7 +1497,7 @@ private fun LauncherBottomDockButtonContent(
                 Image(
                     painter = painterResource(drawableRes),
                     contentDescription = "Направление обдува",
-                    colorFilter = ColorFilter.tint(LauncherColors.TextSecondary),
+                    colorFilter = ColorFilter.tint(if (isActive) HvacOnColor else HvacOffColor),
                     modifier = Modifier.size(dockDp(31.68f)),
                 )
             }
